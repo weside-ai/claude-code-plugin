@@ -22,10 +22,14 @@ Read by ``hooks/compact_on_start.py`` (the epic block after a compaction) and
   ``## Extensions`` items, the age in days since ``created:``, and ``reached`` (every line key
   done); None without ``line:``. ``line_summary`` is its one line, the board pane's
   ``n/m line · k ext · age`` in words.
+- ``wave_of(record, waves)`` / ``waves_view(keys, stories, waves)``: a story's wave (its first fix
+  version named with the crew's ``waves.prefix``) and the open line keys grouped by wave, the
+  nearest first, then ``no wave``; display only, empty without ``waves.source``.
 
 CLI: ``epic_state.py line <epic plan> [--board FILE]`` prints the summary and the keys still open
 on the line; the board file defaults to ``board.py path``. Exit 0, 2 on an unreadable plan or a plan
-without ``line:``.
+without ``line:``. ``epic_state.py waves <epic plan> [--board FILE]`` prints the open line keys by
+wave from the ticket snapshot (exit codes as above; exit 0 and one line when the crew has no waves).
 """
 
 from __future__ import annotations
