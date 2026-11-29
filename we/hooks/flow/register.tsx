@@ -198,6 +198,8 @@ const summary = (v: FlowView): string => {
 
 const title = (keys: string[]) => `Flow ${keys.join(' ')}`
 
+let lastFailed: string | undefined
+
 async function refresh($: $, keys: string[], source?: string, fresh?: MasterOrchestration) {
   if (isRefreshing) return
   isRefreshing = true
@@ -220,10 +222,13 @@ async function refresh($: $, keys: string[], source?: string, fresh?: MasterOrch
     const next: FlowView = { keys, source, groups, updatedAt: await $.clock.now(), isLoading: false }
     await update($, view, () => next)
     await $.store.set(LAST_KEYS, keys)
+    lastFailed = undefined
     $.ui.status(`${keys.join(' ')}: ${summary(next)}`)
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err)
-    $.ui.log(`flow: fetch for ${keys.join(' ')} failed: ${error}`)
+    // A series of failures logs once; the view keeps its last groups and shows the error.
+    if (lastFailed !== keys.join()) $.ui.log(`flow: fetch for ${keys.join(' ')} failed: ${error}`)
+    lastFailed = keys.join()
     await update($, view, v => ({ ...(v ?? { groups: [], updatedAt: 0 }), keys, source, isLoading: false, error }))
   } finally {
     isRefreshing = false

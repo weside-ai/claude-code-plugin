@@ -34,3 +34,43 @@ test('a story on its own is a card: its open follow-up PR, the merged ones befor
   expect(await ui.find({ type: 'Text', text: /epic PROJ-3/ })).toBeDefined()
   await ui.unmount()
 })
+
+test('PR lookup: checks only for open PRs, one light query per finished state; a failing series logs once', async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const ghCalls: string[] = []
+  const logged: string[] = []
+  let failing = false
+  on('process.run', (_$, e) => {
+    const line = e.argv.join(' ')
+    if (/^gh pr list/.test(line)) {
+      ghCalls.push(line)
+      if (failing) return { value: { exitCode: 1, stdout: '', stderr: 'HTTP 504 Gateway Timeout (graphql)', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    const hit = answers.find(([pattern]) => pattern.test(line))
+    return { value: { exitCode: 0, stdout: hit?.[1] ?? '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.log', (_$, e) => {
+    logged.push(String((e as { text?: unknown }).text ?? (e as { message?: unknown }).message))
+    return { value: undefined }
+  })
+
+  await $.command.run({ command: 'flow', args: 'proj-7', origin: { kind: 'composer' } } as never)
+  await clock.settle()
+  expect(ghCalls).toHaveLength(3)
+  const states = ghCalls.map(c => /--state (\w+)/.exec(c)?.[1])
+  expect(states).toEqual(['open', 'merged', 'closed'])
+  ghCalls.forEach((c, i) => expect(c.includes('statusCheckRollup')).toBe(i === 0))
+
+  failing = true
+  for (let i = 0; i < 3; i++) {
+    await $.command.run({ command: 'flow', args: 'proj-7', origin: { kind: 'composer' } } as never)
+    await clock.settle()
+  }
+  expect(logged.filter(l => l.includes('flow: fetch for PROJ-7 failed'))).toHaveLength(1)
+  const ui = await $.ui.mount({ plugin: 'we', surface: 'terminal', component: 'Pane', requestId: 'we-flow', props: { bodyColumns: 70 } as never })
+  expect(await ui.find({ type: 'Text', text: /#60/ })).toBeDefined() // the last view stays
+  await ui.unmount()
+})
