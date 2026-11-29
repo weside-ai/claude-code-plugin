@@ -1962,9 +1962,11 @@ def _session_kind_cli(argv: list[str], _crew_path: Path, crew: dict[str, Any]) -
     return 0
 
 
-def _events_error(crew_path: Path, crew: dict[str, Any]) -> str | None:
-    """The refusal of the project's ``events:`` block (``command_center/event_routes.py``), if any."""
-    config = project_config(crew_path.parent)
+def _events_error(crew_path: Path, crew: dict[str, Any], start: str | None = None) -> str | None:
+    """The refusal of the project's ``events:`` block (``command_center/event_routes.py``), if any.
+    The block is the one of the repo validated (``start``, else the cwd), not of the repo that
+    holds a shared crew file."""
+    config = project_config(declaring_root(start) or start or Path.cwd())
     if "events" not in config:
         return None
     sys.path.insert(0, str(Path(__file__).resolve().parent / "command_center"))
@@ -1985,7 +1987,7 @@ def _events_error(crew_path: Path, crew: dict[str, Any]) -> str | None:
 
 def _validate_cli(argv: list[str], crew_path: Path, crew: dict[str, Any]) -> int:
     if "--strict" in argv:
-        refused = _events_error(crew_path, crew)
+        refused = _events_error(crew_path, crew, _opt(argv, "--from"))
         if refused:
             print(f"crew: {refused}", file=sys.stderr)
             return 1

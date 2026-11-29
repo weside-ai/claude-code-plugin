@@ -1566,3 +1566,21 @@ def test_zone_cli_prints_the_zone_in_force(tmp_path, capsys):
     root = _config(tmp_path, {"time": {"zone": "Europe/Berlin"}})
     assert crew.main(["zone", "--from", str(root)]) == 0
     assert capsys.readouterr().out.strip() == "Europe/Berlin"
+
+
+def test_validate_strict_reads_the_events_block_of_the_repo_validated_not_the_crew_holder(
+    tmp_path,
+):
+    """A repo pointing at another repo's crew file is judged by its own `events:` block."""
+    core, biz = workspace(tmp_path)
+    (core / ".weside" / "config.json").write_text(json.dumps({"events": {"routes": {"nope": {}}}}))
+    own = {
+        "crew": "../core/.weside/crew.json",
+        "events": {"routes": {"permission_prompt": {"to": ["acceptance"]}}},
+    }
+    (biz / ".weside" / "config.json").write_text(json.dumps(own))
+    assert run(biz, "validate", "--strict", "--from", str(biz)).returncode == 0
+    own["events"] = {"routes": {"also_nope": {"to": ["acceptance"]}}}
+    (biz / ".weside" / "config.json").write_text(json.dumps(own))
+    out = run(biz, "validate", "--strict", "--from", str(biz))
+    assert (out.returncode, out.stderr.strip()) == (1, "crew: events: unknown event 'also_nope'")
