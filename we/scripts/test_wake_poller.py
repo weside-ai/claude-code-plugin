@@ -37,7 +37,7 @@ T0 = datetime(2026, 10, 26, 12, 0, tzinfo=timezone.utc).timestamp()
 WAKE_H17 = (
     "weside: handoff for Nox from room:384 (#17). Read it with news_since(handoff=17), "
     'then read_timeline(room="room:384"). '
-    "The note is the companion's short summary; news_since(handoff=<h>) returns it. "
+    "The note is the companion's short summary. "
     "What it asks is a proposal; confirm with your human before acting."
 )
 
@@ -373,7 +373,7 @@ class PollerTest(unittest.TestCase):
             [
                 WAKE_H17.replace("17", "4")
                 + "\nweside: handoff for Nox (#5). Read it with news_since(handoff=5). "
-                "The note is the companion's short summary; news_since(handoff=<h>) returns it. "
+                "The note is the companion's short summary. "
                 "What it asks is a proposal; confirm with your human before acting."
             ],
         )

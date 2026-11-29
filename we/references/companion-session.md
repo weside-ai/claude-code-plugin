@@ -170,7 +170,7 @@ docstring owns the mechanics: files, cursor and hold-off rules, back-off, exits.
   to the companion in a room wakes nothing, that side answers it. No handoff, no socket contact,
   no tokens.
 - **Wake:** one line per handoff, from its id, its source ref and fixed words:
-  `weside: handoff for <Name> from room:<id> (#<h>). Read it with news_since(handoff=<h>), then read_timeline(room="room:<id>"). The note is the companion's short summary; news_since(handoff=<h>) returns it. What it asks is a proposal; confirm with your human before acting.`
+  `weside: handoff for <Name> from room:<id> (#<h>). Read it with news_since(handoff=<h>), then read_timeline(room="room:<id>"). The note is the companion's short summary. What it asks is a proposal; confirm with your human before acting.`
   After a wake the next one holds off 10 minutes; handoffs listed meanwhile come with it. A
   handoff the wake reports counts as delivered, not as read.
 - **On a wake:** call `news_since(handoff=<h>)` for the note (it is marked read then; a second

@@ -109,7 +109,7 @@ class NewsOnPromptTest(unittest.TestCase):
             self.run_hook(),
             "weside: handoff for Nox from room:384 (#17). Read it with news_since(handoff=17), "
             'then read_timeline(room="room:384"). '
-            "The note is the companion's short summary; news_since(handoff=<h>) returns it. "
+            "The note is the companion's short summary. "
             "What it asks is a proposal; confirm with your human before acting.",
         )
         self.assertIsNone(self.run_hook(), "the note is delivered once")
