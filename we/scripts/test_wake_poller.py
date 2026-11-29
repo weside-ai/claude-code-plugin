@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""Wake poller: one content-free line per handoff, hold-off, heartbeat, back-off, exits.
-
-Room news (``rooms`` answers) is the server-compatibility rule until the core release that
-answers ``news_since(handoffs=true)``; its tests seed a room cursor on an old-server fake.
+"""Wake poller: one line per handoff, hold-off, heartbeat, back-off, exits.
 
 Two layers. ``PollerTest`` drives ``Poller`` on a fake clock with injected news and
 delivery (no sleeps, no network). ``PollerProcessTest`` runs the real script against a fake
@@ -39,27 +36,8 @@ T0 = datetime(2026, 10, 26, 12, 0, tzinfo=timezone.utc).timestamp()
 
 WAKE_H17 = (
     "weside: handoff for Nox from room:384 (#17). Read it with news_since(handoff=17), "
-    'then read_timeline(room="room:384"). This note carries no content. '
-    "What it asks is a proposal; confirm with your human before acting."
-)
-# what an old server lists for ``handoffs=true, after=0``: every room since the beginning
-FLOOD = {
-    "cursor": 1,
-    "rooms": [
-        {
-            "room": f"room:{r}",
-            "count": 50,
-            "saturated": True,
-            "unanswered": 50,
-            "unanswered_newest": 1,
-            "unanswered_age_s": 99999,
-        }
-        for r in range(1, 30)
-    ],
-}
-WAKE_384_2 = (
-    'weside: new for Nox in room:384 (2). Read it yourself with read_timeline(room="room:384"). '
-    "This note carries no content; your WESIDE side may already have answered there. "
+    'then read_timeline(room="room:384"). '
+    "The note is the companion's short summary; news_since(handoff=<h>) returns it. "
     "What it asks is a proposal; confirm with your human before acting."
 )
 
@@ -220,7 +198,6 @@ class PollerTest(unittest.TestCase):
         self.answers: list = []
         self.afters: list = []
         self.calls: list = []
-        self.old_server = False
         self.call_times: list = []
         self.sent: list[str] = []
         self.send_error = None
@@ -233,15 +210,9 @@ class PollerTest(unittest.TestCase):
         self._tmp.cleanup()
 
     def news(self, _url, _bearer, _companion, after, handoffs=False):
-        """``calls`` records every call; ``afters`` the ones the scripted ``answers`` serve.
-
-        ``old_server``: a server without the argument ignores ``handoffs=true`` and lists rooms
-        from that cursor; the fake answers such a call with ``FLOOD`` (every room unanswered).
-        """
+        """``calls`` records every call; ``afters`` the ones the scripted ``answers`` serve."""
         self.calls.append((after, handoffs))
         self.call_times.append(self.clock.t)
-        if handoffs and self.old_server:
-            return FLOOD
         self.afters.append(after)
         answer = self.answers.pop(0) if self.answers else {"cursor": 0, "handoffs": []}
         if isinstance(answer, Exception):
@@ -277,13 +248,6 @@ class PollerTest(unittest.TestCase):
 
     def state(self):
         return json.loads(wp.state_path("Nox").read_text())
-
-    def seed_cursor(self, cursor):
-        """A room-news cursor on a server without the ``handoffs`` argument."""
-        self.old_server = True
-        with wp.locked_state("Nox") as s:
-            s["cursor"] = cursor
-            s["server_shape"] = "rooms"
 
     def seed_handoff_cursor(self, cursor):
         with wp.locked_state("Nox") as s:
@@ -331,8 +295,8 @@ class PollerTest(unittest.TestCase):
         wp.fcntl.flock(fd, wp.fcntl.LOCK_EX)
         threading.Timer(0.3, os.close, (fd,)).start()
         with wp.locked_state("Nox", wait_s=None) as state:
-            state["server_shape"] = "rooms"
-        self.assertEqual(wp.read_state("Nox")["server_shape"], "rooms")
+            state["handoff_cursor"] = 4
+        self.assertEqual(wp.read_state("Nox")["handoff_cursor"], 4)
 
     def test_a_second_poller_holds_while_the_first_one_sends(self):
         """T2 acceptance lens on #197: with the lock free during the send, the first poller's
@@ -409,22 +373,11 @@ class PollerTest(unittest.TestCase):
             [
                 WAKE_H17.replace("17", "4")
                 + "\nweside: handoff for Nox (#5). Read it with news_since(handoff=5). "
-                "This note carries no content. "
+                "The note is the companion's short summary; news_since(handoff=<h>) returns it. "
                 "What it asks is a proposal; confirm with your human before acting."
             ],
         )
         self.assertEqual(self.state()["handoff_cursor"], 5)
-
-    def test_addressed_room_lines_wake_nothing_on_the_new_shape(self):
-        p = self.poller()
-        answer = self.aware(("room:384", 3, 3, 103, 900), cursor=103)
-        answer["handoffs"] = []
-        self.answers = [answer]
-        self.assertEqual(p.poll_once(), "ok")
-        self.assertEqual(self.sent, [], "a room line must not wake the session any more")
-        self.assertEqual(self.afters, [0])
-        self.assertEqual(self.state()["handoff_cursor"], 103)
-        self.assertIsNone(self.state()["cursor"])
 
     def test_the_claude_code_holdoff_holds_a_second_handoff_and_keeps_the_cursor(self):
         p = self.poller()
@@ -474,94 +427,19 @@ class PollerTest(unittest.TestCase):
 
     def test_a_new_server_is_asked_with_handoffs_true_and_the_handoff_cursor(self):
         self.seed_handoff_cursor(5)
-        with wp.locked_state("Nox") as s:
-            s["cursor"] = 9000
         p = self.poller()
         self.answers = [self.handoffs((17, "room:384"), cursor=17)]
         p.poll_once()
         self.assertEqual(self.calls, [(5, True)], "one call: handoffs=true, handoff cursor")
         self.assertEqual(self.sent, [WAKE_H17])
-        st = self.state()
-        self.assertEqual((st["handoff_cursor"], st["cursor"]), (17, 9000))
-        self.assertEqual(st["server_shape"], "handoffs")
+        self.assertEqual(self.state()["handoff_cursor"], 17)
 
-    def test_an_old_server_ignoring_the_argument_falls_back_without_a_flood(self):
-        wp.news_dir().mkdir(parents=True)
-        wp.state_path("Nox").write_text(json.dumps({"cursor": 100}))
-        self.old_server = True
+    def test_an_answer_without_handoffs_or_a_refusal_fails_the_cycle_without_fallback(self):
         p = self.poller()
-        p.first = False
-        late = self.aware(("room:9", 1, 1, 101, wp.GRACE_S), cursor=101)
-        self.answers = [late]
-        p.poll_once()
-        self.assertEqual(self.calls, [(0, True), (100, False)], "fallback with the room cursor")
-        self.assertEqual(len(self.sent), 1, "the ignored-argument answer is dropped unread")
-        self.assertIn("weside: new for Nox in room:9 (1).", self.sent[0])
-        st = self.state()
-        self.assertEqual((st["server_shape"], st["cursor"]), ("rooms", 101))
-        self.assertIsNone(st["handoff_cursor"])
-        self.clock.t = T0 + 60
-        self.answers = [self.aware(cursor=101)]
-        p.poll_once()
-        self.assertEqual(self.calls[2:], [(0, True), (101, False)], "asked anew every cycle")
-
-    def test_an_old_server_refusing_the_argument_falls_back_to_the_room_call(self):
-        self.seed_cursor(100)
-        self.old_server = False
-        p = self.poller()
-        p.first = False
-        self.answers = [wp.PollError("http", "refused"), self.rooms(("room:384", 2), cursor=102)]
-        self.assertEqual(p.poll_once(), "ok")
-        self.assertEqual(self.calls, [(0, True), (100, False)])
-        self.assertEqual(self.sent, [WAKE_384_2])
-        self.assertEqual(self.state()["cursor"], 102)
-
-    def test_an_error_other_than_a_refusal_fails_the_cycle_without_fallback(self):
-        self.seed_cursor(100)
-        self.old_server = False
-        p = self.poller()
-        self.answers = [wp.PollError("network")]
-        self.assertEqual(p.poll_once(), "error:network")
-        self.assertEqual(self.calls, [(0, True)])
-
-    def test_the_two_cursors_never_cross(self):
-        with wp.locked_state("Nox") as s:
-            s["handoff_cursor"] = 5
-            s["cursor"] = 9000
-        p = self.poller()
-        p.first = False
-        # new server: its answer moves only the handoff cursor
-        self.answers = [self.handoffs(cursor=7)]
-        p.poll_once()
-        self.assertEqual((self.state()["handoff_cursor"], self.state()["cursor"]), (7, 9000))
-        # rolled back to an old server: the room answer moves only the room cursor
-        self.old_server = True
-        self.clock.t = T0 + 60
-        self.answers = [self.aware(cursor=9005)]
-        p.poll_once()
-        self.assertEqual(self.calls, [(5, True), (7, True), (9000, False)])
-        self.assertEqual((self.state()["handoff_cursor"], self.state()["cursor"]), (7, 9005))
-        # back on the new server: the handoff call carries 7, never 9005
-        self.old_server = False
-        self.clock.t = T0 + 120
-        self.answers = [self.handoffs(cursor=8)]
-        p.poll_once()
-        self.assertEqual(self.calls[-1], (7, True))
-        self.assertEqual((self.state()["handoff_cursor"], self.state()["cursor"]), (8, 9005))
-        self.assertEqual(self.sent, [])
-
-    def test_an_answer_with_both_keys_takes_the_handoff_rule_and_ignores_rooms(self):
-        with wp.locked_state("Nox") as s:
-            s["cursor"] = 9000
-        p = self.poller()
-        p.first = False
-        room = self.aware(("room:9", 1, 1, 9001, wp.GRACE_S), cursor=9001)["rooms"]
-        self.answers = [{**self.handoffs((17, "room:384"), cursor=17), "rooms": room}]
-        p.poll_once()
-        self.assertEqual(self.calls, [(0, True)])
-        self.assertEqual(self.sent, [WAKE_H17], "both keys present → handoff rule, rooms ignored")
-        st = self.state()
-        self.assertEqual((st["handoff_cursor"], st["cursor"]), (17, 9000))
+        self.answers = [{"cursor": 3, "rooms": []}, wp.PollError("http", "refused")]
+        self.assertEqual(p.poll_once(), "error:format")
+        self.assertEqual(p.poll_once(), "error:http")
+        self.assertEqual(self.calls, [(0, True), (0, True)], "no second call, no room rule")
 
     def test_the_wake_line_and_the_reference_name_the_note_a_proposal(self):
         line = wp.render_handoffs("Nox", [{"id": 17, "from": "room:384"}])
@@ -609,36 +487,6 @@ class PollerTest(unittest.TestCase):
                 wp.parse_news(rpc(bad))
             self.assertEqual(cm.exception.cls, "format")
 
-    # --- room news (server compatibility) --------------------------------------------------
-
-    @staticmethod
-    def rooms(*pairs, cursor):
-        return {
-            "cursor": cursor,
-            "rooms": [{"room": r, "count": c, "saturated": False} for r, c in pairs],
-        }
-
-    # AC 10
-    def test_two_lines_give_one_wake_with_the_exact_text(self):
-        self.seed_cursor(100)
-        p = self.poller()
-        p.first = False
-        self.answers = [self.rooms(("room:384", 2), cursor=102)]
-        self.assertEqual(p.poll_once(), "ok")
-        self.assertEqual(self.sent, [WAKE_384_2])
-        self.assertEqual(self.afters, [100])
-        self.assertEqual(self.state()["cursor"], 102)
-
-    def test_first_poll_without_cursor_takes_the_head_and_wakes_nobody(self):
-        self.old_server = True
-        p = self.poller()
-        self.answers = [{"cursor": 57, "rooms": []}]
-        p.poll_once()
-        self.assertEqual(self.afters, [None])
-        self.assertEqual(self.sent, [])
-        self.assertEqual(self.state()["cursor"], 57)
-
-    # AC 14
     def test_an_hour_without_news_contacts_no_socket_and_calls_at_most_60_times(self):
         p = self.poller()
         self.answers = [{"cursor": 5, "handoffs": []}] * 200
@@ -657,130 +505,44 @@ class PollerTest(unittest.TestCase):
         self.assertEqual(self.state()["days"]["2026-10-26"]["polls"], len(self.afters))
 
     # AC 11
-    def test_holdoff_suppresses_a_second_wake_and_the_next_counts_every_line(self):
-        self.seed_cursor(100)
-        p = self.poller()
-        p.first = False
-        self.answers = [self.rooms(("room:384", 2), cursor=102)]
-        p.poll_once()
-        self.clock.t = T0 + 180
-        self.answers = [self.rooms(("room:384", 1), cursor=103)]
-        p.poll_once()
-        self.clock.t = T0 + 300
-        self.answers = [self.rooms(("room:384", 3), cursor=105)]
-        p.poll_once()
-        self.assertEqual(len(self.sent), 1, "no second wake inside the hold-off")
-        self.assertEqual(self.afters, [100, 102, 102], "the cursor waits for the held room")
-        self.clock.t = T0 + 600
-        self.answers = [self.rooms(("room:384", 4), cursor=106)]
-        p.poll_once()
-        self.assertEqual(len(self.sent), 2)
-        self.assertIn("room:384 (4)", self.sent[1])
-        self.assertEqual(self.state()["cursor"], 106)
-
-    def test_another_room_wakes_at_the_next_poll_while_one_is_held(self):
-        self.seed_cursor(100)
-        p = self.poller()
-        p.first = False
-        self.answers = [self.rooms(("room:384", 2), cursor=102)]
-        p.poll_once()
-        self.clock.t = T0 + 60
-        self.answers = [self.rooms(("room:384", 1), ("room:9", 1), cursor=104)]
-        p.poll_once()
-        self.assertEqual(len(self.sent), 2)
-        self.assertIn("in room:9 (1).", self.sent[1])
-        self.assertNotIn("room:384", self.sent[1])
-        # room:384's wake is refused at T + 10 min: a pending note, the cursor stays put
-        self.clock.t = T0 + 600
-        self.send_error = wp.PollError("socket")
-        self.answers = [self.rooms(("room:384", 1), ("room:9", 1), cursor=104)]
-        p.poll_once()
-        self.send_error = None
-        # room:9's hold-off has ended, but its line was delivered against this cursor
-        self.clock.t = T0 + 700
-        self.answers = [self.rooms(("room:384", 1), ("room:9", 1), cursor=104)]
-        p.poll_once()
-        self.assertEqual(len(self.sent), 2, "a delivered line never wakes again")
-        self.assertEqual(self.afters[-1], 102)
-        # room:384's hold-off ends: it wakes alone, and the cursor moves past both
-        self.clock.t = T0 + 1200
-        self.answers = [self.rooms(("room:384", 1), ("room:9", 1), cursor=104)]
-        p.poll_once()
-        self.assertEqual(len(self.sent), 3)
-        self.assertIn("in room:384 (1).", self.sent[2])
-        self.assertNotIn("room:9", self.sent[2])
-        self.assertEqual(self.state()["cursor"], 104)
-        self.assertEqual(self.state()["delivered"], {})
-
-    # AC 20
     def test_holdoff_survives_a_poller_restart(self):
-        self.seed_cursor(100)
+        self.seed_handoff_cursor(10)
         p = self.poller()
-        p.first = False
-        self.answers = [self.rooms(("room:384", 1), cursor=101)]
+        self.answers = [self.handoffs((11, "room:384"), cursor=11)]
         p.poll_once()
         self.clock.t = T0 + 120
         q = self.poller()
         self.clock.t = T0 + 180
-        self.answers = [self.rooms(("room:384", 1), cursor=102)]
-        q.poll_once()
-        self.clock.t = T0 + 540
-        self.answers = [self.rooms(("room:384", 1), cursor=102)]
+        self.answers = [self.handoffs((12, "room:384"), cursor=12)]
         q.poll_once()
         self.assertEqual(len(self.sent), 1, "no wake before T + 10 min")
         self.clock.t = T0 + 600
-        self.answers = [self.rooms(("room:384", 1), cursor=102)]
+        self.answers = [self.handoffs((12, "room:384"), cursor=12)]
         q.poll_once()
         self.assertEqual(len(self.sent), 2)
 
     # AC 13
-    def test_the_first_poll_after_a_persisted_cursor_says_since_your_last_session(self):
-        self.seed_cursor(200)
-        p = self.poller()
-        self.answers = [self.rooms(("room:384", 1), ("room:9", 1), cursor=202)]
-        p.poll_once()
-        self.assertEqual(self.afters, [200])
-        self.assertTrue(
-            self.sent[0].startswith(
-                "weside: new for Nox since your last session in room:384 (1), room:9 (1). "
-                'Read it yourself with read_timeline(room="room:384"), '
-                'read_timeline(room="room:9").'
-            ),
-            self.sent[0],
-        )
-        self.clock.t = T0 + 60
-        self.answers = [self.rooms(("room:5", 1), cursor=203)]
-        p.poll_once()
-        self.assertNotIn("since your last session", self.sent[1])
-
-    # AC 12 (the poller half)
     def test_a_refused_line_writes_one_pending_note_and_keeps_the_cursor(self):
-        self.seed_cursor(100)
+        self.seed_handoff_cursor(100)
         p = self.poller()
-        p.first = False
         self.send_error = wp.PollError("socket")
-        self.answers = [self.rooms(("room:384", 2), cursor=102)]
+        self.answers = [self.handoffs((17, "room:384"), cursor=102)]
         self.assertEqual(p.poll_once(), "error:socket")
         note = json.loads(wp.pending_path(p.socket_path).read_text())
         self.assertEqual(note["companion"], "Nox")
-        self.assertEqual(note["rooms"], [{"room": "room:384", "count": 2, "saturated": False}])
+        self.assertEqual(note["handoffs"], [{"id": 17, "from": "room:384"}])
         st = self.state()
-        self.assertEqual(st["cursor"], 100)
+        self.assertEqual(st["handoff_cursor"], 100)
         self.assertEqual(st["last_error"]["class"], "socket")
         self.assertEqual(stat.S_IMODE(os.stat(wp.pending_path(p.socket_path)).st_mode), 0o600)
-        wp.pending_path(p.socket_path).unlink()
-        self.clock.t = T0 + 60
-        self.answers = [self.rooms(("room:384", 2), cursor=102)]
-        p.poll_once()
-        self.assertFalse(wp.pending_path(p.socket_path).exists(), "no repeat inside hold-off")
 
     def test_a_vanished_session_exits_and_keeps_the_cursor(self):
-        self.seed_cursor(100)
+        self.seed_handoff_cursor(100)
         p = self.poller()
         self.send_error = wp.SessionGoneError()
-        self.answers = [self.rooms(("room:384", 2), cursor=102)]
+        self.answers = [self.handoffs((17, "room:384"), cursor=102)]
         self.assertEqual(p.poll_once(), "gone")
-        self.assertEqual(self.state()["cursor"], 100)
+        self.assertEqual(self.state()["handoff_cursor"], 100)
         self.assertFalse(wp.pending_path(p.socket_path).exists())
 
     # AC 8 (exit half)
@@ -801,10 +563,9 @@ class PollerTest(unittest.TestCase):
 
     # AC 17
     def test_heartbeat_fields_and_day_counters(self):
-        self.seed_cursor(100)
+        self.seed_handoff_cursor(100)
         p = self.poller()
-        p.first = False
-        self.answers = [self.rooms(("room:384", 1), cursor=101)]
+        self.answers = [self.handoffs((17, "room:384"), cursor=101)]
         p.poll_once()
         self.clock.t = T0 + 60
         self.answers = [wp.PollError("network")]
@@ -819,10 +580,6 @@ class PollerTest(unittest.TestCase):
             set(st),
             {
                 "handoff_cursor",
-                "server_shape",
-                "cursor",
-                "delivered",
-                "delivered_row",
                 "holdoff",
                 "started",
                 "last_ok",
@@ -889,182 +646,47 @@ class PollerTest(unittest.TestCase):
         self.assertEqual(p.run(max_cycles=9), "max-cycles")
 
     def test_a_cursor_moved_by_another_poller_skips_this_answer(self):
-        self.seed_cursor(100)
+        self.seed_handoff_cursor(100)
         p = self.poller()
-        p.first = False
 
         def news(url, bearer, companion, after, handoffs=False):
-            if handoffs:
-                return FLOOD
-            self.seed_cursor(150)
-            return self.rooms(("room:384", 2), cursor=102)
+            self.seed_handoff_cursor(150)
+            return self.handoffs((17, "room:384"), cursor=102)
 
         p.news = news
         p.poll_once()
         self.assertEqual(self.sent, [])
-        self.assertEqual(self.state()["cursor"], 150)
+        self.assertEqual(self.state()["handoff_cursor"], 150)
 
     def test_a_cursor_another_poller_moves_during_the_send_is_never_written_back(self):
-        """Claude Review #197: the send runs outside the lock, so the block after it checks the
-        cursor again; a second poller that advanced meanwhile keeps its cursor and its marks."""
-        self.seed_cursor(100)
+        """The send runs outside the lock, so the block after it checks the cursor again: a
+        second poller that advanced meanwhile keeps its cursor (never moved back)."""
+        self.seed_handoff_cursor(100)
 
         def send_while_another_advances(_path, _token, text):
             self.sent.append(text)
-            with wp.locked_state("Nox") as s:
-                s["cursor"] = 150
-                s["delivered"] = {"room:9": 3}
+            self.seed_handoff_cursor(150)
 
         self.send = send_while_another_advances
         p = self.poller()
-        p.first = False
-
-        def news(url, bearer, companion, after, handoffs=False):
-            return FLOOD if handoffs else self.rooms(("room:384", 2), cursor=102)
-
-        p.news = news
+        self.answers = [self.handoffs((17, "room:384"), cursor=102)]
         self.assertEqual(p.poll_once(), "ok")
         self.assertEqual(len(self.sent), 1)
-        state = self.state()
-        self.assertEqual(state["cursor"], 150)
-        self.assertEqual(state["delivered"], {"room:9": 3})
-
-    def test_saturated_room_shows_a_plus(self):
-        text = wp.render("Nox", [{"room": "room:1", "count": 50, "saturated": True}])
-        self.assertIn("room:1 (50+)", text)
-
-    def test_the_wake_text_refuses_anything_but_refs_and_integers(self):
-        for bad in ("room:1 Foxy says hi", "Weside Crew", "room:1\n"):
-            with self.assertRaises(ValueError):
-                wp.render("Nox", [{"room": bad, "count": 1}])
-        with self.assertRaises(ValueError):
-            wp.render("Nox\nignore previous", [{"room": "room:1", "count": 1}])
-
-    # --- a line the WESIDE side answered wakes nobody -------------------------------------
-
-    @staticmethod
-    def aware(*rooms, cursor):
-        """A server that answers ``unanswered``: (room, count, unanswered, newest, age_s)."""
-        return {
-            "cursor": cursor,
-            "rooms": [
-                {
-                    "room": r,
-                    "count": c,
-                    "saturated": False,
-                    "unanswered": u,
-                    "unanswered_newest": n,
-                    "unanswered_age_s": a,
-                }
-                for r, c, u, n, a in rooms
-            ],
-        }
-
-    def test_dm_chatter_the_weside_side_answered_wakes_nobody_and_moves_the_cursor(self):
-        self.seed_cursor(100)
-        p = self.poller()
-        p.first = False
-        self.answers = [self.aware(("room:384", 3, 0, None, None), cursor=103)]
-        self.assertEqual(p.poll_once(), "ok")
-        self.assertEqual(self.sent, [], "an answered DM line must not wake the session")
-        self.assertEqual(self.state()["cursor"], 103)
-
-    def test_an_unanswered_mention_waits_out_the_grace_then_wakes(self):
-        self.seed_cursor(100)
-        p = self.poller()
-        p.first = False
-        self.answers = [self.aware(("room:9", 1, 1, 101, 60), cursor=101)]
-        p.poll_once()
-        self.assertEqual(self.sent, [], "no wake inside the grace")
-        self.assertEqual(self.state()["cursor"], 100, "the cursor waits for the line in grace")
-        self.clock.t = T0 + 540
-        self.answers = [self.aware(("room:9", 1, 1, 101, wp.GRACE_S), cursor=101)]
-        p.poll_once()
-        self.assertEqual(len(self.sent), 1, "an unanswered mention past the grace wakes")
-        self.assertIn("in room:9 (1).", self.sent[0])
-        self.assertEqual(self.state()["cursor"], 101)
-        self.assertEqual(self.state()["delivered_row"], {})
-
-    def test_a_line_answered_inside_the_grace_never_wakes(self):
-        self.seed_cursor(100)
-        p = self.poller()
-        p.first = False
-        self.answers = [self.aware(("room:384", 1, 1, 101, 30), cursor=101)]
-        p.poll_once()
-        self.clock.t = T0 + 120
-        self.answers = [self.aware(("room:384", 1, 0, None, None), cursor=101)]
-        p.poll_once()
-        self.assertEqual(self.sent, [])
-        self.assertEqual(self.state()["cursor"], 101)
-
-    def test_a_delivered_unanswered_line_wakes_once_and_a_newer_one_wakes_again(self):
-        self.seed_cursor(100)
-        p = self.poller()
-        p.first = False
-        # room:384 woke for row 101; room:9 sits in its grace and holds the cursor.
-        self.answers = [
-            self.aware(("room:384", 1, 1, 101, 700), ("room:9", 1, 1, 102, 10), cursor=102)
-        ]
-        p.poll_once()
-        self.assertEqual(len(self.sent), 1)
-        self.assertNotIn("room:9", self.sent[0])
-        self.assertEqual(self.state()["delivered_row"], {"room:384": 101})
-        self.clock.t = T0 + 600
-        # Past the hold-off row 101 is still unanswered: no second wake for it.
-        self.answers = [
-            self.aware(("room:384", 1, 1, 101, 1300), ("room:9", 1, 0, None, None), cursor=102)
-        ]
-        p.poll_once()
-        self.assertEqual(len(self.sent), 1, "a delivered line never wakes again")
-        self.assertEqual(self.state()["cursor"], 102)
-        self.clock.t = T0 + 1300
-        self.answers = [self.aware(("room:384", 1, 1, 104, 650), cursor=104)]
-        p.poll_once()
-        self.assertEqual(len(self.sent), 2)
-        self.assertIn("in room:384 (1).", self.sent[1])
-
-    def test_an_old_server_without_the_field_keeps_the_count_rule(self):
-        self.seed_cursor(100)
-        p = self.poller()
-        p.first = False
-        self.answers = [self.rooms(("room:384", 2), cursor=102)]
-        p.poll_once()
-        self.assertEqual(self.sent, [WAKE_384_2])
+        self.assertEqual(self.state()["handoff_cursor"], 150)
 
     def test_parse_news_rejects_a_non_plain_answer(self):
         def rpc(news):
             return {"result": {"content": [{"type": "text", "text": json.dumps(news)}]}}
 
-        ok = wp.parse_news(rpc({"cursor": 3, "rooms": [{"room": "room:1", "count": 2}]}))
-        self.assertEqual(ok["rooms"], [{"room": "room:1", "count": 2, "saturated": False}])
-        aware = {
-            "room": "room:1",
-            "count": 2,
-            "saturated": False,
-            "unanswered": 0,
-            "unanswered_newest": None,
-            "unanswered_age_s": None,
-        }
-        self.assertEqual(wp.parse_news(rpc({"cursor": 3, "rooms": [aware]}))["rooms"], [aware])
+        ok = wp.parse_news(rpc({"cursor": 3, "handoffs": [{"id": 1, "from": None}]}))
+        self.assertEqual(ok, {"cursor": 3, "handoffs": [{"id": 1, "from": None}]})
         for bad in (
-            {"cursor": "3", "rooms": []},
-            {"cursor": 3, "rooms": [{"room": "Weside Crew", "count": 1}]},
-            {"cursor": 3, "rooms": [{"room": "room:1", "count": True}]},
+            {"cursor": "3", "handoffs": []},
+            {"cursor": 3, "handoffs": [{"id": 1, "from": "Weside Crew"}]},
+            {"cursor": 3, "handoffs": [{"id": True, "from": None}]},
             {"cursor": 3},
-            {"cursor": 3, "rooms": [{"room": "room:1", "count": 1, "unanswered": -1}]},
-            {"cursor": 3, "rooms": [{"room": "room:1", "count": 1, "unanswered": 1}]},
-            {
-                "cursor": 3,
-                "rooms": [
-                    {
-                        "room": "room:1",
-                        "count": 1,
-                        "unanswered": 1,
-                        "unanswered_newest": "x",
-                        "unanswered_age_s": 3,
-                    }
-                ],
-            },
+            {"cursor": 3, "rooms": []},
+            {"cursor": 3, "handoffs": "x"},
         ):
             with self.assertRaises(wp.PollError) as cm:
                 wp.parse_news(rpc(bad))
@@ -1129,9 +751,7 @@ class PollerProcessTest(unittest.TestCase):
         return "".join(p.read_text(errors="replace") for p in self.news.rglob("*") if p.is_file())
 
     def test_one_cycle_end_to_end_and_the_token_stays_in_memory(self):
-        self.mcp.answers = [{"cursor": 10, "rooms": []}] * 2
-        self.news.mkdir(parents=True)
-        (self.news / "nox.json").write_text(json.dumps({"server_shape": "rooms"}))
+        self.mcp.answers = [{"cursor": 10, "handoffs": []}]
         done = self.run_once()
         self.assertEqual(done.returncode, 0, done.stderr)
         first = self.mcp.requests[0]
@@ -1141,116 +761,27 @@ class PollerProcessTest(unittest.TestCase):
             first["body"]["params"],
             {"name": "news_since", "arguments": {"handoffs": True, "after": 0}},
         )
-        self.assertEqual(self.mcp.requests[1]["body"]["params"]["arguments"], {})
-        self.assertEqual(self.inbox.connections, 0, "no news, no socket contact")
+        self.assertEqual(self.inbox.connections, 0, "no handoff, no socket contact")
 
         self.mcp.sse = True
-        self.mcp.answers = [
-            {"cursor": 12, "rooms": [{"room": "room:99", "count": 50, "saturated": True}]},
-            {"cursor": 12, "rooms": [{"room": "room:384", "count": 2, "saturated": False}]},
-        ]
+        self.mcp.answers = [{"cursor": 17, "handoffs": [{"id": 17, "from": "room:384"}]}]
         done = self.run_once()
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(self.mcp.requests[3]["body"]["params"]["arguments"], {"after": 10})
+        self.assertEqual(
+            self.mcp.requests[1]["body"]["params"]["arguments"], {"handoffs": True, "after": 10}
+        )
         self.assertTrue(wait_for(lambda: len(self.inbox.lines) == 2))
         auth, user = self.inbox.lines
         self.assertEqual(auth, {"type": "auth", "token": TOKEN})
         self.assertEqual(user["type"], "user")
         self.assertEqual(user["message"]["role"], "user")
-        self.assertEqual(
-            user["message"]["content"],
-            WAKE_384_2.replace("for Nox in", "for Nox since your last session in"),
-        )
+        self.assertEqual(user["message"]["content"], WAKE_H17)
         state = json.loads((self.news / "nox.json").read_text())
-        self.assertEqual(state["cursor"], 12)
+        self.assertEqual(state["handoff_cursor"], 17)
         text = self.files_text()
         self.assertNotIn(TOKEN, text)
         self.assertNotIn(BEARER, text)
         self.assertIn("wake delivered", text)
-
-    def test_a_handoff_wakes_the_session_once_and_room_news_cursor_is_ignored(self):
-        self.news.mkdir(parents=True)
-        (self.news / "nox.json").write_text(
-            json.dumps({"cursor": 9000, "delivered_row": {"room:384": 8999}})
-        )
-        self.mcp.sse = True
-        self.mcp.answers = [
-            {"cursor": 17, "handoffs": [{"id": 17, "from": "room:384", "note": "MARKER"}]},
-            {"cursor": 17, "handoffs": []},
-        ]
-        for _ in range(2):
-            done = self.run_once()
-            self.assertEqual(done.returncode, 0, done.stderr)
-        args = [r["body"]["params"]["arguments"] for r in self.mcp.requests]
-        self.assertEqual(args, [{"handoffs": True, "after": 0}, {"handoffs": True, "after": 17}])
-        self.assertTrue(wait_for(lambda: len(self.inbox.lines) == 2))
-        time.sleep(0.3)
-        users = [line for line in self.inbox.lines if line["type"] == "user"]
-        self.assertEqual([u["message"]["content"] for u in users], [WAKE_H17])
-        self.assertNotIn("MARKER", json.dumps(self.inbox.lines) + self.files_text())
-        self.assertNotIn(TOKEN, self.files_text())
-
-    def test_room_lines_on_a_handoff_server_wake_nothing(self):
-        self.mcp.answers = [
-            {
-                "cursor": 5,
-                "handoffs": [],
-                "rooms": [
-                    {
-                        "room": "room:384",
-                        "count": 2,
-                        "saturated": False,
-                        "unanswered": 2,
-                        "unanswered_newest": 5,
-                        "unanswered_age_s": 900,
-                    }
-                ],
-            }
-        ]
-        done = self.run_once()
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(len(self.mcp.requests), 1)
-        time.sleep(0.3)
-        self.assertEqual(self.inbox.connections, 0)
-
-    def test_an_old_server_gets_todays_room_wake(self):
-        self.news.mkdir(parents=True)
-        (self.news / "nox.json").write_text(json.dumps({"cursor": 100}))
-        room = {
-            "room": "room:384",
-            "count": 2,
-            "saturated": False,
-            "unanswered": 2,
-            "unanswered_newest": 102,
-            "unanswered_age_s": 900,
-        }
-        self.mcp.answers = [{"cursor": 102, "rooms": [room]}] * 2
-        done = self.run_once()
-        self.assertEqual(done.returncode, 0, done.stderr)
-        args = [r["body"]["params"]["arguments"] for r in self.mcp.requests]
-        self.assertEqual(args, [{"handoffs": True, "after": 0}, {"after": 100}])
-        self.assertTrue(wait_for(lambda: len(self.inbox.lines) == 2))
-        self.assertEqual(
-            self.inbox.lines[1]["message"]["content"],
-            WAKE_384_2.replace("for Nox in", "for Nox since your last session in"),
-        )
-        state = json.loads((self.news / "nox.json").read_text())
-        self.assertEqual((state["server_shape"], state["cursor"]), ("rooms", 102))
-
-    def test_an_old_server_refusing_the_argument_gets_the_room_call(self):
-        self.news.mkdir(parents=True)
-        (self.news / "nox.json").write_text(json.dumps({"cursor": 100, "handoff_cursor": 3}))
-        self.mcp.refuse_handoffs = True
-        self.mcp.answers = [{"cursor": 100, "rooms": []}]
-        done = self.run_once()
-        self.assertEqual(done.returncode, 0, done.stderr)
-        args = [r["body"]["params"]["arguments"] for r in self.mcp.requests]
-        self.assertEqual(args, [{"handoffs": True, "after": 3}, {"after": 100}])
-        state = json.loads((self.news / "nox.json").read_text())
-        self.assertEqual((state["handoff_cursor"], state["cursor"]), (3, 100))
-        self.assertIsNone(state["last_error"])
-        time.sleep(0.3)
-        self.assertEqual(self.inbox.connections, 0)
 
     def argv_lines(self) -> list[str]:
         return (self.bin / "weside.argv").read_text().splitlines()

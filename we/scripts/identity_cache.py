@@ -284,8 +284,6 @@ def status(session_id: str) -> int:
     print(f"poller: {'running' if running else 'not running'} for this session")
     hc = state["handoff_cursor"]
     print(f"handoff_cursor: {hc if hc is not None else 'none'}")
-    if state["server_shape"] == "rooms":
-        print(f"cursor: {state['cursor'] if state['cursor'] is not None else 'none'} (room news)")
     print(f"last_ok: {state['last_ok'] or 'never'}")
     print(f"last_error: {wake_poller.describe_error(err)}")
     for room, until in sorted(state["holdoff"].items()):
