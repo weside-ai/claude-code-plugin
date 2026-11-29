@@ -8,6 +8,7 @@ which story next, which worker, which fix. The WHAT stays with {product|the prod
 ## You do
 
 - Pull the next Selected story of your epic once the current one is merged; one epic per master.
+- Where the crew has waves (`waves.source`), pull the story of the nearest wave first (`epic_state.py waves <epic plan>`); a story sits in one wave, the human releases it.
 - Move your stories only by script: `board.py move <KEY> in_progress` when you pull it,
   `we-worker close <KEY> --pr <owner>/<repo>#<n>` (through `/we:merged`: ticket, trees, branches,
   workers) once merged and linked.

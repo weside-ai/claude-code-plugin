@@ -1140,6 +1140,21 @@ def test_merge_block_is_validated_where_the_crew_loads(tmp_path):
         assert run(bad, "merge", "armer").returncode == 1
 
 
+def test_waves_block_defaults_to_none_and_is_validated(tmp_path):
+    """No `waves.source` = no waves; `jira_fix_version` is the one source."""
+    assert crew.DEFAULTS["waves"] == {"source": None, "prefix": "Wave ", "file": None}
+    good, _ = workspace(
+        tmp_path / "g", {**CREW, "waves": {"source": "jira_fix_version", "prefix": "W-"}}
+    )
+    assert run(good, "validate").returncode == 0
+    bad, _ = workspace(tmp_path / "b", {**CREW, "waves": {"source": "labels"}})
+    out = run(bad, "validate")
+    assert (
+        out.returncode == 1
+        and "waves.source must be null or one of jira_fix_version" in out.stderr
+    )
+
+
 def test_zentrale_block_is_validated_where_the_crew_loads(tmp_path):
     """`zentrale.web_url` an https URL, `link_hosts` hosts without a scheme, `peers` IP networks."""
     assert crew.DEFAULTS["zentrale"] == {"web_url": None, "link_hosts": [], "peers": []}

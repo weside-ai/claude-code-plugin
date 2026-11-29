@@ -11,11 +11,11 @@ a temp file in the same folder, then `os.replace`, so a reader sees the old file
 never half of one. The file is `{"schema_version": 2, "@taken": <UTC now>, "stories": {<KEY>:
 <record>…}, "epics": {<KEY>: <record>…}}`; a record carries `status` and, where the answer has
 them, `summary`, `epic` (the parent's key), `components`, `owners` (the `owner-*` labels),
-`priority` and `updated` (UTC). There is no other write path: `ticket_fetch.py` (the scheduled
+`versions` (the fix version names), `priority` and `updated` (UTC). There is no other write path: `ticket_fetch.py` (the scheduled
 fetch from the ticket system's REST search) calls `write` as a function.
 
 Input shapes (`records`): an object `{KEY: status name}`; a list of issues `[{key, fields: {status:
-{name}, summary, parent: {key}, components: [{name}], labels, priority: {name}, updated,
+{name}, summary, parent: {key}, components: [{name}], labels, priority: {name}, updated, fixVersions: [{name}],
 issuetype: {name}}}]` or `[{key, status}]`; or `{"issues": [...]}` as a search answer carries it.
 An issue whose `issuetype` is `Epic` goes to `epics`, every other one to `stories`. Anything else is
 refused with exit 2 and nothing is written.
@@ -78,6 +78,8 @@ def _record(item: dict) -> dict:
         rec["owners"] = [
             x for x in fields["labels"] if isinstance(x, str) and x.startswith("owner-")
         ]
+    if isinstance(fields.get("fixVersions"), list):
+        rec["versions"] = [n for n in map(_name, fields["fixVersions"]) if isinstance(n, str)]
     if isinstance(_name(fields.get("priority")), str):
         rec["priority"] = _name(fields["priority"])
     updated = fields.get("updated")  # Jira writes `+0100`; Python 3.9 reads only `+01:00`

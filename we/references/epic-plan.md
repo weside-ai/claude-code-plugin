@@ -63,6 +63,7 @@ The human approves an epic together with its finish line (L0 §Units); the line 
 - **Progress:** `epic_state.py line <epic plan>` prints `n/m line done · k extensions open · age`
   against the board's last state per key (Done); the /board work pane shows `n/m line · k ext · age`
   per epic, counting merged line stories, so it runs ahead of the script between merge and acceptance.
+- **Waves:** where the crew binds `waves.source`, `epic_state.py waves <epic plan>` prints the open line stories by wave, the nearest first (display, no gate; the wave guideline lives in the crew's `waves.file`).
 - **Finish line reached:** when the last line key is Done (`/we:accept` § 4 tells the epic's master,
   the coordinator's sweep is the backstop), the master posts "good as is?" on the board itself (`board.py ask`) and tells the coordinator "finish line reached": **good** → close the epic;
   **X is missing** → a small new line on this epic; **an extension** → a follow-up epic. No story of

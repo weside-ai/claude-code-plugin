@@ -22,10 +22,14 @@ Read by ``hooks/compact_on_start.py`` (the epic block after a compaction) and
   ``## Extensions`` items, the age in days since ``created:``, and ``reached`` (every line key
   done); None without ``line:``. ``line_summary`` is its one line, the board pane's
   ``n/m line · k ext · age`` in words.
+- ``wave_of(record, waves)`` / ``waves_view(keys, stories, waves)``: a story's wave (its first fix
+  version named with the crew's ``waves.prefix``) and the open line keys grouped by wave, the
+  nearest first, then ``no wave``; display only, empty without ``waves.source``.
 
 CLI: ``epic_state.py line <epic plan> [--board FILE]`` prints the summary and the keys still open
 on the line; the board file defaults to ``board.py path``. Exit 0, 2 on an unreadable plan or a plan
-without ``line:``.
+without ``line:``. ``epic_state.py waves <epic plan> [--board FILE]`` prints the open line keys by
+wave from the ticket snapshot (exit codes as above; exit 0 and one line when the crew has no waves).
 """
 
 from __future__ import annotations
@@ -242,6 +246,40 @@ def line_summary(line: dict[str, Any]) -> str:
     return " · ".join(parts)
 
 
+def wave_of(record: dict[str, Any] | None, waves: dict[str, Any]) -> str | None:
+    """The story's wave: its first version whose name starts with `waves.prefix`; None without
+    `waves.source`, without a record or without such a version."""
+    if not waves.get("source") or not isinstance(record, dict):
+        return None
+    prefix = str(waves.get("prefix") or "")
+    names = [
+        v for v in record.get("versions") or [] if isinstance(v, str) and v.startswith(prefix)
+    ]
+    return min(names, key=_wave_order) if names else None
+
+
+def _wave_order(name: str) -> tuple:
+    """Wave 2 before Wave 10: digits compare as numbers."""
+    return tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in re.split(r"(\d+)", name))
+
+
+def waves_view(
+    keys: list[str], stories: dict[str, dict[str, Any]], waves: dict[str, Any]
+) -> list[str]:
+    """One line per wave, the next wave first, then `no wave`: `Wave 1: A-1, A-2`. Display only; no
+    gate reads it. Empty without `waves.source`."""
+    if not waves.get("source"):
+        return []
+    groups: dict[str | None, list[str]] = {}
+    for key in keys:
+        groups.setdefault(wave_of(stories.get(key), waves), []).append(key)
+    named = sorted((w for w in groups if w), key=_wave_order)
+    lines = [f"{w}: {', '.join(groups[w])}" for w in named]
+    if None in groups:
+        lines.append(f"no wave: {', '.join(groups[None])}")
+    return lines
+
+
 def _board_file() -> str:
     board = Path(__file__).resolve().parent / "board.py"
     done = subprocess.run(
@@ -250,13 +288,52 @@ def _board_file() -> str:
     return done.stdout.strip()
 
 
+def _waves_cli(args: argparse.Namespace) -> int:
+    try:
+        text = Path(args.plan).read_text(encoding="utf-8")
+    except OSError as exc:
+        print(f"{args.plan}: unreadable ({type(exc).__name__})", file=sys.stderr)
+        return 2
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "command_center"))
+    import ticket_snapshot as snap  # noqa: PLC0415 (the CLI alone reads the snapshot)
+
+    board, crew = snap.locate(args.board)
+    waves = (crew or {}).get("waves") or {}
+    if not waves.get("source"):
+        print("waves: none configured (crew `waves.source`)")
+        return 0
+    keys = ready_gate.line_keys(ready_gate.frontmatter(text))
+    if keys is None:
+        print(f"{args.plan}: no `line:`; draw the finish line first", file=sys.stderr)
+        return 2
+    import board as board_mod  # noqa: PLC0415
+
+    rows = board_mod.StateDir(args.board or _board_file()).last_rows()
+    todo = [k for k in keys if (rows.get(k) or {}).get("to") != "done"]
+    stale = float((crew.get("flow") or {}).get("tickets_stale_min") or 45)
+    stories, _epics, header, _fresh = snap.read_records(
+        snap.path_for(board) if board else None, dt.datetime.now(dt.timezone.utc), stale
+    )
+    print(header)
+    if waves.get("file"):
+        print(f"waves: guideline, goals and log in {waves['file']}")
+    for line in waves_view(todo, stories, waves) or ["nothing open on the line"]:
+        print(line)
+    return 0
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="epic_state.py")
     sub = parser.add_subparsers(dest="verb", required=True)
     cmd = sub.add_parser("line", help="the epic's finish line against the board")
     cmd.add_argument("plan")
     cmd.add_argument("--board")
+    wv = sub.add_parser("waves", help="the epic's open line stories by wave (display, no gate)")
+    wv.add_argument("plan")
+    wv.add_argument("--board")
     args = parser.parse_args(argv)
+    if args.verb == "waves":
+        return _waves_cli(args)
     try:
         text = Path(args.plan).read_text(encoding="utf-8")
     except OSError as exc:
