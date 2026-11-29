@@ -683,6 +683,10 @@ A/B and B/A count together) over the records opened in this ISO week, and past t
 `warning: <pair>: more than two escalations this week; the right in crew.json is drawn wrong`.
 `open` prints the same two lines when its record is the third or later of its pair that week.
 
+## Open ends
+
+Several small open ends for one owner go as numbered lines in one file, a section per owner; the owner answers each with `done` (where), `I do it` (trigger), `we don't` (reason) or `not true`. No ticket unless one exists; one message each gets lost.
+
 ## Moves
 
 `board.py select` and `board.py move` move a story between the seven states. Each state's entry rule
@@ -834,7 +838,7 @@ epic it lands in the delta as `owner delta: coordinator · <epic>`, and a parked
 it (damage to its own epic). `event_poller.py owners --since 24h` lists every red event of the
 window with its owner: the receiving session and its delivery time, the delta row, or `owner none`.
 
-An open prompt in any session on the host (a permission prompt, sandbox request or open dialog,
+An open prompt in any session on the host (a permission prompt, sandbox request, open dialog or an MCP tool's `input needed` confirmation,
 seen in two samples of `claude agents --json` one minute apart) is one `permission_prompt` event
 per session and tool call, its line `permission prompt · session <name> · window <window> · tool
 <tool> · open since <HH:MM>Z`. A route with `push: true` also posts that line once to the chat

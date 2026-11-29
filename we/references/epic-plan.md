@@ -18,7 +18,7 @@ improves one epic and never decomposes it; it hands off by printing the next ver
 - Slugs are kebab-case.
 - Epic frontmatter: `type: epic-plan`, `epic` (the file stem), `serves` (the goal file's metric or
   `null`), `ticket` (key or `null`), `created`, `updated`,
-  `status: draft | approved | selected | in-progress | backlog | done` (`board.py move <KEY> backlog --epic` needs a status starting `approved`),
+  `status: draft | approved | selected | in-progress | backlog | done` (`board.py move <KEY> backlog --epic` needs a status starting `approved`, `selected` or `in-progress`),
   optional `select: owner` (the epic's owner reads every story before Selected, § Finish line).
 - A Story's `epic:` is the Epic's ticket key, or the Epic file stem without ticketing. Readers match
   a Story to an Epic on either value (file stem, `epic:` or `ticket:` of the Epic plan).

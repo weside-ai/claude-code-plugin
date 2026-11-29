@@ -199,6 +199,12 @@ default branch and the head of no open PR (an unknown ref or a failing `gh` refu
 (its docstring). A denial names the Lead; the worker reports it and the Lead acts. It catches a slip, it is no
 boundary: a script file passes it.
 
+The merge line is judged against the HEAD and branch of the directory the hook's payload names (`cwd`: where the
+session's last Bash call ran, not a `cd` inside the command). A worker that builds in a second tree (plan tree first,
+build tree on a new branch) therefore never passes it: start the build worker in the tree it builds in, and name the
+tree with `git worktree add <path> -b <branch> origin/<default>` in the brief (`a worktree` has `status` and `remove`
+only). A worker that cannot run the `ready` line reports it; the master runs the line it printed.
+
 ### Tree, context and end (`we-worker`)
 
 A `we-worker <name>` start picks the worker's tree in one of three modes (`we-worker --help` owns
@@ -436,10 +442,12 @@ children included, the moment verification ends.
 ## Card worker
 
 A check an owner's card assigns to a fresh worker (a `trust-loosening` signature, a seam or migration check, an
-acceptance walk; L0 § Against the waterfall) runs as a read-only worker the master starts with `launch --utility`
-(§ Worker launch backend). Where it runs as a subagent (the backend's fallback, a repo without a crew), it is
-`we:dev-medium` with a read-only brief, never `we:explore-medium`: it needs Write for its output file and
-SendMessage for the path. Its brief carries, under the four headings of § Name and brief:
+acceptance walk; L0 § Against the waterfall) runs by default as a read-only background subagent of the master: it
+is `we:dev-medium` with a read-only brief, never `we:explore-medium`, because it needs Write for its output file and
+SendMessage for the path. It takes no worktree, no DB fork and no slot, so four build workers running do not delay
+it (core #7451, #7453 and omnilogue #103, #106 were reviewed this way, with the quality of a worker). A check that
+must run commands or outlive the master's session runs as a read-only worker the master starts with `launch --utility`
+(§ Worker launch backend). Its brief carries, under the four headings of § Name and brief:
 
 - **The card:** the output of `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/render_process.py --role <role>` in the repo, pasted
   verbatim; the worker reads no other copy.
@@ -505,6 +513,12 @@ An `exited:` line naming `auth` restarts the worker at once with the resume comm
 A count you pass on (jobs done of N) comes from `gh run view <id> --json jobs` as you send it, not
 from summed worker reports. A stall gets evidence (`git log -3`, `git status`, the agent's state)
 before any word about it.
+
+Before removing a stopped worker's tree, copy its untracked files (`git -C <tree> status -s`) to your scratchpad:
+`git worktree remove` refuses them and the natural next move deletes them, and a scope change reversed minutes later
+then costs a fresh refiner from zero (a refiner's plan before its land step is the usual case). If the stop is
+reversed, recreate the tree at the same path, copy the files back and resume the worker
+(`we-worker <name> --tree <tree> --bg --resume <id>`) with a steer naming the new scope: it keeps its context and its draft.
 
 ### After each lane merge
 
