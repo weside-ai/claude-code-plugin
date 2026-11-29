@@ -1142,7 +1142,7 @@ def test_merge_block_is_validated_where_the_crew_loads(tmp_path):
 
 def test_waves_block_defaults_to_none_and_is_validated(tmp_path):
     """No `waves.source` = no waves; `jira_fix_version` is the one source."""
-    assert crew.DEFAULTS["waves"] == {"source": None, "prefix": "Wave "}
+    assert crew.DEFAULTS["waves"] == {"source": None, "prefix": "Wave ", "file": None}
     good, _ = workspace(
         tmp_path / "g", {**CREW, "waves": {"source": "jira_fix_version", "prefix": "W-"}}
     )

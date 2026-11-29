@@ -103,7 +103,8 @@ and starts with ``--apply``; ``/we:start`` offers it), ``merge`` (who arms a rea
 every ready PR, so ``arm_pr.sh`` refuses and the session's step is ``gh pr ready``); ``hold_labels``:
 a list of label names, a PR carrying one is merged by a human only, ``arm_pr.sh`` refuses it and
 ``conflict_gate.py`` names no re-arm for it), ``release``, ``cadences``, ``waves`` (milestones the ticketing system carries across code: ``source``
-``jira_fix_version`` or null, the default, no waves; ``prefix``, default ``Wave ``, the version names that count as one;
+``jira_fix_version`` or null, the default, no waves; ``prefix``, default ``Wave ``, the version names that count as one; ``file``, null or the repo path of the
+milestone document (guideline, goals, log) that ``epic_state.py waves`` names;
 ``epic_state.py waves`` shows each open story's wave),
 ``files``, ``sessions`` (``refresh_after_days``, default 3: a session started longer ago is
 behind whatever changed, ``session_refresh.py``), ``state_dir`` (the folder of the crew's board family and
@@ -375,7 +376,7 @@ DEFAULTS: dict[str, Any] = {
     # refresh_after_days: a session started that many days ago is offered a fresh start
     # (session_refresh.py), whatever changed
     "sessions": {"refresh_after_days": 3},
-    "waves": {"source": None, "prefix": "Wave "},
+    "waves": {"source": None, "prefix": "Wave ", "file": None},
     "flow": {
         "log_dir": None,
         "stale_min": 15,

@@ -315,6 +315,8 @@ def _waves_cli(args: argparse.Namespace) -> int:
         snap.path_for(board) if board else None, dt.datetime.now(dt.timezone.utc), stale
     )
     print(header)
+    if waves.get("file"):
+        print(f"waves: guideline, goals and log in {waves['file']}")
     for line in waves_view(todo, stories, waves) or ["nothing open on the line"]:
         print(line)
     return 0
