@@ -99,20 +99,26 @@ export async function defaultBranch($: $, top: string): Promise<string> {
   return head.exitCode === 0 && head.stdout.trim() ? head.stdout.trim() : 'origin/main'
 }
 
+const PR_FIELDS = 'number,state,headRefName,title,autoMergeRequest,isDraft'
+
+// Checks and merge state are loaded for open PRs only: a rollup over up to 100 finished PRs ran into
+// GitHub's 504 (graphql). Merged and closed PRs come without them, one lighter query per state.
 export async function loadPrs($: $, cwd: string, keys: string[]): Promise<Pr[]> {
-  const prs: Pr[] = []
+  const byNumber = new Map<number, Pr>()
   // GitHub search takes at most five boolean operators per query.
   for (let i = 0; i < keys.length; i += 6) {
-    const run = await $.process.run(
-      [
-        'gh', 'pr', 'list', '--state', 'all', '--limit', '100',
-        '--search', keys.slice(i, i + 6).join(' OR '),
-        '--json', 'number,state,headRefName,title,autoMergeRequest,statusCheckRollup,mergeStateStatus,isDraft',
-      ],
-      { cwd, timeoutMs: 30_000 },
-    )
-    if (run.exitCode !== 0) throw new Error(`gh pr list: ${run.stderr.trim().split('\n')[0]}`)
-    prs.push(...(JSON.parse(run.stdout) as Pr[]))
+    const search = keys.slice(i, i + 6).join(' OR ')
+    for (const state of ['open', 'merged', 'closed']) {
+      const fields = state === 'open' ? `${PR_FIELDS},statusCheckRollup,mergeStateStatus` : PR_FIELDS
+      const run = await $.process.run(
+        ['gh', 'pr', 'list', '--state', state, '--limit', '100', '--search', search, '--json', fields],
+        { cwd, timeoutMs: 30_000 },
+      )
+      if (run.exitCode !== 0) throw new Error(`gh pr list: ${run.stderr.trim().split('\n')[0]}`)
+      for (const pr of JSON.parse(run.stdout) as Pr[]) {
+        if (!byNumber.has(pr.number)) byNumber.set(pr.number, { statusCheckRollup: null, ...pr })
+      }
+    }
   }
-  return prs
+  return [...byNumber.values()]
 }
