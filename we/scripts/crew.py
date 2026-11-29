@@ -102,7 +102,9 @@ and starts with ``--apply``; ``/we:start`` offers it), ``merge`` (who arms a rea
 ``session`` (the default: a session runs ``arm_pr.sh``) or ``workflow`` (the repo's own workflow arms
 every ready PR, so ``arm_pr.sh`` refuses and the session's step is ``gh pr ready``); ``hold_labels``:
 a list of label names, a PR carrying one is merged by a human only, ``arm_pr.sh`` refuses it and
-``conflict_gate.py`` names no re-arm for it), ``release``, ``cadences``,
+``conflict_gate.py`` names no re-arm for it), ``release``, ``cadences``, ``waves`` (milestones the ticketing system carries across code: ``source``
+``jira_fix_version`` or null, the default, no waves; ``prefix``, default ``Wave ``, the version names that count as one;
+``epic_state.py waves`` shows each open story's wave),
 ``files``, ``sessions`` (``refresh_after_days``, default 3: a session started longer ago is
 behind whatever changed, ``session_refresh.py``), ``state_dir`` (the folder of the crew's board family and
 ``l0-served.jsonl``: a ``~`` path or one relative to the crew file's directory in the repo's main
@@ -373,6 +375,7 @@ DEFAULTS: dict[str, Any] = {
     # refresh_after_days: a session started that many days ago is offered a fresh start
     # (session_refresh.py), whatever changed
     "sessions": {"refresh_after_days": 3},
+    "waves": {"source": None, "prefix": "Wave "},
     "flow": {
         "log_dir": None,
         "stale_min": 15,
@@ -780,6 +783,7 @@ def _check_list(path: Path, value: Any, default: list, dotted: str) -> None:
 
 WORKER_MODES = ("default", "bypass", "auto")  # auto: the same as default
 ARMERS = ("session", "workflow")
+WAVE_SOURCES = ("jira_fix_version",)  # null: the crew has no waves
 SIGNAL_KEYS = ("state", "role", "jql_window")
 JQL_WINDOW = re.compile(r"[1-9][0-9]{0,4}[mhd]")
 
@@ -900,6 +904,9 @@ def _validate_choices(path: Path, data: dict[str, Any]) -> None:
         block, key = dotted.split(".")
         if data.get(block, {}).get(key, default) not in choices:
             raise _fail(path, f"{dotted} must be one of {', '.join(choices)}")
+    source = data.get("waves", {}).get("source")
+    if source is not None and source not in WAVE_SOURCES:
+        raise _fail(path, f"waves.source must be null or one of {', '.join(WAVE_SOURCES)}")
 
 
 def _validate_lenses(path: Path, data: dict[str, Any], slugs: set[str]) -> None:

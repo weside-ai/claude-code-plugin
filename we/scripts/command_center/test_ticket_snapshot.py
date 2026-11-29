@@ -58,6 +58,20 @@ def run_write(board: Path, stdin: str) -> subprocess.CompletedProcess:
     )
 
 
+def test_record_keeps_fix_version_names():
+    rec = ts._record(
+        {
+            "key": "A-1",
+            "fields": {
+                "status": {"name": "Backlog"},
+                "fixVersions": [{"name": "Wave 2"}, {"id": "9"}],
+            },
+        }
+    )
+    assert rec == {"status": "Backlog", "versions": ["Wave 2"]}
+    assert "versions" not in ts._record({"key": "A-1", "fields": {"status": {"name": "Backlog"}}})
+
+
 def test_write_is_atomic_with_its_fields(tmp_path, monkeypatch):
     board = tmp_path / "board.json"
     out = run_write(board, json.dumps(SEARCH))

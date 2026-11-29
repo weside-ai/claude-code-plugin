@@ -16,6 +16,9 @@ own names its user, its outcome metric and the goal it serves.
   trade-off you accept.
 - Keep the product lens question file current ({lenses.product.questions|not yet bound}); sample
   its verdicts and turn a miss into a sharper question or a corpus case.
+- Where the crew has waves (`waves.source`): keep three open waves, each with a goal and a "done when";
+  order the stories of the current wave first, move a story between waves with one sentence of reason, and
+  put a wave up for release to {human} when its "done when" holds.
 - Close an epic when its exit criteria hold; park one with the trigger that reopens it.
 - Move stories only by `board.py`: `select <KEY>`, `move <KEY> backlog --epic <EPIC>`,
   `move <KEY> on_hold --reopen "<trigger>"`.

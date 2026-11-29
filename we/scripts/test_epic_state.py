@@ -140,3 +140,31 @@ def test_the_cli_reads_the_board_transitions(tmp_path, capsys):
     assert out[1] == "open on the line: PROJ-72"
     (tmp_path / "plain-epic.md").write_text(EPIC)
     assert es.main(["line", str(tmp_path / "plain-epic.md"), "--board", str(board)]) == 2
+
+
+WAVES = {"source": "jira_fix_version", "prefix": "Wave "}
+
+
+def test_wave_of_takes_the_prefixed_version_and_is_silent_without_source():
+    rec = {"versions": ["v1.2", "Wave 3", "Wave 10"]}
+    assert es.wave_of(rec, WAVES) == "Wave 3"  # numeric order, not text order
+    assert es.wave_of(rec, {"source": None, "prefix": "Wave "}) is None
+    assert es.wave_of({"versions": ["v1.2"]}, WAVES) is None
+    assert es.wave_of(None, WAVES) is None
+
+
+def test_waves_view_next_wave_first_then_no_wave():
+    stories = {
+        "A-1": {"versions": ["Wave 2"]},
+        "A-2": {"versions": ["Wave 1"]},
+        "A-3": {"versions": ["Wave 10"]},
+        "A-4": {"versions": []},
+    }
+    keys = ["A-1", "A-2", "A-3", "A-4", "A-5"]
+    assert es.waves_view(keys, stories, WAVES) == [
+        "Wave 1: A-2",
+        "Wave 2: A-1",
+        "Wave 10: A-3",
+        "no wave: A-4, A-5",
+    ]
+    assert es.waves_view(keys, stories, {"source": None}) == []
