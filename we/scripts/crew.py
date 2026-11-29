@@ -403,7 +403,7 @@ NUMBER_OR_NULL = (
     "sample",
 )
 # a number default that also takes null (null = off)
-NUMBER_OR_OFF = ("acceptance.done_sample", "ready_panel.max_rounds")
+NUMBER_OR_OFF = ("acceptance.done_sample", "ready_panel.max_rounds", "limits.epic_wip")
 # keys no release reads any more: skipped with a stderr line instead of refused as unknown
 RETIRED_KEYS = (
     "capacity",

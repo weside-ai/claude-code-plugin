@@ -301,6 +301,7 @@ def render(template: str, crew: dict[str, Any]) -> str:
         "single": _resolve(crew, "single") is None,
         "in_test": _resolve(crew, "in_test") is None,
         "no_in_test": _resolve(crew, "no_in_test") is None,
+        "limits.epic_wip": _resolve(crew, "limits.epic_wip") is None,  # null: no epic WIP limit
     }
     for key in crewlib.OPTIONAL_ROLE_KEYS:
         drop_lines[key] = _resolve(crew, key) is None
