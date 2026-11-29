@@ -30,6 +30,7 @@ depends_on: []
 comments_read_through: none
 created: YYYY-MM-DD
 status: draft
+second_path: none
 parallel_groups: []
 ---
 ```
@@ -279,7 +280,7 @@ Every repo value comes from the crew (`scripts/crew.py`).
 
 Story checks, each failure one line, the run never stops at the first:
 
-1. Frontmatter `story:` present; without `epic:` the fence and goal checks warn (§ Warn until present).
+1. Frontmatter `story:` present, and `second_path:` either `none` or `<capability> until <deletion>, <measured users>, Q<n>` (a second implementation of a capability that already has one; `Q<n>` is the human's board yes); without `epic:` the fence and goal checks warn (§ Warn until present).
 2. Every section of § Sections present except `## Code Guidance` and `## Updates Log` (with
    `form: short` the sections of § Short form instead, and its file limit and risk-path check); an
    `## Open Fork` fails.

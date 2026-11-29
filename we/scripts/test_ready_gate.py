@@ -110,7 +110,7 @@ def test_an_open_fork_fails(tmp_path):
     out = gate(root, "story", str(path))
     assert out.returncode == 1
     assert out.stdout.splitlines() == [
-        f"{path}:19: ## Open Fork: an open fork stands; answer it and delete the section"
+        f"{path}:20: ## Open Fork: an open fork stands; answer it and delete the section"
     ]
 
 
@@ -129,7 +129,7 @@ def test_a_standalone_story_warns_and_still_checks_repos(tmp_path):
     out = gate(root, "story", str(path))
     assert out.returncode == 1
     assert out.stdout.splitlines() == [
-        f"{path}:54: phase 1: `lib/x.py` is marked (other repo): name the repo in a `**Repo:**`"
+        f"{path}:55: phase 1: `lib/x.py` is marked (other repo): name the repo in a `**Repo:**`"
         " line"
     ]
 
@@ -171,7 +171,7 @@ def test_an_unknown_class_fails(tmp_path):
     out = gate(root, "story", str(path))
     assert out.returncode == 1
     assert out.stdout.splitlines() == [
-        f"{path}:21: AC1: unknown oracle class `manual` (receipt, ci or walk)"
+        f"{path}:22: AC1: unknown oracle class `manual` (receipt, ci or walk)"
     ]
 
 
@@ -188,7 +188,7 @@ def test_receipt_check_unset_fails_closed(tmp_path):
     out = gate(root, "story", plan(root, "green"))
     assert out.returncode == 1
     assert out.stdout.splitlines() == [
-        f"{plan(root, 'green')}:21: AC1: receipt AC but the crew names no oracles.receipt_check"
+        f"{plan(root, 'green')}:22: AC1: receipt AC but the crew names no oracles.receipt_check"
     ]
 
 
@@ -387,7 +387,7 @@ def test_a_boundary_ac_without_a_mock_persona_fails(tmp_path):
     out = gate(root, "story", path)
     assert out.returncode == 1
     assert out.stdout.splitlines() == [
-        f"{path}:21: AC1: server-boundary receipt AC but the crew names no acceptance.mock_persona"
+        f"{path}:22: AC1: server-boundary receipt AC but the crew names no acceptance.mock_persona"
     ]
     assert argv_log(root)[0][1:] == []
 
@@ -423,7 +423,7 @@ def test_a_path_outside_the_fence_is_a_scope_change(tmp_path):
     out = gate(root, "story", path)
     assert out.returncode == 1
     assert out.stdout.splitlines() == [
-        SCOPE.format(plan=path, line=55, path="infra/main.tf", n=1, who="Ada")
+        SCOPE.format(plan=path, line=56, path="infra/main.tf", n=1, who="Ada")
     ]
 
 
@@ -525,7 +525,7 @@ def test_another_repos_path_is_judged_against_its_repo_globs(tmp_path):
     path = add_file(root, "green", "  - `src/other.py`")
     out = gate(root, "story", path)
     assert out.stdout.splitlines() == [
-        SCOPE.format(plan=path, line=66, path="lib-repo:src/other.py", n=2, who="Ada")
+        SCOPE.format(plan=path, line=67, path="lib-repo:src/other.py", n=2, who="Ada")
     ]
 
 
@@ -534,7 +534,7 @@ def test_an_unbound_product_role_names_the_role_key(tmp_path):
     path = add_file(root, "green", "  - `infra/main.tf`", phase="### Phase 1")
     out = gate(root, "story", path)
     assert out.stdout.splitlines() == [
-        SCOPE.format(plan=path, line=55, path="infra/main.tf", n=1, who="product")
+        SCOPE.format(plan=path, line=56, path="infra/main.tf", n=1, who="product")
     ]
 
 
@@ -544,7 +544,7 @@ def test_other_repo_without_a_repo_line_fails(tmp_path):
     out = gate(root, "story", path)
     assert out.returncode == 1
     assert out.stdout.splitlines() == [
-        f"{path}:55: phase 1: `lib/x.py` is marked (other repo): name the repo in a `**Repo:**`"
+        f"{path}:56: phase 1: `lib/x.py` is marked (other repo): name the repo in a `**Repo:**`"
         " line"
     ]
 
@@ -713,7 +713,7 @@ def test_a_plan_whose_phases_name_no_path_has_no_seams(tmp_path):
     out = gate(root, "story", plan(root, "green"))
     assert out.returncode == 1
     assert out.stdout.splitlines() == [
-        f"{plan(root, 'green')}:46: Implementation Phases: no seams named (no path in any Files list)"
+        f"{plan(root, 'green')}:47: Implementation Phases: no seams named (no path in any Files list)"
     ]
 
 
@@ -787,7 +787,7 @@ def test_a_plan_not_yet_on_main_defers_the_tier_and_leaves_real_failures_readabl
     out = gate(root, "story", new)
     assert out.returncode == 1
     assert out.stdout.splitlines() == [
-        SCOPE.format(plan=new, line=55, path="infra/main.tf", n=1, who="Ada")
+        SCOPE.format(plan=new, line=56, path="infra/main.tf", n=1, who="Ada")
     ]
 
 
@@ -956,7 +956,7 @@ def test_the_short_form_file_limit(tmp_path, files, config, ready):
     if not ready:
         limit = (config or {}).get("plans", {}).get("short_max_files", 3)
         assert out.stdout.splitlines() == [
-            f"{path}:27: ## Files: {2 + len(files)} files, the short form holds at most {limit} "
+            f"{path}:28: ## Files: {2 + len(files)} files, the short form holds at most {limit} "
             f"(plans.short_max_files); {ready_gate.FULL_FORM}"
         ]
 
@@ -972,7 +972,7 @@ def test_a_short_form_on_a_risk_path_needs_the_full_form(tmp_path, path, glob):
     out = gate(root, "story", str(plan_path))
     assert out.returncode == 1
     assert out.stdout.splitlines() == [
-        f"{plan_path}:30: ## Files: `{path}` is on the risk path `{glob}` (.weside/risk-paths); "
+        f"{plan_path}:31: ## Files: `{path}` is on the risk path `{glob}` (.weside/risk-paths); "
         f"{ready_gate.FULL_FORM}"
     ]
 
@@ -1055,7 +1055,7 @@ def test_a_standalone_short_plan_in_another_repo_gets_one_fix(tmp_path):
     out = gate(root, "story", str(path))
     assert out.returncode == 1
     assert out.stdout.splitlines() == [
-        f"{path}:29: ## Files: `lib/csv/parse.py` is in another repo; {ready_gate.FULL_FORM}"
+        f"{path}:30: ## Files: `lib/csv/parse.py` is in another repo; {ready_gate.FULL_FORM}"
     ]
 
 
@@ -1063,3 +1063,19 @@ def test_a_full_plan_ignores_the_short_form_rules(tmp_path):
     root = short_repo(tmp_path, rules=None, config={"plans": {"short_max_files": 1}})
     out = gate(root, "story", plan(root, "green"))
     assert out.returncode == 0, out.stdout
+
+
+@pytest.mark.parametrize(
+    ("value", "fails"),
+    [
+        ("none", False),
+        ("a second engine until 2027-01, 3 users, Q1290", False),
+        ("a second engine", True),
+        ("", True),
+    ],
+)
+def test_second_path_is_none_or_names_the_humans_yes(tmp_path, value, fails):
+    text = (FIXTURES / "plans" / "green.md").read_text()
+    text = text.replace("second_path: none\n", f"second_path: {value}\n" if value else "")
+    failures = ready_gate.story_failures(tmp_path / "p.md", text)[0]
+    assert any("`second_path:`" in f for f in failures) is fails

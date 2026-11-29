@@ -461,11 +461,30 @@ class Gate:
         where = f"{self.plan}:{line}" if line else str(self.plan)
         self.failures.append(f"{where}: {place}: {message}")
 
+    def _second_path(self, text: str, meta: dict[str, str]) -> None:
+        """`second_path:` is `none` or `<capability> until <deletion>, <measured users>, Q<n>`: a
+        second implementation of a capability reaches prod only with the human's board yes."""
+        value = meta.get("second_path", "").strip()
+        line = frontmatter_line(text, "second_path") or 1
+        if not value:
+            self.fail(
+                "frontmatter",
+                "no `second_path:` (`none`, or `<capability> until <deletion>, <measured users>, Q<n>`)",
+                line,
+            )
+        elif value != "none" and not re.search(r"\bQ\d+\b", value):
+            self.fail(
+                "frontmatter",
+                "`second_path:` names no board question `Q<n>` (the human's yes)",
+                line,
+            )
+
     def story(self, text: str) -> None:
         self.text = text
         meta = frontmatter(text)
         if not meta.get("story"):
             self.fail("frontmatter", "no `story:`", 1)
+        self._second_path(text, meta)
         form = meta.get("form", "")
         if form not in ("", SHORT):
             self.fail(

@@ -1,6 +1,7 @@
 ---
 type: story-plan
 story: PROJ-12
+second_path: none
 epic: PROJ-1
 depends_on: []
 comments_read_through: none

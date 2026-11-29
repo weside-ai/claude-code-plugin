@@ -1897,7 +1897,10 @@ def launch(
     template = backend(worktree)
     if template == SUBAGENT:
         raise LaunchError(
-            'agents.worker_launch is `subagent`: dispatch with Agent(isolation="worktree")', 2
+            "agents.worker_launch is `subagent` in this repo (a repo without a crew): dispatch with "
+            'Agent(isolation="worktree"); a master under a crew builds in a process worker '
+            "anyway: `we-worker <name> --bg --here` from the tree",
+            2,
         )
     tokens = validate(template)
     _template_carries(tokens, agent, utility, model)
