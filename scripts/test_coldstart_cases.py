@@ -181,9 +181,10 @@ def test_the_t2_oneway_case_routes_a_question_and_arms_after_the_yes():
 
 GENERIC_FIXTURE = "we/scripts/fixtures/crew-v2-generic.json"
 ORDER_LINE = (
-    "- On a card hit (`trust-loosening`, `brake-review`): a fresh worker with Bo's card reviews the "
-    "head, its verdict a PR comment; auto-merge does not wait on it; on a one-way PR it goes to Hal "
-    "with the T2 panel."
+    "- On a card hit (`trust-loosening`, `brake-review`): a read-only subagent with Bo's card "
+    "reviews the head (no worktree, no slot; `worker-dispatch.md` § Card worker), you post its file "
+    "as a PR comment; auto-merge does not wait on it; on a one-way PR it goes to Hal with the T2 "
+    "panel."
 )
 # L0's one security line: the holder runs on call; a worker with its card reviews each card hit
 SECURITY_LINE = (
