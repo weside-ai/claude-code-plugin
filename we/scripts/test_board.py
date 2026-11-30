@@ -2276,7 +2276,7 @@ class TestSelect:
         lines = [x for x in err.splitlines() if not x.startswith("warning:")]
         assert lines == [
             f"board.py select {KEY}: refused (ready gate)",
-            f"{moving / 'work' / 'docs' / 'plans' / f'{KEY}-story.md'}:23: AC2: no `**Then**`",
+            f"{moving / 'work' / 'docs' / 'plans' / f'{KEY}-story.md'}:24: AC2: no `**Then**`",
         ]
         assert_untouched(moving, before, out, adapter)
 
