@@ -43,6 +43,7 @@ parallel_groups: []
 | `status` | `draft` while an `## Open Fork` stands or the Ready gate fails; `approved` once the DoR scan and the claim check pass, set in the commit that puts the plan on the default branch by whoever lands it (`/we:plan-story` § Carry to Selected, else `/we:master` § Refine lane); a plan written without landing stays `draft`. The `/flow` pane and the `/board` work tree read it for the Approval lamp; Selected itself comes from `board.py select`. Approval is per epic (L0 §Units), never per story; the one exception is the master card's fence rule. `built`, `done`, `merged`, `shipped` and `in review` count as built. |
 | `comments_read_through` | Id or timestamp of the newest ticket comment the plan answers, or `none`. A newer comment means the plan may be stale. |
 | `parallel_groups` | `[[2, 3]]` lets phases 2 and 3 run concurrently. Only for phases with disjoint `**Files:**` and a fixed contract between them; `[]` (serial) is the normal case. |
+| `second_path` | `none`, or `<capability> until <deletion>, <measured users>, Q<n>`: a second implementation of a capability reaches prod only with the human's board yes. The Ready gate fails an absent key and a value that does not end in `, Q<n>`. |
 | `form` | `short` for the short form (§ Short form); absent is the full form. Any other value fails the gate. |
 | `type`, `created` | Informational. |
 

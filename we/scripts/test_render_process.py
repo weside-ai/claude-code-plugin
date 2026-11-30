@@ -942,6 +942,8 @@ def test_a_null_epic_wip_limit_drops_the_lines_that_name_it_and_a_number_keeps_t
     for role in ("coordinator", "product"):
         assert "{limits.epic_wip}" not in rp.render_card(data, role)
         assert "WIP limit (" not in rp.render_card(data, role)
+        assert "what waits." not in rp.render_card(data, role)
+        assert "why an item moved." not in rp.render_card(data, role)
 
 
 def test_the_crew_reader_accepts_a_null_epic_wip_limit_and_refuses_a_word(tmp_path):

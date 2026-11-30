@@ -22,7 +22,7 @@ form's limits (check 9c) are read there too.
 The grammar it parses is owned by ``references/story-plan.md`` (§ Oracle-class marker, § What the
 Ready gate reads); this docstring only lists the story checks in their order:
 
-1. frontmatter ``story:`` and ``epic:``;
+1. frontmatter ``story:`` and ``epic:``, and ``second_path:`` (``none``, or ending in ``, Q<n>``);
 2. the required sections, and no ``## Open Fork``;
 3. every AC holds ``**Given**``, ``**When**``, ``**Then**`` and a marker;
 4. every marker parses;
@@ -472,10 +472,10 @@ class Gate:
                 "no `second_path:` (`none`, or `<capability> until <deletion>, <measured users>, Q<n>`)",
                 line,
             )
-        elif value != "none" and not re.search(r"\bQ\d+\b", value):
+        elif value != "none" and not re.search(r",\s*Q\d+\s*$", value):
             self.fail(
                 "frontmatter",
-                "`second_path:` names no board question `Q<n>` (the human's yes)",
+                "`second_path:` does not end in a board question `, Q<n>` (the human's yes)",
                 line,
             )
 
@@ -992,7 +992,7 @@ class Gate:
             )
             return
         waves = self.crew.get("waves") or {}
-        prefix = str(waves.get("prefix") or "").strip().casefold() if waves.get("source") else ""
+        prefix = str(waves.get("prefix") or "").casefold() if waves.get("source") else ""
         for part in (p.strip() for p in serves.split(";")):
             if part and prefix and part.casefold().startswith(prefix):
                 continue  # a wave of the crew's milestone binding (`waves.source`/`waves.prefix`)

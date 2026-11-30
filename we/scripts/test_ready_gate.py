@@ -1073,6 +1073,7 @@ def test_a_full_plan_ignores_the_short_form_rules(tmp_path):
         ("none", False),
         ("a second engine until 2027-01, 3 users, Q1290", False),
         ("a second engine", True),
+        ("a second engine until Q2, 3 users", True),
         ("", True),
     ],
 )
