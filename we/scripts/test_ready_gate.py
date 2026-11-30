@@ -1067,7 +1067,11 @@ def test_a_full_plan_ignores_the_short_form_rules(tmp_path):
     assert out.returncode == 0, out.stdout
 
 
-def test_text_after_a_marker_is_named_not_a_missing_marker():
-    ac = "**Given** a **When** b **Then** c [receipt]\n\nPress:"
-    assert ready_gate.marker_body(ac) is None
-    assert ready_gate.re.search(r"\[(?:receipt\b|ci\s*:|walk\s*:)", ac)
+def test_text_after_a_marker_is_named_not_a_missing_marker(tmp_path):
+    root = repo(tmp_path)
+    plan_file = root / PLANS / "green.md"
+    text = plan_file.read_text()
+    assert "[receipt]" in text
+    plan_file.write_text(text.replace("[receipt]", "[receipt]\n\nPress:", 1))
+    out = gate(root, "story", str(plan_file))
+    assert "text after the marker" in out.stdout, out.stdout

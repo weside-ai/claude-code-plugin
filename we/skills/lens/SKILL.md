@@ -19,11 +19,9 @@ Wanted stop: the `check` lines. Every other status note goes with the next tool 
 ```
 
 `LV` below is `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/lens_verdict.py"`, run from the repo the plan or PR belongs to. Scratch
-files go to the session's scratchpad `$S`; a new round on a panel id first removes `$S/lens-<id>-*.txt`, so § 3 records no old answer.
+files go to the session's scratchpad `$S`; a new round on a panel id first runs `rm -f "$S"/lens-<id>-*.txt` (the names repeat per id, and a stale file parses as a verdict for the new head), so § 3 records no old answer.
 
 ## 1. Start the panel
-
-A new round on an id that had one: `rm -f "$S"/lens-<id>-*.txt` before dispatch, since the answer file names repeat per id and a stale file parses as a verdict for the new head.
 
 Run `LV plan ready <KEY>` (`--plan <path>` for a plan outside `docs/plans/<KEY>-story.md`; the panel stays
 bound to that file) or `LV plan t2 <PR>`. It writes a fresh verdict file bound to today's plan subject

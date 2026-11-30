@@ -224,8 +224,9 @@ by the kind of question; nobody batches or relays it:
 - **A thread from the same day:** resume that session (`claude --resume <id> "<question>"` in the
   same line) instead; its history is still short and cached.
 
-Several small open ends for one owner go as numbered lines in one file, each answered with done, I
-do it, we don't or not true.
+Several small open ends for one owner go as numbered lines in one file, a section per owner; the
+owner answers each with `done` (where), `I do it` (trigger), `we don't` (reason) or `not true`. No
+ticket unless one exists; one message each gets lost.
 
 ## Refresh
 

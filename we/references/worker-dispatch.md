@@ -445,7 +445,7 @@ A check an owner's card assigns to a fresh worker (a `trust-loosening` signature
 acceptance walk; L0 § Against the waterfall) runs by default as a read-only background subagent of the master: it
 is `we:dev-medium` with a read-only brief, never `we:explore-medium`, because it needs Write for its output file and
 SendMessage for the path. It takes no worktree, no DB fork and no slot, so four build workers running do not delay
-it (core #7451, #7453 and omnilogue #103, #106 were reviewed this way, with the quality of a worker). A check that
+it (it reviews with the quality of a worker). A check that
 must run commands or outlive the master's session runs as a read-only worker the master starts with `launch --utility`
 (§ Worker launch backend). Its brief carries, under the four headings of § Name and brief:
 

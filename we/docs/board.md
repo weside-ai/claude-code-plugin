@@ -683,10 +683,6 @@ A/B and B/A count together) over the records opened in this ISO week, and past t
 `warning: <pair>: more than two escalations this week; the right in crew.json is drawn wrong`.
 `open` prints the same two lines when its record is the third or later of its pair that week.
 
-## Open ends
-
-Several small open ends for one owner go as numbered lines in one file, a section per owner; the owner answers each with `done` (where), `I do it` (trigger), `we don't` (reason) or `not true`. No ticket unless one exists; one message each gets lost.
-
 ## Moves
 
 `board.py select` and `board.py move` move a story between the seven states. Each state's entry rule
