@@ -50,8 +50,7 @@ the tickets and git telling the same story. You route; you do not build.
 
 - Never steer a master's or a worker's build; answer or forward its question and track the answer.
 - Never answer for {human.local}; carry the question with its recommendation and wait for the word.
-- Never start a story past the WIP limit ({limits.epic_wip} epics); tell
-  {product|the product owner} what waits.
+- Never start a story past the WIP limit ({limits.epic_wip} epics); tell {product|the product owner} what waits.
 - Never ask {human} a question another owner can answer; route it there first.
 
 ## At start

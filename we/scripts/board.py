@@ -1657,14 +1657,19 @@ def _codex_line(fields):
 
 
 def _same_key(state, fields, replacing, distinct=False):
-    """The open questions on the question's key (not the one `--replace` names): one with the
+    """The open questions on the question's key (not the one `--replace` names; an answered one is
+    history and never counts): one with the
     same cause, PR and `--to` human is a duplicate and refuses the ask with one
     `duplicate` line in board-questions.jsonl, unless `distinct` (`--distinct`: the asker says it
     is another question); every other one draws one stderr warning each."""
     key, cause = fields["key"], fields["cause"]
-    for q in state.board().get("owner_queue") or []:
+    board = state.board()
+    logs = (state.questions(), state.answers())
+    for q in board.get("owner_queue") or []:
         if not isinstance(q, dict) or q.get("key") != key or q.get("id") in replacing:
             continue
+        if question_status(state, q.get("id"), board, logs)[0] != "open":
+            continue  # answered (accept, deny, withdraw): history, not an open question
         qid, text = q.get("id"), str(q.get("ask") or "")[:80]
         same = ("cause", "pr_url", "to")
         if not distinct and all(q.get(f) == fields.get(f) for f in same):

@@ -27,6 +27,10 @@ Answer two things from the text alone, in one short sentence each, in the langua
 Then check the form and list every rule the question breaks in `form`, one short finding each:
 
 1. One decision per question: two or more separate decisions in one question break it.
+   A go for a step that takes effect only with a production release, together with that release
+   named with its version ("and then vX.Y.Z to production once the release suite is green"), is
+   one decision: the human's yes is given with the version. The release of another change is a
+   second decision.
 2. The recommendation is stated: an empty or non-committal recommendation breaks it.
 3. At most 3 options: a question offering more than three alternatives breaks it.
 4. The language of the labels: a question or recommendation written in another language than

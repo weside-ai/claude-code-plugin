@@ -652,3 +652,18 @@ def test_dispatch_by(tmp_path):
         },
     }
     assert event_routes.render(queued).endswith(" · by Smoketest")
+
+
+@pytest.mark.parametrize(
+    ("block", "message"),
+    [
+        ({"sources": []}, "events: sources must be an object"),
+        ({"routes": []}, "events: routes must be an object"),
+        ({"routes": ""}, "events: routes must be an object"),
+        ({"sources": {"rc": "x"}}, "events: sources.rc must be an object"),
+        ({"local_checks": ""}, "events: local_checks must be a list of commands"),
+    ],
+)
+def test_a_falsy_value_of_the_wrong_type_is_refused_not_read_as_empty(block, message):
+    with pytest.raises(event_routes.EventsError, match=message):
+        event_routes.validate(block, None)

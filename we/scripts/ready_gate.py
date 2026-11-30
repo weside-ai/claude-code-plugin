@@ -22,7 +22,7 @@ form's limits (check 9c) are read there too.
 The grammar it parses is owned by ``references/story-plan.md`` (§ Oracle-class marker, § What the
 Ready gate reads); this docstring only lists the story checks in their order:
 
-1. frontmatter ``story:`` and ``epic:``;
+1. frontmatter ``story:`` and ``epic:``, and ``second_path:`` (``none``, or ending in ``, Q<n>``);
 2. the required sections, and no ``## Open Fork``;
 3. every AC holds ``**Given**``, ``**When**``, ``**Then**`` and a marker;
 4. every marker parses;
@@ -461,11 +461,30 @@ class Gate:
         where = f"{self.plan}:{line}" if line else str(self.plan)
         self.failures.append(f"{where}: {place}: {message}")
 
+    def _second_path(self, text: str, meta: dict[str, str]) -> None:
+        """`second_path:` is `none` or `<capability> until <deletion>, <measured users>, Q<n>`: a
+        second implementation of a capability reaches prod only with the human's board yes."""
+        value = meta.get("second_path", "").strip()
+        line = frontmatter_line(text, "second_path") or 1
+        if not value:
+            self.fail(
+                "frontmatter",
+                "no `second_path:` (`none`, or `<capability> until <deletion>, <measured users>, Q<n>`)",
+                line,
+            )
+        elif value != "none" and not re.search(r",\s*Q\d+\s*$", value):
+            self.fail(
+                "frontmatter",
+                "`second_path:` does not end in a board question `, Q<n>` (the human's yes)",
+                line,
+            )
+
     def story(self, text: str) -> None:
         self.text = text
         meta = frontmatter(text)
         if not meta.get("story"):
             self.fail("frontmatter", "no `story:`", 1)
+        self._second_path(text, meta)
         form = meta.get("form", "")
         if form not in ("", SHORT):
             self.fail(
@@ -972,7 +991,11 @@ class Gate:
                 "epic plan to arm the check"
             )
             return
+        waves = self.crew.get("waves") or {}
+        prefix = str(waves.get("prefix") or "").casefold() if waves.get("source") else ""
         for part in (p.strip() for p in serves.split(";")):
+            if part and prefix and part.casefold().startswith(prefix):
+                continue  # a wave of the crew's milestone binding (`waves.source`/`waves.prefix`)
             if part and not any(_starts_with_metric(_norm(part), m) for m in metrics):
                 self.failures.append(
                     f"{epic_path}: serves: `{part}` names no metric of the goal file {bound}"

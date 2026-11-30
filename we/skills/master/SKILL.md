@@ -183,7 +183,7 @@ Contract: ${CLAUDE_PLUGIN_ROOT}/references/worker-dispatch.md § Dev-only worker
 [Needs: ticketing]   (only when the ticket has comments newer than the plan's approval: without it the worker starts without the ticketing tools)
 Traps: ${CLAUDE_PLUGIN_ROOT}/references/session-traps.md (stash, HEAD after commit, watcher exit 0, gate lock).
 Tests: <test_discipline from .weside/config.json, spelled out; absent → tests after the code, same change>.
-Gates: <affected suites>; [critical chunk: run <integration suite> against <database>].
+Gates: the changed and affected test files, each by path, no -n/xdist; never a directory sweep (CI judges the rest); [critical chunk: run <integration suite> against <database>].
 [Code graph: graphify affected "<symbol>" …]   (only when tools.graphify is true and the chunk changes a symbol called from outside its file)
 Repo constraints: <generated artifacts to regenerate and commit; baselines you leave alone>.
 Tools: read and search with the Read, Grep and Glob tools on absolute paths; never `cd <dir> && grep …` or `cat`/`rg` through Bash.

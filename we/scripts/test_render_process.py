@@ -931,3 +931,50 @@ def test_one_human_renders_as_before():
     assert rp.humans_part(crew, "coordinator") is None
     assert "Several humans" not in rp.render_card(crew, "coordinator")
     assert "Several humans" not in rp.render_card(crew, "product")
+
+
+def test_a_null_epic_wip_limit_drops_the_lines_that_name_it_and_a_number_keeps_them():
+    data = generic()
+    template = "a\nb {limits.epic_wip} epics\nc"
+    assert rp.render(template, data) == "a\nb 5 epics\nc"
+    data["limits"]["epic_wip"] = None
+    assert rp.render(template, data) == "a\nc"
+    for role in ("coordinator", "product"):
+        assert "{limits.epic_wip}" not in rp.render_card(data, role)
+        assert "WIP limit (" not in rp.render_card(data, role)
+        assert "what waits." not in rp.render_card(data, role)
+        assert "why an item moved." not in rp.render_card(data, role)
+
+
+def test_the_crew_reader_accepts_a_null_epic_wip_limit_and_refuses_a_word(tmp_path):
+    data = json.loads(GENERIC.read_text())
+    data.setdefault("limits", {})["epic_wip"] = None
+    repo = crew_repo(tmp_path, data)
+    ok = subprocess.run(
+        [
+            sys.executable,
+            str(HERE.parent / "scripts" / "crew.py"),
+            "validate",
+            "--from",
+            str(repo),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok.returncode == 0, ok.stderr
+    data["limits"]["epic_wip"] = "many"
+    (repo / ".weside" / "crew.json").write_text(json.dumps(data))
+    bad = subprocess.run(
+        [
+            sys.executable,
+            str(HERE.parent / "scripts" / "crew.py"),
+            "validate",
+            "--from",
+            str(repo),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad.returncode == 1 and "limits.epic_wip must be a number or null" in bad.stderr

@@ -16,7 +16,7 @@ improves one epic and never decomposes it; it hands off by printing the next ver
 ## Links
 
 - Slugs are kebab-case.
-- Epic frontmatter: `type: epic-plan`, `epic` (the file stem), `serves` (the goal file's metric or
+- Epic frontmatter: `type: epic-plan`, `epic` (the file stem), `serves` (the goal file's metric, or a wave named with the crew's `waves.prefix` where `waves.source` binds one, or
   `null`), `ticket` (key or `null`), `created`, `updated`,
   `status: draft | approved | selected | in-progress | backlog | done` (`board.py move <KEY> backlog --epic` needs a status starting `approved`, `selected` or `in-progress`; `select --refiner` reads the same states),
   optional `select: owner` (the epic's owner reads every story before Selected, § Finish line).

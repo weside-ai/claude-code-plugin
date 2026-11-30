@@ -155,26 +155,25 @@ def validate(block: Any, crew: dict[str, Any] | None) -> dict[str, Any]:  # noqa
             or value < (30 if key == "poll_interval_s" else 0)
         ):
             raise EventsError(f"events: {key} must be a whole number of seconds")
-    checks = out.get("local_checks") or []
+    checks = out.get("local_checks")
+    checks = [] if checks is None else checks
     if not isinstance(checks, list) or not all(isinstance(c, str) and c.strip() for c in checks):
         raise EventsError("events: local_checks must be a list of commands")
-    sources = out.get("sources") or {}
+    sources = {} if out.get("sources") is None else out["sources"]
     if not isinstance(sources, dict):
         raise EventsError("events: sources must be an object")
     for repo in _repos(sources):
         if not repo_ok(repo):
             raise EventsError(f"events: source repo '{repo}' is not owner/name")
-    contexts = (
-        (sources.get("rc") or {}).get("status_contexts", [])
-        if isinstance(sources.get("rc"), dict)
-        else []
-    )
+    if sources.get("rc") is not None and not isinstance(sources["rc"], dict):
+        raise EventsError("events: sources.rc must be an object")
+    contexts = (sources.get("rc") or {}).get("status_contexts", [])
     if not isinstance(contexts, list) or not all(isinstance(c, str) and c for c in contexts):
         raise EventsError("events: sources.rc.status_contexts must be a list of status contexts")
     _validate_sessions(sources.get("sessions"))
     _validate_prod_release(sources.get("prod_release"))
     out["push"] = _validate_push(out.get("push"))
-    routes = out.get("routes") or {}
+    routes = {} if out.get("routes") is None else out["routes"]
     if not isinstance(routes, dict):
         raise EventsError("events: routes must be an object")
     known = crew_targets(crew) | {EPIC_MASTER}

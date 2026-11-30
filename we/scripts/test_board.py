@@ -2276,7 +2276,7 @@ class TestSelect:
         lines = [x for x in err.splitlines() if not x.startswith("warning:")]
         assert lines == [
             f"board.py select {KEY}: refused (ready gate)",
-            f"{moving / 'work' / 'docs' / 'plans' / f'{KEY}-story.md'}:23: AC2: no `**Then**`",
+            f"{moving / 'work' / 'docs' / 'plans' / f'{KEY}-story.md'}:24: AC2: no `**Then**`",
         ]
         assert_untouched(moving, before, out, adapter)
 
@@ -4430,3 +4430,24 @@ def test_delivered_refuses_an_unknown_or_unanswered_question(crewless, capsys, q
     assert go(crewless, "delivered", qid, "--by", "wake") == 1
     assert message in capsys.readouterr().err
     assert not (crewless / "board-deliveries.jsonl").exists()
+
+
+def test_an_answered_question_does_not_block_the_same_ask_again(crewless, capsys):
+    """The human's yes closes the question: a re-ask on the same key, cause and PR is a new
+    question, not a duplicate of an open one."""
+    answer_with(crewless, CLEAR)
+    assert go(crewless, *ask_argv()) == 0
+    first = qid_of(capsys.readouterr().out)
+    assert go(crewless, "answer", first, "accept", "--session", "c", "--via", "chat") == 0
+    capsys.readouterr()
+    assert go(crewless, *ask_argv()) == 0, capsys.readouterr().err
+
+
+def test_the_cold_reader_template_takes_a_step_with_its_release_as_one_decision():
+    text = (
+        Path(board.__file__).resolve().parent.parent / "templates" / "cold-reader.md"
+    ).read_text()
+    assert (
+        "is\n   one decision" in text
+        and "The release of another change is a\n   second decision" in text
+    )

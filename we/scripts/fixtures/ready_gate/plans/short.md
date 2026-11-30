@@ -1,6 +1,7 @@
 ---
 type: story-plan
 story: PROJ-13
+second_path: none
 epic: PROJ-1
 form: short
 depends_on: []
