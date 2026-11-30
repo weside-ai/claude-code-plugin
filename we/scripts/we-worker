@@ -276,7 +276,7 @@ case "$name" in
   waiting)
     _agents | python3 -I -c 'import glob,json,os,sys
 for x in json.load(sys.stdin):
-    if x.get("waitingFor") != "permission prompt": continue
+    if x.get("waitingFor") not in ("permission prompt", "input needed"): continue
     fs = glob.glob(os.path.join(sys.argv[1], "*", "%s.jsonl" % x.get("sessionId")))
     last = None
     for line in (open(fs[0]) if fs else []):

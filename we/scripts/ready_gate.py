@@ -730,9 +730,13 @@ class Gate:
                 self.fail(f"AC{n}", "no " + ", ".join(f"`**{w}**`" for w in missing), at.get(n))
             body = marker_body(ac)
             if body is None:
+                has = re.search(r"\[(?:receipt\b|ci\s*:|walk\s*:)", ac)
                 self.fail(
                     f"AC{n}",
-                    "no oracle-class marker `[receipt]`, `[ci: …]` or `[walk: …]`",
+                    "text after the marker: the marker must end the AC (move a group label or "
+                    "heading below it to its own place)"
+                    if has
+                    else "no oracle-class marker `[receipt]`, `[ci: …]` or `[walk: …]`",
                     at.get(n),
                 )
                 continue
@@ -1049,11 +1053,11 @@ def risk_globs(rules: str) -> list[tuple[str, re.Pattern[str]]]:
 
 def line_keys(meta: dict[str, str]) -> list[str] | None:
     """The finish line's story keys, None when the epic plan has no ``line:`` yet; the keys end
-    at a `` #`` comment (``frontmatter`` keeps it in the value). Every reader of the line calls
+    at a whitespace-led `#` comment (``frontmatter`` keeps it in the value). Every reader of the line calls
     this: the epic gate, ``board.py``'s finish-line checks and ``epic_state.finish_line``."""
     if "line" not in meta:
         return None
-    return inline_list(meta["line"].split(" #", 1)[0])
+    return inline_list(re.split(r"\s#", meta["line"], maxsplit=1)[0])
 
 
 def extensions(text: str) -> list[tuple[bool, str]]:

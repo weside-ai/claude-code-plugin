@@ -19,7 +19,7 @@ Wanted stop: the `check` lines. Every other status note goes with the next tool 
 ```
 
 `LV` below is `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/lens_verdict.py"`, run from the repo the plan or PR belongs to. Scratch
-files go to the session's scratchpad `$S`; a new round on a panel id first removes `$S/lens-<id>-*.txt`, so § 3 records no old answer.
+files go to the session's scratchpad `$S`; a new round on a panel id first runs `rm -f "$S"/lens-<id>-*.txt` (the names repeat per id, and a stale file parses as a verdict for the new head), so § 3 records no old answer.
 
 ## 1. Start the panel
 

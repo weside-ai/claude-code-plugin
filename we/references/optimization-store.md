@@ -27,7 +27,7 @@ Plugin checkout and workspace.
 | `sources.lock` | hashes of the fetched sources and the last audit's context | `/we:instruction-audit` |
 | `measure/README.md` | the repo's measurement adapter | the user |
 | `reports/flow-<YYYY-MM-DD>.md` | the flow report's table (UTC date) | `scripts/flow_report.py --md` |
-| `reports/context-<YYYY-MM-DD>.md` | what each role's cold start loads (UTC date) | `scripts/context_load.py --md` |
+| `reports/context-<YYYY-MM-DD>.md` | what each role's cold start loads (UTC date) | `scripts/context_load.py --write` |
 | `reviews/<YYYY-MM-DD>-harness.md` | a harness review's plan: findings ranked by hours saved | `/we:harness-review` |
 | `feedback-sources.md` | optional: other repos that run the plugin, one local path per Markdown list item; `/we:optimize` reads only their plugin findings | the user |
 

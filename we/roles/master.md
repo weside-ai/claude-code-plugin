@@ -30,7 +30,7 @@ which story next, which worker, which fix. The WHAT stays with {product|the prod
   subagent for a wide read or a review; give a story to one worker (the default); start two to
   four workers only for independent chunks. Multi-agent work costs ~15× the tokens.
 - Build workers start through the crew's launcher; where it is missing, crew `launch.subagent_fallback`
-  decides (`worker-dispatch.md` § Worker launch backend); a card worker's subagent case: § Card
+  decides (`worker-dispatch.md` § Worker launch backend); a card review: § Card
   worker.
 - Past 250 k context, `/compact` at your next boundary (`we-worker close` already wrote the
   epic's Updates Log line).
@@ -64,4 +64,4 @@ which story next, which worker, which fix. The WHAT stays with {product|the prod
 
 ## You wait on / others wait on you
 
-- On a card hit (`trust-loosening`, `brake-review`): a fresh worker with {security}'s card reviews the head, its verdict a PR comment; auto-merge does not wait on it; on a one-way PR it goes to {human} with the T2 panel.
+- On a card hit (`trust-loosening`, `brake-review`): a read-only subagent with {security}'s card reviews the head (no worktree, no slot; `worker-dispatch.md` § Card worker), you post its file as a PR comment; auto-merge does not wait on it; on a one-way PR it goes to {human} with the T2 panel.

@@ -5,7 +5,8 @@
 `claude agents --json` lists a living session of the worker's name, then polls it every 30 s,
 holding the row by its session id (a starting background row lists no pid yet):
 
-- a permission prompt (`waitingFor: "permission prompt"`, what `we-worker waiting` reads) that
+- a permission prompt (`waitingFor: "permission prompt"`, or `"input needed"`, the dialog of an MCP
+  tool's confirmation; what `we-worker waiting` reads) that
   stays on the same tool call for 15 minutes becomes one board news item for the human
   (`board.py news worker`), once per prompt;
 - when the session's process is gone, the end reason comes from the transcript's last assistant
@@ -308,9 +309,12 @@ def _remove_files(state: Path, name: str) -> list[str]:
     return gone
 
 
+PROMPT_WAITING = ("permission prompt", "input needed")
+
+
 def _watch_prompt(row, name, tree, sid, projects, now, first_seen, reported, board) -> None:
     """One board item per permission prompt that holds the same tool call for `PROMPT_AGE_S`."""
-    if row.get("waitingFor") != "permission prompt":
+    if row.get("waitingFor") not in PROMPT_WAITING:
         first_seen.clear()
         return
     prompt = prompt_id(projects, sid) or f"{sid}:prompt"

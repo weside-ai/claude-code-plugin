@@ -176,6 +176,15 @@ def test_a_permission_prompt_older_than_15_min_is_one_board_item(box):
     assert [iid for iid, _t in box["items"]] == [f"W-{NAME}-0001abcd"]
 
 
+def test_an_input_needed_dialog_older_than_15_min_is_one_board_item(box):
+    """Red: an MCP tool's confirmation dialog lists `input needed`, and a worker hung on
+    it for 12 h without a push to the human."""
+    waiting = [_row(os.getpid(), waitingFor="input needed")]
+    box["run"](LIVE, *([waiting] * 40), GONE)
+    [(_iid, text)] = box["items"]
+    assert "waits on a permission prompt" in text
+
+
 # --- blocked notice and idle stop: one sample is 30 s, so 2 frames are a minute ----------------
 
 ON = {"blocked_notify_minutes": 15 * 60.0, "idle_stop_minutes": 30 * 60.0}

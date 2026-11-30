@@ -892,6 +892,8 @@ def test_extensions_reads_open_and_decided_entries():
     # a trailing comment kept the brackets on the first and last key
     commented = {"line": "[PROJ-1, PROJ-2, PROJ-3]  # a note"}
     assert ready_gate.line_keys(commented) == ["PROJ-1", "PROJ-2", "PROJ-3"]
+    tabbed = {"line": "[PROJ-1, PROJ-2]\t# a note"}
+    assert ready_gate.line_keys(tabbed) == ["PROJ-1", "PROJ-2"]
 
 
 # --- the short form: a defect at one place ----------------------------------------------------
@@ -1063,3 +1065,13 @@ def test_a_full_plan_ignores_the_short_form_rules(tmp_path):
     root = short_repo(tmp_path, rules=None, config={"plans": {"short_max_files": 1}})
     out = gate(root, "story", plan(root, "green"))
     assert out.returncode == 0, out.stdout
+
+
+def test_text_after_a_marker_is_named_not_a_missing_marker(tmp_path):
+    root = repo(tmp_path)
+    plan_file = root / PLANS / "green.md"
+    text = plan_file.read_text()
+    assert "[receipt]" in text
+    plan_file.write_text(text.replace("[receipt]", "[receipt]\n\nPress:", 1))
+    out = gate(root, "story", str(plan_file))
+    assert "text after the marker" in out.stdout, out.stdout
