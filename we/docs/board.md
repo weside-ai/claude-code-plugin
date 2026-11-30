@@ -834,7 +834,7 @@ epic it lands in the delta as `owner delta: coordinator · <epic>`, and a parked
 it (damage to its own epic). `event_poller.py owners --since 24h` lists every red event of the
 window with its owner: the receiving session and its delivery time, the delta row, or `owner none`.
 
-An open prompt in any session on the host (a permission prompt, sandbox request or open dialog,
+An open prompt in any session on the host (a permission prompt, sandbox request, open dialog or an MCP tool's `input needed` confirmation,
 seen in two samples of `claude agents --json` one minute apart) is one `permission_prompt` event
 per session and tool call, its line `permission prompt · session <name> · window <window> · tool
 <tool> · open since <HH:MM>Z`. A route with `push: true` also posts that line once to the chat

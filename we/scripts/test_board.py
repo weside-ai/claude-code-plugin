@@ -2587,6 +2587,23 @@ class TestSelectLenses:
         assert transitions(moving)[-1]["round"].startswith("2 (derived: ")
 
 
+@pytest.mark.parametrize(
+    "status, approved",
+    [
+        ("approved", True),
+        ("approved (2026-11-01)", True),
+        ("selected", True),
+        ("in-progress", True),
+        ("draft", False),
+        ("backlog", False),
+        ("done", False),
+        ("", False),
+    ],
+)
+def test_epic_approved_reads_the_states_after_approval(status, approved):
+    assert board.epic_approved(status) is approved
+
+
 class TestMove:
     @pytest.mark.parametrize(
         "argv, message",

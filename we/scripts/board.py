@@ -3461,8 +3461,10 @@ def rule_reopen(m):
 
 
 def epic_approved(status):
-    """The one reading of an approved epic plan: its `status:` starts with `approved`."""
-    return str(status or "").startswith("approved")
+    """The one reading of an approved epic plan: its `status:` starts with `approved`, or names a
+    state that follows approval (`selected`, `in-progress`): a story split back to Backlog inside a
+    running epic is recorded like one in an approved epic."""
+    return str(status or "").startswith(("approved", "selected", "in-progress"))
 
 
 def _show(root, spec):

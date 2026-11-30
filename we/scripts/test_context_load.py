@@ -132,12 +132,19 @@ def test_duplicates_quote_repo_files_and_never_the_memory_index(tmp_path, monkey
     assert FROM_MEMORY[:30] not in out
 
 
-def test_md_writes_the_report_and_the_next_run_shows_the_delta(
+def test_md_only_prints_and_leaves_the_checkout_clean(tmp_path, monkeypatch, capsys):
+    repo, home = world(tmp_path, monkeypatch)
+    out = run(repo, home, capsys, "--md").out
+    assert out.lstrip().startswith("|") or "| " in out
+    assert not list((repo / ".weside" / "optimization" / "reports").glob("context-*.md"))
+
+
+def test_write_writes_the_report_and_the_next_run_shows_the_delta(
     tmp_path, monkeypatch, capsys, late_utc_clock
 ):
     repo, home = world(tmp_path, monkeypatch)
     (repo / ".weside" / "config.json").write_text(json.dumps({"time": {"zone": "Europe/Berlin"}}))
-    run(repo, home, capsys, "--md")
+    run(repo, home, capsys, "--write")
     [report] = (repo / ".weside" / "optimization" / "reports").glob("context-*.md")
     assert report.name == "context-2026-11-22.md"  # the day in time.zone, not UTC's 21st
     report.rename(report.with_name("context-2000-01-01.md"))
@@ -165,7 +172,7 @@ def test_a_repo_pointing_at_a_foreign_crew_measures_itself(tmp_path, monkeypatch
     (project / "memory" / "MEMORY.md").write_text("B-MEMORY\n")
     (project / "b1.jsonl").write_text("\n".join(json.dumps(e) for e in TRANSCRIPT) + "\n")
     argv = ["--from", str(b), "--home", str(home), "--role", "worker", "--role", "product"]
-    assert cl.main([*argv, "--md"]) == 0
+    assert cl.main([*argv, "--write"]) == 0
     captured = capsys.readouterr()
     out = captured.out
     assert "| instructions AGENTS.md | disk | 83 |" in out  # B's own, not A's

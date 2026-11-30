@@ -34,6 +34,7 @@ report ends you.
   `## Out of scope` as a named follow-up. Splitting it off is not a fork; follow-ups are named, not filed
   (`references/worker-dispatch.md` § Dev-only worker contract). New visible behaviour no AC of the ticket states goes, in the same run, as one
   entry under the epic's `## Extensions` (`references/epic-plan.md` § Finish line), never as an AC of this plan.
+- **A picture the human approved is the yardstick.** When the owner draft names a wireframe or mockup, fix one image per state (account state × tapped element) at a path the builder can read, list them with their time, and state: where text and picture disagree, the picture wins. ACs describe behaviour and data, not appearance the picture shows; a decision that changes what a state shows regenerates its image.
 - **A correction story lists every site before Ready:** `references/story-plan.md` § Out of scope.
 - **Stopping is not writing nothing.** Write the plan as far as the fork allows, keep `status: draft`, and put
   `## Open Fork` directly after `## Context` (the format file says what goes in). Say in the section and in the

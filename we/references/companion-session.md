@@ -10,7 +10,7 @@ Launch and pin · Name and binding · Workers · Writeback · Upkeep · Catch-up
 
 ## Launch and pin
 
-`WESIDE_COMPANION=<Name> claude` pins the session. The plugin's `.mcp.json` sends
+`WESIDE_COMPANION=<Name> claude` pins the session. Start a companion in the repo that holds its `.claude/skills/weside-<name>/`: the harness loads project skills from the start directory only (elsewhere: `Unknown skill`), and a role that works across repos keeps its skill where its sessions start. Keep no copy under `~/.claude/skills/`, it shadows the repo copy. The plugin's `.mcp.json` sends
 `X-Weside-Companion: <Name>` on every weside MCP request through `headersHelper`, never static
 `headers`: Claude Code keys the stored OAuth by a hash of the expanded headers, so a pin there makes
 each name a new sign-in (`scripts/test_mcp_config.py`). Every tool acts as
@@ -224,8 +224,9 @@ by the kind of question; nobody batches or relays it:
 - **A thread from the same day:** resume that session (`claude --resume <id> "<question>"` in the
   same line) instead; its history is still short and cached.
 
-Several small open ends for one owner go as numbered lines in one file, each answered with done, I
-do it, we don't or not true.
+Several small open ends for one owner go as numbered lines in one file, a section per owner; the
+owner answers each with `done` (where), `I do it` (trigger), `we don't` (reason) or `not true`. No
+ticket unless one exists; one message each gets lost.
 
 ## Refresh
 

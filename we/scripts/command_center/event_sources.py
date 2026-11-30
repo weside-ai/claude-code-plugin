@@ -106,7 +106,7 @@ wait_min}``)
     Every ``interval_s`` (default 60) one ``claude agents --json`` (``worker_launch.sessions``,
     read only: the source never writes to a session, its socket or its CLI). A session whose
     ``waitingFor`` is one of ``waiting`` (default ``permission prompt``, ``sandbox request``,
-    ``dialog open``) opens an episode keyed ``<sessionId>:<tool_use id>`` (``transcript.py``: the
+    ``dialog open``, ``input needed``: an MCP tool's confirmation dialog) opens an episode keyed ``<sessionId>:<tool_use id>`` (``transcript.py``: the
     call it waits on; unreadable → ``<sessionId>:<waitingFor>:<first sample>``). A key seen in two
     consecutive samples is one event, once (seen 14 days): ``source_at`` the first sample, fields
     the session's name (else the first 8 characters of its id), its tmux window's name when it runs
@@ -190,7 +190,7 @@ _ESCAPES = re.compile(
 )
 _REPO = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 PROD_TAG = r"^v\d+\.\d+\.\d+$"
-WAITING = ("permission prompt", "sandbox request", "dialog open")
+WAITING = ("permission prompt", "sandbox request", "dialog open", "input needed")
 SESSIONS_INTERVAL_S = 60
 _SESSION_ID = re.compile(r"^[A-Za-z0-9-]{8,80}$")
 _SESSION_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")

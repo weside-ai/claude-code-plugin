@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What a cold start loads, per role of the crew: a report for the hr role, no gate (exit 0).
 
-Usage: context_load.py [--from DIR] [--role R ...] [--home DIR] [--md]
+Usage: context_load.py [--from DIR] [--role R ...] [--home DIR] [--md | --write]
 
 Per session of each role (default: every role of ``render_process.all_roles``) one table: part,
 source, characters, estimated tokens (characters ÷ 4) and the delta to the last report. Then the
@@ -37,7 +37,8 @@ The repo is the one that declares the crew (``crew.declaring_root``): a repo who
 with its own instruction chain, rules, auto-memory and transcripts; a named member working
 elsewhere is one line ``<label>: works in <repo>, measured there``.
 
-``--md`` writes ``reports/context-<UTC date>.md`` under ``.weside/optimization/`` of the repo
+``--md`` prints the table as Markdown and writes nothing. ``--write`` prints it the same way and
+writes ``reports/context-<day>.md`` under ``.weside/optimization/`` of the repo
 (``references/optimization-store.md`` § Layout); the report's last line carries its numbers for the
 next run's delta. No store: one line on stderr, nothing written.
 
@@ -631,7 +632,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--role", action="append", choices=render_process.all_roles())
     parser.add_argument("--home")
     parser.add_argument("--md", action="store_true")
+    parser.add_argument("--write", action="store_true")
     args = parser.parse_args(argv)
+    md = args.md or args.write
     try:
         crew_path, crew = crewlib.find_and_load(args.start or Path.cwd())
         if crew_path is None or crew is None:
@@ -643,9 +646,9 @@ def main(argv: list[str] | None = None) -> int:
         store = store_of(repo)
         roles = args.role or list(render_process.all_roles())
         results = measure(crew_path, crew, roles, home, repo)
-        text = render(results, previous(store, today), repo, home, args.md)
+        text = render(results, previous(store, today), repo, home, md)
         sys.stdout.write(text)
-        if args.md:
+        if args.write:
             if store is None:
                 print(
                     "context_load: no optimization store (.weside/optimization/); nothing written",
