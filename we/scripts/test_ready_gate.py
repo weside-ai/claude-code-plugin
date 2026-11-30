@@ -1079,3 +1079,28 @@ def test_second_path_is_none_or_names_the_humans_yes(tmp_path, value, fails):
     text = text.replace("second_path: none\n", f"second_path: {value}\n" if value else "")
     failures = ready_gate.story_failures(tmp_path / "p.md", text)[0]
     assert any("`second_path:`" in f for f in failures) is fails
+
+
+def test_a_wave_counts_as_serves_only_with_the_crews_wave_binding(tmp_path):
+    """`serves: Wave 2` passes where `waves.source` binds the milestone prefix; unbound, the gate
+    is unchanged."""
+    bound = repo(tmp_path / "a", "crew-goals.json", waves__source="jira_fix_version")
+    epic = bound / PLANS / "PROJ-2-epic.md"
+    epic.write_text(
+        epic.read_text().replace(
+            "serves: export rate; churn of the settings page", "serves: Wave 2"
+        )
+    )
+    out = gate(bound, "epic", plan(bound, "PROJ-2-epic"))
+    assert not any("serves:" in line for line in out.stdout.splitlines()), out.stdout
+    plain = repo(tmp_path / "b", "crew-goals.json")
+    epic = plain / PLANS / "PROJ-2-epic.md"
+    epic.write_text(
+        epic.read_text().replace(
+            "serves: export rate; churn of the settings page", "serves: Wave 2"
+        )
+    )
+    assert (
+        "serves: `Wave 2` names no metric"
+        in gate(plain, "epic", plan(plain, "PROJ-2-epic")).stdout
+    )

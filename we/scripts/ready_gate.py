@@ -987,7 +987,11 @@ class Gate:
                 "epic plan to arm the check"
             )
             return
+        waves = self.crew.get("waves") or {}
+        prefix = str(waves.get("prefix") or "").strip().casefold() if waves.get("source") else ""
         for part in (p.strip() for p in serves.split(";")):
+            if part and prefix and part.casefold().startswith(prefix):
+                continue  # a wave of the crew's milestone binding (`waves.source`/`waves.prefix`)
             if part and not any(_starts_with_metric(_norm(part), m) for m in metrics):
                 self.failures.append(
                     f"{epic_path}: serves: `{part}` names no metric of the goal file {bound}"
