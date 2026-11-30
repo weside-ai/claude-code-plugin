@@ -1141,6 +1141,20 @@ class TestOneWayGo:
         assert go(crewless, *argv) == 0  # a duplicate yes posts nothing again
         assert len(self.comments(crewless)) == 1
 
+    @pytest.mark.parametrize(
+        "written",
+        ["Codex #1\u2013#3 open", "Codex #1-#3 open", "Codex #1\u20133 open", "Codex #1-3 open"],
+    )
+    def test_a_finding_range_is_spelled_out_in_the_go_comment(self, crewless, capsys, written):
+        answer_with(crewless, CLEAR)
+        argv = self.one_way("--codex-finding", written, "--codex-reason", "capped, see #4-#5")
+        assert go(crewless, *argv) == 0
+        qid = qid_of(capsys.readouterr().out)
+        go(crewless, "answer", qid, "accept", "--session", "foxy", "--via", "chat")
+        [comment] = self.comments(crewless)
+        assert "Codex finding skipped on this yes: Codex #1, #2, #3 open" in comment["body"]
+        assert "Reason of the asking session: capped, see #4, #5" in comment["body"]
+
     def test_the_same_yes_after_the_question_left_the_board_runs_nothing(self, crewless, capsys):
         qid = self.ask_with_finding(crewless, capsys)
         argv = ("answer", qid, "accept", "--session", "foxy", "--via", "chat")

@@ -12,7 +12,7 @@ one writer of a chat answer, `chat`) and `board.py signals` (a reply read from a
 An Accept on a one-way `merge-go` question that carries a skipped Codex finding (`ask
 --codex-finding`) also posts one PR comment through `gh` (`post_go`, both answer paths call it):
 first line exactly `<!-- board-go Q<n> head=<the question's 40-hex head> -->`, then the human's
-answer quoted, the finding and the asking session's reason. A CI job counts that marker on the
+answer quoted, the finding (a `#a-#b` range spelled out, `expand_ranges`) and the asking session's reason. A CI job counts that marker on the
 PR's current head as the skip. Each post leaves one `go-comment` line in <stem>-questions.jsonl;
 a question with a posted comment is not posted again. A failed post exits 3 after the answer
 line is written, its reason on stderr.
@@ -105,6 +105,23 @@ def closed_note(answers_path, qid, answer):
     return f"{qid} is already settled: {PR_DONE[closer['answer']]}"
 
 
+_FINDING_RANGE = re.compile(r"#(\d+)\s*[-\u2013\u2014]\s*#?(\d+)")
+_RANGE_CAP = 50
+
+
+def expand_ranges(text):
+    """`#1-#3`, `#1\u2013#3`, `#1-3` as `#1, #2, #3`: the CI controller reads each `#n` alone, a
+    range counts there as its first number. A reversed or over-long range stays as written."""
+
+    def spell(m):
+        a, b = int(m.group(1)), int(m.group(2))
+        if a > b or b - a >= _RANGE_CAP:
+            return m.group(0)
+        return ", ".join(f"#{n}" for n in range(a, b + 1))
+
+    return _FINDING_RANGE.sub(spell, text)
+
+
 def go_body(item, record):
     """The comment that carries the human's yes on a one-way PR as the skip of its Codex finding."""
     qid = item["id"]
@@ -119,8 +136,8 @@ def go_body(item, record):
         f"<!-- board-go {qid} head={item['head']} -->\n"
         f"{quoted}\n"
         f"— the human's answer to {qid}, {record.get('ts')}, {where}\n\n"
-        f"Codex finding skipped on this yes: {item['codex_finding']}\n"
-        f"Reason of the asking session: {item['codex_reason']}\n"
+        f"Codex finding skipped on this yes: {expand_ranges(item['codex_finding'])}\n"
+        f"Reason of the asking session: {expand_ranges(item['codex_reason'])}\n"
     )
 
 
