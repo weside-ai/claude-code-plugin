@@ -10,7 +10,7 @@ Usage:
   board.py [--board FILE] ask [--session NAME] --key KEY --key-title T (--ask Q | --text-file <path or ->)
            --recommendation R
            --cause <merge-go|plan|prod|cut-fence|access-click|window-go|info> [--urgent]
-           [--pr REF [--one-way CLASS [--supersede] [--codex-finding T --codex-reason T]]]
+           [--pr REF [--one-way CLASS [--supersede] [--codex-finding T]... --codex-reason T]]
            [--to HUMAN]
   board.py [--board FILE] close-merged
   board.py [--board FILE] prune
@@ -106,7 +106,7 @@ ask      posts a question for the owner after a cold reader (`cold_reader.py`) u
          Go (it writes `accept`) beside the PR link; the asking session arms on it with
          `arm_pr.sh <PR>`. The item keeps the PR's `head`. One open one-way question per PR: another
          is refused naming it, `--supersede` takes it off (`superseded`, `by` the new id).
-         `--codex-finding` and `--codex-reason` (one-way, both) name a skipped Codex finding: one
+         `--codex-finding` (repeatable) and `--codex-reason` (one-way, both) name the skipped Codex findings: one
          line on the ask, and the owner's Accept posts the go comment (answer.py `post_go`).
          `--kind task` stamps `kind: task` (the pane labels
          Accept as Taken when the task carries a recommendation). `--source <command or link>` stamps where the ask's fact comes from (the
@@ -1609,6 +1609,15 @@ def _one_per_pr(state, args, fields):
     )
 
 
+def _codex_findings(args):
+    """Every `--codex-finding` (repeatable; a single one stays as written) as one `; `-joined text:
+    the go comment names them all, and the CI controller clears each `#n` it finds there."""
+    raw = getattr(args, "codex_finding", None) or []
+    if isinstance(raw, str):
+        raw = [raw]
+    return "; ".join(t.strip() for t in raw if t and t.strip())
+
+
 def _pr_fields(args, pr_url):
     """What a question on a PR keeps: `pr_url`, `one_way`, the PR's `head` and a skipped Codex
     finding (`codex_finding`, `codex_reason`)."""
@@ -1619,8 +1628,9 @@ def _pr_fields(args, pr_url):
             out["head"] = args.pr_head
     if args.one_way and args.one_way.strip():
         out["one_way"] = args.one_way.strip()
-    if (getattr(args, "codex_finding", None) or "").strip():
-        out["codex_finding"] = args.codex_finding.strip()
+    finding = _codex_findings(args)
+    if finding:
+        out["codex_finding"] = finding
         out["codex_reason"] = args.codex_reason.strip()
     return out
 
@@ -1781,7 +1791,7 @@ def _pr_arg_refusal(ref, cause, one_way, args=None):
     `--supersede`, `--codex-finding`, `--codex-reason`) before any `gh` call, or None."""
     if one_way and cause != "merge-go":
         return "board.py ask: --one-way belongs to a merge-go question"
-    finding = (getattr(args, "codex_finding", None) or "").strip()
+    finding = _codex_findings(args)
     reason = (getattr(args, "codex_reason", None) or "").strip()
     if (finding or reason or getattr(args, "supersede", False)) and not one_way:
         return (
@@ -4589,7 +4599,10 @@ def parser():
         help="one-way merge-go: replace the open question on this PR (a new head)",
     )
     q.add_argument(
-        "--codex-finding", metavar="TEXT_OR_LINK", help="one-way merge-go: the skipped finding"
+        "--codex-finding",
+        metavar="TEXT_OR_LINK",
+        action="append",
+        help="one-way merge-go: a skipped finding (repeat for each; all are named in the go comment)",
     )
     q.add_argument("--codex-reason", metavar="TEXT", help="why the asking session skips it")
     q.add_argument(

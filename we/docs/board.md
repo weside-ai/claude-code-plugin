@@ -491,9 +491,9 @@ one-way class on its output and on the PR, and refuses the class only to a worke
 PR's head sha (`head`). A one-way PR has one open question: a second one-way ask on the same PR is
 refused naming the open one, and `--supersede` (a new head) posts it and takes every open one-way
 question on that PR off the queue, each with a `superseded` line naming the new id in `by`, so the
-owner's yes only ever meets the newest head. `--codex-finding <text or link>` with `--codex-reason
-<text>` (one-way only, both or neither) names a Codex finding the asking session skips: the ask gets
-the line `On yes the Codex finding counts as skipped: <finding> (reason: <reason>)`, and the owner's
+owner's yes only ever meets the newest head. `--codex-finding <text or link>` (repeat it for each skipped finding) with `--codex-reason
+<text>` (one-way only, both or neither) names the Codex findings the asking session skips: the ask gets
+the line `On yes the Codex finding counts as skipped: <finding>; <finding> (reason: <reason>)`, and the owner's
 Accept counts as that skip (§ Answers, the go comment). `board.py close-merged`
 (also run by `bundle` and `/we:merged`) closes every merge question still in `owner_queue` whose
 PR merged or closed, in whichever repo its `pr_url` points, and prints `closed <id>: PR <state> <url>`
