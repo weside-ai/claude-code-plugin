@@ -1155,6 +1155,25 @@ class TestOneWayGo:
         assert "Codex finding skipped on this yes: Codex #1, #2, #3 open" in comment["body"]
         assert "Reason of the asking session: capped, see #4, #5" in comment["body"]
 
+    def test_several_codex_findings_all_reach_the_ask_and_the_go_comment(self, crewless, capsys):
+        """Red arm: a second --codex-finding replaced the first, the go comment named one."""
+        answer_with(crewless, CLEAR)
+        argv = self.one_way(
+            "--codex-finding",
+            "retry loop #1",
+            "--codex-finding",
+            "cap #3-#4",
+            "--codex-reason",
+            "capped",
+        )
+        assert go(crewless, *argv) == 0
+        qid = qid_of(capsys.readouterr().out)
+        item = board_of(crewless)["owner_queue"][-1]
+        assert "retry loop #1; cap #3-#4" in item["ask"].splitlines()[-1]
+        go(crewless, "answer", qid, "accept", "--session", "foxy", "--via", "chat")
+        [comment] = self.comments(crewless)
+        assert "Codex finding skipped on this yes: retry loop #1; cap #3, #4" in comment["body"]
+
     def test_the_same_yes_after_the_question_left_the_board_runs_nothing(self, crewless, capsys):
         qid = self.ask_with_finding(crewless, capsys)
         argv = ("answer", qid, "accept", "--session", "foxy", "--via", "chat")
