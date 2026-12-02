@@ -87,7 +87,7 @@ Written always, also when step 4 is declined. Only keys a verb reads:
   "verification": { "required": true,
                     "pre_merge_receipt": "<command with {KEY}: prints report:/skip:/not-run:, exit 0 green, 1 red>" },
   "review": { "available": ["claude"] },
-  "agents": { "visible_teammates": false, "worker_launch": "subagent",
+  "agents": { "worker_launch": "subagent",
               "accounts_command": "<command printing the chosen account as JSON, or null>" },
   "build": { "pr_owner": "master|worker" },
   "workers": { "blocked_notify_minutes": 15, "idle_stop_minutes": 30, "unreported_notify_minutes": 5,
