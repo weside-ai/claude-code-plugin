@@ -3747,17 +3747,18 @@ DONE_VIA_ACCEPT = (
 
 def rule_in_review(m):
     """Done comes from in_review, or from in_test; with an owner of in_test (several humans) only
-    from in_test. `--already-fixed` (a story another merged PR already fixed) comes from any
+    from in_test. `--pr` at the merge (no RC, docs only) also comes from in_progress, unless
+    in_test has an owner. `--already-fixed` (a story another merged PR already fixed) comes from any
     state but done. A ticket already Done (`ticket_already`) gets its row."""
     if m.extra.get("ticket_already"):
         return []
     was = m.source or "none"
     if getattr(m.args, "already_fixed", None):
         return [f"{m.key} is done already"] if was == "done" else []
-    if _at_merge(m):
+    tested = crew_mod.several_humans(m.crew) and crew_mod.state_owners(m.crew, "in_test")
+    if _at_merge(m) and not tested:  # an owner of In Test keeps it, also at the merge
         ok = ("in_progress", "in_review")
         return [] if was in ok else [f"last move is {was}, not in_progress or in_review"]
-    tested = crew_mod.several_humans(m.crew) and crew_mod.state_owners(m.crew, "in_test")
     if was not in ("in_review", "in_test"):
         line = f"last move is {was}, not {'in_test' if tested else 'in_review'}"
         if was != "done":
