@@ -562,6 +562,10 @@ def _main_checkout_with_tree(world, owner="worker"):
         "git -C {tree} push -u origin feat/ABC-12-tree",
         "git -C {tree} push",
         "git --git-dir={gitdir} --work-tree {tree} push origin HEAD",
+        # the written forms `push_form` folds into `git -C {tree} push`
+        "cd {tree} && git push -u origin feat/ABC-12-tree",
+        "cd {tree} && git push 2>&1",
+        "git -C {tree} push origin feat/ABC-12-tree 2>&1",
     ],
 )
 def test_a_push_is_judged_in_the_tree_git_runs_it_in(world, command):
@@ -580,8 +584,18 @@ def test_a_push_is_judged_in_the_tree_git_runs_it_in(world, command):
         # a second push without its own place may run in the cwd, which is on main
         ("git -C {tree} push; git push", "main (a git push from main:"),
         ("git -C {tree} push && git -C {main} push", "main (a git push from main:"),
-        ("cd {tree} && git push", "main (a git push from main:"),
         ("git -C {tree} push origin main", "main (git push to main)"),
+        # red arms of the written forms: the check still runs on them, and on main they hold
+        ("cd {main} && git push", "main (a git push from main:"),
+        ("cd {main} && git push 2>&1", "main (a git push from main:"),
+        ("cd {tree} && git -C {main} push", "main (a git push from main:"),
+        ("cd {tree} && git push origin main 2>&1", "main (git push to main)"),
+        # only one `cd … &&` in front is read: `;`, `||`, a second segment keep the cwd
+        ("cd {tree}; git push", "main (a git push from main:"),
+        ("cd {tree} || git push", "main (a git push from main:"),
+        ("cd {tree} && git push && echo done", "main (a git push from main:"),
+        ("cd {tree} && git push 2>&1 | tail -3", "main (a git push from main:"),
+        ("cd $TREE && git push", "main (a git push from main:"),
     ],
 )
 def test_a_push_from_a_main_checkout_stays_denied_outside_its_own_tree(world, command, why):
@@ -589,7 +603,9 @@ def test_a_push_from_a_main_checkout_stays_denied_outside_its_own_tree(world, co
     decision, reason = hook(world, command.format(tree=tree, main=main), cwd=main)
     assert decision == "deny" and why in reason, reason
     if why.startswith("main (a git push from"):  # the refusal names the form that passes
-        assert "one `git -C <own worktree> push …`, without `2>&1`, `&&`" in reason, reason
+        assert (
+            "one `git -C <own worktree> push …` or `cd <own worktree> && git push …`" in reason
+        ), reason
 
 
 @pytest.mark.parametrize(

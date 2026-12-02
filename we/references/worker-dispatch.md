@@ -18,8 +18,8 @@ worker cannot rely on reading this file: the Lead's brief carries every rule the
 - Dispatch shape: § Worker launch backend. A repo with a crew starts every `we:dev-*` worker through
   the template `worker_launch.py backend` prints (the crew's `launch.worker`) as a session of its own; only a repo without a crew (or a crew's
   fallback, § Worker launch backend) uses `Agent(name=…, subagent_type="we:dev-medium" | "we:dev-high", isolation="worktree", description=…, prompt=<brief>)`.
-  A `name` without `isolation` opens a teammate pane; off by default (owner, 30.10.2026), the hook
-  `teammate_gate.py` refuses it unless `.weside/config.json` sets `agents.visible_teammates: true`.
+  A `name` without `isolation` opens a teammate pane, off by convention (owner, 30.10.2026): give a
+  dev worker no `name` without `isolation`.
   Never `general-purpose`: a subagent inherits the session effort, and only the agent file's
   `effort:` overrides it (red arm, 27.09.2026).
 - Default `we:dev-medium`. `we:dev-high` for: a promise that must hold across several code paths
@@ -408,7 +408,7 @@ Rights: under `worker` the settings allow the push, `gh pr create`, `gh pr edit`
 without a prompt; the gate judges only `arm_pr.sh` (with `WE_ROLE=worker`), a `gh pr edit` removing a
 hold label, and for every owner `gh pr merge` as `--disable-auto` or the `--match-head-commit <checkout
 HEAD>` line while `arm_pr.sh --check` answers `ready` (`scripts/worker_rights.py`, its docstring); the
-never-list stays denied. A worker started in the main checkout pushes only as one `git -C <own worktree> push …`, without `2>&1`, `&&` or a second segment, because only that form names the tree the gate checks.
+never-list stays denied. A worker started in the main checkout pushes only as one `git -C <own worktree> push …` or `cd <own worktree> && git push …`, a trailing `2>&1` allowed, never with a second segment, because only those forms name the tree the gate checks.
 
 ## Finish sequence (the last writer, before the first push)
 

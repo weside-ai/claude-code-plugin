@@ -20,8 +20,9 @@ write on a `/secrets`, `/variables` or `/environments` path, the crew's `deny_co
 `origin/<default>` and head no open PR, `merged_delete_refusal`); main (a `git push` naming the default branch, `main` or `master`,
 a ref pattern, `--all`, `--mirror`, `--branches`, any `git push` from a checkout on one of them,
 judged where git runs it: `git -C`, `--git-dir`, `--work-tree` and any `cd` count, and the session's
-cwd stays in unless the whole command is one simple `git [-C|--git-dir|--work-tree <p>]… push`
-(`simple_push`, `_push_dirs`), so an environment prefix (`GIT_DIR=…`), a second segment, `eval` or
+cwd stays in unless the whole command is one simple `git [-C|--git-dir|--work-tree <p>]… push`, written
+so or as `cd <p> && git push …`, either with a trailing `2>&1` (`push_form`, `simple_push`,
+`_push_dirs`), so an environment prefix (`GIT_DIR=…`), a second segment, `eval` or
 a path `git` keeps it); guard bypass on a commit (`--no-verify`, `-n`, `core.hooksPath` or a `SKIP=`
 list naming the secret scan `gitleaks`, each with a `git … commit` in the same span), a `git config`
 write of `core.hooksPath` on its own (any scope; it persists in the `.git/config` every worktree
@@ -517,12 +518,44 @@ def _tags_pushed(text: str, cwd: Where) -> str | None:
 _SHELL_PLACE = re.compile(r"[$*?\[{]")
 
 
+# the two written forms of one push that `push_form` reads as `git -C <dir> push …`: a trailing
+# `2>&1` (it moves no output that decides anything) and one `cd <dir> &&` in front (git runs in
+# <dir>, and only when the `cd` succeeded); `;`, `||`, a second `cd` or segment keep their old reading
+_TRAILING_2TO1 = re.compile(r"\s+2>&1\s*\Z")
+_CD_THEN = re.compile(
+    r"\Acd\s+((?:'[^'\n]*'|\"[^\"\n$`\\]*\"|[^\s;&|<>()'\"`$\\])+)\s*&&\s*(git\s.*)\Z"
+)
+
+
+def push_form(text: str) -> str:
+    """`text` with the two written forms of one push folded into the `git -C` form `simple_push`
+    reads (`_TRAILING_2TO1`, `_CD_THEN`): `cd <tree> && git push … 2>&1` reads as `git -C <tree>
+    push …`. A `cd` target the shell decides (a variable, a glob, `-`, `~user`) or that does not
+    tokenize is left as typed, so the text stays no simple push and keeps the cwd."""
+    text = _TRAILING_2TO1.sub("", text.strip())
+    found = _CD_THEN.match(text)
+    if not found:
+        return text
+    try:
+        words = shlex.split(found.group(1))
+    except ValueError:
+        return text
+    if len(words) != 1 or not words[0] or words[0].startswith("-"):
+        return text
+    target = os.path.expanduser(words[0]) if words[0].startswith("~/") else words[0]
+    if _SHELL_PLACE.search(target) or target.startswith("~"):
+        return text
+    return f"git -C {shlex.quote(target)} {found.group(2)[len('git') :].lstrip()}"
+
+
 def simple_push(text: str) -> list[str] | None:
-    """The argv of `text` when the whole text is exactly one `git [-C <p>]… [--git-dir[=]<p>]
-    [--work-tree[=]<p>] push …`: one segment, split by `shlex` (`simple_argv`: no operator,
-    newline, redirect, substitution or backtick), `git` typed as the first word (no path, wrapper,
-    backslash, quote or assignment in front), only those path options before `push`, and no
-    path the shell decides (a variable, a glob). Anything else, a `shlex` error included, is None."""
+    """The argv of `text` when the whole text, read through `push_form`, is exactly one `git
+    [-C <p>]… [--git-dir[=]<p>] [--work-tree[=]<p>] push …`: one segment, split by `shlex`
+    (`simple_argv`: no operator, newline, redirect, substitution or backtick), `git` typed as the
+    first word (no path, wrapper, backslash, quote or assignment in front), only those path options
+    before `push`, and no path the shell decides (a variable, a glob). Anything else, a `shlex`
+    error included, is None."""
+    text = push_form(text)
     if not re.match(r"git\s", text):
         return None
     argv = simple_argv(text)
@@ -613,7 +646,8 @@ def never(command: str, cwd: str | None, rights: dict | None = None) -> str | No
             if branch and branch in protected_branches(where):
                 return (
                     f"main (a git push from {branch}: from a {branch} checkout a push runs only as "
-                    "one `git -C <own worktree> push …`, without `2>&1`, `&&` or a second segment)"
+                    "one `git -C <own worktree> push …` or `cd <own worktree> && git push …`, "
+                    "a trailing `2>&1` allowed, no second segment)"
                 )
         for where in [cwd, *places]:
             tag = _tags_pushed(text, where)
@@ -637,7 +671,8 @@ def never(command: str, cwd: str | None, rights: dict | None = None) -> str | No
 BRANCH_DELETE_ITEMS = ("delete (git push --delete)", "delete (git push {0})")
 DELETE_FLAG = re.compile(r"--de(?:l(?:e(?:te?)?)?)?|-d")
 DELETE_ONLY = (
-    "a remote branch is deleted only as one `git push origin --delete <branch>…` of its own"
+    "a remote branch is deleted only as one `git push origin --delete <branch>…` of its own "
+    "(`git -C <tree>`, `cd <tree> &&` in front and a trailing `2>&1` allowed)"
 )
 
 

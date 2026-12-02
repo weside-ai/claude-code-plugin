@@ -145,16 +145,6 @@
         ]
       },
       {
-        "matcher": "Agent",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/teammate_gate.py\"",
-            "timeout": 10
-          }
-        ]
-      },
-      {
         "matcher": "Skill",
         "hooks": [
           {
