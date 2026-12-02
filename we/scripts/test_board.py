@@ -2850,7 +2850,7 @@ class TestMoveDoneAtMerge:
             (
                 {
                     "api acme/app:.weside/config.json": RC_CONFIG,
-                    "files": ["docs/plans/PROJ-12-story.md", "README.md", "we/x/SKILL.md"],
+                    "files": ["docs/plans/PROJ-12-story.md", "README.md", "lib/CHANGELOG.md"],
                 },
                 "docs only",
             ),
@@ -2925,6 +2925,20 @@ class TestMoveDoneAtMerge:
                 f"PR {MERGED['url']} lands in acme/app, which has an RC "
                 "(acceptance.receipts_workflow), and changes no file gh lists: "
                 "Done follows the RC (move in_review)",
+            ),
+            (
+                "in_progress",
+                {"7 -R acme/app": pr(files=[{"path": "docs/a.md"}, {"path": "we/x/SKILL.md"}])},
+                ["acme/app#7"],
+                None,
+                "(acceptance.receipts_workflow), and changes we/x/SKILL.md",
+            ),
+            (
+                "in_progress",
+                {"7 -R acme/app": pr(files=[{"path": "AGENTS.md"}])},
+                ["acme/app#7"],
+                None,
+                "(acceptance.receipts_workflow), and changes AGENTS.md",
             ),
             (
                 "in_progress",

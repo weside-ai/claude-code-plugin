@@ -3843,9 +3843,13 @@ def _comment_text(path):
     return text, None
 
 
-# Docs: a Markdown file anywhere or any file under a top-level `docs/`.
+# Docs: any file under a top-level `docs/`, and README.md or CHANGELOG.md anywhere. SKILL.md,
+# AGENTS.md and role cards change behaviour and take the RC.
+_DOC_NAMES = ("README.md", "CHANGELOG.md")
+
+
 def _is_doc(path):
-    return path.endswith(".md") or path.startswith("docs/")
+    return path.startswith("docs/") or path.rsplit("/", 1)[-1] in _DOC_NAMES
 
 
 def _has_rc(repo, root):
