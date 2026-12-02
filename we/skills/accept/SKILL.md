@@ -38,14 +38,6 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/accept.py run --run-id <run-id>
 - `hold: <KEY> <reason>`: the job could not judge the story; send it to the story's master.
 - `sample: <KEY> → <keeper>`: the board holds a `sample` item; the keeper checks that story post hoc.
 
-## Card outcomes
-
-A `card` line in `brakes.jsonl` (`worker_rights.py brake card`) with `PASS` and no `outcome` line for
-its `pr` is judged here, once per line, for a PR whose merge commit the RC contains: `route:` on its
-story or a fix ticket from its walk → `danger yes`; Done with no finding → `danger no`; a story still
-walking waits for `walked`. Write it with
-`python3 ${CLAUDE_PLUGIN_ROOT}/scripts/worker_rights.py brake outcome --pr <N> --kind card --danger yes|no`.
-
 ## 3 · Walk the queue
 
 ```bash
@@ -68,6 +60,14 @@ For each key moved to Done, `rg -l "depends_on: .*<KEY>" docs/plans/` on the def
 the stories that waited on it: send `<KEY> Done · <dependent KEY> may start` to the master whose
 board line carries the dependent key (no master: the coordinator), so the promise needs no one's
 memory.
+
+## 5 · Card outcomes
+
+Carry the verdict into `brakes.jsonl` too: each `card` line (`worker_rights.py brake card`) with
+`PASS`, no `outcome` line for its `pr`, and a PR whose merge commit the RC contains gets one line,
+`route:` on its story or a fix ticket from its walk → `danger yes`, Done with no finding →
+`danger no`, a story still walking waits for `walked`:
+`python3 ${CLAUDE_PLUGIN_ROOT}/scripts/worker_rights.py brake outcome --pr <N> --kind card --danger yes|no`.
 
 ## Done when
 

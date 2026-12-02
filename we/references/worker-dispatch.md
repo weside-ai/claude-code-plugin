@@ -480,9 +480,9 @@ input, not a gate (security owner, 18.11.2026). Right after the post the starter
 - on `BLOCKING`, adds the outcome after the human's answer (`worker_rights.py brake outcome --pr <N>
   --kind card --danger yes|no`): `yes` when a fix story or a held merge followed, `no` when not.
 
-A `PASS` gets its outcome after the merge from whoever judges the shipped code, never from the card
-worker or its starter: `/we:accept` (step Card outcomes), so the 14-day test of L0 § Flow first
-reads a judgment the card did not write.
+A `PASS` gets its outcome from the acceptance of the shipped story, never from the card worker or its
+starter: `/we:accept` § 5 carries the RC's verdict, a story Done at the merge carries `no` in
+`/we:merged`. So the 14-day test of L0 § Flow first reads a judgment the card did not write.
 
 ## Lead checks around a worker
 
