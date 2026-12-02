@@ -8,7 +8,8 @@
 //   coordinator  `$.prompt.submit` as the person; delivered once its user row is stored. No row after 30 s idle since the submit: submit once more,
 //                row `resubmitted`; still none: `delivered: false`. A turn that ends meanwhile is no
 //                miss: the prompt may wait in the queue behind it, and a resubmit then lands twice.
-//   asker        `$.session.send`; `isDelivered: false` (no such name, several, gone) or a held notice
+//   asker        `$.session.send` to the live name of the question's `asker_id` (`askerName`), else the
+//                name it asked under; `isDelivered: false` (no such name, several, gone) or a held notice
 //                later: `delivered: false` with the reason, and a routing prompt to the coordinator
 //                (role `route`, confirmed like the coordinator's).
 //   owner        the question's `owner` (`board.py ask --owner/--component`), `$.session.send` like the
@@ -131,6 +132,16 @@ export type Recipient = { role: BoardDeliveryRole; to: string }
 // Who a line goes to: the coordinator unless the line came from its own chat; the asker unless the line
 // was written in the asker's session or the asker is the coordinator (its prompt carries the answer
 // already). A question no longer on the board, or without `session`, has no asker.
+// The asker's live name: the session whose transcript id is the question's `asker_id` (a session
+// renamed since it asked keeps its id), else the name it asked under.
+export const askerName = (
+  q: { session?: string | null; asker_id?: string | null } | undefined,
+  live: readonly { name?: string | null; sessionId?: string | null }[],
+): string | undefined => {
+  const byId = q?.asker_id ? live.find(s => s.sessionId === q.asker_id && !!s.name)?.name : undefined
+  return byId ?? q?.session ?? undefined
+}
+
 export const recipientsOf = (line: AnswerLine, coordinator: string, asker: string | undefined, owner?: string): Recipient[] => [
   ...(line.via === 'chat' && line.session === coordinator ? [] : [{ role: 'coordinator' as const, to: coordinator }]),
   ...(asker && asker !== coordinator && line.session !== asker ? [{ role: 'asker' as const, to: asker }] : []),
@@ -316,11 +327,14 @@ export const noticeMatches = (text: string, ledger: Ledger): BoardDelivery | und
 // The marker rows a pane writes: per answer newer than the epoch and older than a minute that has no
 // row at all while the coordinator does not run. Its `ts` is the click plus a minute, so two panes
 // write equal rows; the deliverer's own row is newer and supersedes it.
+// A line written in the coordinator's own chat owes it nothing (`recipientsOf`): no marker, or the
+// answer the coordinator gave itself counts as never delivered.
 export const markerRows = (lines: readonly AnswerLine[], ledger: Ledger, coordinator: string, now: number): BoardDelivery[] => {
   const epoch = ledger.epoch
   if (!epoch) return []
   const answered = new Set(Object.values(ledger.rows).map(r => `${r.id}|${r.answer_ts}`))
   return lines
+    .filter(l => !(l.via === 'chat' && l.session === coordinator))
     .filter(l => after(l.ts, epoch) && now - Date.parse(l.ts) >= MARK_AFTER_MS && !answered.has(`${l.id}|${l.ts}`))
     .map(line =>
       rowOf({ line, role: 'coordinator', to: coordinator }, new Date(Date.parse(line.ts) + MARK_AFTER_MS).toISOString(), false, NOT_RUNNING),

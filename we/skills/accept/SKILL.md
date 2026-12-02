@@ -15,8 +15,21 @@ a hand move. When a story is Done: L0 § Lifecycle. Format and files: `${CLAUDE_
 
 ## 1 · Run (the acceptance role, after each RC's receipts job)
 
+Before the run, read the plan of each story In Review for an operator step (a step a person runs
+by hand outside the merge: a backfill, a seed, a setting) and judge it per environment:
+
+- a staging step, or any step due by Done: its done mark in the plan, or the story is held;
+- a prod step the plan schedules after Done: its dated row in the repo's open-items list, or the
+  story is held.
+
+A held story goes in as `--hold <KEY>="operator step <step> (<env>) not marked"`: it stays In
+Review with a `hold:` line, and the next run of the RC without the hold moves it.
+
+- Bad: the backfill never ran on staging, the receipts were green, the story went Done.
+- Good: `--hold AB-12="operator step backfill (staging) not marked"`, the master gets the line.
+
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/accept.py run --run-id <run-id>
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/accept.py run --run-id <run-id> [--hold <KEY>=<reason>]...
 ```
 
 - Pass the run id of the RC's receipts run, never a file: the script checks the run's provenance
@@ -73,6 +86,7 @@ Carry the verdict into `brakes.jsonl` too: each `card` line (`worker_rights.py b
 ## Done when
 
 - [ ] every `done` entry has its row in `board-transitions.jsonl` and its `carry:` ops executed
+- [ ] every story whose operator step lacks its mark for its environment went in as `--hold`
 - [ ] every `route:` and `hold:` line reached its member
 - [ ] every epic whose line this run completed is reported to its master
 - [ ] every story whose `depends_on` names a key moved to Done is reported to its master

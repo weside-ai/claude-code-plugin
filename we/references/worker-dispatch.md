@@ -116,6 +116,13 @@ plus its session id (§ Dev-only worker contract, **Signature**).
   `pytest tests/auth` · `## Limits and when to stop` no push, no migration; stop after the commit ·
   `Worker: AB-12-fix · started-by ab-master`.
 
+`Tools and sources` carries pointers, not copied text: the worker reads the source itself.
+
+- Bad: a ticket host name typed from memory, or a walk's personas pasted from the last brief.
+- Good: `references/ticketing.md` for the ticket system's address (its `cloudId` step), and for a
+  walk or an acceptance the card `roles/acceptance.md`, the repo's seed command for personas and
+  its instruments file, each by its path in the repo.
+
 Every denial of the worker rights brake is one line in `<state dir>/brakes.jsonl`
 (`worker_rights.brake_log`): the count of false alarms. A crash of the brake is a defect, not a
 brake: it fails open with one `crash` line (the exception's class, never its message), and denies only the hard items
@@ -326,8 +333,9 @@ arms; it may run the ready merge line `arm_pr.sh` prints (the worker card).
 - No wait loops and no `sleep` in the foreground: the auto mode holds them as a permission prompt. Wait on
   CI with `watch-pr-checks.sh` in the background (the one wait: quota, lock and interval floor), or for the notification;
   never poll a task file with `tail`/`cat` (a process worker's card says the same: `roles/worker.md`).
-- The worker reads and searches with the Read, Grep and Glob tools on absolute paths, never with
-  `cd <dir> && grep …` or `cat`/`rg` through Bash: a compound `cd` asks for permission and leaves the
+- The worker reads with the Read tool and searches with `rg` through Bash (`rg <pattern> <abs path>`,
+  `rg --files <abs path>` for names), both on absolute paths, never `cd <dir> && …` or `cat`: a
+  worker session has no Grep or Glob tool, and a compound `cd` asks for permission and leaves the
   worker in a tree that is not its own; git runs as `git -C <worktree> …`.
 - The worker implements the plan's phases in order, inline, and never fans implementation out to
   sub-agents: one worktree has one git index, and a second committer races `.git/index.lock`.
