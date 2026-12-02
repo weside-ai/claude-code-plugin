@@ -88,6 +88,7 @@ def never(repo, command):
         f"cd . && {PUSH} --delete feat/done",
         f"{PUSH} --delete feat/done 2>&1",
         f"cd . && {PUSH} --delete feat/done 2>&1",
+        f"cd . && {PUSH} --delete feat/done 2>&1 | tail -1",
     ],
 )
 def test_a_merged_branch_passes(repo, command):
@@ -124,7 +125,8 @@ def test_a_merged_branch_passes_from_a_main_checkout(repo):
         # what is still no form of its own
         (f"cd .; {PUSH} --delete feat/done", {}, "of its own"),
         (f"cd . && {PUSH} --delete feat/done && echo ok", {}, "of its own"),
-        (f"{PUSH} --delete feat/done 2>&1 | tail -1", {}, "of its own"),
+        (f"cd . && {PUSH} --delete feat/open 2>&1 | tail -1", {}, "feat/open ("),
+        (f"{PUSH} --delete feat/done 2>&1 | xargs echo", {}, "of its own"),
         (f"cd $X && {PUSH} --delete feat/done", {}, "of its own"),
     ],
 )

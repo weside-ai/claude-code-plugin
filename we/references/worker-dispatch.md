@@ -408,7 +408,7 @@ Rights: under `worker` the settings allow the push, `gh pr create`, `gh pr edit`
 without a prompt; the gate judges only `arm_pr.sh` (with `WE_ROLE=worker`), a `gh pr edit` removing a
 hold label, and for every owner `gh pr merge` as `--disable-auto` or the `--match-head-commit <checkout
 HEAD>` line while `arm_pr.sh --check` answers `ready` (`scripts/worker_rights.py`, its docstring); the
-never-list stays denied. A worker started in the main checkout pushes only as one `git -C <own worktree> push …` or `cd <own worktree> && git push …`, a trailing `2>&1` allowed, never with a second segment, because only those forms name the tree the gate checks.
+never-list stays denied. A worker started in the main checkout pushes only as one `git -C <own worktree> push …` or `cd <own worktree> && git push …`, a trailing `2>&1 | tail -N` allowed, never with a second segment, because only those forms name the tree the gate checks.
 
 ## Finish sequence (the last writer, before the first push)
 
