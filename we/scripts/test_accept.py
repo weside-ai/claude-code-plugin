@@ -234,6 +234,7 @@ class TestRunDone:
         assert kinds == [
             "Accepted by the receipts job " + TAG + " (https",
             "Oracle",
+            "RC suite",
             "Persona",
         ] + ["Observed"] * 2 + ["Not proven"]
 
@@ -321,6 +322,113 @@ class TestWalkQueue:
         assert capsys.readouterr().out.strip() == "queue: empty"
 
 
+def walked(state_dir, key, *argv, adapter=None):
+    return accept.main(
+        ["--board", str(state_dir / "board.json"), "walked", key, *argv],
+        now=NOW,
+        adapter=adapter,
+    )
+
+
+class TestDoneThenWalk:
+    """Done comes from the RC, the walk follows it in the queue."""
+
+    def test_a_fast_lane_story_moves_on_the_green_rc_suite(self, accepting):
+        with_jira(accepting)
+        in_review(accepting, "PROJ-6")
+        assert accept_run(accepting, FakeGh(verdict=only("PROJ-6"))) == 0
+        assert rows(accepting)[-1]["to"] == "done" and log(accepting) == []
+
+    def test_done_with_a_walk_moves_and_queues_the_walk_once(self, accepting, capsys):
+        with_jira(accepting)
+        in_review(accepting, "PROJ-7")
+        assert accept_run(accepting, FakeGh(verdict=only("PROJ-7"))) == 0
+        out = capsys.readouterr().out
+        assert rows(accepting)[-1]["to"] == "done"
+        assert f"walk: PROJ-7 AC2 new-user · Onboarding (rc {TAG})" in out
+        assert [(o["op"], o["key"]) for o in carry_of(out)] == [
+            ("transition", "PROJ-7"),
+            ("comment", "PROJ-7"),
+        ]
+        [line] = log(accepting)
+        assert (line["outcome"], line["after_done"], line["acs"]) == ("walk", True, ["AC2"])
+        assert queue(accepting) == 0
+        assert capsys.readouterr().out.strip() == f"PROJ-7 AC2 new-user · Onboarding (rc {TAG})"
+        assert accept_run(accepting, FakeGh(verdict=only("PROJ-7"))) == 0
+        assert capsys.readouterr().out.strip() == "skip: PROJ-7 already done"
+        assert len(log(accepting)) == 1
+
+    def test_a_rerun_after_a_done_without_its_walk_line_queues_it(self, accepting, capsys):
+        """A run that stopped between the Done row and the walk line loses no walk."""
+        board.StateDir(accepting / "board.json").append_transition(
+            {"key": "PROJ-7", "to": "done", "rc": TAG}
+        )
+        assert accept_run(accepting, FakeGh(verdict=only("PROJ-7"))) == 0
+        out = capsys.readouterr().out
+        assert "skip: PROJ-7 already done" in out and "walk: PROJ-7 AC2" in out
+        assert [x["outcome"] for x in log(accepting)] == ["walk"]
+
+    @pytest.mark.parametrize("row", [{"to": "done"}, {"to": "done", "rc": "v1.4.0-rc.1"}])
+    def test_a_story_done_before_this_rc_gets_no_new_walk(self, accepting, capsys, row):
+        board.StateDir(accepting / "board.json").append_transition({"key": "PROJ-7", **row})
+        assert accept_run(accepting, FakeGh(verdict=only("PROJ-7"))) == 0
+        assert capsys.readouterr().out.strip() == "skip: PROJ-7 already done"
+        assert log(accepting) == []
+
+    def test_a_hold_earlier_on_the_same_rc_does_not_drop_the_walk(self, accepting, capsys):
+        """Receipts rerun on one RC: first hold, then done with a walk."""
+        in_review(accepting, "PROJ-7")
+        held = only("PROJ-7")
+        held["stories"][0].update(verdict="hold", reason="net not green")
+        assert accept_run(accepting, FakeGh(verdict=held)) == 0
+        assert accept_run(accepting, FakeGh(verdict=only("PROJ-7"))) == 0
+        assert "walk: PROJ-7 AC2" in capsys.readouterr().out
+        assert [x["outcome"] for x in log(accepting)] == ["hold", "walk"]
+
+    def test_walked_closes_the_walk_and_carries_its_comment(self, accepting, capsys):
+        with_jira(accepting)
+        in_review(accepting, "PROJ-7")
+        assert accept_run(accepting, FakeGh(verdict=only("PROJ-7"))) == 0
+        capsys.readouterr()
+        path = accepting / "w.md"
+        path.write_text("Walked Onboarding as new-user.\nNot proven: the small screen")
+        assert walked(accepting, "PROJ-7", "--comment-file", str(path)) == 0
+        out = capsys.readouterr().out
+        assert out.splitlines()[0] == f"walked: PROJ-7 (rc {TAG})"
+        assert [(o["op"], o["key"]) for o in carry_of(out)] == [("comment", "PROJ-7")]
+        assert [x["outcome"] for x in log(accepting)] == ["walk", "walked"]
+        assert queue(accepting) == 0
+        assert capsys.readouterr().out.strip() == "queue: empty"
+        assert rows(accepting)[-1]["to"] == "done"
+
+    def test_walked_refuses_without_an_open_walk_or_a_not_proven_line(self, accepting, capsys):
+        path = accepting / "w.md"
+        path.write_text("Walked it.\nNot proven: the small screen")
+        assert walked(accepting, "PROJ-7", "--comment-file", str(path)) == 1
+        assert "accept.py walked PROJ-7: refused: no open walk" in capsys.readouterr().err
+        in_review(accepting, "PROJ-7")
+        assert accept_run(accepting, FakeGh(verdict=only("PROJ-7"))) == 0
+        capsys.readouterr()
+        path.write_text("Walked it, all fine.")
+        assert walked(accepting, "PROJ-7", "--comment-file", str(path)) == 1
+        assert "has no line `Not proven: <what>`" in capsys.readouterr().err
+        assert [x["outcome"] for x in log(accepting)] == ["walk"]
+
+
+class TestWalkVerdict:
+    def test_walked_refuses_the_walk_of_a_walk_verdict(self, accepting, capsys):
+        """A `walk` verdict holds no Done: its walk stays queued until a later RC's `done`."""
+        in_review(accepting, "PROJ-2")
+        assert accept_run(accepting, FakeGh(verdict=only("PROJ-2"))) == 0
+        capsys.readouterr()
+        path = accepting / "w.md"
+        path.write_text("Walked.\nNot proven: the small screen")
+        assert walked(accepting, "PROJ-2", "--comment-file", str(path)) == 1
+        err = capsys.readouterr().err
+        assert "accept.py walked PROJ-2: refused: a walk verdict" in err
+        assert [x["outcome"] for x in log(accepting)] == ["walk"]
+
+
 class TestRedAndHold:
     @pytest.mark.parametrize(
         "owner, member", [("vic", "vic"), (None, "otto"), ("nobody", "otto"), ("Ada", "ada")]
@@ -368,15 +476,19 @@ class TestRedAndHold:
 
     def test_the_whole_fixture_in_one_run(self, accepting, capsys):
         with_jira(accepting)
-        in_review(accepting, "PROJ-1", "PROJ-2", "PROJ-3", "PROJ-5")
+        in_review(accepting, "PROJ-1", "PROJ-2", "PROJ-3", "PROJ-5", "PROJ-6", "PROJ-7")
         assert accept_run(accepting, FakeGh()) == 0
         out = capsys.readouterr().out.strip().splitlines()
         assert out[-1].startswith("carry: ")
         assert sum(1 for line in out if line.startswith("carry:")) == 1
-        assert [x["outcome"] for x in log(accepting)] == ["walk", "red", "hold"]
+        assert [(x["key"], x["outcome"]) for x in log(accepting)] == [
+            ("PROJ-2", "walk"),
+            ("PROJ-3", "red"),
+            ("PROJ-5", "hold"),
+            ("PROJ-7", "walk"),
+        ]
         assert [(o["op"], o["key"]) for o in carry_of("\n".join(out))] == [
-            ("transition", "PROJ-1"),
-            ("comment", "PROJ-1"),
+            (op, key) for key in ("PROJ-1", "PROJ-6", "PROJ-7") for op in ("transition", "comment")
         ]
 
 

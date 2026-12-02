@@ -76,7 +76,7 @@ def test_every_source_gets_the_same_l0_per_session_kind(tmp_path):
     for kind, env in KINDS.items():
         texts = {context(run(tmp_path, root, env, source=s)) for s in SOURCES}
         assert texts == {full}, kind
-        assert len(full) <= 9_500
+        assert len(full) <= 10_098
 
 
 def test_over_budget_prints_nothing_names_the_file_and_exits_1(tmp_path):
@@ -87,13 +87,13 @@ def test_over_budget_prints_nothing_names_the_file_and_exits_1(tmp_path):
     assert done.returncode == 1
     assert done.stdout == ""
     [line] = done.stderr.splitlines()
-    assert "> 9500; not loaded, read " in line and line.split("read ")[1].startswith(
+    assert "> 10098; not loaded, read " in line and line.split("read ")[1].startswith(
         str(render_process.PROCESS / "L0.md")
     )
 
 
 def test_red_arm_without_the_budget_check_the_over_budget_l0_is_printed(tmp_path):
-    """Control: the same crew through the hook with the 9,500 check removed goes through."""
+    """Control: the same crew through the hook with the 10,098 check removed goes through."""
     data = json.loads(GENERIC.read_text())
     data["local_rules"] = ["r" * 160] * 10
     root = repo(tmp_path, data)
@@ -114,7 +114,7 @@ def test_red_arm_without_the_budget_check_the_over_budget_l0_is_printed(tmp_path
         text=True,
         check=False,
     )
-    assert len(json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]) > 9_500
+    assert len(json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]) > 10_098
 
 
 def test_workers_get_the_short_form_and_a_consultation_the_l0(tmp_path):

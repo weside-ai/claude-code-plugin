@@ -2825,6 +2825,177 @@ class TestMoveDoneAlreadyFixed:
         assert "--already-fixed <owner>/<repo>#<n>" in capsys.readouterr().err
 
 
+RC_CONFIG = {"raw": json.dumps({"acceptance": {"receipts_workflow": ".github/workflows/r.yml"}})}
+LIB = "https://github.com/acme/lib-repo/pull/3"
+
+
+class TestMoveDoneAtMerge:
+    """A story whose PRs all land in repos without an RC, or change only docs, goes to Done at the
+    merge (`/we:merged`), with `Not proven:` and without In Review."""
+
+    def merged_done(self, moving, *refs, comment="Merged.\nNot proven: no RC carries it"):
+        path = moving / "c.md"
+        path.write_text(comment, encoding="utf-8")
+        argv = ["move", KEY, "done", "--comment-file", str(path)]
+        for ref in refs:
+            argv += ["--pr", ref]
+        self.adapter = fake()
+        return act(moving, *argv, adapter=self.adapter)
+
+    @pytest.mark.parametrize(
+        "table, why",
+        [
+            ({}, "no RC"),
+            ({"api acme/app:.weside/config.json": {"raw": "{}"}}, "no RC"),
+            (
+                {
+                    "api acme/app:.weside/config.json": RC_CONFIG,
+                    "files": ["docs/plans/PROJ-12-story.md", "README.md", "lib/CHANGELOG.md"],
+                },
+                "docs only",
+            ),
+        ],
+    )
+    def test_a_story_without_an_rc_or_with_docs_only_goes_done_from_in_progress(
+        self, moving, capsys, table, why
+    ):
+        with_row(moving, KEY, "in_progress")
+        files = [{"path": f} for f in table.pop("files", ["src/app.py"])]
+        gh_answers(moving, {"7 -R acme/app": pr(files=files), **table})
+        assert self.merged_done(moving, "acme/app#7") == 0, capsys.readouterr().err
+        row = transitions(moving)[-1]
+        assert (row["from"], row["to"], row["via"], row["pr"]) == (
+            "in_progress",
+            "done",
+            "merged",
+            [MERGED["url"]],
+        )
+        assert self.adapter.calls[0] == ("move", KEY, "Done")
+        assert self.adapter.calls[1][2].startswith(f"Done at merge: {MERGED['url']} ({why})")
+
+    def test_the_comment_names_each_pr_and_the_walkers_text(self, moving):
+        with_row(moving, KEY, "in_review")
+        gh_answers(
+            moving,
+            {
+                "7 -R acme/app": pr(files=[{"path": "docs/a.md"}]),
+                "api acme/app:.weside/config.json": RC_CONFIG,
+                LIB: pr(url=LIB, files=[{"path": "lib/x.py"}]),
+            },
+        )
+        adapter = fake()
+        path = moving / "c.md"
+        path.write_text("Merged.\nNot proven: no RC carries it", encoding="utf-8")
+        argv = [
+            "move",
+            KEY,
+            "done",
+            "--comment-file",
+            str(path),
+            "--pr",
+            "acme/app#7",
+            "--pr",
+            LIB,
+        ]
+        assert act(moving, *argv, adapter=adapter) == 0
+        _op, _key, text = adapter.calls[-1]
+        assert text.splitlines()[:2] == [
+            f"Done at merge: {MERGED['url']} (docs only)",
+            f"Done at merge: {LIB} (no RC)",
+        ]
+        assert text.endswith("Not proven: no RC carries it")
+
+    @pytest.mark.parametrize(
+        "last, table, refs, comment, message",
+        [
+            (
+                "in_progress",
+                {"7 -R acme/app": pr(files=[{"path": "src/app.py"}, {"path": "docs/a.md"}])},
+                ["acme/app#7"],
+                None,
+                f"PR {MERGED['url']} lands in acme/app, which has an RC "
+                "(acceptance.receipts_workflow), and changes src/app.py: "
+                "Done follows the RC (move in_review)",
+            ),
+            (
+                "in_progress",
+                {"7 -R acme/app": pr(files=[])},
+                ["acme/app#7"],
+                None,
+                f"PR {MERGED['url']} lands in acme/app, which has an RC "
+                "(acceptance.receipts_workflow), and changes no file gh lists: "
+                "Done follows the RC (move in_review)",
+            ),
+            (
+                "in_progress",
+                {"7 -R acme/app": pr(files=[{"path": "docs/a.md"}, {"path": "we/x/SKILL.md"}])},
+                ["acme/app#7"],
+                None,
+                "(acceptance.receipts_workflow), and changes we/x/SKILL.md",
+            ),
+            (
+                "in_progress",
+                {"7 -R acme/app": pr(files=[{"path": "AGENTS.md"}])},
+                ["acme/app#7"],
+                None,
+                "(acceptance.receipts_workflow), and changes AGENTS.md",
+            ),
+            (
+                "in_progress",
+                {"7 -R acme/app": pr(files=[{"path": "docs/a.md"}], changedFiles=140)},
+                ["acme/app#7"],
+                None,
+                "(acceptance.receipts_workflow), and changes more files than gh lists",
+            ),
+            (
+                "in_progress",
+                {"7 -R acme/app": pr(state="OPEN", files=[{"path": "docs/a.md"}])},
+                ["acme/app#7"],
+                None,
+                "PR acme/app#7 is not merged",
+            ),
+            ("in_progress", {}, ["7"], None, "PR 7 is no URL or <owner>/<repo>#<n>"),
+            (
+                "in_progress",
+                {"7 -R acme/app": pr(files=[{"path": "docs/a.md"}])},
+                ["acme/app#7"],
+                "Merged, all fine.",
+                "has no line `Not proven: <what>`",
+            ),
+            (
+                "selected",
+                {"7 -R acme/app": pr(files=[{"path": "docs/a.md"}])},
+                ["acme/app#7"],
+                None,
+                "last move is selected, not in_progress or in_review",
+            ),
+            (
+                "in_progress",
+                {
+                    "7 -R acme/app": pr(files=[{"path": "src/app.py"}]),
+                    "api acme/app:.weside/config.json": {"exit": 1, "stderr": "HTTP 502"},
+                },
+                ["acme/app#7"],
+                None,
+                "PR https://github.com/acme/app/pull/7: acme/app .weside/config.json unreadable: "
+                "HTTP 502",
+            ),
+        ],
+    )
+    def test_refusals(self, moving, capsys, last, table, refs, comment, message):
+        with_row(moving, KEY, last)
+        table = dict(table)
+        table.setdefault("api acme/app:.weside/config.json", RC_CONFIG)
+        gh_answers(moving, table)
+        before = transitions(moving)
+        kwargs = {"comment": comment} if comment else {}
+        assert self.merged_done(moving, *refs, **kwargs) == 1
+        err = capsys.readouterr().err
+        assert err.startswith(f"board.py move {KEY} done: refused: "), err
+        assert message in err, err
+        assert transitions(moving) == before
+
+
 class TestMoveInReview:
     @pytest.mark.parametrize(
         "answer, message",
@@ -3160,10 +3331,6 @@ class TestMoveDone:
             (verdict_entry("PROJ-2"), f"the verdict has no entry for {DONE_KEY}"),
             (verdict_entry(verdict="walk"), "verdict is walk, not done"),
             (
-                verdict_entry(walk=[{"ac": 4, "persona": "p", "screen": "s"}]),
-                "the entry still has a walk",
-            ),
-            (
                 verdict_entry(
                     checks=[
                         {"ac": 1, "persona": "p", "status": "FAIL", "observed": "500"},
@@ -3186,19 +3353,26 @@ class TestMoveDone:
                 "receipt AC2 has no check",
             ),
             (verdict_entry(not_proven=" "), "the entry has no not_proven line"),
+            (verdict_entry(suite=None), "the entry has no green RC suite"),
             (
-                verdict_entry(oracles={"receipt": [], "ci": [], "walk": []}, checks=[]),
-                "the entry names no oracle",
+                verdict_entry("PROJ-6", suite={"passes": False, "line": "suite/full red on aaaa"}),
+                "the entry has no green RC suite (suite/full red on aaaa)",
             ),
+            (
+                verdict_entry("PROJ-6", suite={"passes": "true", "line": "x"}),
+                "the entry has no green RC suite (x)",
+            ),
+            (verdict_entry("PROJ-6", not_proven=""), "the entry has no not_proven line"),
         ],
     )
     def test_a_verdict_entry_that_proves_nothing_is_refused(self, crewed, entry, message):
-        with_row(crewed, DONE_KEY, "in_review")
+        key = entry["key"] if entry["key"] != "PROJ-2" else DONE_KEY
+        with_row(crewed, key, "in_review")
         before_rows = transitions(crewed)
         adapter = ticket_adapter.FakeAdapter()
         with pytest.raises(board.BoardError) as refused:
-            done_in_process(crewed, adapter, entry)
-        assert f"board.py move {DONE_KEY} done: refused: {message}" in str(refused.value)
+            done_in_process(crewed, adapter, entry, key=key)
+        assert f"board.py move {key} done: refused: {message}" in str(refused.value)
         assert transitions(crewed) == before_rows and adapter.calls == []
 
     def test_a_comment_file_moves_via_comment_and_carries_its_text(self, crewed, capsys):
@@ -3250,11 +3424,40 @@ class TestMoveDone:
             "Accepted by the receipts job v1.4.0-rc.2 "
             "(https://example.org/acme/app/actions/runs/4242)",
             "Oracle: receipt AC1, AC2 · ci AC3 (tests/test_export.py::test_export_csv)",
+            "RC suite: suite/full success on aaaaaaaaaaaa",
             "Persona: free-user",
             "Observed: AC1 PASS — 200 with a CSV of 3 rows",
             "Observed: AC2 PASS — 429 after the 6th export",
             "Not proven: the export on a native device",
         ]
+
+    def test_a_fast_lane_entry_moves_on_the_green_rc_suite(self, crewed):
+        """A story without a plan has no receipt or ci oracle; the green RC suite
+        and a `Not proven:` line carry it to Done."""
+        with_row(crewed, "PROJ-6", "in_review")
+        row, ops, _sample = done_in_process(
+            crewed, ticket_adapter.SessionTransport(), verdict_entry("PROJ-6"), key="PROJ-6"
+        )
+        assert (row["to"], row["via"]) == ("done", "receipt")
+        assert ops[1].value.splitlines() == [
+            "Accepted by the receipts job v1.4.0-rc.2 "
+            "(https://example.org/acme/app/actions/runs/4242)",
+            "Oracle: none",
+            "RC suite: suite/full success on aaaaaaaaaaaa",
+            "Persona: none",
+            "Not proven: every AC: fast lane, no plan; the RC suite is the evidence",
+        ]
+
+    def test_an_entry_with_a_walk_moves_and_names_the_walk(self, crewed):
+        """Done comes first, the walk follows (accept.py queues it)."""
+        with_row(crewed, "PROJ-7", "in_review")
+        row, ops, _sample = done_in_process(
+            crewed, ticket_adapter.SessionTransport(), verdict_entry("PROJ-7"), key="PROJ-7"
+        )
+        assert row["to"] == "done"
+        lines = ops[1].value.splitlines()
+        assert "Walk after Done: AC2 new-user · Onboarding" in lines
+        assert lines[-1] == "Not proven: AC2 until its walk"
 
     def test_sample_every_nth(self, crewed):
         set_sample(crewed, 5, keeper="tess")

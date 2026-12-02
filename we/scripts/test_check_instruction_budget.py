@@ -374,7 +374,7 @@ import render_process  # noqa: E402
 
 
 class ProcessRenderTest(unittest.TestCase):
-    """`process-render`: every role's rendered crew process within 9,500 chars; `--role-totals`."""
+    """`process-render`: every role's rendered crew process within 10,098 chars; `--role-totals`."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -441,7 +441,7 @@ class ProcessRenderTest(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertRegex(
             out,
-            r"✗ \.weside/crew\.json: rendered L0 for role master has \d{4,} chars > 9500 "
+            r"✗ \.weside/crew\.json: rendered L0 for role master has \d{4,} chars > 10098 "
             r"\[process-render\]",
         )
         self.assertNotIn("role worker has", out)

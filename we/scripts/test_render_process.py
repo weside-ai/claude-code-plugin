@@ -447,12 +447,12 @@ def test_compose_cuts_hook_output_first_then_head_lines():
     assert len(text) <= rp.BUDGET and sizes["extra-head"] == len(head)
     assert head in text and text.rstrip().endswith("… cut, full output: cmd in /x")
     small = rp.Parts(
-        "master", "C" * 9_000, None, [(Path("/x"), head)], [(Path("/x"), "cmd", hook)]
+        "master", "C" * 9_600, None, [(Path("/x"), head)], [(Path("/x"), "cmd", hook)]
     )
     text, _ = rp.compose(small)
     assert len(text) <= rp.BUDGET and "… cut, full text: /x/AGENTS.md" in text
     with pytest.raises(rp.RenderError, match=r"plus addendum /a\.md has"):
-        rp.compose(rp.Parts("master", "C" * 9_000, (Path("/a.md"), "A" * 600), [], []))
+        rp.compose(rp.Parts("master", "C" * 9_600, (Path("/a.md"), "A" * 600), [], []))
 
 
 def test_limit_key_prefers_the_member_key():
@@ -913,14 +913,16 @@ def test_in_test_lines_only_for_a_crew_that_maps_in_test():
     for role in ("product", "acceptance", "master"):
         assert "in_test" not in rp.render_card(plain, role)
         assert "In Test" not in rp.render_card(plain, role)
-    assert "Never mark a story Done; acceptance does that" in rp.render_card(plain, "product")
+    assert "Never mark a story Done; `/we:accept` or `/we:merged` does" in rp.render_card(
+        plain, "product"
+    )
     mapped = crewlib._merge(
         {**json.loads(GENERIC.read_text()), "board": {"states": {"in_test": "In Test"}}}
     )
     assert "`board.py move <KEY> in_test` from In Review" in rp.render_card(mapped, "acceptance")
     product = rp.render_card(mapped, "product")
     assert "unless your human owns In Test" in product
-    assert "Never mark a story Done; acceptance does that" not in product
+    assert "Never mark a story Done; `/we:accept` or `/we:merged` does" not in product
 
 
 def test_one_human_renders_as_before():

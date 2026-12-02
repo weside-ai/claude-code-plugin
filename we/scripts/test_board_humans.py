@@ -793,6 +793,17 @@ class TestDoneByHumans:
         assert self.done(moving, "In Review") == 1
         assert "Done comes from in_test (owned by bob, cleo)" in capsys.readouterr().err
 
+    def test_done_at_merge_keeps_the_in_test_owner(self, moving, monkeypatch, capsys):
+        """`done --pr` (no RC, docs only) from in_review still goes through In Test's owner."""
+        shared(moving)
+        as_(monkeypatch, "alice", "Tess", role="acceptance")
+        path = moving / "comment.md"
+        path.write_text("Merged.\nNot proven: no RC carries it\n", encoding="utf-8")
+        adapter = ticket_adapter.FakeAdapter({KEY: "In Review"})
+        argv = ["move", KEY, "done", "--comment-file", str(path), "--pr", "acme/app#7"]
+        assert act(moving, *argv, adapter=adapter) == 1
+        assert "Done comes from in_test (owned by bob, cleo)" in capsys.readouterr().err
+
     def test_in_test_comes_from_in_review_by_its_owner(self, moving, monkeypatch, capsys):
         shared(moving)
         as_(monkeypatch, "alice", "Otto")

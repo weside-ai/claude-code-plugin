@@ -700,6 +700,7 @@ adds. Every rule runs before any write; a refusal writes no row, calls no adapte
 | `move <KEY> in_test` | the crew maps an In Test status (`board.states.in_test`, default null: no In Test step) and the key is `in_review`; owned per § Several humans | as above; `the crew maps no in_test status` without the mapping |
 | `move <KEY> in_review --pr REF…` | every `REF` (a URL, `<owner>/<repo>#<n>`, or a bare number) is `MERGED` by `gh pr view` and carries `<KEY>` as a whole token in its head branch or title, or on a body line that starts with `Ticket(s)`, `Refs`, `Closes`, `Fixes`, `Resolves` or `Delivers` followed by a colon or directly by a key (a story delivered by a bundle PR or another story's PR); a bare number is refused as ambiguous when the plan's phases name a `**Repo:**` other than the checkout's `origin` | as above |
 | `move <KEY> done --already-fixed REF [--comment-file FILE]` | from any state but `done`: `REF` (`<owner>/<repo>#<n>` or a URL) is `MERGED` by `gh pr view`, the PR that fixed the story before it was built; the row says `via: already-fixed` and `pr`, the comment names the PR and adds the file's text | as above |
+| `move <KEY> done --pr REF… --comment-file FILE` | `/we:merged` (L0 § Lifecycle): last row `in_progress` or `in_review` (with an owner of `in_test`, § Several humans, only from `in_test`); every `REF` (`<owner>/<repo>#<n>` or a URL) `MERGED` and linked to the key; each either changes only docs (every file of `gh pr view --json files` lies under `docs/` or is a `README.md` or `CHANGELOG.md`; `SKILL.md`, `AGENTS.md` and role cards take the RC) or lands in a repo whose `.weside/config.json` on its default branch has no `acceptance.receipts_workflow` (`gh api …/contents`, a 404 is none); the file holds a `Not proven:` line. The row says `via: merged` and `pr`, the comment opens with one `Done at merge: <url> (docs only\|no RC)` per PR | as above |
 | `move <KEY> done --comment-file FILE` | the key's last row is `in_review` or `in_test` (`last move is <state>, not in_review`; with an owner of `in_test` only `in_test`, § Several humans), and the file holds a line matching `^Not proven:\s*\S`; the row says `via: comment` and the file's text is the comment. A receipts verdict reaches `done` only through `accept.py` (§ Acceptance), which calls `move_done` in process with the entry; the CLI has no `--verdict` | as above |
 
 `select` has no option that waits for, asks
@@ -763,8 +764,9 @@ candidate. The job decides; the board re-checks and moves.
 
 **Verdict.** `accept.json`, version 1, in the run's artifact `staging-receipts-<rc>`: `{version, rc,
 run_id, run_url, stories: [{key, verdict, oracles: {receipt, ci, walk}, ci_tests, checks: [{id, ac,
-persona, status, observed}], walk: [{ac, persona, screen}], not_proven, owner, reason}]}`, `verdict`
-one of `done`, `walk`, `red`, `hold`. The contract fixture is `scripts/fixtures/accept/accept_verdict.json`;
+persona, status, observed}], walk: [{ac, persona, screen}], suite: {passes, line}, not_proven, owner,
+reason}]}`, `verdict` one of `done`, `walk`, `red`, `hold`; `suite` is `main_green.py verdict --json` of
+the RC commit; every `done` entry carries it. The contract fixture is `scripts/fixtures/accept/accept_verdict.json`;
 a writer pins a byte copy of it.
 
 **Provenance.** `accept.py run --run-id <id>` takes a run id, never a file, and reads before any
@@ -780,9 +782,9 @@ writes nothing. Without both config keys it exits 2.
 
 | Verdict | What `run` does | Output |
 |---|---|---|
-| any, last row `done` | nothing | `skip: <KEY> already done` |
-| `done` | `move_done` with the entry: last row `in_review`, `verdict: done`, no walk, every check `PASS` and not `NOT TESTABLE`, every receipt AC checked, a non-empty `not_proven`; the row says `via: receipt` and `rc`; the comment is generated (`Accepted by the receipts job <rc> (<run_url>)`, `Oracle:`, `Persona:`, one `Observed:` per check, `Not proven:`) | the row; a refusal prints `board.py move <KEY> done: refused: <reason>` and the run goes on (exit 1) |
-| `walk` | one `board-accept.jsonl` line `{rc, key, outcome: walk, acs, persona, screen, ts}`, unless the key already has an open walk from any RC | `walk: <queue line>` or `skip: <KEY> walk already queued (rc <rc>)` |
+| any, last row `done` | nothing (a `done` entry of the RC that set Done queues its missing walk line, below) | `skip: <KEY> already done` |
+| `done` | `move_done` with the entry: last row `in_review`, `verdict: done`, `suite.passes: true` (the RC's green suite; with no receipt or ci oracle it alone carries a fast-lane story), every check `PASS` and not `NOT TESTABLE`, every receipt AC checked, a non-empty `not_proven`; the row says `via: receipt` and `rc`; the comment is generated (`Accepted by the receipts job <rc> (<run_url>)`, `Oracle:`, `RC suite:` with a green suite, `Persona:`, one `Observed:` per check, one `Walk after Done:` per walk item, `Not proven:`). Then its walk items become one line `{…, after_done: true}`, once per (key, rc), also when a rerun of the RC whose `done` row (`rc`) lacks it | the row and `walk: <queue line>`; a refusal prints `board.py move <KEY> done: refused: <reason>` and the run goes on (exit 1) |
+| `walk` | one `board-accept.jsonl` line `{rc, key, outcome: walk, acs, persona, screen, ts}`, unless the key already has an open walk from any RC; the story stays In Review and reaches Done with a later RC's `done` entry | `walk: <queue line>` or `skip: <KEY> walk already queued (rc <rc>)` |
 | `red` | one line `{rc, key, outcome: red, finding, owner, ts}`; `owner` is the entry's when it names a crew member, else `roles.coordinator` | `route: <member> <KEY> <check id> FAIL — <observed>` |
 | `hold` | one line `{rc, key, outcome: hold, reason, ts}` | `hold: <KEY> <reason>` |
 
@@ -790,8 +792,7 @@ A (key, rc) already in `board-accept.jsonl` prints `skip: <KEY> <verdict> alread
 a rerun writes nothing twice. Every op of the run goes into one `carry:` last line.
 
 **Queue.** `accept.py queue` prints one `<KEY> AC<n> <persona> · <screen> (rc <rc>)` per open walk
-(a walk line whose key's last transitions row is not `done`), else `queue: empty`. A walk closes with
-`board.py move <KEY> done --comment-file`.
+(a walk line not yet closed), else `queue: empty`. A walk stays open until `accept.py walked <KEY> --comment-file F` closes it (a new line `{outcome: walked}`); a walk line without `after_done` (a `walk` verdict) closes only on Done, `walked` refuses it; one with it closes only on `walked`. A finding is a fix ticket (L0 § Lifecycle).
 
 **Sample.** After a `via: receipt` row, every `acceptance.done_sample`-th such row in the log (the
 crew's `acceptance` block, default 5) adds one `log` entry `{id: S<n>, kind: sample, title: "Sample

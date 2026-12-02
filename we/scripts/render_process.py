@@ -100,7 +100,7 @@ import rule_loading  # noqa: E402
 
 PROCESS = _HERE.parent / "process"
 ROLES = _HERE.parent / "roles"
-BUDGET = 9_500
+BUDGET = 10_098  # below the 11.6 KB output a session showed as a 2 KB preview (AUTHORING.md)
 # the crew notice line, its two newlines included (reserved in every L0 measure); a longer notice
 # keeps NOTICE_HEAD leading characters, then "…", then its end
 NOTICE_CHARS = 160
