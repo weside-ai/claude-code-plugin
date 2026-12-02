@@ -89,7 +89,7 @@ def instruction_files() -> list[str]:
 
 # (row, file, forbidden regex or None, required regex or None); "desc:" reads the description
 CASES = [
-    ("F01", "desc:" + MASTER, r"runs CI once on one PR", r"one PR per story"),
+    ("F01", "desc:" + MASTER, r"runs CI once on one PR", r"one PR per repo and package"),
     ("F02", MASTER, r"serially onto one PR", r"each its own PR"),
     ("F03", "desc:" + EPIC, r"Initiative altitude", r"one outcome serving a goal-file metric"),
     ("F04", EPIC, r"serves a Saga", r"carries `serves: <metric>` of the goal file"),

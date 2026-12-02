@@ -5,7 +5,7 @@
 - **Plans:** an epic (one outcome, serving a metric of your goal file) and its stories, each story
   one PR with a build-ready plan. `/we:epic` writes the epic; a refiner worker writes each story plan.
 - **Build pipeline:** an epic's master (`/we:master`) that starts a refiner worker for a story without
-  a plan and one dev worker per planned story, opens one PR per story and works CI and review
+  a plan and one dev worker per planned story, opens one PR per repo and package and works CI and review
   findings until green.
 - **Crew process (optional):** a crew of companions or people — Product Owner, coordinator, HR,
   Tester, component owners — with one master per epic and workers that build. `/we:setup` writes
@@ -45,7 +45,7 @@ Requirements: Claude Code (2.1.302 or later for the `/flow` pane), Git, Python 3
 
 **Build**
 
-- `/we:master` — the epic's master: a refiner worker where a plan is missing, a build worker where one exists, one PR per story.
+- `/we:master` — the epic's master: a refiner worker where a plan is missing, a build worker where one exists, one PR per repo and package.
 - `/we:plan-story` — writes a build-ready story plan without a user in the room; what a refiner worker runs.
 - `/we:develop` — dev-only worker: implements its chunk, runs local gates, commits, reports.
 - `/we:pr` — opens the PR: merges the base, pushes once, writes the body with AC evidence and the net test delta.

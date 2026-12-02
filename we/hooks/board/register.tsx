@@ -17,7 +17,7 @@ import {
 } from './board'
 import type { Lamp, Liveness, SessionGroup, StartMode } from './board'
 import {
-  NOTICE, REBUILD_ID, RESUBMITTED, STUCK_MS, answerLines, stuckAnswers, askerText, ownerText, starterText, deliveryLine, isMissed, keyOf, ledgerState, markerRows, noticeMatches, pendingLines, promptTextOf, rebuildWaits, rowOf,
+  NOTICE, REBUILD_ID, RESUBMITTED, STUCK_MS, answerLines, askerName, stuckAnswers, askerText, ownerText, starterText, deliveryLine, isMissed, keyOf, ledgerState, markerRows, noticeMatches, pendingLines, promptTextOf, rebuildWaits, rowOf,
   storedHits, transcriptVerdict, versionAtLeast,
 } from './deliver'
 import type { Awaiting, Delivery, Ledger, Seen } from './deliver'
@@ -418,7 +418,8 @@ async function deliverTick($: $, file: string) {
         ...(!l.recommendation && q?.recommendation ? { recommendation: q.recommendation } : {}),
       }
     })
-    const askerOf = (id: string) => c.board.queue.find(q => q.id === id)?.session ?? undefined
+    const sessions = (await read($, live))?.sessions ?? []
+    const askerOf = (id: string) => askerName(c.board.queue.find(q => q.id === id), sessions)
     const ownerOf = (id: string) => c.board.queue.find(q => q.id === id)?.owner ?? undefined
     const windowOf = (name: string | null | undefined) => (name ? c.board.sessions.find(s => s.name === name)?.cwd ?? undefined : undefined)
     const routeOf = (id: string) => {

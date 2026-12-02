@@ -99,9 +99,9 @@ def in_review(state_dir, *keys):
         state.append_transition({"key": key, "to": "in_review"})
 
 
-def accept_run(state_dir, gh, adapter=None, now=NOW):
+def accept_run(state_dir, gh, adapter=None, now=NOW, extra=()):
     return accept.main(
-        ["--board", str(state_dir / "board.json"), "run", "--run-id", RUN_ID],
+        ["--board", str(state_dir / "board.json"), "run", "--run-id", RUN_ID, *extra],
         now=now,
         adapter=adapter,
         gh=gh,
@@ -465,6 +465,34 @@ class TestRedAndHold:
         assert accept_run(accepting, FakeGh(verdict=verdict)) == 0
         assert capsys.readouterr().out.strip() == f"hold: PROJ-5 {reason}"
         assert [(x["outcome"], x["reason"]) for x in log(accepting)] == [("hold", reason)]
+        assert [r["to"] for r in rows(accepting)] == ["in_review"]
+
+    def test_a_caller_hold_keeps_a_done_verdict_in_review_until_a_run_without_it(
+        self, accepting, capsys
+    ):
+        in_review(accepting, "PROJ-1")
+        verdict = only("PROJ-1")
+        assert verdict["stories"][0]["verdict"] == "done"
+        hold = ["--hold", "PROJ-1=operator step backfill (staging) not marked done"]
+        assert accept_run(accepting, FakeGh(verdict=verdict), extra=hold) == 0
+        out = capsys.readouterr().out
+        assert "hold: PROJ-1 operator step backfill (staging) not marked done" in out
+        assert [r["to"] for r in rows(accepting)] == ["in_review"]
+        assert accept_run(accepting, FakeGh(verdict=verdict)) == 0
+        assert [r["to"] for r in rows(accepting)] == ["in_review", "done"]
+
+    def test_a_hold_naming_no_entry_refuses_before_anything_moves(self, accepting, capsys):
+        in_review(accepting, "PROJ-1")
+        hold = ["--hold", "PROJ-21=meant PROJ-1"]
+        assert accept_run(accepting, FakeGh(verdict=only("PROJ-1")), extra=hold) == 1
+        assert "refused: --hold PROJ-21 names no entry of this RC" in capsys.readouterr().err
+        assert [r["to"] for r in rows(accepting)] == ["in_review"]
+
+    @pytest.mark.parametrize("value", ["PROJ-1", "=reason", "PROJ-1="])
+    def test_a_hold_without_key_or_reason_refuses(self, accepting, capsys, value):
+        in_review(accepting, "PROJ-1")
+        assert accept_run(accepting, FakeGh(verdict=only("PROJ-1")), extra=["--hold", value]) == 2
+        assert "is not KEY=REASON" in capsys.readouterr().err
         assert [r["to"] for r in rows(accepting)] == ["in_review"]
 
     def test_a_rerun_logs_red_and_hold_once_per_rc(self, accepting, capsys):

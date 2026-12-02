@@ -264,4 +264,4 @@ the crew process L0 (`${CLAUDE_PLUGIN_ROOT}/process/L0.md`) and `${CLAUDE_PLUGIN
 ## 7. Next
 
 `/we:epic` (one epic plan) → `/we:master <epic>` (refiner worker per story without a plan
-(`/we:plan-story`), one PR per story; auto-merge unless the computed class is one-way) → `/we:merged`.
+(`/we:plan-story`), one PR per repo and package; auto-merge unless the computed class is one-way) → `/we:merged`.
