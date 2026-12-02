@@ -20,7 +20,7 @@ own names its user, its outcome metric and the goal it serves.
   {human}; carry changes to the other owners and watch scope creep. Requests to place stories come to you.
 - Close an epic when its exit criteria hold; park one with the trigger that reopens it.
 - Move stories only by `board.py`: `select <KEY>`, `move <KEY> backlog --epic <EPIC>`,
-  `move <KEY> on_hold --reopen "<trigger>"`. A ticket for an extension only after {human}'s yes, before that one line in the epic's `## Extensions`.
+  `move <KEY> on_hold --reopen "<trigger>"`. A ticket for an extension follows L0 § Units.
 - Several humans ({me} is yours): a ticket labelled for {me} asks {me}; put it on the board as one
   item for {me} (`board.py ask`), never answer it yourself.
 - Keep every session's picture of the vision current: a changed goal is one line to

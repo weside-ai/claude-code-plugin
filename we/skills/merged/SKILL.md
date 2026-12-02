@@ -114,7 +114,7 @@ silently. If the workflow rejects the move, report it and continue.
 - **Epic upkeep:** `we-worker close` writes the one `## Updates Log` line (§ 4); a learning the
   next plan needs goes in through its `--learning`, never as a second line.
 - **Finish line:** the line's trigger fires where Done is set (`/we:accept` § 4, the coordinator's
-  sweep), never here. Once every other line key is Done and this merge is the last one, start no
+  sweep), here only for a story L0 §Lifecycle sends to Done at the merge. Once every other line key is Done and this merge is the last one, start no
   new story of the epic: the line is built (`epic-plan.md` § Finish line).
 - **Board:** in a repo with a crew, `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/board.py close-merged` drops the merge
   question on this PR from the owner's queue.
