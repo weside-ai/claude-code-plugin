@@ -184,7 +184,7 @@ CASES = [
         "F48/F49 successor",
         MERGED,
         r"Done is legitimate here",
-        r"Done comes only from a receipt report",
+        r"never Done \(L0 §Lifecycle\)",
     ),
     ("F24 successor", TEMPLATE, r"^.*saga:|Saga", r"serves: <metric of the goal file>"),
     # review rows of the cut (R*): a contract field or file the cut left without a writer or reader

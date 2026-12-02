@@ -99,11 +99,10 @@ in the statusline.
 
 ## 5 · Tickets on after the merge
 
-The target is In Review, never Done (L0 §Lifecycle: In Review is "PR merged and linked"; Done comes
-only from a receipt report or an acceptance comment). Before carrying the `carry:` line, check the
+The target is In Review, never Done (L0 §Lifecycle). Before carrying the `carry:` line, check the
 link: the ticket names the PR (a remote link, a comment or the PR in its development panel); a
 missing link is added, then the move. Report each ticket as `<KEY> In Review — Done follows
-acceptance (.weside/dod.md if present)`. A story whose work did not land stays where it is.
+the RC (.weside/dod.md if present)`. A story whose work did not land stays where it is.
 
 Ticketing follows `${CLAUDE_PLUGIN_ROOT}/references/ticketing.md` (tool order, body format, transition before comment,
 read-back and retry). `gh issue` has no status, so skip the move; without a ticketing tool, skip
