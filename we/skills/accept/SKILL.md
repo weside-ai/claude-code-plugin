@@ -38,6 +38,14 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/accept.py run --run-id <run-id>
 - `hold: <KEY> <reason>`: the job could not judge the story; send it to the story's master.
 - `sample: <KEY> → <keeper>`: the board holds a `sample` item; the keeper checks that story post hoc.
 
+## Card outcomes
+
+A `card` line in `brakes.jsonl` (`worker_rights.py brake card`) with `PASS` and no `outcome` line for
+its `pr` is judged here, once per line, for a PR whose merge commit the RC contains: `route:` on its
+story or a fix ticket from its walk → `danger yes`; Done with no finding → `danger no`; a story still
+walking waits for `walked`. Write it with
+`python3 ${CLAUDE_PLUGIN_ROOT}/scripts/worker_rights.py brake outcome --pr <N> --kind card --danger yes|no`.
+
 ## 3 · Walk the queue
 
 ```bash
@@ -68,3 +76,4 @@ memory.
 - [ ] every epic whose line this run completed is reported to its master
 - [ ] every story whose `depends_on` names a key moved to Done is reported to its master
 - [ ] every open walk has a worker, or is named in your report with why it waits
+- [ ] every unjudged `PASS` card line of a PR in this RC has its outcome, or waits on a named walk
