@@ -230,7 +230,7 @@ move     moves a story to another state when that state's entry rule holds (docs
          test), `in_review` with every --pr merged and linked (`gh pr view`),
          `in_test` after `in_review`, `done` after an `in_review` or `in_test` row with --comment-file holding a `Not proven:` line (or, in
          process from accept.py, a green verdict entry re-checked here: `move_done`; an entry
-         without a receipt or ci oracle needs `suite.passes: true`, a walk holds no Done), or from
+         with `suite.passes: true` (the RC's green suite), a walk holds no Done), or from
          any state but done with --already-fixed <owner>/<repo>#<n> (a merged PR fixed it
          before it was built; row `via: already-fixed`, `pr`), or from `in_progress` or
          `in_review` with --pr refs each docs only or in a repo without an RC and --comment-file
@@ -3789,14 +3789,12 @@ def verdict_failures(entry, key):
         return [f"verdict is {entry.get('verdict')}, not done"]
     failures = []
     oracles = entry.get("oracles") or {}
-    if not oracles.get("receipt") and not oracles.get("ci") and not suite_green(entry):
-        # a fast-lane story has no plan, so no oracle: the RC's green suite carries it;
-        # a walk holds no Done: accept.py queues it after the move (L0 § Lifecycle)
+    if not suite_green(entry):
+        # Done needs the RC's green suite; it alone carries a fast-lane story (no plan, no
+        # oracle); a walk holds no Done: accept.py queues it after the move (L0 § Lifecycle)
         suite = entry.get("suite") if isinstance(entry.get("suite"), dict) else {}
         line = suite.get("line")
-        failures.append(
-            "the entry names no oracle and no green RC suite" + (f" ({line})" if line else "")
-        )
+        failures.append("the entry has no green RC suite" + (f" ({line})" if line else ""))
     checks = [c for c in entry.get("checks") or [] if isinstance(c, dict)]
     for c in checks:
         observed = str(c.get("observed") or "")

@@ -3353,17 +3353,14 @@ class TestMoveDone:
                 "receipt AC2 has no check",
             ),
             (verdict_entry(not_proven=" "), "the entry has no not_proven line"),
-            (
-                verdict_entry(oracles={"receipt": [], "ci": [], "walk": []}, checks=[]),
-                "the entry names no oracle and no green RC suite",
-            ),
+            (verdict_entry(suite=None), "the entry has no green RC suite"),
             (
                 verdict_entry("PROJ-6", suite={"passes": False, "line": "suite/full red on aaaa"}),
-                "the entry names no oracle and no green RC suite (suite/full red on aaaa)",
+                "the entry has no green RC suite (suite/full red on aaaa)",
             ),
             (
                 verdict_entry("PROJ-6", suite={"passes": "true", "line": "x"}),
-                "the entry names no oracle and no green RC suite (x)",
+                "the entry has no green RC suite (x)",
             ),
             (verdict_entry("PROJ-6", not_proven=""), "the entry has no not_proven line"),
         ],
@@ -3427,6 +3424,7 @@ class TestMoveDone:
             "Accepted by the receipts job v1.4.0-rc.2 "
             "(https://example.org/acme/app/actions/runs/4242)",
             "Oracle: receipt AC1, AC2 · ci AC3 (tests/test_export.py::test_export_csv)",
+            "RC suite: suite/full success on aaaaaaaaaaaa",
             "Persona: free-user",
             "Observed: AC1 PASS — 200 with a CSV of 3 rows",
             "Observed: AC2 PASS — 429 after the 6th export",

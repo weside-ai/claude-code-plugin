@@ -14,6 +14,7 @@
         {"id": "AC2.limit", "ac": 2, "persona": "free-user", "status": "PASS", "observed": "429 after the 6th export"}
       ],
       "walk": [],
+      "suite": {"passes": true, "line": "suite/full success on aaaaaaaaaaaa"},
       "not_proven": "the export on a native device",
       "owner": "ada",
       "reason": null

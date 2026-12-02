@@ -766,7 +766,7 @@ candidate. The job decides; the board re-checks and moves.
 run_id, run_url, stories: [{key, verdict, oracles: {receipt, ci, walk}, ci_tests, checks: [{id, ac,
 persona, status, observed}], walk: [{ac, persona, screen}], suite: {passes, line}, not_proven, owner,
 reason}]}`, `verdict` one of `done`, `walk`, `red`, `hold`; `suite` is `main_green.py verdict --json` of
-the RC commit (optional with a receipt or ci oracle). The contract fixture is `scripts/fixtures/accept/accept_verdict.json`;
+the RC commit; every `done` entry carries it. The contract fixture is `scripts/fixtures/accept/accept_verdict.json`;
 a writer pins a byte copy of it.
 
 **Provenance.** `accept.py run --run-id <id>` takes a run id, never a file, and reads before any
@@ -783,8 +783,8 @@ writes nothing. Without both config keys it exits 2.
 | Verdict | What `run` does | Output |
 |---|---|---|
 | any, last row `done` | nothing (a `done` entry of the RC that set Done queues its missing walk line, below) | `skip: <KEY> already done` |
-| `done` | `move_done` with the entry: last row `in_review`, `verdict: done`, a receipt or ci oracle or `suite.passes: true`, every check `PASS` and not `NOT TESTABLE`, every receipt AC checked, a non-empty `not_proven`; the row says `via: receipt` and `rc`; the comment is generated (`Accepted by the receipts job <rc> (<run_url>)`, `Oracle:`, `RC suite:` with a green suite, `Persona:`, one `Observed:` per check, one `Walk after Done:` per walk item, `Not proven:`). Then its walk items become one line `{…, after_done: true}`, once per (key, rc), also when a rerun of the RC whose `done` row (`rc`) lacks it | the row and `walk: <queue line>`; a refusal prints `board.py move <KEY> done: refused: <reason>` and the run goes on (exit 1) |
-| `walk` | one `board-accept.jsonl` line `{rc, key, outcome: walk, acs, persona, screen, ts}`, unless the key already has an open walk from any RC | `walk: <queue line>` or `skip: <KEY> walk already queued (rc <rc>)` |
+| `done` | `move_done` with the entry: last row `in_review`, `verdict: done`, `suite.passes: true` (the RC's green suite; with no receipt or ci oracle it alone carries a fast-lane story), every check `PASS` and not `NOT TESTABLE`, every receipt AC checked, a non-empty `not_proven`; the row says `via: receipt` and `rc`; the comment is generated (`Accepted by the receipts job <rc> (<run_url>)`, `Oracle:`, `RC suite:` with a green suite, `Persona:`, one `Observed:` per check, one `Walk after Done:` per walk item, `Not proven:`). Then its walk items become one line `{…, after_done: true}`, once per (key, rc), also when a rerun of the RC whose `done` row (`rc`) lacks it | the row and `walk: <queue line>`; a refusal prints `board.py move <KEY> done: refused: <reason>` and the run goes on (exit 1) |
+| `walk` | one `board-accept.jsonl` line `{rc, key, outcome: walk, acs, persona, screen, ts}`, unless the key already has an open walk from any RC; the story stays In Review and reaches Done with a later RC's `done` entry | `walk: <queue line>` or `skip: <KEY> walk already queued (rc <rc>)` |
 | `red` | one line `{rc, key, outcome: red, finding, owner, ts}`; `owner` is the entry's when it names a crew member, else `roles.coordinator` | `route: <member> <KEY> <check id> FAIL — <observed>` |
 | `hold` | one line `{rc, key, outcome: hold, reason, ts}` | `hold: <KEY> <reason>` |
 

@@ -234,6 +234,7 @@ class TestRunDone:
         assert kinds == [
             "Accepted by the receipts job " + TAG + " (https",
             "Oracle",
+            "RC suite",
             "Persona",
         ] + ["Observed"] * 2 + ["Not proven"]
 

@@ -10,7 +10,7 @@ The verdict contract (`accept.json`, version 1; fixture `fixtures/accept/accept_
 `{version, rc, run_id, run_url, stories: [{key, verdict, oracles: {receipt: [n], ci: [n],
 walk: [n]}, ci_tests: {n: test}, checks: [{id, ac, persona, status, observed}], walk: [{ac,
 persona, screen}], suite: {passes, line}, not_proven, owner, reason}]}`. `verdict` is `done`,
-`walk`, `red` or `hold`; `suite` (optional) is `main_green.py verdict --json` of the RC commit.
+`walk`, `red` or `hold`; `suite` is `main_green.py verdict --json` of the RC commit, required for `done`.
 The repo's job writes it into the artifact `staging-receipts-<rc>` of its RC run; this script
 only carries it.
 
