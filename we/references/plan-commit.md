@@ -11,15 +11,15 @@ Every verb that commits a planning document follows this section: `/we:epic`, `/
 1. **Repo fact first.** `.weside/orchestrate.md` § *Where plan commits land*, else the instruction
    files, say where docs land (default branch or a PR). That rule wins over the default below.
 2. **Never the shared main checkout.** Uncommitted edits there are swept into another session's
-   commit. Default: a detached scratch worktree off the default branch, in your scratchpad:
+   commit. Default: after `git fetch origin`, a detached scratch worktree in your scratchpad:
 
    ```bash
-   git fetch origin && git -c core.hooksPath=/dev/null worktree add --detach <scratch> origin/<default>
+   git worktree add --no-checkout --detach <scratch> origin/<default>
+   git -C <scratch> reset --hard
    ```
 
-   Disabling hooks for the `worktree add` keeps a post-checkout bootstrap from building a venv or a
-   database for a tree that carries one file. Commit
-   hooks still run on the commit.
+   `--no-checkout` skips the post-checkout bootstrap (a venv or a database for a
+   one-file tree), `reset --hard` fills the tree without a hook; commit hooks still run.
 3. **Get the file into the scratch tree.** A writer dispatched by the verb writes straight to the
    absolute path inside `<scratch>`. A refiner that carries its plan to Selected commits in its own
    tree, a worktree off the default branch already, and needs no scratch tree. A file written elsewhere (a refiner's `isolation: "worktree"`

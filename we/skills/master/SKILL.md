@@ -2,7 +2,7 @@
 name: master
 description: >
   The epic's master: pulls its Selected stories, starts a refiner worker where a plan is missing and
-  a build worker where one exists, one PR per story and repo. Triggers: "/we:master", "master the epic",
+  a build worker where one exists, one PR per repo and package. Triggers: "/we:master", "master the epic",
   "dispatch the ready stories", "run the phases".
 needs: [ticketing]
 ---
@@ -16,7 +16,7 @@ refiner worker for a story without a plan; start one build worker (`we:dev-mediu
 one, through the template `worker_launch.py backend` prints, as a session of its own in a repo with a crew (`worker-dispatch.md`
 § Worker launch backend). You never build in your own session (one exception: a CI fix of ≤ 5 lines without user-visible text) and never
 through a build subagent: a subagent reads and reviews, never builds. User-visible text never comes from you: its
-owner writes or approves it before a worker builds it. Each story is one PR per repo, in its plan's order (L0 §Units): push once per story, open its PR, follow CI on the poller's lines where you are event-routed, else with `scripts/watch-pr-checks.sh` (`references/session-traps.md` § CI and checks). You never merge by hand; arming auto-merge per
+owner writes or approves it before a worker builds it. Each story is one PR per repo and package, in its plan's order (L0 §Units); a story of several PRs keeps its findings as a numbered list on the ticket, each PR names the numbers it closes, and what is open at the last merge moves to a follow-up ticket. Push once per PR, open it, follow CI on the poller's lines where you are event-routed, else with `scripts/watch-pr-checks.sh` (`references/session-traps.md` § CI and checks). You never merge by hand; arming auto-merge per
 § Close the run (with its `ready` merge) is the human's standing permission (owner 30.09.2026). You stop only for a protected
 action (release, a staging deploy the epic's Orchestration contract does not grant, anything destructive); an open question parks only the chunk it blocks. Every other
 status note goes into the same message as your next tool call. A question for the human is, in a
@@ -124,8 +124,8 @@ fork you cannot settle → write `## Open Fork` and stop". Its limits section en
 ```
 Tree: <absolute path of the tree you were started in> is your only tree; every path you use is absolute and inside it.
 Create no worktree. Never `cd`: not into the main checkout, not into ~/.claude/jobs, nowhere.
-Read, search and write only with the Read, Grep, Glob, Edit and Write tools under Tree; Bash only for the commands
-/we:plan-story names, with absolute paths and no `cd`.
+Read and write only with the Read, Edit and Write tools under Tree, search with `rg <pattern> <abs path>` (a `we-worker`
+session has no Grep or Glob tool); Bash only for `rg` and the commands /we:plan-story names, with absolute paths and no `cd`.
 ```
 
 The refiner gates, lands, runs the Ready panel, fixes within the round cap and selects
@@ -186,7 +186,7 @@ Tests: <test_discipline from .weside/config.json, spelled out; absent → tests 
 Gates: the changed and affected test files, each by path, no -n/xdist; never a directory sweep (CI judges the rest); [critical chunk: run <integration suite> against <database>].
 [Code graph: graphify affected "<symbol>" …]   (only when tools.graphify is true and the chunk changes a symbol called from outside its file)
 Repo constraints: <generated artifacts to regenerate and commit; baselines you leave alone>.
-Tools: read and search with the Read, Grep and Glob tools on absolute paths; never `cd <dir> && grep …` or `cat`/`rg` through Bash.
+Tools: read with the Read tool, search with `rg <pattern> <abs path>` through Bash (a `we-worker` session has no Grep or Glob tool); never `cd <dir> && …` or `cat`.
 ## Limits and when to stop
 Push: no — the Lead pushes once (`Push: yes` only when the Lead cannot push from the worker's tree; no Push line under `PR owner: worker`).
 Scratch: temp files only under <scratchpad>/<name>/, never in the scratchpad root.
@@ -257,6 +257,8 @@ A worker briefed `PR owner: worker` runs steps 2–3 and its fix rounds; you act
    - exit 13 (a failed job never started: zero steps, billing or runner) → no rerun; one line to the
      coordinator with the watcher's annotation.
    - exit 14 (another watcher holds this PR) → nothing to do; its notification carries the result.
+   - exit 16 (a required check of the base never appeared on the head) → not green: look at why the
+     workflow did not run (path filter, disabled), then tell the coordinator.
    Bounds, no `/loop` or `/goal`: ci-review's three rounds; the watcher's 6-h lifetime (exit 9 →
    report); at most three re-arms per PR head; a repeat finding (ci-review § 4) stops and reports.
 6. A conflict the `conflict_gate.py` Stop hook or the watcher (exit 12) names goes back to the PR's worker (merge the
@@ -305,12 +307,10 @@ A worker briefed `PR owner: worker` runs steps 2–3 and its fix rounds; you act
     checking for one migration head, and pushing first. A fix round on an armed PR starts with
     `gh pr merge <PR> --disable-auto` and its worker with `launch --utility`
     (`references/worker-dispatch.md` § Worker launch backend).
-- **Auto retro** only when you can name a concrete, new friction of the run that an instruction change
-  would prevent (a wrong assumption the files should have held, a script that misled, a repeated user
-  correction); round counts alone are no reason (owner 28.10.2026). Then dispatch it per
-  `${CLAUDE_PLUGIN_ROOT}/skills/retro/SKILL.md` § Auto mode with that friction in the brief; it is the
-  one agent that keeps running after the run closes. Otherwise skip it without asking; the closing
-  message says `retro: <friction> | skipped (<reason>)`.
+- **Auto retro** when `/we:merged` § 3 says so, dispatched per
+  `${CLAUDE_PLUGIN_ROOT}/skills/retro/SKILL.md` § Auto mode with the friction in the brief; it is the
+  one agent that keeps running after the run closes. The closing message says
+  `retro: <friction> | skipped (<reason>)`.
 - The closing message starts with `PR #<n> · <branch> · <worktree> · CI <state> · auto-merge|user merge`, then at most
   three items someone owes. For a user merge it is the `/we:standup --branch` output. While a follow-up runs on the
   branch, every message says "do not merge yet". A finding on the run's own diff (a Codex finding, a type error, a

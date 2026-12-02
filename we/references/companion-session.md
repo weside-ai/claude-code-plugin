@@ -61,24 +61,15 @@ under `~/.claude/skills/` shadows it, so a cross-repo role keeps its skill where
 
 `claude --bg` does not carry the launching shell's environment: the session comes from a pre-warmed
 `claude bg-spare` of the `claude daemon` and has the daemon's environment (`/proc/<pid>/environ` of
-the chain). `WESIDE_COMPANION=<Name> claude --bg` is therefore not pinned. A short companion session
-that is not a long-lived master (one person to consult, a role a master needs for an hour) runs in
-the foreground, in a tmux window, on the rotating global login:
+the chain). `WESIDE_COMPANION=<Name> claude --bg` is therefore not pinned.
 
-```bash
-tmux new-window -d -n <Name> "cd <repo> && env -u CLAUDE_CONFIG_DIR WESIDE_COMPANION=<Name> WE_ROLE=worker claude \"\$(cat <brief-file>)\""
-```
-
-`-u CLAUDE_CONFIG_DIR` drops a master's account profile, so the session books on the global login;
-`WE_ROLE=worker` with the pin makes it a consultation, not a master (L0 §Sessions; kind from `session_kind()` in `scripts/crew.py`, read by both SessionStart hooks). `claude stop <id>` finds it only with the same config
-(`env -u CLAUDE_CONFIG_DIR claude stop <id>`). Save its state, then close it.
-
-`scripts/start.py launch <role|member> [--brief <file>] [--fresh] [--consult]` starts a crew member
-the same way from any session, in the background and without tmux: the `claude --bg` call of
+A companion session, a short one too (one person to consult, a role a master needs for an hour),
+starts with `scripts/start.py launch <role|member> [--brief <file>] [--fresh] [--consult]` from any
+session, in the background and without tmux: the `claude --bg` call of
 `we-worker --bg`, the member's name, pin (`$WCLAUDE_PIN` for a member with `"pin": true`) and
 workplace from the crew, `WESIDE_COMPANION`, `WE_ROLE` and `WE_ROLE_ID` in its `--settings` env
 (a `--bg` session has the daemon's environment, not yours), the brief as first message (default:
-read your state). `--consult` makes it a consultation (`WE_ROLE=worker`). A member that runs already
+read your state). `--consult` makes it a consultation, not a master (`WE_ROLE=worker`; L0 §Sessions, kind from `session_kind()` in `scripts/crew.py`). A member that runs already
 is refused with its name: SendMessage to it instead.
 
 ## Name and binding

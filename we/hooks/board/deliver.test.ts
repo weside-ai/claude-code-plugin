@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
-import { answerLines, askerText, BUSY_MAX_MS, deliveryLine, isFinal, keyOf, ledgerState, markerRows, noticeMatches, rebuildWaits, transcriptVerdict, versionAtLeast, writerNote } from './deliver'
+import { answerLines, askerName, askerText, BUSY_MAX_MS, deliveryLine, isFinal, keyOf, ledgerState, markerRows, noticeMatches, rebuildWaits, transcriptVerdict, versionAtLeast, writerNote } from './deliver'
 import type { Awaiting } from './deliver'
 
 type T$ = Parameters<TestBody>[0]
@@ -619,6 +619,25 @@ test('two panes marking at once write equal rows; readers fold them to one, a la
   // A minute is the bound; nothing is marked without an epoch.
   expect(markerRows(lines, ledger, 'coord', T0 + 59_000)).toEqual([])
   expect(markerRows(lines, ledgerState(''), 'coord', T0 + 61_000)).toEqual([])
+})
+
+test('a line from the coordinator\'s own chat gets no marker: it owes the coordinator nothing', () => {
+  const lines = answerLines(
+    [
+      { id: 'Q1', answer: 'accept', ts: iso(T0), session: 'coord', via: 'chat' },
+      { id: 'Q2', answer: 'accept', ts: iso(T0), session: 'other', via: 'chat' },
+      { id: 'Q3', answer: 'deny', ts: iso(T0), session: 'coord' },
+    ].map(l => `${JSON.stringify(l)}\n`).join(''),
+  )
+  expect(markerRows(lines, ledgerState(EPOCH), 'coord', T0 + 61_000).map(r => r.id)).toEqual(['Q2', 'Q3'])
+})
+
+test('the asker is found by its session id under its live name, else by the name it asked under', () => {
+  const live = [{ name: 'ab-12-renamed', sessionId: 'sid-1' }, { name: 'other', sessionId: 'sid-2' }]
+  expect(askerName({ session: 'ab-12', asker_id: 'sid-1' }, live)).toBe('ab-12-renamed')
+  expect(askerName({ session: 'ab-12', asker_id: 'sid-9' }, live)).toBe('ab-12')
+  expect(askerName({ session: 'ab-12' }, live)).toBe('ab-12')
+  expect(askerName(undefined, live)).toBeUndefined()
 })
 
 test('a held notice matches the asker row it names, the quoted id first; other notices match nothing', () => {

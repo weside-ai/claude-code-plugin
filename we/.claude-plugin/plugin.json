@@ -1,6 +1,6 @@
 {
   "name": "we",
-  "description": "Crew process toolkit for Claude Code — epics serving a goal-file metric, one PR per story, an epic master that starts refiner and build workers (/we:master, /we:plan-story, /we:develop), council lenses, CI automation, and optional AI companion augmentation.",
+  "description": "Crew process toolkit for Claude Code — epics serving a goal-file metric, one PR per repo and package, an epic master that starts refiner and build workers (/we:master, /we:plan-story, /we:develop), council lenses, CI automation, and optional AI companion augmentation.",
   "author": {
     "name": "weside.ai",
     "email": "info@weside.ai",
@@ -19,7 +19,7 @@
     "scrum",
     "ai-companion"
   ],
-  "version": "9.67.2",
+  "version": "9.68.1",
   "skills": "./skills",
   "types": "./types/index.d.ts",
   "userConfig": {

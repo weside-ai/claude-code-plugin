@@ -2,7 +2,7 @@
 """Carry a receipts job's verdict onto the board (docs/board.md § Acceptance).
 
 Usage:
-  accept.py [--board FILE] run --run-id ID
+  accept.py [--board FILE] run --run-id ID [--hold KEY=REASON]...
   accept.py [--board FILE] queue
   accept.py [--board FILE] walked KEY --comment-file FILE
 
@@ -31,7 +31,10 @@ run      takes a run id, never a file. Before anything is downloaded it reads, t
          `owner` when it is a crew member, else `roles.coordinator`); `hold` prints `hold: <KEY>
          <reason>`. A (key, rc) already logged is skipped, so a rerun writes nothing twice. One
          `carry:` line holds every op, last. A refused entry prints its lines and the run goes
-         on; the exit is then 1. An unreadable verdict exits 2.
+         on; the exit is then 1. An unreadable verdict exits 2. `--hold KEY=REASON` (repeatable)
+         carries KEY's entry as a `hold` with that reason whatever its verdict, unless KEY is
+         Done already; a KEY the verdict lacks exits 1 before anything moves: the caller's hold for an open operator step (skills/accept § 1); a later
+         run of the same RC without it moves the story to Done.
 queue    the open walks: `<KEY> AC<n> <persona> · <screen> (rc <rc>)` per open walk line, else
          `queue: empty`. A walk line is open until a later `walked` line of its key; one without
          `after_done` also closes when the key's last transitions row is `done`.
@@ -328,17 +331,22 @@ def _carry_done(state, crew, adapter, verdict, entry, now):
     return moved
 
 
-def carry_verdict(state, crew, adapter, verdict, now):
-    """One pass over the entries; returns (ops, refused)."""
+def carry_verdict(state, crew, adapter, verdict, now, holds=None):
+    """One pass over the entries; returns (ops, refused). `holds` ({key: reason}) turns an entry
+    into a `hold` before its verdict is read."""
+    holds = holds or {}
     log, rc = Log(state), verdict.get("rc")
     ops, refused = [], False
     ts = board._iso(now)
-    for entry in verdict["stories"]:
+    for item in verdict["stories"]:
+        entry = item
         key = entry.get("key") if isinstance(entry, dict) else None
         if not isinstance(key, str):
             print("refused: an entry without a key", file=sys.stderr)
             refused = True
             continue
+        if key in holds and (state.last_rows().get(key) or {}).get("to") != "done":
+            entry = {**entry, "verdict": "hold", "reason": holds[key]}
         kind = entry.get("verdict")
         if kind == "done" or (state.last_rows().get(key) or {}).get("to") == "done":
             moved = _carry_done(state, crew, adapter, verdict, entry, now)
@@ -396,7 +404,19 @@ def _toplevel():
     return Path(done.stdout.strip())
 
 
+def holds_of(values):
+    """`--hold KEY=REASON` values as {key: reason}; a value without a key or a reason refuses."""
+    holds = {}
+    for value in values or []:
+        key, _, reason = value.partition("=")
+        if not key.strip() or not reason.strip():
+            raise AcceptError(f"accept.py run: --hold {value!r} is not KEY=REASON", 2)
+        holds[key.strip()] = reason.strip()
+    return holds
+
+
 def cmd_run(state, args, now, adapter, gh):
+    holds = holds_of(args.hold)
     workflow, glob = acceptance_config(_toplevel())
     crew = board.load_crew()
     if adapter is None:
@@ -407,7 +427,13 @@ def cmd_run(state, args, now, adapter, gh):
     gh = gh or Gh()
     tag, _url = provenance(gh, args.run_id, workflow, glob)
     verdict = fetch_verdict(gh, args.run_id, tag)
-    ops, refused = carry_verdict(state, crew, adapter, verdict, now)
+    keys = {e.get("key") for e in verdict["stories"] if isinstance(e, dict)}
+    unknown = sorted(k for k in holds if k not in keys)
+    if unknown:  # a mistyped hold would let the story it meant go Done
+        raise AcceptError(
+            "\n".join(f"refused: --hold {k} names no entry of this RC" for k in unknown), 1
+        )
+    ops, refused = carry_verdict(state, crew, adapter, verdict, now, holds)
     board._print_carry(ops)
     return 1 if refused else 0
 
@@ -457,6 +483,7 @@ def parser():
     verbs = p.add_subparsers(dest="verb", required=True)
     r = verbs.add_parser("run", help="carry the verdict of one RC run")
     r.add_argument("--run-id", dest="run_id", required=True)
+    r.add_argument("--hold", action="append", default=[], metavar="KEY=REASON")
     r.set_defaults(run=cmd_run)
     q = verbs.add_parser("queue", help="the open walks")
     q.set_defaults(run=cmd_queue)
