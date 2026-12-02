@@ -2825,6 +2825,177 @@ class TestMoveDoneAlreadyFixed:
         assert "--already-fixed <owner>/<repo>#<n>" in capsys.readouterr().err
 
 
+RC_CONFIG = {"raw": json.dumps({"acceptance": {"receipts_workflow": ".github/workflows/r.yml"}})}
+LIB = "https://github.com/acme/lib-repo/pull/3"
+
+
+class TestMoveDoneAtMerge:
+    """A story whose PRs all land in repos without an RC, or change only docs, goes to Done at the
+    merge (`/we:merged`), with `Not proven:` and without In Review."""
+
+    def merged_done(self, moving, *refs, comment="Merged.\nNot proven: no RC carries it"):
+        path = moving / "c.md"
+        path.write_text(comment, encoding="utf-8")
+        argv = ["move", KEY, "done", "--comment-file", str(path)]
+        for ref in refs:
+            argv += ["--pr", ref]
+        self.adapter = fake()
+        return act(moving, *argv, adapter=self.adapter)
+
+    @pytest.mark.parametrize(
+        "table, why",
+        [
+            ({}, "no RC"),
+            ({"api acme/app:.weside/config.json": {"raw": "{}"}}, "no RC"),
+            (
+                {
+                    "api acme/app:.weside/config.json": RC_CONFIG,
+                    "files": ["docs/plans/PROJ-12-story.md", "README.md", "lib/CHANGELOG.md"],
+                },
+                "docs only",
+            ),
+        ],
+    )
+    def test_a_story_without_an_rc_or_with_docs_only_goes_done_from_in_progress(
+        self, moving, capsys, table, why
+    ):
+        with_row(moving, KEY, "in_progress")
+        files = [{"path": f} for f in table.pop("files", ["src/app.py"])]
+        gh_answers(moving, {"7 -R acme/app": pr(files=files), **table})
+        assert self.merged_done(moving, "acme/app#7") == 0, capsys.readouterr().err
+        row = transitions(moving)[-1]
+        assert (row["from"], row["to"], row["via"], row["pr"]) == (
+            "in_progress",
+            "done",
+            "merged",
+            [MERGED["url"]],
+        )
+        assert self.adapter.calls[0] == ("move", KEY, "Done")
+        assert self.adapter.calls[1][2].startswith(f"Done at merge: {MERGED['url']} ({why})")
+
+    def test_the_comment_names_each_pr_and_the_walkers_text(self, moving):
+        with_row(moving, KEY, "in_review")
+        gh_answers(
+            moving,
+            {
+                "7 -R acme/app": pr(files=[{"path": "docs/a.md"}]),
+                "api acme/app:.weside/config.json": RC_CONFIG,
+                LIB: pr(url=LIB, files=[{"path": "lib/x.py"}]),
+            },
+        )
+        adapter = fake()
+        path = moving / "c.md"
+        path.write_text("Merged.\nNot proven: no RC carries it", encoding="utf-8")
+        argv = [
+            "move",
+            KEY,
+            "done",
+            "--comment-file",
+            str(path),
+            "--pr",
+            "acme/app#7",
+            "--pr",
+            LIB,
+        ]
+        assert act(moving, *argv, adapter=adapter) == 0
+        _op, _key, text = adapter.calls[-1]
+        assert text.splitlines()[:2] == [
+            f"Done at merge: {MERGED['url']} (docs only)",
+            f"Done at merge: {LIB} (no RC)",
+        ]
+        assert text.endswith("Not proven: no RC carries it")
+
+    @pytest.mark.parametrize(
+        "last, table, refs, comment, message",
+        [
+            (
+                "in_progress",
+                {"7 -R acme/app": pr(files=[{"path": "src/app.py"}, {"path": "docs/a.md"}])},
+                ["acme/app#7"],
+                None,
+                f"PR {MERGED['url']} lands in acme/app, which has an RC "
+                "(acceptance.receipts_workflow), and changes src/app.py: "
+                "Done follows the RC (move in_review)",
+            ),
+            (
+                "in_progress",
+                {"7 -R acme/app": pr(files=[])},
+                ["acme/app#7"],
+                None,
+                f"PR {MERGED['url']} lands in acme/app, which has an RC "
+                "(acceptance.receipts_workflow), and changes no file gh lists: "
+                "Done follows the RC (move in_review)",
+            ),
+            (
+                "in_progress",
+                {"7 -R acme/app": pr(files=[{"path": "docs/a.md"}, {"path": "we/x/SKILL.md"}])},
+                ["acme/app#7"],
+                None,
+                "(acceptance.receipts_workflow), and changes we/x/SKILL.md",
+            ),
+            (
+                "in_progress",
+                {"7 -R acme/app": pr(files=[{"path": "AGENTS.md"}])},
+                ["acme/app#7"],
+                None,
+                "(acceptance.receipts_workflow), and changes AGENTS.md",
+            ),
+            (
+                "in_progress",
+                {"7 -R acme/app": pr(files=[{"path": "docs/a.md"}], changedFiles=140)},
+                ["acme/app#7"],
+                None,
+                "(acceptance.receipts_workflow), and changes more files than gh lists",
+            ),
+            (
+                "in_progress",
+                {"7 -R acme/app": pr(state="OPEN", files=[{"path": "docs/a.md"}])},
+                ["acme/app#7"],
+                None,
+                "PR acme/app#7 is not merged",
+            ),
+            ("in_progress", {}, ["7"], None, "PR 7 is no URL or <owner>/<repo>#<n>"),
+            (
+                "in_progress",
+                {"7 -R acme/app": pr(files=[{"path": "docs/a.md"}])},
+                ["acme/app#7"],
+                "Merged, all fine.",
+                "has no line `Not proven: <what>`",
+            ),
+            (
+                "selected",
+                {"7 -R acme/app": pr(files=[{"path": "docs/a.md"}])},
+                ["acme/app#7"],
+                None,
+                "last move is selected, not in_progress or in_review",
+            ),
+            (
+                "in_progress",
+                {
+                    "7 -R acme/app": pr(files=[{"path": "src/app.py"}]),
+                    "api acme/app:.weside/config.json": {"exit": 1, "stderr": "HTTP 502"},
+                },
+                ["acme/app#7"],
+                None,
+                "PR https://github.com/acme/app/pull/7: acme/app .weside/config.json unreadable: "
+                "HTTP 502",
+            ),
+        ],
+    )
+    def test_refusals(self, moving, capsys, last, table, refs, comment, message):
+        with_row(moving, KEY, last)
+        table = dict(table)
+        table.setdefault("api acme/app:.weside/config.json", RC_CONFIG)
+        gh_answers(moving, table)
+        before = transitions(moving)
+        kwargs = {"comment": comment} if comment else {}
+        assert self.merged_done(moving, *refs, **kwargs) == 1
+        err = capsys.readouterr().err
+        assert err.startswith(f"board.py move {KEY} done: refused: "), err
+        assert message in err, err
+        assert transitions(moving) == before
+
+
 class TestMoveInReview:
     @pytest.mark.parametrize(
         "answer, message",

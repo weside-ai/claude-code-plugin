@@ -104,6 +104,12 @@ link: the ticket names the PR (a remote link, a comment or the PR in its develop
 missing link is added, then the move. Report each ticket as `<KEY> In Review — Done follows
 the RC (.weside/dod.md if present)`. A story whose work did not land stays where it is.
 
+**Done at merge** (no RC, docs only): write the comment with a `Not proven: <what>` line, then
+`python3 ${CLAUDE_PLUGIN_ROOT}/scripts/board.py move <KEY> done --pr <owner>/<repo>#<n> … --comment-file <comment.md>`
+with every PR of the story. The board checks each PR (docs only, or its repo has no
+`acceptance.receipts_workflow`); a refusal names the PR that needs the RC: move it to In Review instead.
+A story Done here runs the two steps of `/we:accept` § 4 (finish line, dependent stories) itself.
+
 Ticketing follows `${CLAUDE_PLUGIN_ROOT}/references/ticketing.md` (tool order, body format, transition before comment,
 read-back and retry). `gh issue` has no status, so skip the move; without a ticketing tool, skip
 silently. If the workflow rejects the move, report it and continue.
