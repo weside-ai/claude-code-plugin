@@ -99,7 +99,7 @@ in the statusline.
 
 ## 5 · Tickets on after the merge
 
-The target is In Review, never Done (L0 §Lifecycle). Before carrying the `carry:` line, check the
+The target is In Review, never Done, except as L0 §Lifecycle names (no RC, docs only). Before carrying the `carry:` line, check the
 link: the ticket names the PR (a remote link, a comment or the PR in its development panel); a
 missing link is added, then the move. Report each ticket as `<KEY> In Review — Done follows
 the RC (.weside/dod.md if present)`. A story whose work did not land stays where it is.

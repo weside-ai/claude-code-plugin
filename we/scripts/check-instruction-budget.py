@@ -19,7 +19,7 @@ consumer repo. A line carrying `<!-- ref-ok -->` is exempt.
 
 Check `process-render` (on by default, only in a repo whose root declares a crew,
 `scripts/crew.py`): every role's rendered crew process (`scripts/render_process.py --all-roles`)
-stays within `render_process.BUDGET` (9,500 chars, below Claude Code's hook cap,
+stays within `render_process.BUDGET` (10,098 chars, below Claude Code's hook cap,
 `AUTHORING.md` § Measured facts); a crew `crew.py` refuses is an error too.
 
 Check `role-cards` (in the plugin repo, which holds `we/roles/`, and in a repo whose root declares

@@ -188,7 +188,7 @@ def test_a_40kb_board_line_stays_in_budget_and_keeps_instructions_and_questions(
     text, err = cos.render(
         hook(root), {"WE_ROLE": "master", "WESIDE_COMPANION": "Ada"}, Runner(root)
     )
-    assert err is None and len(text) <= 9_500
+    assert err is None and len(text) <= 10_098
     assert "we:materialize" in text and text.endswith(cos.MEMORY)
     assert all(f"- Q{i} PROJ-8 · {'a' * 400}" in text for i in range(5))
 

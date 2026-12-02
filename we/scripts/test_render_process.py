@@ -447,12 +447,12 @@ def test_compose_cuts_hook_output_first_then_head_lines():
     assert len(text) <= rp.BUDGET and sizes["extra-head"] == len(head)
     assert head in text and text.rstrip().endswith("… cut, full output: cmd in /x")
     small = rp.Parts(
-        "master", "C" * 9_000, None, [(Path("/x"), head)], [(Path("/x"), "cmd", hook)]
+        "master", "C" * 9_600, None, [(Path("/x"), head)], [(Path("/x"), "cmd", hook)]
     )
     text, _ = rp.compose(small)
     assert len(text) <= rp.BUDGET and "… cut, full text: /x/AGENTS.md" in text
     with pytest.raises(rp.RenderError, match=r"plus addendum /a\.md has"):
-        rp.compose(rp.Parts("master", "C" * 9_000, (Path("/a.md"), "A" * 600), [], []))
+        rp.compose(rp.Parts("master", "C" * 9_600, (Path("/a.md"), "A" * 600), [], []))
 
 
 def test_limit_key_prefers_the_member_key():

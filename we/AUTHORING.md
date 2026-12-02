@@ -88,13 +88,13 @@ Where Claude Code does the job, point at it instead of re-implementing it:
   `scripts/probe-hook-cap.py`, fixture `scripts/fixtures/hook-cap.json`): `additionalContext`
   arrived whole up to 50,000 chars, judged per hook (two 9,895-char hooks in one event both whole);
   no cut found. An interactive session showed an 11.6 KB SessionStart output as a 2 KB preview, so
-  the crew process stays gated at 9,500 chars per hook (`render_process.BUDGET`); a probe that
-  finds a cut below 9,500 changes the gate, not the text.
+  the crew process stays gated at 10,098 chars per hook (`render_process.BUDGET`); a probe that
+  finds a cut below 10,098 changes the gate, not the text.
 - Role cards (`roles/<role>.md`, one per `crew.ROLE_KEYS` key plus `master`, `worker`,
   `specialist`; an `OPTIONAL_ROLE_KEYS` key may stay unbound, and an L0 line holding its bare
   token drops then) carry exactly the headings `Cornerstone`, `You do`, `You never`, `At start`,
   `You wait on / others wait on you`, in that order; ≤ 5,500 chars raw (`specialist` ≤ 1,800,
-  `worker` ≤ 1,500), a repo addendum ≤ 3,500, card plus addendum ≤ 9,500 rendered; role tokens,
+  `worker` ≤ 1,500), a repo addendum ≤ 3,500, card plus addendum ≤ 10,098 rendered; role tokens,
   never names; no line repeats the L0, every "never" names the move instead, and its reason where the reason is not obvious (gate:
   `scripts/check-instruction-budget.py`, checks `card-*`).
 

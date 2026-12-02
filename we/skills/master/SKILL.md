@@ -330,7 +330,7 @@ A worker briefed `PR owner: worker` runs steps 2–3 and its fix rounds; you act
   `${CLAUDE_PLUGIN_ROOT}/references/companion-session.md` § Writeback.
 - An epic run: `/we:merged` writes the epic's Updates Log line (`we-worker close`); the next story
   does not wait on any further upkeep. Pull only keys on the epic's `line:`; work a worker finds beyond it becomes an `## Extensions` entry,
-  never a story or a phase. On `finish line reached`, post "good as is?" on the board per `epic-plan.md` § Finish line (`board.py ask`) and tell the coordinator in one line; from then on start no worker for this
+  never a story or a phase. On `finish line reached`, post "good as is?" on the board per L0 § Units (`board.py ask`) and tell the coordinator in one line; from then on start no worker for this
   epic until the human's answer comes back. An epic without `line:`: draw it first (a proposal through
   the coordinator, approved like a new epic). After a compact, rebuild state
   from the epic, git, the PRs and the tickets, never from the summary. The epic on the default
