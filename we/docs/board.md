@@ -791,8 +791,7 @@ A (key, rc) already in `board-accept.jsonl` prints `skip: <KEY> <verdict> alread
 a rerun writes nothing twice. Every op of the run goes into one `carry:` last line.
 
 **Queue.** `accept.py queue` prints one `<KEY> AC<n> <persona> · <screen> (rc <rc>)` per open walk
-(a walk line whose key's last transitions row is not `done`), else `queue: empty`. A walk closes with
-`board.py move <KEY> done --comment-file`.
+(a walk line not yet closed), else `queue: empty`. A walk stays open until `accept.py walked <KEY> --comment-file F` closes it (a new line `{outcome: walked}`); Done closes no walk any more (old walk lines without `after_done` a Done still closes). A finding is a fix ticket (L0 § Lifecycle).
 
 **Sample.** After a `via: receipt` row, every `acceptance.done_sample`-th such row in the log (the
 crew's `acceptance` block, default 5) adds one `log` entry `{id: S<n>, kind: sample, title: "Sample

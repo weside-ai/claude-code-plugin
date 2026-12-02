@@ -46,22 +46,15 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/accept.py queue
 
 One line per open walk: `<KEY> AC<n> <persona> · <screen> (rc <rc>)`. Start one acceptance worker
 per line through the template `worker_launch.py backend` prints with the agent `we:lens-acceptance`, the persona and the
-screen. Its comment names what it observed and carries a `Not proven: <what>` line; then:
-
-```bash
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/board.py move <KEY> done --comment-file <comment.md>
-```
-
-A story with no built commit in any RC range (another repo, docs only) closes the same way, with
-its own evidence in the comment.
+screen, bundled per RC. A walk holds no Done: its comment names what it observed and carries a `Not proven: <what>` line;
+a finding becomes a fix ticket in the story's epic (L0 § Release), no exception for money, auth or tenant. Close each walk with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/accept.py walked <KEY> --comment-file <comment.md>`.
 
 ## 4 · Finish lines
 
 For each epic whose story moved to Done in this run and whose plan has `line:`, run
 `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/epic_state.py line <epic plan>`. On `finish line reached`, send
 `finish line reached · <EPIC> · <line_goal>` to the epic's master (no master: the coordinator); the
-master posts "good as is?" on the board itself and tells the coordinator
-(`references/epic-plan.md` § Finish line).
+master posts "good as is?" (`references/epic-plan.md` § Finish line).
 
 For each key moved to Done, `rg -l "depends_on: .*<KEY>" docs/plans/` on the default branch names
 the stories that waited on it: send `<KEY> Done · <dependent KEY> may start` to the master whose
