@@ -257,6 +257,8 @@ A worker briefed `PR owner: worker` runs steps 2–3 and its fix rounds; you act
    - exit 13 (a failed job never started: zero steps, billing or runner) → no rerun; one line to the
      coordinator with the watcher's annotation.
    - exit 14 (another watcher holds this PR) → nothing to do; its notification carries the result.
+   - exit 16 (a required check of the base never appeared on the head) → not green: look at why the
+     workflow did not run (path filter, disabled), then tell the coordinator.
    Bounds, no `/loop` or `/goal`: ci-review's three rounds; the watcher's 6-h lifetime (exit 9 →
    report); at most three re-arms per PR head; a repeat finding (ci-review § 4) stops and reports.
 6. A conflict the `conflict_gate.py` Stop hook or the watcher (exit 12) names goes back to the PR's worker (merge the

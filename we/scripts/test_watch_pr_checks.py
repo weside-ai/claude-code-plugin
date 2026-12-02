@@ -224,6 +224,51 @@ def test_no_checks_ever_registered_times_out(tmp_path):
     assert (code, out) == (4, [f"no checks on {SHA} after 0s"])
 
 
+def _only_preview():
+    return {
+        "headRefOid": SHA,
+        "statusCheckRollup": [
+            {
+                "__typename": "CheckRun",
+                "name": "Supabase Preview",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS",
+            }
+        ],
+    }
+
+
+def test_a_lone_non_required_check_is_not_green_while_required_ones_are_missing(tmp_path):
+    """Red arm (old state: `final … green` on the preview check alone): a missing required check waits."""
+    code, out = run(
+        tmp_path,
+        [_only_preview()],
+        "--fail-fast",
+        required=["Python Lint & Format", "Plugin Validation"],
+        env_extra={"WATCH_REQUIRED_TIMEOUT": "0"},
+    )
+    assert code == 16
+    assert out == [f"no required check on {SHA} after 0s: Plugin Validation, Python Lint & Format"]
+
+
+def test_a_missing_required_check_is_said_once_and_the_watch_goes_on(tmp_path):
+    code, out = run(
+        tmp_path,
+        [_only_preview(), _only_preview(), _green()],
+        required=["Python Lint & Format"],
+    )
+    assert code == 0
+    assert out == [
+        f"waiting {SHA}: required check missing: Python Lint & Format",
+        f"final {SHA}: green · {MERGE}",
+    ]
+
+
+def test_all_required_checks_present_is_green(tmp_path):
+    code, out = run(tmp_path, [_green()], required=["Python Lint & Format"])
+    assert (code, out) == (0, [f"final {SHA}: green · {MERGE}"])
+
+
 def test_gh_failing_every_time_ends_with_its_error(tmp_path):
     code, out = run(tmp_path, ["FAIL"], max_errors="3")
     assert (code, out) == (
@@ -376,7 +421,7 @@ def test_outside_a_repo_every_gh_call_names_the_repo_and_runs_from_the_callers_d
     rest = calls[1:]
     # The quota read is the account's, not the repo's: it carries no -R, but stays in the same dir.
     assert all(c.startswith(f"{tmp_path} | ") for c in rest), rest
-    rest = [c for c in rest if " api rate_limit " not in c]
+    rest = [c for c in rest if " api rate_limit " not in c and " api repos/" not in c]
     assert rest and all(" -R o/r " in c for c in rest), rest
 
 
@@ -401,7 +446,11 @@ def test_from_a_worktree_gh_runs_in_the_main_checkout(tmp_path):
     calls = (tmp_path / "calls.log").read_text().splitlines()
     assert calls[0] == f"{main} | repo view ", calls
     assert all(c.startswith(f"{main} | ") for c in calls[1:]), calls
-    assert all(" -R o/r " in c for c in calls[1:] if " api rate_limit " not in c), calls
+    assert all(
+        " -R o/r " in c
+        for c in calls[1:]
+        if " api rate_limit " not in c and " api repos/" not in c
+    ), calls
 
 
 def test_a_merge_that_removes_the_start_worktree_still_exits_0(tmp_path):
@@ -428,7 +477,11 @@ def test_a_failing_repo_view_falls_back_to_a_github_origin(tmp_path, remote):
     code, out = run(tmp_path, [_green()], cwd=wt, env_extra={"GH_REPO_VIEW_FAIL": "1"})
     assert code == 0, out
     calls = (tmp_path / "calls.log").read_text().splitlines()
-    assert all(" -R acme/app " in c for c in calls[1:] if " api rate_limit " not in c), calls
+    assert all(
+        " -R acme/app " in c
+        for c in calls[1:]
+        if " api rate_limit " not in c and " api repos/" not in c
+    ), calls
 
 
 def test_a_non_github_origin_is_no_fallback(tmp_path):

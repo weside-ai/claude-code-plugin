@@ -67,6 +67,11 @@
 #       a broken `runs-on:` or `if:` fails a job before its first step too, so that stays red)
 #   watcher already running on <repo>#<PR>: <holder> — this one exits      exit 14 (nothing judged:
 #       the holder's notification carries the result)
+#   no required check on <sha> after <n>s: <names>           exit 16 (a required check of the base
+#       (required_checks.sh) is absent from the head's rollup: that is never green. The watch says
+#       `waiting <sha>: required check missing: <names>` once per set and goes on; only after
+#       WATCH_REQUIRED_TIMEOUT, default 3600 s, it ends here. An unreadable or empty required list
+#       says nothing, so a repo without required checks is judged as before)
 # A failed job whose failed-step log names a GitHub/registry 5xx or a network timeout
 # (INFRA_RX) is rerun once (`gh run rerun <id> --failed`, only on its first attempt) with the line
 # `infra: <name> failed on "<match>" — rerun once (run <id>)`, and counts as pending again.
@@ -156,6 +161,7 @@ CODEX_CHECK=${WATCH_CODEX_CHECK:-Codex Review}
 CODEX_READS=${WATCH_CODEX_READS:-10}
 REVIEW_RX=${WATCH_REVIEW_RX:-review}
 NO_RUN_TIMEOUT=${WATCH_NO_RUN_TIMEOUT:-600}
+REQUIRED_TIMEOUT=${WATCH_REQUIRED_TIMEOUT:-3600}
 MAX_INTERVAL=${WATCH_MAX_INTERVAL:-300}
 # A failed job is infra, not code, when its failed-step log says so (case-insensitive).
 # Anchored on runner and registry phrasing, so a failing assertion on a 500 is no infra.
@@ -523,8 +529,24 @@ watch_head() {  # (re)start the per-head state: on start and, with --until-merge
   rm -f "${LOGS:?}"/* 2>/dev/null
   WAITING=""
   OFF_SAID=""
+  MISSING_SAID=""
+  REQ_NAMES=""
 }
 watch_head
+missing_required() {  # the required checks of the base absent from the rollup rows (stdin: ROWS), one per line
+  local names base
+  if [ -z "$REQ_NAMES" ]; then  # read once per head: it is REST, and a rule change mid-watch is rules_news' business
+    base=$(field 8)
+    REQ_NAMES=$("$(dirname "${BASH_SOURCE[0]}")/required_checks.sh" --repo "$REPO" ${base:+"$base"}) || { REQ_NAMES=""; return 0; }
+  fi
+  names=$REQ_NAMES
+  [ -n "$names" ] || return 0
+  local have; have=$(cut -f2)
+  while IFS= read -r n; do
+    [ -n "$n" ] && ! grep -qxF -- "$n" <<<"$have" && echo "$n"
+  done <<<"$names"
+  return 0
+}
 runs_read() {  # the head's workflow runs into RUNROWS: REST, so only when the rollup needs them
   gh_try RUNROWS run list -R "$REPO" --commit "$SHA" --limit 100 --json databaseId,attempt,status,conclusion,workflowName,event,createdAt --jq "$RUNS"
 }
@@ -620,6 +642,20 @@ while :; do
       fi
       if [ $((NOW - START)) -ge "$REGISTER_TIMEOUT" ]; then
         echo "no checks on $SHA after ${REGISTER_TIMEOUT}s"; exit 4
+      fi
+    fi
+    # A required check of the base that is not in the rollup at all is open work, never green
+    # (a lone non-required check, such as a preview deployment, must not read as the verdict).
+    MISSING=""
+    if [ -n "$LIVE" ] && [ -z "$MERGED_EARLY" ] && [ -z "$FAILED" ]; then
+      MISSING=$(missing_required <<<"$ROWS" | paste -sd, - | sed 's/,/, /g')
+      if [ -n "$MISSING" ]; then
+        PENDING=1
+        if [ $((NOW - START)) -ge "$REQUIRED_TIMEOUT" ]; then
+          echo "no required check on $SHA after ${REQUIRED_TIMEOUT}s: $MISSING"; exit 16
+        fi
+        [ "$MISSING_SAID" = "$SHA $MISSING" ] || echo "waiting $SHA: required check missing: $MISSING"
+        MISSING_SAID="$SHA $MISSING"
       fi
     fi
     SNAP="$(sort <<<"$STATE")"$'\n--\n'"$(sort <<<"$RUNROWS")"
