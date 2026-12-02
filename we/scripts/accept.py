@@ -4,11 +4,13 @@
 Usage:
   accept.py [--board FILE] run --run-id ID
   accept.py [--board FILE] queue
+  accept.py [--board FILE] walked KEY --comment-file FILE
 
 The verdict contract (`accept.json`, version 1; fixture `fixtures/accept/accept_verdict.json`):
 `{version, rc, run_id, run_url, stories: [{key, verdict, oracles: {receipt: [n], ci: [n],
 walk: [n]}, ci_tests: {n: test}, checks: [{id, ac, persona, status, observed}], walk: [{ac,
-persona, screen}], not_proven, owner, reason}]}`. `verdict` is `done`, `walk`, `red` or `hold`.
+persona, screen}], suite: {passes, line}, not_proven, owner, reason}]}`. `verdict` is `done`,
+`walk`, `red` or `hold`; `suite` (optional) is `main_green.py verdict --json` of the RC commit.
 The repo's job writes it into the artifact `staging-receipts-<rc>` of its RC run; this script
 only carries it.
 
@@ -21,15 +23,21 @@ run      takes a run id, never a file. Before anything is downloaded it reads, t
          `expired` or not listed exits 1 with `verdict expired, rerun receipts on the RC`. After
          the download (4) the verdict must name exactly that `rc` and `run_id`.
          Then per entry: a key whose last transitions row is `done` prints `skip: <KEY> already
-         done`; `done` runs `board.move_done` (the board re-checks the entry); `walk` appends
-         one line to board-accept.jsonl (one open line per key across RCs); `red` appends its
+         done`; `done` runs `board.move_done` (the board re-checks the entry) and then queues
+         its `walk` items as one line with `after_done: true` (also on a rerun that finds the
+         key Done without that line); `walk` appends one line to board-accept.jsonl (one open
+         line per key across RCs); `red` appends its
          finding and prints `route: <member> <KEY> <check> FAIL — <reason>` (the entry's
          `owner` when it is a crew member, else `roles.coordinator`); `hold` prints `hold: <KEY>
          <reason>`. A (key, rc) already logged is skipped, so a rerun writes nothing twice. One
          `carry:` line holds every op, last. A refused entry prints its lines and the run goes
          on; the exit is then 1. An unreadable verdict exits 2.
-queue    the open walks: `<KEY> AC<n> <persona> · <screen> (rc <rc>)` per key whose last
-         transitions row is not `done`, else `queue: empty`.
+queue    the open walks: `<KEY> AC<n> <persona> · <screen> (rc <rc>)` per open walk line, else
+         `queue: empty`. A walk line is open until a later `walked` line of its key; one without
+         `after_done` also closes when the key's last transitions row is `done`.
+walked   closes KEY's open walk: the comment file needs a `Not proven:` line; appends `{rc, key,
+         outcome: walked, ts}`, prints `walked: <KEY> (rc <rc>)` and the comment as `carry:`.
+         No open walk or no `Not proven:` line exits 1 and writes nothing.
 """
 
 from __future__ import annotations
@@ -213,14 +221,20 @@ class Log:
         return any(x.get("key") == key and x.get("rc") == rc for x in self.lines())
 
     def open_walks(self):
-        """`{key: first walk line}` for each key whose last transitions row is not `done`."""
+        """`{key: first open walk line}`. A walk closes by a later `walked` line of its key; a
+        walk queued without `after_done` (a `walk` verdict) also closes when the key is Done."""
         last = self.state.last_rows()
         out = {}
         for x in self.lines():
             key = x.get("key")
-            if x.get("outcome") != "walk" or not isinstance(key, str):
+            if not isinstance(key, str):
                 continue
-            if (last.get(key) or {}).get("to") == "done":
+            if x.get("outcome") == "walked":
+                out.pop(key, None)
+                continue
+            if x.get("outcome") != "walk":
+                continue
+            if not x.get("after_done") and (last.get(key) or {}).get("to") == "done":
                 continue
             out.setdefault(key, x)
         return out
@@ -258,9 +272,51 @@ def _queue_line(x):
     return f"{x['key']} {', '.join(x.get('acs') or [])} {x.get('persona')} · {x.get('screen')} (rc {x.get('rc')})"
 
 
+def _queue_after_done(log, entry, rc, ts):
+    """The walk of a `done` entry, queued once per (key, rc) and only while none is open."""
+    key = entry["key"]
+    if not _walk_line(entry)["acs"] or log.logged(key, rc) or key in log.open_walks():
+        return
+    line = log.append(
+        {
+            "rc": rc,
+            "key": key,
+            "outcome": "walk",
+            "after_done": True,
+            **_walk_line(entry),
+            "ts": ts,
+        }
+    )
+    print("walk: " + _queue_line(line))
+
+
+def _carry_done(state, crew, adapter, verdict, entry, now):
+    """An entry whose key is Done already (`skip`), or a `done` entry: the move, then its walk.
+    Returns the move's ops, or None when the board refused it."""
+    key, rc, ts = entry["key"], verdict.get("rc"), board._iso(now)
+    done = entry.get("verdict") == "done"
+    if (state.last_rows().get(key) or {}).get("to") == "done":
+        print(f"skip: {key} already done")
+        if done:  # a run that stopped after the row still queues the walk
+            _queue_after_done(Log(state), entry, rc, ts)
+        return []
+    try:
+        row, moved, sample = board.move_done(
+            state, key, crew, now, adapter, entry=entry, rc=rc, run_url=verdict.get("run_url")
+        )
+    except board.BoardError as exc:
+        print(str(exc), file=sys.stderr)
+        return None
+    print(json.dumps(row, ensure_ascii=False))
+    if sample:
+        print(sample)
+    _queue_after_done(Log(state), entry, rc, ts)
+    return moved
+
+
 def carry_verdict(state, crew, adapter, verdict, now):
     """One pass over the entries; returns (ops, refused)."""
-    log, rc, run_url = Log(state), verdict.get("rc"), verdict.get("run_url")
+    log, rc = Log(state), verdict.get("rc")
     ops, refused = [], False
     ts = board._iso(now)
     for entry in verdict["stories"]:
@@ -270,22 +326,12 @@ def carry_verdict(state, crew, adapter, verdict, now):
             refused = True
             continue
         kind = entry.get("verdict")
-        if (state.last_rows().get(key) or {}).get("to") == "done":
-            print(f"skip: {key} already done")
-            continue
-        if kind == "done":
-            try:
-                row, moved, sample = board.move_done(
-                    state, key, crew, now, adapter, entry=entry, rc=rc, run_url=run_url
-                )
-            except board.BoardError as exc:
-                print(str(exc), file=sys.stderr)
+        if kind == "done" or (state.last_rows().get(key) or {}).get("to") == "done":
+            moved = _carry_done(state, crew, adapter, verdict, entry, now)
+            if moved is None:
                 refused = True
-                continue
-            print(json.dumps(row, ensure_ascii=False))
-            if sample:
-                print(sample)
-            ops += moved
+            else:
+                ops += moved
             continue
         if kind not in VERDICTS:
             print(
@@ -358,6 +404,32 @@ def cmd_queue(state, args, now, adapter, gh):
     return 0
 
 
+def cmd_walked(state, args, now, adapter, gh):
+    """Close the key's open walk with the walker's comment (a `Not proven:` line)."""
+    head = f"accept.py walked {args.key}: refused:"
+    log = Log(state)
+    walk = log.open_walks().get(args.key)
+    if walk is None:
+        raise AcceptError(f"{head} no open walk (accept.py queue)")
+    try:
+        text = Path(args.comment_file).read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise AcceptError(f"{head} --comment-file {args.comment_file}: {exc.strerror}") from None
+    if not board.NOT_PROVEN.search(text):
+        raise AcceptError(
+            f"{head} --comment-file {args.comment_file} has no line `Not proven: <what>`"
+        )
+    if adapter is None:
+        try:
+            adapter = ticket_adapter.adapter_for(board.load_crew())
+        except ValueError as exc:
+            raise AcceptError(f"crew: {exc}", 2) from None
+    log.append({"rc": walk.get("rc"), "key": args.key, "outcome": "walked", "ts": board._iso(now)})
+    print(f"walked: {args.key} (rc {walk.get('rc')})")
+    board._print_carry(adapter.comment(args.key, text))
+    return 0
+
+
 def parser():
     p = argparse.ArgumentParser(prog="accept.py", description="Carry a receipts job's verdict.")
     p.add_argument(
@@ -369,6 +441,10 @@ def parser():
     r.set_defaults(run=cmd_run)
     q = verbs.add_parser("queue", help="the open walks")
     q.set_defaults(run=cmd_queue)
+    w = verbs.add_parser("walked", help="close a key's open walk with its comment")
+    w.add_argument("key")
+    w.add_argument("--comment-file", dest="comment_file", required=True)
+    w.set_defaults(run=cmd_walked)
     return p
 
 
@@ -376,7 +452,10 @@ def main(argv=None, now=None, adapter=None, gh=None):
     """`adapter` and `gh` are the tests' fakes; None means the crew's transport and `Gh()`."""
     args = parser().parse_args(argv)
     try:
-        if args.verb == "run":  # a write: the same crew guard as every board.py write (AC11)
+        if args.verb in (
+            "run",
+            "walked",
+        ):  # a write: the same crew guard as every board.py write (AC11)
             refusal, _stamp = board.crew_guard(argparse.Namespace(verb="accept", board=args.board))
             if refusal:
                 raise board.BoardError(refusal, code=3)

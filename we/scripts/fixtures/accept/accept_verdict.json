@@ -57,6 +57,32 @@
       "not_proven": "the feed under load",
       "owner": null,
       "reason": "AC1 receipt check SKIP"
+    },
+    {
+      "key": "PROJ-6",
+      "verdict": "done",
+      "oracles": {"receipt": [], "ci": [], "walk": []},
+      "ci_tests": {},
+      "checks": [],
+      "walk": [],
+      "suite": {"passes": true, "line": "suite/full success on aaaaaaaaaaaa"},
+      "not_proven": "every AC: fast lane, no plan; the RC suite is the evidence",
+      "owner": null,
+      "reason": null
+    },
+    {
+      "key": "PROJ-7",
+      "verdict": "done",
+      "oracles": {"receipt": [1], "ci": [], "walk": [2]},
+      "ci_tests": {},
+      "checks": [
+        {"id": "AC1-invite", "ac": 1, "persona": "paid-user", "status": "PASS", "observed": "invite mail sent"}
+      ],
+      "walk": [{"ac": 2, "persona": "new-user", "screen": "Onboarding"}],
+      "suite": {"passes": true, "line": "suite/full success on aaaaaaaaaaaa"},
+      "not_proven": "AC2 until its walk",
+      "owner": null,
+      "reason": null
     }
   ]
 }

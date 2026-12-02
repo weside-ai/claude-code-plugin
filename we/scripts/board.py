@@ -229,7 +229,8 @@ move     moves a story to another state when that state's entry rule holds (docs
          after a `selected` row (from `in_review`/`in_test` with --reopen: a revert or a failed
          test), `in_review` with every --pr merged and linked (`gh pr view`),
          `in_test` after `in_review`, `done` after an `in_review` or `in_test` row with --comment-file holding a `Not proven:` line (or, in
-         process from accept.py, a green verdict entry re-checked here: `move_done`), or from
+         process from accept.py, a green verdict entry re-checked here: `move_done`; an entry
+         without a receipt or ci oracle needs `suite.passes: true`, a walk holds no Done), or from
          any state but done with --already-fixed <owner>/<repo>#<n> (a merged PR fixed it
          before it was built; row `via: already-fixed`, `pr`); a `done`
          move carries the transition and then the acceptance comment, and every
@@ -3773,10 +3774,14 @@ def verdict_failures(entry, key):
         return [f"verdict is {entry.get('verdict')}, not done"]
     failures = []
     oracles = entry.get("oracles") or {}
-    if not oracles.get("receipt") and not oracles.get("ci"):
-        failures.append("the entry names no oracle")
-    if oracles.get("walk") or entry.get("walk"):
-        failures.append("the entry still has a walk")
+    if not oracles.get("receipt") and not oracles.get("ci") and not suite_green(entry):
+        # a fast-lane story has no plan, so no oracle: the RC's green suite carries it;
+        # a walk no longer holds Done, accept.py queues it after the move (L0 § Lifecycle)
+        suite = entry.get("suite") if isinstance(entry.get("suite"), dict) else {}
+        line = suite.get("line")
+        failures.append(
+            "the entry names no oracle and no green RC suite" + (f" ({line})" if line else "")
+        )
     checks = [c for c in entry.get("checks") or [] if isinstance(c, dict)]
     for c in checks:
         observed = str(c.get("observed") or "")
@@ -3791,6 +3796,12 @@ def verdict_failures(entry, key):
     if not str(entry.get("not_proven") or "").strip():
         failures.append("the entry has no not_proven line")
     return failures
+
+
+def suite_green(entry):
+    """The entry's `suite` (`main_green.py verdict --json` of the RC commit) says `passes: true`."""
+    suite = entry.get("suite")
+    return isinstance(suite, dict) and suite.get("passes") is True
 
 
 def rule_done_evidence(m):
@@ -3862,11 +3873,18 @@ def done_comment(entry, rc, run_url):
     lines = [
         f"Accepted by the receipts job {rc} ({run_url})",
         "Oracle: " + (" · ".join(parts) or "none"),
-        "Persona: " + (", ".join(personas) or "none"),
     ]
+    if suite_green(entry):
+        lines.append(f"RC suite: {entry['suite'].get('line') or 'green'}")
+    lines.append("Persona: " + (", ".join(personas) or "none"))
     lines += [
         f"Observed: AC{c.get('ac')} {c.get('status')} — {c.get('observed') or ''}".rstrip()
         for c in checks
+    ]
+    lines += [
+        f"Walk after Done: AC{w.get('ac')} {w.get('persona')} · {w.get('screen')}"
+        for w in entry.get("walk") or []
+        if isinstance(w, dict)
     ]
     lines.append(f"Not proven: {str(entry.get('not_proven')).strip()}")
     return "\n".join(lines)

@@ -3160,10 +3160,6 @@ class TestMoveDone:
             (verdict_entry("PROJ-2"), f"the verdict has no entry for {DONE_KEY}"),
             (verdict_entry(verdict="walk"), "verdict is walk, not done"),
             (
-                verdict_entry(walk=[{"ac": 4, "persona": "p", "screen": "s"}]),
-                "the entry still has a walk",
-            ),
-            (
                 verdict_entry(
                     checks=[
                         {"ac": 1, "persona": "p", "status": "FAIL", "observed": "500"},
@@ -3188,17 +3184,27 @@ class TestMoveDone:
             (verdict_entry(not_proven=" "), "the entry has no not_proven line"),
             (
                 verdict_entry(oracles={"receipt": [], "ci": [], "walk": []}, checks=[]),
-                "the entry names no oracle",
+                "the entry names no oracle and no green RC suite",
             ),
+            (
+                verdict_entry("PROJ-6", suite={"passes": False, "line": "suite/full red on aaaa"}),
+                "the entry names no oracle and no green RC suite (suite/full red on aaaa)",
+            ),
+            (
+                verdict_entry("PROJ-6", suite={"passes": "true", "line": "x"}),
+                "the entry names no oracle and no green RC suite (x)",
+            ),
+            (verdict_entry("PROJ-6", not_proven=""), "the entry has no not_proven line"),
         ],
     )
     def test_a_verdict_entry_that_proves_nothing_is_refused(self, crewed, entry, message):
-        with_row(crewed, DONE_KEY, "in_review")
+        key = entry["key"] if entry["key"] != "PROJ-2" else DONE_KEY
+        with_row(crewed, key, "in_review")
         before_rows = transitions(crewed)
         adapter = ticket_adapter.FakeAdapter()
         with pytest.raises(board.BoardError) as refused:
-            done_in_process(crewed, adapter, entry)
-        assert f"board.py move {DONE_KEY} done: refused: {message}" in str(refused.value)
+            done_in_process(crewed, adapter, entry, key=key)
+        assert f"board.py move {key} done: refused: {message}" in str(refused.value)
         assert transitions(crewed) == before_rows and adapter.calls == []
 
     def test_a_comment_file_moves_via_comment_and_carries_its_text(self, crewed, capsys):
@@ -3255,6 +3261,34 @@ class TestMoveDone:
             "Observed: AC2 PASS — 429 after the 6th export",
             "Not proven: the export on a native device",
         ]
+
+    def test_a_fast_lane_entry_moves_on_the_green_rc_suite(self, crewed):
+        """A story without a plan has no receipt or ci oracle; the green RC suite
+        and a `Not proven:` line carry it to Done."""
+        with_row(crewed, "PROJ-6", "in_review")
+        row, ops, _sample = done_in_process(
+            crewed, ticket_adapter.SessionTransport(), verdict_entry("PROJ-6"), key="PROJ-6"
+        )
+        assert (row["to"], row["via"]) == ("done", "receipt")
+        assert ops[1].value.splitlines() == [
+            "Accepted by the receipts job v1.4.0-rc.2 "
+            "(https://example.org/acme/app/actions/runs/4242)",
+            "Oracle: none",
+            "RC suite: suite/full success on aaaaaaaaaaaa",
+            "Persona: none",
+            "Not proven: every AC: fast lane, no plan; the RC suite is the evidence",
+        ]
+
+    def test_an_entry_with_a_walk_moves_and_names_the_walk(self, crewed):
+        """Done comes first, the walk follows (accept.py queues it)."""
+        with_row(crewed, "PROJ-7", "in_review")
+        row, ops, _sample = done_in_process(
+            crewed, ticket_adapter.SessionTransport(), verdict_entry("PROJ-7"), key="PROJ-7"
+        )
+        assert row["to"] == "done"
+        lines = ops[1].value.splitlines()
+        assert "Walk after Done: AC2 new-user · Onboarding" in lines
+        assert lines[-1] == "Not proven: AC2 until its walk"
 
     def test_sample_every_nth(self, crewed):
         set_sample(crewed, 5, keeper="tess")
