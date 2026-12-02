@@ -1138,7 +1138,8 @@ def brake_log(cwd: str | Path | None, record: dict) -> Path | None:
               `session_id`, `argv0`
       `card`  (a card worker's verdict, written by its starter where it posts it; `main` below):
               `verdict` (`PASS` or `BLOCKING`), `pr`
-      `outcome` (added later by the starter): `kind` (the line's type it judges, e.g. `card`),
+      `outcome` (added later: by the starter for a `BLOCKING` card, by `/we:accept` or `/we:merged`
+              for a `PASS`): `kind` (the line's type it judges, e.g. `card`),
               `pr`, `danger` (`yes`: the danger it is built against was there; `no`: a false alarm)
     One line per event, so a brake's false alarms can be counted.
 
