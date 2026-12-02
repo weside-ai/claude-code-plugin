@@ -415,6 +415,20 @@ class TestDoneThenWalk:
         assert [x["outcome"] for x in log(accepting)] == ["walk"]
 
 
+class TestWalkVerdict:
+    def test_walked_refuses_the_walk_of_a_walk_verdict(self, accepting, capsys):
+        """A `walk` verdict holds no Done: its walk stays queued until a later RC's `done`."""
+        in_review(accepting, "PROJ-2")
+        assert accept_run(accepting, FakeGh(verdict=only("PROJ-2"))) == 0
+        capsys.readouterr()
+        path = accepting / "w.md"
+        path.write_text("Walked.\nNot proven: the small screen")
+        assert walked(accepting, "PROJ-2", "--comment-file", str(path)) == 1
+        err = capsys.readouterr().err
+        assert "accept.py walked PROJ-2: refused: a walk verdict" in err
+        assert [x["outcome"] for x in log(accepting)] == ["walk"]
+
+
 class TestRedAndHold:
     @pytest.mark.parametrize(
         "owner, member", [("vic", "vic"), (None, "otto"), ("nobody", "otto"), ("Ada", "ada")]

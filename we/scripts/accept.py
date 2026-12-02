@@ -35,9 +35,10 @@ run      takes a run id, never a file. Before anything is downloaded it reads, t
 queue    the open walks: `<KEY> AC<n> <persona> · <screen> (rc <rc>)` per open walk line, else
          `queue: empty`. A walk line is open until a later `walked` line of its key; one without
          `after_done` also closes when the key's last transitions row is `done`.
-walked   closes KEY's open walk: the comment file needs a `Not proven:` line; appends `{rc, key,
+walked   closes KEY's open walk queued after Done (`after_done`): the comment file needs a
+         `Not proven:` line; appends `{rc, key,
          outcome: walked, ts}`, prints `walked: <KEY> (rc <rc>)` and the comment as `carry:`.
-         No open walk or no `Not proven:` line exits 1 and writes nothing.
+         No open walk, a walk verdict's walk or no `Not proven:` line exits 1 and writes nothing.
 """
 
 from __future__ import annotations
@@ -415,6 +416,11 @@ def cmd_walked(state, args, now, adapter, gh):
     walk = log.open_walks().get(args.key)
     if walk is None:
         raise AcceptError(f"{head} no open walk (accept.py queue)")
+    if not walk.get("after_done"):
+        raise AcceptError(
+            f"{head} a walk verdict (rc {walk.get('rc')}) holds no Done: it stays queued until a "
+            "later RC's done entry moves the story"
+        )
     try:
         text = Path(args.comment_file).read_text(encoding="utf-8").strip()
     except OSError as exc:

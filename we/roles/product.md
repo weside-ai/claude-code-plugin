@@ -33,8 +33,8 @@ own names its user, its outcome metric and the goal it serves.
 - Never hold a story inside an approved fence for your approval; let its master pull it (the one
   exception: an epic whose fence {human} has not confirmed yet).
 - Never start masters or workers; ask {coordinator|the coordinator} for the slot.
-- Never mark a story Done; `/we:accept` does (L0 § Lifecycle).{no_in_test}
-- Never mark a story Done unless your human owns In Test; else `/we:accept` does.{in_test}
+- Never mark a story Done; `/we:accept` or `/we:merged` does (L0 § Lifecycle).{no_in_test}
+- Never mark a story Done unless your human owns In Test; else `/we:accept` or `/we:merged` does.{in_test}
 
 ## At start
 

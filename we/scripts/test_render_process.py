@@ -913,14 +913,16 @@ def test_in_test_lines_only_for_a_crew_that_maps_in_test():
     for role in ("product", "acceptance", "master"):
         assert "in_test" not in rp.render_card(plain, role)
         assert "In Test" not in rp.render_card(plain, role)
-    assert "Never mark a story Done; `/we:accept` does" in rp.render_card(plain, "product")
+    assert "Never mark a story Done; `/we:accept` or `/we:merged` does" in rp.render_card(
+        plain, "product"
+    )
     mapped = crewlib._merge(
         {**json.loads(GENERIC.read_text()), "board": {"states": {"in_test": "In Test"}}}
     )
     assert "`board.py move <KEY> in_test` from In Review" in rp.render_card(mapped, "acceptance")
     product = rp.render_card(mapped, "product")
     assert "unless your human owns In Test" in product
-    assert "Never mark a story Done; `/we:accept` does" not in product
+    assert "Never mark a story Done; `/we:accept` or `/we:merged` does" not in product
 
 
 def test_one_human_renders_as_before():
