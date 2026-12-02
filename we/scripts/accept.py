@@ -119,7 +119,16 @@ class Gh:
 
     def tag_commit(self, tag):
         """The tag's peeled commit on origin, or None."""
-        done = self._out(["git", "ls-remote", "--tags", "origin", tag], "git ls-remote")
+        # Both patterns: without the `^{}` one an annotated tag yields only its tag object.
+        argv = [
+            "git",
+            "ls-remote",
+            "--tags",
+            "origin",
+            f"refs/tags/{tag}",
+            f"refs/tags/{tag}^{{}}",
+        ]
+        done = self._out(argv, "git ls-remote")
         plain = peeled = None
         for line in done.stdout.splitlines():
             sha, _, ref = line.partition("\t")
