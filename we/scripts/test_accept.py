@@ -530,6 +530,18 @@ class TestGhSeam:
         )
         assert accept.Gh().tag_commit(TAG) == SHA
 
+    def test_an_annotated_tag_asks_for_the_peeled_line(self, monkeypatch):
+        """The remote lists `<tag>^{}` only when a pattern asks for it."""
+        refs = {f"refs/tags/{TAG}": "c" * 40, f"refs/tags/{TAG}^{{}}": SHA}
+
+        def fake(_self, argv, _what):
+            wanted = argv[argv.index("origin") + 1 :]
+            out = "".join(f"{sha}\t{ref}\n" for ref, sha in refs.items() if ref in wanted)
+            return subprocess.CompletedProcess(argv, 0, out, "")
+
+        monkeypatch.setattr(accept.Gh, "_out", fake)
+        assert accept.Gh().tag_commit(TAG) == SHA
+
     def test_a_lightweight_tag_is_its_own_commit(self, monkeypatch):
         out = f"{SHA}\trefs/tags/{TAG}\n"
         monkeypatch.setattr(
