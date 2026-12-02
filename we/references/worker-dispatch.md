@@ -335,7 +335,7 @@ arms; it may run the ready merge line `arm_pr.sh` prints (the worker card).
   never poll a task file with `tail`/`cat` (a process worker's card says the same: `roles/worker.md`).
 - The worker reads with the Read tool and searches with `rg` through Bash (`rg <pattern> <abs path>`,
   `rg --files <abs path>` for names), both on absolute paths, never `cd <dir> && …` or `cat`: a
-  worker session has no Grep or Glob tool, and a compound `cd` asks for permission and leaves the
+  `we-worker` session has no Grep or Glob tool, and a compound `cd` asks for permission and leaves the
   worker in a tree that is not its own; git runs as `git -C <worktree> …`.
 - The worker implements the plan's phases in order, inline, and never fans implementation out to
   sub-agents: one worktree has one git index, and a second committer races `.git/index.lock`.

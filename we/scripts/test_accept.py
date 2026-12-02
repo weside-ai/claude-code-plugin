@@ -481,6 +481,13 @@ class TestRedAndHold:
         assert accept_run(accepting, FakeGh(verdict=verdict)) == 0
         assert [r["to"] for r in rows(accepting)] == ["in_review", "done"]
 
+    def test_a_hold_naming_no_entry_refuses_before_anything_moves(self, accepting, capsys):
+        in_review(accepting, "PROJ-1")
+        hold = ["--hold", "PROJ-21=meant PROJ-1"]
+        assert accept_run(accepting, FakeGh(verdict=only("PROJ-1")), extra=hold) == 1
+        assert "refused: --hold PROJ-21 names no entry of this RC" in capsys.readouterr().err
+        assert [r["to"] for r in rows(accepting)] == ["in_review"]
+
     @pytest.mark.parametrize("value", ["PROJ-1", "=reason", "PROJ-1="])
     def test_a_hold_without_key_or_reason_refuses(self, accepting, capsys, value):
         in_review(accepting, "PROJ-1")

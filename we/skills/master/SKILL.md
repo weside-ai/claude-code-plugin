@@ -124,8 +124,8 @@ fork you cannot settle → write `## Open Fork` and stop". Its limits section en
 ```
 Tree: <absolute path of the tree you were started in> is your only tree; every path you use is absolute and inside it.
 Create no worktree. Never `cd`: not into the main checkout, not into ~/.claude/jobs, nowhere.
-Read and write only with the Read, Edit and Write tools under Tree, search with `rg <pattern> <abs path>`; Bash only for
-`rg` and the commands /we:plan-story names, with absolute paths and no `cd`.
+Read and write only with the Read, Edit and Write tools under Tree, search with `rg <pattern> <abs path>` (a `we-worker`
+session has no Grep or Glob tool); Bash only for `rg` and the commands /we:plan-story names, with absolute paths and no `cd`.
 ```
 
 The refiner gates, lands, runs the Ready panel, fixes within the round cap and selects
@@ -186,7 +186,7 @@ Tests: <test_discipline from .weside/config.json, spelled out; absent → tests 
 Gates: the changed and affected test files, each by path, no -n/xdist; never a directory sweep (CI judges the rest); [critical chunk: run <integration suite> against <database>].
 [Code graph: graphify affected "<symbol>" …]   (only when tools.graphify is true and the chunk changes a symbol called from outside its file)
 Repo constraints: <generated artifacts to regenerate and commit; baselines you leave alone>.
-Tools: read with the Read tool, search with `rg <pattern> <abs path>` through Bash (no Grep or Glob tool exists); never `cd <dir> && …` or `cat`.
+Tools: read with the Read tool, search with `rg <pattern> <abs path>` through Bash (a `we-worker` session has no Grep or Glob tool); never `cd <dir> && …` or `cat`.
 ## Limits and when to stop
 Push: no — the Lead pushes once (`Push: yes` only when the Lead cannot push from the worker's tree; no Push line under `PR owner: worker`).
 Scratch: temp files only under <scratchpad>/<name>/, never in the scratchpad root.

@@ -33,7 +33,7 @@ run      takes a run id, never a file. Before anything is downloaded it reads, t
          `carry:` line holds every op, last. A refused entry prints its lines and the run goes
          on; the exit is then 1. An unreadable verdict exits 2. `--hold KEY=REASON` (repeatable)
          carries KEY's entry as a `hold` with that reason whatever its verdict, unless KEY is
-         Done already: the caller's hold for an open operator step (skills/accept § 1); a later
+         Done already; a KEY the verdict lacks exits 1 before anything moves: the caller's hold for an open operator step (skills/accept § 1); a later
          run of the same RC without it moves the story to Done.
 queue    the open walks: `<KEY> AC<n> <persona> · <screen> (rc <rc>)` per open walk line, else
          `queue: empty`. A walk line is open until a later `walked` line of its key; one without
@@ -418,6 +418,12 @@ def cmd_run(state, args, now, adapter, gh):
     gh = gh or Gh()
     tag, _url = provenance(gh, args.run_id, workflow, glob)
     verdict = fetch_verdict(gh, args.run_id, tag)
+    keys = {e.get("key") for e in verdict["stories"] if isinstance(e, dict)}
+    unknown = sorted(k for k in holds if k not in keys)
+    if unknown:  # a mistyped hold would let the story it meant go Done
+        raise AcceptError(
+            "\n".join(f"refused: --hold {k} names no entry of this RC" for k in unknown), 1
+        )
     ops, refused = carry_verdict(state, crew, adapter, verdict, now, holds)
     board._print_carry(ops)
     return 1 if refused else 0
