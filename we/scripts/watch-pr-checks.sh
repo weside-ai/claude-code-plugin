@@ -531,14 +531,17 @@ watch_head() {  # (re)start the per-head state: on start and, with --until-merge
   OFF_SAID=""
   MISSING_SAID=""
   REQ_NAMES=""
+  REQ_READ=""
 }
 watch_head
+req_load() {  # the required list into REQ_NAMES, once per head (in the main shell: a pipe would lose it)
+  [ -z "$REQ_READ" ] || return 0
+  local base; base=$(field 8)
+  REQ_NAMES=$("$(dirname "${BASH_SOURCE[0]}")/required_checks.sh" --repo "$REPO" ${base:+"$base"}) || REQ_NAMES=""
+  REQ_READ=1
+}
 missing_required() {  # the required checks of the base absent from the rollup rows (stdin: ROWS), one per line
-  local names base
-  if [ -z "$REQ_NAMES" ]; then  # read once per head: it is REST, and a rule change mid-watch is rules_news' business
-    base=$(field 8)
-    REQ_NAMES=$("$(dirname "${BASH_SOURCE[0]}")/required_checks.sh" --repo "$REPO" ${base:+"$base"}) || { REQ_NAMES=""; return 0; }
-  fi
+  local names
   names=$REQ_NAMES
   [ -n "$names" ] || return 0
   local have; have=$(cut -f2)
@@ -648,10 +651,13 @@ while :; do
     # (a lone non-required check, such as a preview deployment, must not read as the verdict).
     MISSING=""
     if [ -n "$LIVE" ] && [ -z "$MERGED_EARLY" ] && [ -z "$FAILED" ]; then
+      req_load
       MISSING=$(missing_required <<<"$ROWS" | paste -sd, - | sed 's/,/, /g')
       if [ -n "$MISSING" ]; then
         PENDING=1
-        if [ $((NOW - START)) -ge "$REQUIRED_TIMEOUT" ]; then
+        # Past the timeout, a run still open on the head may yet create the check (a `needs:` gate, a queue):
+        # only a head with no open run ends here.
+        if [ $((NOW - START)) -ge "$REQUIRED_TIMEOUT" ] && { runs_read && ! awk -F'\t' '$3 ~ /^(queued|in_progress|requested|pending)$/ { f = 1 } END { exit !f }' <<<"$RUNROWS"; }; then
           echo "no required check on $SHA after ${REQUIRED_TIMEOUT}s: $MISSING"; exit 16
         fi
         [ "$MISSING_SAID" = "$SHA $MISSING" ] || echo "waiting $SHA: required check missing: $MISSING"

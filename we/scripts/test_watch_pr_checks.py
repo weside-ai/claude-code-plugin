@@ -264,6 +264,32 @@ def test_a_missing_required_check_is_said_once_and_the_watch_goes_on(tmp_path):
     ]
 
 
+def test_a_missing_required_check_waits_past_the_timeout_while_a_run_is_open(tmp_path):
+    """A `needs:` gate appears in the rollup only after its run ended: an open run is no `never ran`."""
+    open_run = {"databaseId": 7, "attempt": 1, "status": "in_progress", "conclusion": ""}
+    code, out = run(
+        tmp_path,
+        [_only_preview(), _only_preview(), _green()],
+        runs=[[open_run], [open_run], []],
+        required=["Python Lint & Format"],
+        env_extra={"WATCH_REQUIRED_TIMEOUT": "0"},
+    )
+    assert (code, out) == (
+        0,
+        [
+            f"waiting {SHA}: required check missing: Python Lint & Format",
+            f"final {SHA}: green · {MERGE}",
+        ],
+    )
+
+
+def test_the_required_list_is_read_once_per_head_even_when_empty(tmp_path):
+    code, _ = run(tmp_path, [_green(), _green(), _green()], quiet="0")
+    assert code == 0
+    calls = (tmp_path / "calls.log").read_text().splitlines()
+    assert len([c for c in calls if "rules/branches" in c]) <= 1, calls
+
+
 def test_all_required_checks_present_is_green(tmp_path):
     code, out = run(tmp_path, [_green()], required=["Python Lint & Format"])
     assert (code, out) == (0, [f"final {SHA}: green · {MERGE}"])
