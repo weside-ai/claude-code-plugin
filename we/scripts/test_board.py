@@ -2928,6 +2928,13 @@ class TestMoveDoneAtMerge:
             ),
             (
                 "in_progress",
+                {"7 -R acme/app": pr(files=[{"path": "docs/a.md"}], changedFiles=140)},
+                ["acme/app#7"],
+                None,
+                "(acceptance.receipts_workflow), and changes more files than gh lists",
+            ),
+            (
+                "in_progress",
                 {"7 -R acme/app": pr(state="OPEN", files=[{"path": "docs/a.md"}])},
                 ["acme/app#7"],
                 None,

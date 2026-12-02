@@ -3886,7 +3886,7 @@ def _done_at_merge(m, path):
     root = Path.cwd()
     failures, lines, urls = [], [], []
     for ref in refs:
-        pr, failure = _view_pr(ref, root, fields=f"{_PR_FIELDS},files")
+        pr, failure = _view_pr(ref, root, fields=f"{_PR_FIELDS},files,changedFiles")
         if failure:
             failures.append(failure)
             continue
@@ -3900,7 +3900,8 @@ def _done_at_merge(m, path):
         found = _PR_URL.match(url) or _PR_QUALIFIED.match(ref)
         repo = f"{found.group(1)}/{found.group(2)}"
         files = [f.get("path") or "" for f in pr.get("files") or [] if isinstance(f, dict)]
-        if files and all(_is_doc(f) for f in files):
+        listed = len(files) >= (pr.get("changedFiles") or 0)  # gh lists at most 100 files
+        if files and listed and all(_is_doc(f) for f in files):
             why = "docs only"
         else:
             rc, failure = _has_rc(repo, root)
@@ -3909,6 +3910,7 @@ def _done_at_merge(m, path):
                 continue
             if rc:
                 code = next((f for f in files if not _is_doc(f)), None)
+                code = code or (None if listed else "more files than gh lists")
                 failures.append(
                     f"PR {url} lands in {repo}, which has an RC (acceptance.receipts_workflow), "
                     f"and changes {code or 'no file gh lists'}: Done follows the RC (move in_review)"
