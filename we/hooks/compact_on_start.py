@@ -16,14 +16,19 @@ session only, in this order:
 2. its board line from the crew's ``board.file`` (board v7: ``sessions[]``, matched by
    ``session_id``, else the pin, else the tmux window name) with the open questions it asked
    (``owner_queue[]`` with ``session`` = its name);
-3. for a master (``crew.role_of_session`` = ``master``) its epic: plan path and status, the last
+3. per key of that board line (``keys``): the open board questions on the key, whoever asked
+   them, and the answers of the last ``ANSWER_DAYS`` days (``<board>-answers.jsonl``, the key
+   and the ask from ``owner_queue`` or ``<board>-questions.jsonl``): single decisions on a story
+   are what a summary drops;
+4. for a master (``crew.role_of_session`` = ``master``) its epic: plan path and status, the last
    ``LOG_ENTRIES`` Updates Log entries by date, the open PRs (``scripts/epic_state.py``);
-4. for a pin: reload the identity (``/we:materialize``, when the crew's ``weside_account``) and the
+5. for a pin: reload the identity (``/we:materialize``, when the crew's ``weside_account``) and the
    role skill (``crew.skill_path``);
-5. the hint to read its own memory file with open commitments.
+6. the hint to read its own memory file with open commitments.
 
-Budget ``render_process.BUDGET``: the board fields are cut first (halved per round), then the
-Updates Log entries; the instructions and the questions stay whole. Over budget anyway: a stderr
+Budget ``render_process.BUDGET``: the board fields and the key block's texts are cut first (halved
+per round), then the key block's answers, oldest first, then the Updates Log entries; the
+instructions and the questions this session asked stay whole. Over budget anyway: a stderr
 pointer, exit 1. ``gh`` and ``tmux`` are injected (``runner``) for the tests.
 """
 
@@ -31,8 +36,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -46,6 +53,9 @@ FIELDS = ("name", "role", "state", "topic", "now", "keys", "pr", "note", "status
 FIELD_CAP = 1_500
 LOG_ENTRIES = 3
 LOG_CAP = 600
+ANSWER_DAYS = 7
+# answer kinds that settle or reopen a question; a Read or a rebuild request decides nothing
+DECIDING = ("accept", "deny", "followup", "update", "withdraw", "pr_merged", "pr_closed")
 FLAG_DIR = "epic-age"
 MEMORY = (
     "Before your next step, read your own memory file with open commitments (the task list via "
@@ -124,6 +134,98 @@ def board_block(crew: dict, board: dict | None, line: dict | None, cap: int, pat
     for q in asked:
         rec = f" · {label}: {fmt(q['recommendation'], 300)}" if q.get("recommendation") else ""
         out.append(f"- {q.get('id', '?')} {q.get('key', '')} · {fmt(q.get('ask', ''), 400)}{rec}")
+    return "\n".join(out)
+
+
+def _jsonl(path: Path) -> list[dict]:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    rows = []
+    for raw in text.splitlines():
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def _log(path: Path, kind: str) -> Path:
+    """A log beside the board, as `board.StateDir.log_path` names it."""
+    return path.with_name(f"{path.stem}-{kind}.jsonl")
+
+
+def _keys(line: dict | None) -> list[str]:
+    keys = (line or {}).get("keys")
+    if isinstance(keys, str):
+        keys = [keys]
+    return [k for k in keys or [] if isinstance(k, str) and k]
+
+
+def key_data(board: dict | None, line: dict | None, path: Path, now: datetime) -> dict[str, Any]:
+    """Per key of the board line: the open questions (not this session's own, which the board block
+    prints) and the deciding answers of the last ``ANSWER_DAYS`` days, oldest first."""
+    keys = _keys(line)
+    if not board or not keys:
+        return {"keys": keys, "open": [], "answers": []}
+    queue = [q for q in board.get("owner_queue") or [] if isinstance(q, dict)]
+    own = line.get("name") if line else None
+    open_q = [q for q in queue if q.get("key") in keys and q.get("session") != own]
+    asked: dict[str, dict] = {}
+    for row in [*_jsonl(_log(path, "questions")), *queue]:
+        qid = row.get("id")
+        if isinstance(qid, str) and row.get("key") and qid not in asked:
+            asked[qid] = row
+    since = now - timedelta(days=ANSWER_DAYS)
+    answers = []
+    for row in _jsonl(_log(path, "answers")):
+        q = asked.get(str(row.get("id")))
+        ts = _ts(row.get("ts"))
+        if q and q.get("key") in keys and row.get("answer") in DECIDING and ts and ts >= since:
+            answers.append({**row, "key": q.get("key"), "ask": q.get("ask") or ""})
+    return {"keys": keys, "open": open_q, "answers": answers}
+
+
+def _ts(text: object) -> datetime | None:
+    if not isinstance(text, str):
+        return None
+    try:
+        ts = datetime.fromisoformat(re.sub(r"\.\d+", "", text).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+
+
+def key_block(data: dict[str, Any], cap: int, answers: int) -> str:
+    if not data["keys"]:
+        return ""
+    keys = ", ".join(data["keys"])
+    out = [f"Board questions on your keys ({keys}):"]
+    if data["open"]:
+        out.append("Open (asked by other sessions):")
+        out += [
+            f"- {q.get('id', '?')} {q.get('key', '')} ({q.get('session') or '?'}) · "
+            f"{fmt(q.get('ask', ''), cap)}"
+            for q in data["open"]
+        ]
+    else:
+        out.append("Open (asked by other sessions): none.")
+    shown = data["answers"][-answers:] if answers else []
+    if not shown:
+        out.append(f"Answers of the last {ANSWER_DAYS} days: none shown.")
+        return "\n".join(out)
+    out.append(
+        f"Answers of the last {ANSWER_DAYS} days (they stand; read each before you decide):"
+    )
+    for a in shown:
+        quote = f' · "{fmt(a["quote"], cap)}"' if a.get("quote") else ""
+        out.append(
+            f"- {a.get('id')} {a['key']} {a.get('answer')} {str(a.get('ts', ''))[:16]}Z"
+            f"{quote} · ask: {fmt(a['ask'], cap)}"
+        )
     return "\n".join(out)
 
 
@@ -227,7 +329,7 @@ def refused(crew: dict, hook_input: dict, env: Any, cwd: str) -> tuple[str | Non
 
 
 def render(
-    hook_input: dict, env: Any, runner: Runner = subprocess.run
+    hook_input: dict, env: Any, runner: Runner = subprocess.run, now: datetime | None = None
 ) -> tuple[str | None, str | None]:
     """(additionalContext or None, stderr line or None)."""
     if hook_input.get("agent_type"):
@@ -257,12 +359,15 @@ def render(
     tail.append(MEMORY)
     master = crewlib.role_of_session(crew, env, hook_input) == "master"
     data = epic_data(crew_path, line, Path(cwd), runner) if master else None
-    entries, cap = LOG_ENTRIES, FIELD_CAP
+    keyed = key_data(board, line, path, now or datetime.now(timezone.utc))
+    entries, cap, answers = LOG_ENTRIES, FIELD_CAP, len(keyed["answers"])
     while True:
         epic = epic_block(data, entries) if data else ""
+        keys = key_block(keyed, min(cap, 400), answers)
         parts = [
             *head,
             board_block(crew, board, line, cap, path),
+            *([keys] if keys else []),
             *([epic] if epic else []),
             *tail,
         ]
@@ -271,6 +376,8 @@ def render(
             return text, None
         if cap > 80:
             cap //= 2
+        elif answers:
+            answers -= 1
         elif entries:
             entries -= 1
         else:

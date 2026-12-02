@@ -21,7 +21,7 @@ write on a `/secrets`, `/variables` or `/environments` path, the crew's `deny_co
 a ref pattern, `--all`, `--mirror`, `--branches`, any `git push` from a checkout on one of them,
 judged where git runs it: `git -C`, `--git-dir`, `--work-tree` and any `cd` count, and the session's
 cwd stays in unless the whole command is one simple `git [-C|--git-dir|--work-tree <p>]… push`, written
-so or as `cd <p> && git push …`, either with a trailing `2>&1` and `| tail -N` or `| head -N`
+so or as `cd <p> && git push …`, either with a trailing `2>&1` and `| tail -N`
 (`push_form`, `simple_push`, `_push_dirs`), so an environment prefix (`GIT_DIR=…`), a second segment, `eval` or
 a path `git` keeps it); guard bypass on a commit (`--no-verify`, `-n`, `core.hooksPath` or a `SKIP=`
 list naming the secret scan `gitleaks`, each with a `git … commit` in the same span), a `git config`
@@ -519,10 +519,11 @@ _SHELL_PLACE = re.compile(r"[$*?\[{]")
 
 
 # the written forms of one push that `push_form` reads as `git -C <dir> push …`: a trailing `2>&1`
-# and a trailing `| tail -N` or `| head -N` (they move output, not the place git runs in) and one
+# and a trailing `| tail -N` (they move output, not the place git runs in; `head` is left out: it
+# exits early and git dies of SIGPIPE mid-push) and one
 # `cd <dir> &&` in front (git runs in <dir>, and only when the `cd` succeeded); `;`, `||`, a
 # second `cd`, any other pipe or segment keep their old reading
-_TRAILING_2TO1 = re.compile(r"(?:\s+2>&1)?(?:\s*\|\s*(?:tail|head)\s+-(?:n\s*)?\d+)?\s*\Z")
+_TRAILING_2TO1 = re.compile(r"(?:\s+2>&1)?(?:\s*\|\s*tail\s+-(?:n\s*)?\d+)?\s*\Z")
 _CD_THEN = re.compile(
     r"\Acd\s+((?:'[^'\n]*'|\"[^\"\n$`\\]*\"|[^\s;&|<>()'\"`$\\])+)\s*&&\s*(git\s.*)\Z"
 )

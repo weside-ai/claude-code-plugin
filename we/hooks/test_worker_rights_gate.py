@@ -567,7 +567,7 @@ def _main_checkout_with_tree(world, owner="worker"):
         "cd {tree} && git push 2>&1",
         "git -C {tree} push origin feat/ABC-12-tree 2>&1",
         "cd {tree} && git push origin feat/ABC-12-tree 2>&1 | tail -1",
-        "git -C {tree} push 2>&1 | head -n 3",
+        "git -C {tree} push 2>&1 | tail -n 3",
     ],
 )
 def test_a_push_is_judged_in_the_tree_git_runs_it_in(world, command):
@@ -597,6 +597,7 @@ def test_a_push_is_judged_in_the_tree_git_runs_it_in(world, command):
         ("cd {tree} || git push", "main (a git push from main:"),
         ("cd {tree} && git push && echo done", "main (a git push from main:"),
         ("cd {tree} && git push 2>&1 | sh", "main (a git push from main:"),
+        ("cd {tree} && git push 2>&1 | head -1", "main (a git push from main:"),
         ("cd {tree} && git push | tail -1; git push", "main (a git push from main:"),
         ("cd $TREE && git push", "main (a git push from main:"),
     ],

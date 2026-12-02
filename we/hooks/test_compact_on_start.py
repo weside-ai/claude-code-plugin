@@ -220,3 +220,78 @@ def test_crew_without_board_file_reads_the_state_dir_board(tmp_path):
     )
     assert "unreadable" not in text
     assert "- now: building PROJ-8" in text
+
+
+def keyed_board(state: Path) -> dict:
+    """A board line with two keys, a question another session asked on one of them, and the
+    answers file and questions log beside the board."""
+    log = [
+        {"id": "Q2", "outcome": "posted", "session": "pia", "key": "PROJ-9", "ask": "Cut AC 3?"},
+        {
+            "id": "Q3",
+            "outcome": "posted",
+            "session": "proj-7",
+            "key": "PROJ-8",
+            "ask": "Skip lint?",
+        },
+        {"id": "Q4", "outcome": "posted", "session": "x", "key": "OTHER-1", "ask": "Not mine?"},
+        {"id": "Q5", "outcome": "posted", "session": "proj-7", "key": "PROJ-8", "ask": "Old one?"},
+    ]
+    (state / "board-questions.jsonl").write_text("".join(json.dumps(r) + "\n" for r in log))
+    answers = [
+        {"id": "Q3", "answer": "accept", "ts": "2026-12-02T10:00:00.000Z", "quote": "ja, skip"},
+        {"id": "Q4", "answer": "deny", "ts": "2026-12-02T10:00:00.000Z"},
+        {"id": "Q5", "answer": "deny", "ts": "2026-11-20T10:00:00.000Z"},
+        {"id": "Q3", "answer": "read", "ts": "2026-12-02T11:00:00.000Z"},
+    ]
+    (state / "board-answers.jsonl").write_text("".join(json.dumps(r) + "\n" for r in answers))
+    return {
+        "sessions": [{"name": "proj-7", "session_id": "sid", "keys": ["PROJ-8", "PROJ-9"]}],
+        "owner_queue": [{"id": "Q2", "session": "pia", "key": "PROJ-9", "ask": "Cut AC 3?"}],
+    }
+
+
+NOW = cos.datetime(2026, 12, 2, 20, 0, tzinfo=cos.timezone.utc)
+
+
+def test_every_key_gets_its_open_questions_and_the_answers_of_seven_days(tmp_path):
+    (tmp_path / "state").mkdir()
+    board = keyed_board(tmp_path / "state")
+    root = workspace_with(tmp_path, board)
+    text, err = cos.render(hook(root), {}, Runner(root), now=NOW)
+    assert err is None
+    assert "Board questions on your keys (PROJ-8, PROJ-9):" in text
+    assert "- Q2 PROJ-9 (pia) · Cut AC 3?" in text
+    assert '- Q3 PROJ-8 accept 2026-12-02T10:00Z · "ja, skip" · ask: Skip lint?' in text
+    assert "Q4" not in text and "Q5" not in text  # another key; older than seven days
+    assert "Q3 PROJ-8 read" not in text  # a Read decides nothing
+
+
+def test_many_answers_are_cut_oldest_first_never_the_whole_context(tmp_path):
+    (tmp_path / "state").mkdir()
+    board = keyed_board(tmp_path / "state")
+    many = [
+        {"id": "Q3", "answer": "followup", "ts": f"2026-12-02T{h:02d}:00:00Z", "quote": "x" * 900}
+        for h in range(12)
+    ] * 40
+    (tmp_path / "state" / "board-answers.jsonl").write_text(
+        "".join(json.dumps(r) + "\n" for r in many)
+    )
+    root = workspace_with(tmp_path, board)
+    text, err = cos.render(hook(root), {}, Runner(root), now=NOW)
+    assert err is None and text is not None
+    assert len(text) <= cos.render_process.BUDGET
+    assert "Board questions on your keys" in text and cos.MEMORY in text
+
+
+def workspace_with(tmp_path: Path, board: dict) -> Path:
+    """`workspace` over a state dir the caller filled already."""
+    state = tmp_path / "state"
+    keep = {p.name: p.read_text() for p in state.iterdir()}
+    for p in state.iterdir():
+        p.unlink()
+    state.rmdir()
+    root = workspace(tmp_path, None, board)
+    for name, text in keep.items():
+        (state / name).write_text(text)
+    return root

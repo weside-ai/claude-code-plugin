@@ -31,7 +31,7 @@ flowchart TD
         O6{"report gate (Stop for a process worker,<br/>SubagentStop for a subagent):<br/>report present?"}
         O7("Lead checks report<br/>runs named tests · AC → evidence · verification")
         O8("integration worktree<br/>merge each lane + after-merge checks")
-        O9("merge origin/main + after-merge check<br/>push once · one PR per story, ready, linked")
+        O9("merge origin/main + after-merge check<br/>push once · one PR per repo and package, ready, linked")
         O1 --> O2
         O2 --> O3 --> O4 --> O5 --> O6
         O6 -. "no → back to work" .-> O5
@@ -89,7 +89,7 @@ without a per-story sign-off. `/we:council` convenes role lenses on any question
 stress-tests any plan one question at a time. Epic frontmatter, finish line and upkeep:
 [we/references/epic-plan.md](../we/references/epic-plan.md).
 
-## Build: one master per epic, one PR per story
+## Build: one master per epic, one PR per repo and package
 
 `/we:master` is the epic's master. It reads each story's state from git, starts a refiner worker
 (`/we:plan-story`) for a story without a plan, and a dev worker (`/we:develop`) for a Selected
