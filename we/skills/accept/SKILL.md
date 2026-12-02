@@ -48,6 +48,7 @@ One line per open walk: `<KEY> AC<n> <persona> · <screen> (rc <rc>)`. Start one
 per line through the template `worker_launch.py backend` prints with the agent `we:lens-acceptance`, the persona and the
 screen, bundled per RC. A walk holds no Done: its comment names what it observed and carries a `Not proven: <what>` line;
 a finding becomes a fix ticket in the story's epic (L0 § Release), no exception for money, auth or tenant. Close each walk with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/accept.py walked <KEY> --comment-file <comment.md>`.
+Right after `walked`, write the outcome of each card line § 5 left waiting on that walk (`yes` when it raised a fix ticket, else `no`).
 
 ## 4 · Finish lines
 
@@ -66,7 +67,7 @@ memory.
 Carry the verdict into `brakes.jsonl` too: each `card` line (`worker_rights.py brake card`) with
 `PASS`, no `outcome` line for its `pr`, and a PR whose merge commit the RC contains gets one line,
 `route:` on its story or a fix ticket from its walk → `danger yes`, Done with no finding →
-`danger no`, a story still walking waits for `walked`:
+`danger no`, a story still walking waits for `walked` (§ 3):
 `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/worker_rights.py brake outcome --pr <N> --kind card --danger yes|no`.
 
 ## Done when
