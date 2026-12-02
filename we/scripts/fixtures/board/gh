@@ -7,6 +7,8 @@ arguments between `view` and `--json` (joined by spaces) up in the JSON file $FA
 `pr checks <ref> [-R …] --required --json …` prints the same entry's `checks` list and exits its
 `checks_exit` (gh exits 1 on a failed and 8 on a pending check); without `checks` it says what gh
 says on a PR with no required checks and exits 1.
+`api repos/<o>/<r>/contents/<path> …` looks `api <o>/<r>:<path>` up in $FAKE_GH: `{"raw": text}`
+prints the text, `{"exit": n, "stderr": s}` exits n with s, a missing entry is gh's 404.
 `pr comment <ref> --body-file -` appends `{"comment": ref, "body": stdin}` to $FAKE_GH_LOG, prints
 a comment URL and exits $FAKE_GH_COMMENT_EXIT (default 0).
 """
@@ -27,6 +29,18 @@ if args[:2] == ["pr", "comment"]:
     sys.exit(0)
 with open(os.environ["FAKE_GH_LOG"], "a") as fh:
     fh.write(json.dumps(args) + "\n")
+if args[:1] == ["api"]:
+    _, owner, repo, _contents, path = args[1].split("/", 4)
+    with open(os.environ["FAKE_GH"]) as fh:
+        entry = json.load(fh).get(f"api {owner}/{repo}:{path}")
+    if entry is None:
+        print("gh: Not Found (HTTP 404)", file=sys.stderr)
+        sys.exit(1)
+    if entry.get("exit"):
+        print(entry.get("stderr") or "gh broke", file=sys.stderr)
+        sys.exit(entry["exit"])
+    print(entry["raw"])
+    sys.exit(0)
 if args[:2] not in (["pr", "view"], ["pr", "checks"]) or "--json" not in args:
     sys.exit(9)
 end = min(args.index(f) for f in ("--json", "--required") if f in args)

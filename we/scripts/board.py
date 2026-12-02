@@ -231,7 +231,9 @@ move     moves a story to another state when that state's entry rule holds (docs
          `in_test` after `in_review`, `done` after an `in_review` or `in_test` row with --comment-file holding a `Not proven:` line (or, in
          process from accept.py, a green verdict entry re-checked here: `move_done`), or from
          any state but done with --already-fixed <owner>/<repo>#<n> (a merged PR fixed it
-         before it was built; row `via: already-fixed`, `pr`); a `done`
+         before it was built; row `via: already-fixed`, `pr`), or from `in_progress` or
+         `in_review` with --pr refs each docs only or in a repo without an RC and --comment-file
+         (`/we:merged`; row `via: merged`, `pr`); a `done`
          move carries the transition and then the acceptance comment, and every
          `acceptance.done_sample`-th `via: receipt` row adds a `sample` `log` entry. A
          refusal prints `board.py move <KEY> <state>: refused: <reason>` per failure.
@@ -3681,7 +3683,10 @@ def _linked(key, pr):
     return any(rx.search(m.group(0)) for m in _TICKET_LINE.finditer(str(pr.get("body") or "")))
 
 
-def _view_pr(ref, root, fields="state,mergedAt,headRefName,headRefOid,title,body,url"):
+_PR_FIELDS = "state,mergedAt,headRefName,headRefOid,title,body,url"
+
+
+def _view_pr(ref, root, fields=_PR_FIELDS):
     """(the PR's JSON, None) or (None, the failure) for one `gh pr view` of `ref`."""
     argv = ["gh", "pr", "view", *_gh_argv(ref), "--json", fields]
     try:
@@ -3749,6 +3754,9 @@ def rule_in_review(m):
     was = m.source or "none"
     if getattr(m.args, "already_fixed", None):
         return [f"{m.key} is done already"] if was == "done" else []
+    if _at_merge(m):
+        ok = ("in_progress", "in_review")
+        return [] if was in ok else [f"last move is {was}, not in_progress or in_review"]
     tested = crew_mod.several_humans(m.crew) and crew_mod.state_owners(m.crew, "in_test")
     if was not in ("in_review", "in_test"):
         line = f"last move is {was}, not {'in_test' if tested else 'in_review'}"
@@ -3758,6 +3766,12 @@ def rule_in_review(m):
     if tested and was != "in_test":
         return [f"{m.key} is in_review: Done comes from in_test (owned by {', '.join(tested)})"]
     return []
+
+
+def _at_merge(m):
+    """`done --pr REF…` (`/we:merged`): every PR lands in a repo without an RC or changes only
+    docs (L0 § Lifecycle)."""
+    return bool(getattr(m.args, "pr", None)) and getattr(m.args, "verdict_entry", None) is None
 
 
 def _ac_numbers(values):
@@ -3800,6 +3814,8 @@ def rule_done_evidence(m):
     fixed = (getattr(m.args, "already_fixed", None) or "").strip()
     if fixed or (entry is None and not path):
         return _already_fixed(m, fixed, path) if fixed else [DONE_VIA_ACCEPT]
+    if _at_merge(m):
+        return _done_at_merge(m, path)
     if entry is not None:
         failures = verdict_failures(entry, m.key)
         if failures:
@@ -3807,14 +3823,103 @@ def rule_done_evidence(m):
         m.extra.update(via="receipt", rc=m.args.rc)
         m.comment = done_comment(entry, m.args.rc, m.args.run_url)
         return []
-    try:
-        text = Path(path).read_text(encoding="utf-8")
-    except OSError as exc:
-        return [f"--comment-file {path}: {exc.strerror}"]
-    if not NOT_PROVEN.search(text):
-        return [f"--comment-file {path} has no line `Not proven: <what>`"]
+    text, failure = _comment_text(path)
+    if failure:
+        return [failure]
     m.extra["via"] = "comment"
-    m.comment = text.strip()
+    m.comment = text
+    return []
+
+
+def _comment_text(path):
+    """(the comment file's text, None) or (None, why) when unreadable or without `Not proven:`."""
+    try:
+        text = Path(path).read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        return None, f"--comment-file {path}: {exc.strerror}"
+    if not NOT_PROVEN.search(text):
+        return None, f"--comment-file {path} has no line `Not proven: <what>`"
+    return text, None
+
+
+# Docs: a Markdown file anywhere or any file under a top-level `docs/`.
+def _is_doc(path):
+    return path.endswith(".md") or path.startswith("docs/")
+
+
+def _has_rc(repo, root):
+    """(True/False, None) whether `repo`'s `.weside/config.json` on its default branch names
+    `acceptance.receipts_workflow`; (None, failure) when it cannot be read. No file is no RC."""
+    argv = ["gh", "api", f"repos/{repo}/contents/.weside/config.json"]
+    argv += ["-H", "Accept: application/vnd.github.raw"]
+    what = f"{repo} .weside/config.json unreadable"
+    try:
+        done = subprocess.run(
+            argv, capture_output=True, text=True, timeout=GH_TIMEOUT, check=False, cwd=root
+        )
+    except FileNotFoundError:
+        return None, f"{what}: gh not found"
+    except subprocess.TimeoutExpired:
+        return None, f"{what}: gh ran past {GH_TIMEOUT} s"
+    if done.returncode != 0:
+        why = (done.stderr.strip().splitlines() or [f"exit {done.returncode}"])[-1]
+        return (False, None) if "404" in why else (None, f"{what}: {why}")
+    try:
+        config = json.loads(done.stdout)
+    except ValueError:
+        return None, f"{what}: no JSON"
+    section = (config.get("acceptance") if isinstance(config, dict) else None) or {}
+    return bool(isinstance(section, dict) and section.get("receipts_workflow")), None
+
+
+def _done_at_merge(m, path):
+    """`done --pr REF… --comment-file F`: each PR merged and linked, and each in a repo without
+    an RC or changing only docs; the comment names each PR and its reason, then the file."""
+    refs = [r.strip() for r in m.args.pr if r.strip()]
+    bad = [r for r in refs if not (_PR_URL.match(r) or _PR_QUALIFIED.match(r))]
+    if bad:
+        return [f"PR {r} is no URL or <owner>/<repo>#<n>" for r in bad]
+    text, failure = _comment_text(path)
+    if failure:
+        return [failure]
+    root = Path.cwd()
+    failures, lines, urls = [], [], []
+    for ref in refs:
+        pr, failure = _view_pr(ref, root, fields=f"{_PR_FIELDS},files")
+        if failure:
+            failures.append(failure)
+            continue
+        url = pr.get("url") or ref
+        if pr.get("state") != "MERGED":
+            failures.append(f"PR {ref} is not merged")
+            continue
+        if not _linked(m.key, pr):
+            failures.append(f"PR {ref} is not linked to {m.key}")
+            continue
+        found = _PR_URL.match(url) or _PR_QUALIFIED.match(ref)
+        repo = f"{found.group(1)}/{found.group(2)}"
+        files = [f.get("path") or "" for f in pr.get("files") or [] if isinstance(f, dict)]
+        if files and all(_is_doc(f) for f in files):
+            why = "docs only"
+        else:
+            rc, failure = _has_rc(repo, root)
+            if failure:
+                failures.append(f"PR {url}: {failure}")
+                continue
+            if rc:
+                code = next((f for f in files if not _is_doc(f)), None)
+                failures.append(
+                    f"PR {url} lands in {repo}, which has an RC (acceptance.receipts_workflow), "
+                    f"and changes {code or 'no file gh lists'}: Done follows the RC (move in_review)"
+                )
+                continue
+            why = "no RC"
+        urls.append(url)
+        lines.append(f"Done at merge: {url} ({why})")
+    if failures:
+        return failures
+    m.extra.update(via="merged", pr=urls)
+    m.comment = "\n".join(lines) + "\n\n" + text
     return []
 
 
@@ -4096,6 +4201,7 @@ def cmd_move(state, args, crew, now):
             comment_file=args.comment_file,
             source=source,
             already_fixed=args.already_fixed,
+            pr=args.pr,
         )
         print(json.dumps(row, ensure_ascii=False))
         if sample:
@@ -4154,6 +4260,7 @@ def move_done(
     comment_file=None,
     source=None,
     already_fixed=None,
+    pr=None,
 ):
     """The `done` move: its entry rules, then the row, the adapter (transition, then comment) and
     the sample. Returns (row, ops, sample line or None); a refusal raises `BoardError` with one
@@ -4171,6 +4278,7 @@ def move_done(
         rc=rc,
         run_url=run_url,
         already_fixed=already_fixed,
+        pr=pr,
     )
     m = Move(state, key, "done", None, None, crew, args)
     m.comment = None
@@ -4411,7 +4519,12 @@ def _add_move_verbs(verbs):
     mv = verbs.add_parser("move", help="move a story to a state whose entry rule holds")
     mv.add_argument("key")
     mv.add_argument("state", choices=(*MOVE_STATES[:2], "selected", *MOVE_STATES[2:]))
-    mv.add_argument("--pr", action="append", metavar="REF", help="in_review: a merged PR (repeat)")
+    mv.add_argument(
+        "--pr",
+        action="append",
+        metavar="REF",
+        help="in_review: a merged PR (repeat); done: each PR in a repo without an RC or docs only",
+    )
     mv.add_argument(
         "--reopen",
         metavar="TEXT",
