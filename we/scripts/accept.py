@@ -24,8 +24,8 @@ run      takes a run id, never a file. Before anything is downloaded it reads, t
          the download (4) the verdict must name exactly that `rc` and `run_id`.
          Then per entry: a key whose last transitions row is `done` prints `skip: <KEY> already
          done`; `done` runs `board.move_done` (the board re-checks the entry) and then queues
-         its `walk` items as one line with `after_done: true` (also on a rerun that finds the
-         key Done without that line); `walk` appends one line to board-accept.jsonl (one open
+         its `walk` items as one line with `after_done: true` (also on a rerun of the RC whose
+         Done row lacks that line); `walk` appends one line to board-accept.jsonl (one open
          line per key across RCs); `red` appends its
          finding and prints `route: <member> <KEY> <check> FAIL — <reason>` (the entry's
          `owner` when it is a crew member, else `roles.coordinator`); `hold` prints `hold: <KEY>
@@ -275,7 +275,10 @@ def _queue_line(x):
 def _queue_after_done(log, entry, rc, ts):
     """The walk of a `done` entry, queued once per (key, rc) and only while none is open."""
     key = entry["key"]
-    if not _walk_line(entry)["acs"] or log.logged(key, rc) or key in log.open_walks():
+    queued = any(
+        x.get("key") == key and x.get("rc") == rc and x.get("after_done") for x in log.lines()
+    )
+    if not _walk_line(entry)["acs"] or queued or key in log.open_walks():
         return
     line = log.append(
         {
@@ -295,9 +298,10 @@ def _carry_done(state, crew, adapter, verdict, entry, now):
     Returns the move's ops, or None when the board refused it."""
     key, rc, ts = entry["key"], verdict.get("rc"), board._iso(now)
     done = entry.get("verdict") == "done"
-    if (state.last_rows().get(key) or {}).get("to") == "done":
+    last = state.last_rows().get(key) or {}
+    if last.get("to") == "done":
         print(f"skip: {key} already done")
-        if done:  # a run that stopped after the row still queues the walk
+        if done and last.get("rc") == rc:  # a rerun of the RC that set Done still queues its walk
             _queue_after_done(Log(state), entry, rc, ts)
         return []
     try:

@@ -3776,7 +3776,7 @@ def verdict_failures(entry, key):
     oracles = entry.get("oracles") or {}
     if not oracles.get("receipt") and not oracles.get("ci") and not suite_green(entry):
         # a fast-lane story has no plan, so no oracle: the RC's green suite carries it;
-        # a walk no longer holds Done, accept.py queues it after the move (L0 § Lifecycle)
+        # a walk holds no Done: accept.py queues it after the move (L0 § Lifecycle)
         suite = entry.get("suite") if isinstance(entry.get("suite"), dict) else {}
         line = suite.get("line")
         failures.append(

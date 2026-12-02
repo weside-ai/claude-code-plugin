@@ -359,11 +359,30 @@ class TestDoneThenWalk:
 
     def test_a_rerun_after_a_done_without_its_walk_line_queues_it(self, accepting, capsys):
         """A run that stopped between the Done row and the walk line loses no walk."""
-        board.StateDir(accepting / "board.json").append_transition({"key": "PROJ-7", "to": "done"})
+        board.StateDir(accepting / "board.json").append_transition(
+            {"key": "PROJ-7", "to": "done", "rc": TAG}
+        )
         assert accept_run(accepting, FakeGh(verdict=only("PROJ-7"))) == 0
         out = capsys.readouterr().out
         assert "skip: PROJ-7 already done" in out and "walk: PROJ-7 AC2" in out
         assert [x["outcome"] for x in log(accepting)] == ["walk"]
+
+    @pytest.mark.parametrize("row", [{"to": "done"}, {"to": "done", "rc": "v1.4.0-rc.1"}])
+    def test_a_story_done_before_this_rc_gets_no_new_walk(self, accepting, capsys, row):
+        board.StateDir(accepting / "board.json").append_transition({"key": "PROJ-7", **row})
+        assert accept_run(accepting, FakeGh(verdict=only("PROJ-7"))) == 0
+        assert capsys.readouterr().out.strip() == "skip: PROJ-7 already done"
+        assert log(accepting) == []
+
+    def test_a_hold_earlier_on_the_same_rc_does_not_drop_the_walk(self, accepting, capsys):
+        """Receipts rerun on one RC: first hold, then done with a walk."""
+        in_review(accepting, "PROJ-7")
+        held = only("PROJ-7")
+        held["stories"][0].update(verdict="hold", reason="net not green")
+        assert accept_run(accepting, FakeGh(verdict=held)) == 0
+        assert accept_run(accepting, FakeGh(verdict=only("PROJ-7"))) == 0
+        assert "walk: PROJ-7 AC2" in capsys.readouterr().out
+        assert [x["outcome"] for x in log(accepting)] == ["hold", "walk"]
 
     def test_walked_closes_the_walk_and_carries_its_comment(self, accepting, capsys):
         with_jira(accepting)
