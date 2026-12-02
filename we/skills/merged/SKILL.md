@@ -99,11 +99,10 @@ in the statusline.
 
 ## 5 · Tickets on after the merge
 
-The target is In Review, never Done (L0 §Lifecycle: In Review is "PR merged and linked"; Done comes
-only from a receipt report or an acceptance comment). Before carrying the `carry:` line, check the
+The target is In Review, never Done, except as L0 §Lifecycle names (no RC, docs only). Before carrying the `carry:` line, check the
 link: the ticket names the PR (a remote link, a comment or the PR in its development panel); a
 missing link is added, then the move. Report each ticket as `<KEY> In Review — Done follows
-acceptance (.weside/dod.md if present)`. A story whose work did not land stays where it is.
+the RC (.weside/dod.md if present)`. A story whose work did not land stays where it is.
 
 Ticketing follows `${CLAUDE_PLUGIN_ROOT}/references/ticketing.md` (tool order, body format, transition before comment,
 read-back and retry). `gh issue` has no status, so skip the move; without a ticketing tool, skip
@@ -115,7 +114,7 @@ silently. If the workflow rejects the move, report it and continue.
 - **Epic upkeep:** `we-worker close` writes the one `## Updates Log` line (§ 4); a learning the
   next plan needs goes in through its `--learning`, never as a second line.
 - **Finish line:** the line's trigger fires where Done is set (`/we:accept` § 4, the coordinator's
-  sweep), never here. Once every other line key is Done and this merge is the last one, start no
+  sweep), here only for a story L0 §Lifecycle sends to Done at the merge. Once every other line key is Done and this merge is the last one, start no
   new story of the epic: the line is built (`epic-plan.md` § Finish line).
 - **Board:** in a repo with a crew, `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/board.py close-merged` drops the merge
   question on this PR from the owner's queue.

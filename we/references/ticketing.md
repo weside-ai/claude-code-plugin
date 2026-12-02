@@ -38,8 +38,7 @@ description: Reading a ticket with its comments and moving it safely. Shared by 
   ticket differ: the master moves Selected → In Progress when it pulls a
   story, `we-worker close` (`scripts/worker_close.py`, called by `/we:merged`, which the master
   runs on its watcher's `merged`, and by the coordinator's sweep) is the one writer of In Review and prints the
-  `carry:` line for a merged and linked story (`${CLAUDE_PLUGIN_ROOT}/skills/merged/SKILL.md` § 4–5), and Done comes only from a receipt report or an
-  acceptance comment.
+  `carry:` line for a merged and linked story (`${CLAUDE_PLUGIN_ROOT}/skills/merged/SKILL.md` § 4–5), and Done comes from `/we:accept` (L0 § Lifecycle).
 - Several humans (`docs/board.md` § Several humans): `board.py select` carries the transition, then
   the comment `selected by <role>@<human>, …`; `board.py claim` a comment; `board.py ask --to` a
   comment, then a label (`{"op": "label", "key", "add"}`: add it to the ticket's labels, keep the

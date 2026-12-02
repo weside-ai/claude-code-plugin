@@ -11,7 +11,7 @@ needs: [ticketing]
 The receipts job of a release candidate decides; this skill carries. It reads one run's verdict
 (`accept.json` in its artifact), moves each green story to Done, queues the walks and routes the red
 findings. You judge nothing here: a verdict you disagree with is a finding for the job's owner, not
-a hand move. Format, files and entry rule: `${CLAUDE_PLUGIN_ROOT}/docs/board.md` § Acceptance.
+a hand move. When a story is Done: L0 § Lifecycle. Format and files: `${CLAUDE_PLUGIN_ROOT}/docs/board.md` § Acceptance.
 
 ## 1 · Run (the acceptance role, after each RC's receipts job)
 

@@ -100,7 +100,7 @@ import rule_loading  # noqa: E402
 
 PROCESS = _HERE.parent / "process"
 ROLES = _HERE.parent / "roles"
-BUDGET = 9_500
+BUDGET = 10_098  # 9_500 + 598; the raise and its reason: PR #369
 # the crew notice line, its two newlines included (reserved in every L0 measure); a longer notice
 # keeps NOTICE_HEAD leading characters, then "…", then its end
 NOTICE_CHARS = 160
