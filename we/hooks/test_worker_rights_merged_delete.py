@@ -85,6 +85,10 @@ def never(repo, command):
         f"{PUSH} :feat/done",
         f"{PUSH} :refs/heads/feat/done",
         "git push --delete origin feat/done",
+        f"cd . && {PUSH} --delete feat/done",
+        f"{PUSH} --delete feat/done 2>&1",
+        f"cd . && {PUSH} --delete feat/done 2>&1",
+        f"cd . && {PUSH} --delete feat/done 2>&1 | tail -1",
     ],
 )
 def test_a_merged_branch_passes(repo, command):
@@ -113,7 +117,17 @@ def test_a_merged_branch_passes_from_a_main_checkout(repo):
         (f"{PUSH} --delete --force feat/done", {}, "without --force"),
         (f"{PUSH} feat/mine :feat/done", {}, "feat/mine is no deletion"),
         ("git push upstream --delete feat/done", {}, "remote origin"),
-        (f"cd . && {PUSH} --delete feat/done", {}, "of its own"),
+        # red arms of the written forms: the merge check still runs on them
+        (f"cd . && {PUSH} --delete feat/open", {}, "feat/open ("),
+        (f"cd . && {PUSH} --delete feat/open 2>&1", {}, "feat/open ("),
+        (f"{PUSH} --delete feat/open 2>&1", {}, "feat/open ("),
+        (f"cd . && {PUSH} --delete main 2>&1", {}, "main is a protected branch"),
+        # what is still no form of its own
+        (f"cd .; {PUSH} --delete feat/done", {}, "of its own"),
+        (f"cd . && {PUSH} --delete feat/done && echo ok", {}, "of its own"),
+        (f"cd . && {PUSH} --delete feat/open 2>&1 | tail -1", {}, "feat/open ("),
+        (f"{PUSH} --delete feat/done 2>&1 | xargs echo", {}, "of its own"),
+        (f"cd $X && {PUSH} --delete feat/done", {}, "of its own"),
     ],
 )
 def test_a_deletion_that_does_not_hold_is_refused(repo, monkeypatch, command, env, reason):

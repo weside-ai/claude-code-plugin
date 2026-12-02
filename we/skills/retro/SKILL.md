@@ -37,7 +37,7 @@ then dispatch it here the same way:
    → skip; `claimed <path>` (exit 0) → the claim exists outside the repo, go on. Never compute the
    path yourself: a guessed path misses the real claims.
 2. Dispatch `Agent(subagent_type="we:dev-medium", description="retro-<N>", run_in_background=true)`
-   (no `name`: `teammate_gate.py`) with the brief "Use the Skill tool with skill `we:retro` and args
+   (no `name`: a name opens a teammate pane) with the brief "Use the Skill tool with skill `we:retro` and args
    `--auto --pr <N> --session $CLAUDE_CODE_SESSION_ID`. Work from <main checkout path>." The caller
    does not wait for it.
 

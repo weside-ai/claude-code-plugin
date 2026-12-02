@@ -38,7 +38,7 @@ we/                               plugin root
                                   events_on_start (the crew's event poller and this session's tail)
     UserPromptSubmit              news_on_prompt (wake counter), sampler_on_prompt (dead sampler, blocked worker)
     PreToolUse                    worker_rights_gate (a process worker's rights and never-list), verification_gate (hint: PR body without a receipt),
-                                  draft_reason_gate (hint: draft reason, ready on a conflict), teammate_gate
+                                  draft_reason_gate (hint: draft reason, ready on a conflict)
     Stop                          store_conversation_hook, conflict_gate (own DIRTY PRs, green PRs that lost their
                                   arm), reply_language_gate, question_gate, worker_report_gate (process workers), subagent_timing
     PreCompact                    epic_age_precompact (stale Updates Log)
