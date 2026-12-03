@@ -33,7 +33,8 @@ we/                               plugin root
     hooks.json, register.ts       the hook table and the one function-hooks module (both panes)
     flow/, board/, plans/         the /flow pane (phase.ts; crewflow.tsx: its section Crew flow), the /board pane and its Zentrale pane (zentrale-pane.tsx, zentrale.ts; board.ts, work.ts, deliver.ts, probe.py,
                                   answer.py, deliveries.py), plan files and PRs both panes read
-    SessionStart                  materialize_on_start, process_on_start (L0), role_on_start (role card),
+    SessionStart                  materialize_on_start, checkout_pull_on_start (ff-pull of the clean default-branch checkout),
+                                  process_on_start (L0), role_on_start (role card),
                                   optimization_reminder, compact_on_start (matcher compact),
                                   events_on_start (the crew's event poller and this session's tail)
     UserPromptSubmit              news_on_prompt (wake counter), sampler_on_prompt (dead sampler, blocked worker)

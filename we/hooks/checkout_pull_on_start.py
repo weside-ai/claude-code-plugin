@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""SessionStart hook: fast-forward the session's checkout to the default branch of origin.
+
+Claude Code loads rules only at start and at compact, so a checkout behind `origin/<default>`
+means the session works by stale rules. On every source (startup, resume, clear, compact) the
+hook runs `git fetch` and `git merge --ff-only origin/<default>`, but only when HEAD is on the
+default branch, `git status --porcelain --ignore-submodules=dirty` is empty and no
+`index.lock` exists (another session is committing). Otherwise it prints one line,
+"Checkout N Commits hinter <default>, nicht gezogen: <Grund>". A linked worktree on a feature
+branch is left alone, silently. Never stash, reset, merge commit or submodule update.
+Fail open: a network error gives up silently after `FETCH_TIMEOUT` seconds; any other error
+prints one stderr line and nothing else.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+FETCH_TIMEOUT = 5
+GIT_TIMEOUT = 5
+ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
+
+
+def git(root: Path | str, *args: str, timeout: int = GIT_TIMEOUT) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", "-c", "submodule.recurse=false", *args],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=timeout,
+        env=ENV,
+    )
+
+
+def repo_root(cwd: str) -> Path | None:
+    result = git(cwd, "rev-parse", "--show-toplevel")
+    return Path(result.stdout.strip()) if result.returncode == 0 else None
+
+
+def default_branch(root: Path) -> str | None:
+    """`origin/HEAD` names it; without that, `main` or `master` if origin has it."""
+    ref = git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    if ref.returncode == 0 and ref.stdout.strip().startswith("origin/"):
+        return ref.stdout.strip()[len("origin/") :]
+    for name in ("main", "master"):
+        if git(root, "rev-parse", "--verify", "-q", f"refs/remotes/origin/{name}").returncode == 0:
+            return name
+    return None
+
+
+def is_linked_worktree(root: Path) -> bool:
+    git_dir = git(root, "rev-parse", "--absolute-git-dir").stdout.strip()
+    common = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+    return bool(git_dir and common and Path(git_dir) != Path(common))
+
+
+def behind(root: Path, default: str) -> int:
+    out = git(root, "rev-list", "--count", f"HEAD..refs/remotes/origin/{default}")
+    return int(out.stdout.strip() or 0) if out.returncode == 0 else 0
+
+
+def blocker(root: Path, default: str) -> str | None:
+    """Why the checkout may not be pulled, or None when it may."""
+    branch = git(root, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip()
+    if branch != default:
+        return f"HEAD auf {branch or 'detached HEAD'}"
+    lock = git(root, "rev-parse", "--git-path", "index.lock").stdout.strip()
+    if lock and (Path(root) / lock).exists():
+        return "index.lock, eine Session committet gerade"
+    status = git(root, "status", "--porcelain", "--ignore-submodules=dirty")
+    if status.returncode != 0 or status.stdout.strip():
+        return "uncommitted Änderungen"
+    return None
+
+
+def fetch(root: Path) -> bool:
+    try:
+        done = git(root, "fetch", "-q", "--no-recurse-submodules", "origin", timeout=FETCH_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return False
+    return done.returncode == 0
+
+
+def run(root: Path) -> str | None:
+    """Pull when allowed; return the one line to show when not."""
+    default = default_branch(root)
+    current = git(root, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip()
+    if default is None or (current != default and is_linked_worktree(root)):
+        return None
+    count = behind(root, default) if fetch(root) else 0
+    if count == 0:
+        return None
+    reason = blocker(root, default)
+    if reason is None:
+        merged = git(root, "merge", "--ff-only", "-q", f"refs/remotes/origin/{default}")
+        reason = None if merged.returncode == 0 else "kein Fast-Forward"
+    if reason is None:
+        return None
+    return f"Checkout {count} Commits hinter {default}, nicht gezogen: {reason}"
+
+
+def main() -> int:
+    try:
+        payload = json.load(sys.stdin)
+    except ValueError:
+        return 0
+    try:
+        if not isinstance(payload, dict):
+            return 0
+        root = repo_root(payload.get("cwd") or ".")
+        text = run(root) if root else None
+    except Exception as exc:
+        print(f"checkout_pull_on_start: skipped ({type(exc).__name__}: {exc})", file=sys.stderr)
+        return 0
+    if text:
+        print(
+            json.dumps(
+                {
+                    "systemMessage": f"we: {text}",
+                    "hookSpecificOutput": {
+                        "hookEventName": "SessionStart",
+                        "additionalContext": f"we: {text}",
+                    },
+                }
+            )
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
