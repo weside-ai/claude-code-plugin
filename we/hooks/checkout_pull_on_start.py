@@ -6,8 +6,9 @@ means the session works by stale rules. On every source (startup, resume, clear,
 hook runs `git fetch` and `git merge --ff-only origin/<default>`, but only when HEAD is on the
 default branch, `git status --porcelain --ignore-submodules=dirty` is empty and no
 `index.lock` exists (another session is committing). Otherwise it prints one line,
-"Checkout N Commits hinter <default>, nicht gezogen: <Grund>". A linked worktree on a feature
+"Checkout N commits behind <default>, not pulled: <reason>". A linked worktree on a feature
 branch is left alone, silently. Never stash, reset, merge commit or submodule update.
+Opt out with `"checkout_pull": false` in `.weside/config.json`.
 Fail open: a network error gives up silently after `FETCH_TIMEOUT` seconds; any other error
 prints one stderr line and nothing else.
 """
@@ -64,17 +65,24 @@ def behind(root: Path, default: str) -> int:
     return int(out.stdout.strip() or 0) if out.returncode == 0 else 0
 
 
+LOCKED = "index.lock, another session is committing"
+
+
+def locked(root: Path) -> bool:
+    lock = git(root, "rev-parse", "--git-path", "index.lock").stdout.strip()
+    return bool(lock) and (Path(root) / lock).exists()
+
+
 def blocker(root: Path, default: str) -> str | None:
     """Why the checkout may not be pulled, or None when it may."""
     branch = git(root, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip()
     if branch != default:
-        return f"HEAD auf {branch or 'detached HEAD'}"
-    lock = git(root, "rev-parse", "--git-path", "index.lock").stdout.strip()
-    if lock and (Path(root) / lock).exists():
-        return "index.lock, eine Session committet gerade"
+        return f"HEAD on {branch or 'a detached HEAD'}"
+    if locked(root):
+        return LOCKED
     status = git(root, "status", "--porcelain", "--ignore-submodules=dirty")
     if status.returncode != 0 or status.stdout.strip():
-        return "uncommitted Änderungen"
+        return "uncommitted changes"
     return None
 
 
@@ -86,11 +94,19 @@ def fetch(root: Path) -> bool:
     return done.returncode == 0
 
 
+def disabled(root: Path) -> bool:
+    try:
+        config = json.loads((root / ".weside" / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(config, dict) and config.get("checkout_pull") is False
+
+
 def run(root: Path) -> str | None:
     """Pull when allowed; return the one line to show when not."""
     default = default_branch(root)
     current = git(root, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip()
-    if default is None or (current != default and is_linked_worktree(root)):
+    if disabled(root) or default is None or (current != default and is_linked_worktree(root)):
         return None
     count = behind(root, default) if fetch(root) else 0
     if count == 0:
@@ -98,10 +114,13 @@ def run(root: Path) -> str | None:
     reason = blocker(root, default)
     if reason is None:
         merged = git(root, "merge", "--ff-only", "-q", f"refs/remotes/origin/{default}")
-        reason = None if merged.returncode == 0 else "kein Fast-Forward"
+        if merged.returncode == 0:
+            reason = None
+        else:
+            reason = LOCKED if locked(root) else "not a fast-forward"
     if reason is None:
         return None
-    return f"Checkout {count} Commits hinter {default}, nicht gezogen: {reason}"
+    return f"Checkout {count} commits behind {default}, not pulled: {reason}"
 
 
 def main() -> int:

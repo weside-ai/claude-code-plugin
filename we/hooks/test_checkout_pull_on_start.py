@@ -68,7 +68,7 @@ def test_dirty_tree_is_not_pulled_and_reported(pair):
     (pair / "a").write_text("changed")
     before = head(pair)
     line = hook.run(pair)
-    assert line == "Checkout 1 Commits hinter main, nicht gezogen: uncommitted Änderungen"
+    assert line == "Checkout 1 commits behind main, not pulled: uncommitted changes"
     assert head(pair) == before
 
 
@@ -76,7 +76,7 @@ def test_other_branch_is_not_pulled_and_reported(pair):
     sh(pair, "checkout", "-q", "-b", "feature")
     before = head(pair)
     line = hook.run(pair)
-    assert line == "Checkout 1 Commits hinter main, nicht gezogen: HEAD auf feature"
+    assert line == "Checkout 1 commits behind main, not pulled: HEAD on feature"
     assert head(pair) == before
 
 
@@ -84,7 +84,7 @@ def test_index_lock_is_not_pulled_and_reported(pair):
     (pair / ".git" / "index.lock").write_text("")
     before = head(pair)
     line = hook.run(pair)
-    assert "nicht gezogen: index.lock" in line
+    assert "not pulled: index.lock" in line
     assert head(pair) == before
 
 
@@ -97,9 +97,17 @@ def test_linked_worktree_on_feature_branch_is_left_alone(pair, tmp_path):
 def test_diverged_main_reports_no_fast_forward(pair):
     commit(pair, "local")
     line = hook.run(pair)
-    assert line.endswith("nicht gezogen: kein Fast-Forward")
+    assert line.endswith("not pulled: not a fast-forward")
 
 
 def test_unreachable_origin_gives_up_silently(pair):
     sh(pair, "remote", "set-url", "origin", str(pair.parent / "gone.git"))
     assert hook.run(pair) is None
+
+
+def test_config_opt_out_leaves_the_checkout_alone(pair):
+    (pair / ".weside").mkdir()
+    (pair / ".weside" / "config.json").write_text('{"checkout_pull": false}')
+    before = head(pair)
+    assert hook.run(pair) is None
+    assert head(pair) == before
