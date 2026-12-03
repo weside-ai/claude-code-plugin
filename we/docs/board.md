@@ -88,12 +88,7 @@ writes one with `board.py news add --title "<one line>" [--body "<detail>"] [--k
 signals, and the launcher's supervisor with `board.py news worker --id W-… --title T`: a worker's
 stop its starter could not be told, a permission prompt older than 15 minutes; once per id). The
 event poller writes a `gate` item the same way (`--kind gate`) for a damage event no running session
-received (§ Event lines). `board.py news merged --pr <ref>` (any session; the watcher
-`watch-pr-checks.sh` on a merge and `we-worker close` per merged PR of the story call it) adds one
-`info` item `R-<repo>-<n>` for a merged PR that changes `.claude/`, `.weside/` or
-`.github/workflows/`: the title in fixed words (`rules changed: <repo>#<n> merged (<count> rule
-file(s))`), the body the PR's first summary line, the rule paths and its link. Once per PR, also
-after the item was read and pruned:
+received (§ Event lines).
 
 ```json
 "news": [
@@ -277,7 +272,7 @@ names are those of the default board.
 | `updated_by` | who wrote it, shown beside the age |
 | `answer_prompts` | optional `accept`, `accept_hand`, `accept_task`, `deny`, `followup`, `followup_route`, `update`, `withdraw`, `update_asker`, `rebuild`, `pr_merged` and `pr_closed` texts the deliverer sends (§ Answers, § Refresh) |
 | `priorities` | a list or one string; the pane shows it as one dimmed line under the header, a list joined with ` · ` |
-| `news[]` | optional: short items for the owner with `id`, `title`, `body`, `ts`, `kind`, each with a **Read** button (§ News); `board.py` writes `info`, `gate` and `todo` (`news add`; a rules line `R-<repo>-<n>` by `news merged`; the bundle, an escalation at stage `bundle`, a signal `S<n>` with `for` the role and `key`, § Several humans; staging past its SLA) and `escalation` (a record at stage `escalation`, with `for` the role waited on, shown in the log) |
+| `news[]` | optional: short items for the owner with `id`, `title`, `body`, `ts`, `kind`, each with a **Read** button (§ News); `board.py` writes `info`, `gate` and `todo` (`news add`; the bundle, an escalation at stage `bundle`, a signal `S<n>` with `for` the role and `key`, § Several humans; staging past its SLA) and `escalation` (a record at stage `escalation`, with `for` the role waited on, shown in the log) |
 | `log[]` | optional, written by `board.py`: entries kept for the record (`decision`, `sample`, older news without an id), the newest 50; the pane folds them under the news (§ News) |
 | `notes` | optional, older: one free text, folded under the news to its first line (§ News) |
 | `staging` | optional, written by `board.py staging`, `book` and `unbook` only: `synced`, `repo`, `sla_hours`, `booking` (`issue`, `holder`, `until`) and `acceptance` (`issue`, `rc`, `opened`, `due`, `keys`, `past_sla`, `news`), each `null` when none is open; the pane draws one `◇ Staging` line per open one, a booking past its `until` as expired, and the past-SLA mark with the block's `sla_hours` (§ Staging) |
