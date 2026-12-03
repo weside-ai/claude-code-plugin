@@ -13,6 +13,11 @@
           },
           {
             "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/checkout_pull_on_start.py\"",
+            "timeout": 15
+          },
+          {
+            "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/process_on_start.py\"",
             "timeout": 15
           },

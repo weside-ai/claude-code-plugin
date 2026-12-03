@@ -21,6 +21,7 @@ CASES = [
     ("worker_report_gate", "decide", {"session_id": "s"}),
     ("compact_on_start", "render", {"source": "compact"}),
     ("optimization_reminder", "repo_root", {"source": "startup", "cwd": "."}),
+    ("checkout_pull_on_start", "repo_root", {"source": "startup", "cwd": "."}),
 ]
 
 
