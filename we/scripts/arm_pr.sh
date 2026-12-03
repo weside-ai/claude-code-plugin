@@ -179,7 +179,7 @@ one_way() {  # the PR head's class against its base, wherever this runs; fail cl
   # A PR into a branch other than the repo's default never reaches main directly: the later PR
   # integration branch -> main is classified with the whole diff. The required checks still gate it.
   # A PR retargeted to the default branch is armed again with this helper, so it is classified then.
-  dflt=$(gh repo view --repo "$REPO" --json defaultBranchRef --jq .defaultBranchRef.name 2>"$GH_ERR") \
+  dflt=$(gh repo view "$REPO" --json defaultBranchRef --jq .defaultBranchRef.name 2>"$GH_ERR") \
     && [ -n "$dflt" ] || { echo "gh failed: default branch: $(gh_err)"; exit 2; }
   [ "$BASE" = "$dflt" ] || return 0
   if [ "$(git rev-parse HEAD 2>/dev/null)" = "$SHA" ]; then
