@@ -22,7 +22,6 @@ Usage:
   board.py [--board FILE] bundle
   board.py [--board FILE] news add --title T [--body B] [--kind <info|gate|todo>]
   board.py [--board FILE] news worker --id ID --title T [--body B] [--kind <info|gate|todo>]
-  board.py [--board FILE] news merged --pr REF
   board.py [--board FILE] escalation open --key KEY --parties ROLE,ROLE --question Q --a T --a-cost C
            --b T --b-cost C --reversible <yes|no> [--touches <vision|money|law|priority>]
   board.py [--board FILE] escalation <route|count>
@@ -166,8 +165,6 @@ bundle   the coordinator's evening bundle: one news item `B-<date>` of kind `tod
 news     `news add` (the coordinator): one item `N<n>` for the owner at the top of `news`, kind
          `info` (default), `gate` or `todo`, a one-line `--title` and an optional `--body`;
          prints the item. The pane's News frame is for the owner: milestones, gates, todos.
-         `news merged --pr <ref>` (any session): one `info` item `R-<repo>-<n>` for a merged PR
-         that changes RULE_PATHS, once per PR (`rules_news`).
 escalation the decision story between two owners (docs/board.md § Escalations): events in
          board-escalations.jsonl (`open`, `route`, `advise`, `settle`), a record is the fold of
          its events. `open` (a session holding one of the two `--parties` roles) writes `E<n>` at
@@ -2693,76 +2690,6 @@ def cmd_news_worker(state, args, _crew, now):
     return 0
 
 
-# What a merged PR changes when it changes the crew's rules: the human hears of it as one news line.
-RULE_PATHS = (".claude/", ".weside/", ".github/workflows/")
-_SUMMARY_SKIP = re.compile(r"^\s*(?:<!--|#|\*\*Draft|\||```|https?://\S+$)")
-
-
-def _summary_line(body):
-    """The PR body's first line of prose: no heading, comment, draft line, table or bare link."""
-    for line in str(body or "").splitlines():
-        text = line.strip().lstrip("-*> ").strip()
-        if text and not _SUMMARY_SKIP.match(line):
-            return text if len(text) <= 160 else text[:159] + "…"
-    return ""
-
-
-def rules_news(state, ref, now):
-    """One `info` news item `R-<repo>-<n>` for a merged PR that changes RULE_PATHS: title fixed
-    words and ids, body its first summary line and the paths. Once per PR, also after the item
-    left the board (its id in board-questions.jsonl or the answers file). Returns (outcome,
-    item or text)."""
-    pr, failure = _view_pr(ref, None, fields="number,url,state,body,files")
-    if failure:
-        return "failed", failure
-    url = str(pr.get("url") or ref)
-    if pr.get("state") != "MERGED":
-        return "not merged", url
-    paths = [str(f.get("path") or "") for f in pr.get("files") or [] if isinstance(f, dict)]
-    hits = [p for p in paths if p.startswith(RULE_PATHS)]
-    if not hits:
-        return "no rule paths", url
-    found = re.search(r"github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)", url)
-    repo, number = (found.group(2), found.group(3)) if found else ("repo", str(pr.get("number")))
-    nid = f"R-{repo}-{number}"
-    seen = {line.get("id") for line in state.questions() + state.answers()}
-    if nid in seen:
-        return "unchanged", nid
-    shown = ", ".join(hits[:4]) + (f" and {len(hits) - 4} more" if len(hits) > 4 else "")
-    body = "\n".join(x for x in (_summary_line(pr.get("body")), f"changes {shown}", url) if x)
-
-    def mutate(board):
-        news = board.get("news") if isinstance(board.get("news"), list) else []
-        if any(isinstance(i, dict) and i.get("id") == nid for i in news):
-            return UNCHANGED
-        item = {
-            "id": nid,
-            "kind": "info",
-            "title": f"rules changed: {repo}#{number} merged ({len(hits)} rule file(s))",
-            "body": body,
-            "ts": _iso(now),
-            "pr_url": url,
-        }
-        board["news"] = [item, *news]
-        return item
-
-    result = state.write_board(mutate)
-    return ("unchanged", nid) if result is UNCHANGED else ("added", result)
-
-
-def cmd_news_merged(state, args, _crew, now):
-    """`news merged --pr <ref>`: `rules_news` for one PR; any session, exit 0 unless gh failed."""
-    outcome, what = rules_news(state, args.pr.strip(), now)
-    if outcome == "added":
-        print(json.dumps(what, ensure_ascii=False))
-        return 0
-    print(
-        f"board.py news merged: {outcome}: {what}",
-        file=sys.stderr if outcome == "failed" else None,
-    )
-    return 1 if outcome == "failed" else 0
-
-
 def cmd_prune(state, _args, _crew, _now):
     state.write_board(lambda _board: UNCHANGED)  # the pass inside write_board does the work
     gone = [line["id"] for line in state.last_pruned]
@@ -4507,11 +4434,6 @@ def _add_news_verbs(verbs):
     wk.add_argument("--body")
     wk.add_argument("--kind", choices=NEWS_KINDS, default="todo")
     wk.set_defaults(run=cmd_news_worker)
-    mg = steps.add_parser(
-        "merged", help="one news line for a merged PR that changes .claude, .weside or workflows"
-    )
-    mg.add_argument("--pr", required=True, metavar="REF")
-    mg.set_defaults(run=cmd_news_merged)
 
 
 def _add_staging_verbs(verbs):
