@@ -270,7 +270,7 @@ A worker briefed `PR owner: worker` runs steps 2–3 and its fix rounds; you act
 
 - **Who merges what** (the one table; `/we:pr`, the master card and the epic template point here, L0 states the one-way class in brief). Line 1 of
   `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/risk_runner.py here origin/<default>` in the PR branch's
-  worktree gives the class (the crew's `risk.command`, else `risk_paths.py`); `arm_pr.sh` runs the same. Every PR that is not one-way you arm right after `gh pr create`: a review that must
+  worktree gives the class (the crew's `risk.command`, else `risk_paths.py`); `arm_pr.sh` runs the same, for a PR into the default branch only: a PR into an integration branch gets no class, the one-way gate applies to the later integration branch → default PR, and a PR retargeted to the default branch is armed again with `arm_pr.sh`. Every PR that is not one-way you arm right after `gh pr create`: a review that must
   block the merge is a required check of the repo, and GitHub waits for it. Under the crew's
   `merge.armer: workflow` the repo's own workflow arms every ready PR: your step is `pr_ready.sh <PR> ready --sha <head>`,
   and `arm_pr.sh` refuses. A PR with a label of `merge.hold_labels` is the human's merge in either mode. No hook checks the arm;

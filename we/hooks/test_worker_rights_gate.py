@@ -48,6 +48,8 @@ if args[:2] == ["pr", "view"]:
     if pr is None:
         print("no pull requests found", file=sys.stderr); sys.exit(1)
     print(json.dumps(pr)); sys.exit(0)
+if args[:2] == ["repo", "view"] and any("defaultBranchRef" in a for a in args):
+    print("main"); sys.exit(0)
 if args[:2] == ["api", "graphql"] and not any(a.startswith("query=mutation") for a in args):
     s = load("FAKE_GH_READ", {})
     if "fail" in s:
