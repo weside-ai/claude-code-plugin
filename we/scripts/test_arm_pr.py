@@ -43,6 +43,8 @@ def pop(name):
     open(n_path, "w").write(str(n + 1))
     return items[min(n, len(items) - 1)]
 if args[:2] == ["repo", "view"]:
+    if "--repo" in args or "-R" in args:  # real gh: `repo view` takes the repo as a positional
+        sys.stderr.write("unknown flag: --repo\n"); sys.exit(1)
     print("main" if "defaultBranchRef" in " ".join(args) else "o/r"); sys.exit(0)
 if args[:2] == ["api", "graphql"]:
     query = next(a[6:] for a in args if a.startswith("query="))
@@ -901,3 +903,15 @@ def test_a_missing_base_ref_is_no_class(tmp_path):
         check=False,
     )
     assert (got.returncode, got.stdout.strip()) == (2, "no origin/gone here (fetch it)")
+
+
+def test_the_default_branch_is_read_with_the_repo_as_a_positional(tmp_path):
+    """Red arm: `gh repo view --repo R` is an unknown flag in real gh, so the helper died with
+    `gh failed: default branch`. The repo is a positional argument of `repo view`."""
+    got, out, calls = run(tmp_path, [{"head": NEW, "checks": PENDING}], ["ok"])
+    assert got == 0 and not any(o.startswith("gh failed") for o in out)
+    views = [c for c in calls if c[:2] == ["repo", "view"] and "defaultBranchRef" in " ".join(c)]
+    assert views, "the default branch was never read"
+    for c in views:
+        assert "--repo" not in c and "-R" not in c
+        assert c[2] == "o/r" or not c[2].startswith("-")
