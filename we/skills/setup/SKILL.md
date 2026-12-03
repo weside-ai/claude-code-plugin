@@ -98,6 +98,7 @@ Written always, also when step 4 is declined. Only keys a verb reads:
                             "skills_off": [], "auto_compact_window": null,
                             "advisor_model": null } },
   "plans": { "land": "pr", "push_paths": ["docs/plans/**"], "secret_scan": null },
+  "checkout_pull": true,
   "time": { "zone": "<IANA zone, e.g. Europe/Berlin>" },
   "acceptance": { "receipts_workflow": "<workflow path whose RC run uploads accept.json, or null>",
                   "rc_tag_glob": "<RC tag glob, e.g. v*-rc.*>" }
@@ -108,6 +109,9 @@ The Done-row sample sits beside them but in the crew file's `acceptance` block (
 `board.py` reads: `acceptance.done_sample` (default 5, `null` = off) samples every n-th Done by
 receipt for the acceptance keeper; `lenses.acceptance.sample` stays the lens sampler's
 (`${CLAUDE_PLUGIN_ROOT}/docs/board.md` § Acceptance).
+
+`checkout_pull` (default `true`): every session start fast-forwards a clean checkout on the default
+branch to `origin`; `false` turns it off (`hooks/checkout_pull_on_start.py`).
 
 `/we:merged` moves a landed story to In Review, never to Done (L0 §Lifecycle;
 `${CLAUDE_PLUGIN_ROOT}/skills/merged/SKILL.md` § 5).
