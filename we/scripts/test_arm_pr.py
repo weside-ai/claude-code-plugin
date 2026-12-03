@@ -43,7 +43,7 @@ def pop(name):
     open(n_path, "w").write(str(n + 1))
     return items[min(n, len(items) - 1)]
 if args[:2] == ["repo", "view"]:
-    print("o/r"); sys.exit(0)
+    print("main" if "defaultBranchRef" in " ".join(args) else "o/r"); sys.exit(0)
 if args[:2] == ["api", "graphql"]:
     query = next(a[6:] for a in args if a.startswith("query="))
     if query.lstrip().startswith("mutation"):
@@ -57,7 +57,7 @@ if args[:2] == ["api", "graphql"]:
              for n, st, c, r, *at in s.get("checks", [])]
     out({"data": {"repository": {"pullRequest": {
         "id": "PR_1", "state": s.get("state", "OPEN"), "isDraft": s.get("draft", False),
-        "headRefOid": s["head"], "baseRefName": "main",
+        "headRefOid": s["head"], "baseRefName": s.get("base", "main"),
         "mergeStateStatus": s.get("merge", "CLEAN"), "reviewDecision": s.get("review"),
         "labels": {"nodes": [{"name": n} for n in s.get("labels", [])]},
         "commits": {"nodes": [{"commit": {"oid": s.get("commit", s["head"]),
@@ -591,6 +591,27 @@ def test_check_says_a_one_way_class_and_refuses_nothing_for_it(tmp_path):
         ],
     )
     assert arm_calls(calls) == [] and comment_calls(calls) == []
+
+
+def test_a_pr_into_an_integration_branch_is_not_classified_but_still_gated(tmp_path):
+    """Red arm: base != default branch ran the classifier, which refuses a base that is not an
+    ancestor of origin/main (exit 2). Now no class and no one-way line; the checks still gate."""
+    sha = one_way_head(tmp_path)
+    _git(tmp_path, "update-ref", "refs/remotes/origin/feat/int", "refs/remotes/origin/main")
+    read = {"head": sha, "base": "feat/int", "checks": GREEN}
+    got, out, calls = run(tmp_path, [read], ["ok"], extra=("--check", "--sha", sha))
+    assert (got, out) == (
+        0,
+        [
+            f"ready: all required checks green on {sha} — merge: gh pr merge 7 --merge --match-head-commit {sha}"
+        ],
+    )
+    assert arm_calls(calls) == [] and comment_calls(calls) == []
+    red = {**read, "checks": [check("lint", conclusion="FAILURE"), check("Claude Review")]}
+    got, out, _ = run(tmp_path, [red], ["ok"], extra=("--check", "--sha", sha))
+    assert (got, out) == (7, [f"red: lint on {sha} — not ready"])
+    got, out, calls = run(tmp_path, [{**read, "checks": PENDING}], ["ok"])
+    assert (got, out) == (0, [f"armed: auto-merge on {sha} (merge)", "pending: Claude Review"])
 
 
 @pytest.mark.parametrize("extra", [(), ("--check",)], ids=["arm", "check"])

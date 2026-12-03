@@ -17,6 +17,9 @@
 # head, GitHub calls the PR mergeable (CLEAN, UNSTABLE, HAS_HOOKS) and no required review is
 # missing. The caller then merges as a separate, explicit command with `--match-head-commit <sha>`.
 #
+# Only a PR into the repo's default branch is classified: a PR into an integration branch never
+# reaches main directly, the later PR integration branch -> main carries the whole diff. Its
+# required checks gate it all the same.
 # Before the arm the crew's risk classifier (the crew's `risk.command`, else `risk_paths.py` over
 # `.weside/risk-paths`, both from origin/main) classifies the PR head against its base, wherever the
 # helper runs: in a checkout whose HEAD is the PR head on the checkout itself (`risk_runner.py here`,
@@ -172,7 +175,12 @@ one_way() {  # the PR head's class against its base, wherever this runs; fail cl
   # In a checkout whose HEAD is the PR head it runs on the checkout, so an uncommitted risk path
   # is seen (risk_paths.py's exit 3); anywhere else on the head commit, fetched first. A non-zero
   # exit or an unknown line 1 is no class.
-  local out line rc=0
+  local out line rc=0 dflt
+  # A PR into a branch other than the repo's default never reaches main directly: the later PR
+  # integration branch -> main is classified with the whole diff. The required checks still gate it.
+  dflt=$(gh repo view --repo "$REPO" --json defaultBranchRef --jq .defaultBranchRef.name 2>"$GH_ERR") \
+    && [ -n "$dflt" ] || { echo "gh failed: default branch: $(gh_err)"; exit 2; }
+  [ "$BASE" = "$dflt" ] || return 0
   if [ "$(git rev-parse HEAD 2>/dev/null)" = "$SHA" ]; then
     out=$(python3 "$HERE/risk_runner.py" here "origin/$BASE" 2>/dev/null) || rc=$?
   else
