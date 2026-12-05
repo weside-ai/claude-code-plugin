@@ -11,8 +11,6 @@ duplicating hook logic.
 
 from __future__ import annotations
 
-import json
-import sys
 from typing import Any
 
 _AGY_KEYS = frozenset(
@@ -62,6 +60,8 @@ def normalize_input(payload: dict[str, Any]) -> dict[str, Any]:
             out[dst] = str(payload[src])
     if "stop_hook_active" not in out and "continuationActive" in payload:
         out["stop_hook_active"] = bool(payload["continuationActive"])
+    # Antigravity fires SessionStart only once at conversation startup (no `compact` or `resume`
+    # source field), so defaulting to "startup" matches Claude Code's startup semantics.
     if "source" not in out and out.get("hook_event_name") == "SessionStart":
         out["source"] = "startup"
 
@@ -70,16 +70,6 @@ def normalize_input(payload: dict[str, Any]) -> dict[str, Any]:
         out["tool_name"], out["tool_input"] = _map_tool_call(tc)
 
     return out
-
-
-def read_stdin() -> dict[str, Any]:
-    """Read and normalize JSON hook input from stdin; {} on empty/invalid JSON."""
-    try:
-        raw = sys.stdin.read()
-        data = json.loads(raw) if raw.strip() else {}
-    except (OSError, ValueError):
-        return {}
-    return normalize_input(data) if isinstance(data, dict) else {}
 
 
 def format_session_start(
@@ -127,9 +117,12 @@ def format_pre_tool_use(
 ) -> dict[str, Any] | None:
     """Format a PreToolUse hook output dict for Claude Code or agy."""
     if is_agy(payload):
-        if decision is None and reason is None and additional_context is None:
+        # Antigravity's PreToolUse schema requires `decision` and has no neutral hint-only field;
+        # turning a hint into `"allow"` would bypass the user's permission prompt, so leave
+        # decisionless hints silent and let normal permissions proceed.
+        if decision is None:
             return None
-        out: dict[str, Any] = {"decision": decision or "allow"}
+        out: dict[str, Any] = {"decision": decision}
         msg = reason or additional_context
         if msg:
             out["reason"] = msg

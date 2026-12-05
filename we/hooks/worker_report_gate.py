@@ -28,7 +28,6 @@ import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import hook_compat
 from worker_launch import PR_OWNER_LINE, worker_marker

@@ -74,7 +74,7 @@ def test_format_outputs_for_agy_vs_claude():
     }
 
 
-def test_verification_gate_accepts_agy_pre_tool_use(tmp_path):
+def test_verification_gate_hint_does_not_auto_approve_under_agy(tmp_path):
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     (tmp_path / ".weside").mkdir()
     (tmp_path / ".weside" / "config.json").write_text(
@@ -94,9 +94,30 @@ def test_verification_gate_accepts_agy_pre_tool_use(tmp_path):
         check=False,
     )
     assert res.returncode == 0
+    assert res.stdout.strip() == ""
+
+
+def test_worker_rights_gate_denies_under_agy(tmp_path):
+    payload = {
+        "conversationId": "c1",
+        "hookEventName": "PreToolUse",
+        "cwd": str(tmp_path),
+        "toolCall": {"name": "run_command", "args": {"CommandLine": "git push origin main"}},
+    }
+    import os  # noqa: PLC0415
+
+    res = subprocess.run(
+        [sys.executable, str(HOOKS / "worker_rights_gate.py")],
+        input=json.dumps(payload),
+        env={**os.environ, "WE_ROLE": "worker", "WE_STATE_DIR": str(tmp_path / "state")},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0
     out = json.loads(res.stdout)
-    assert out["decision"] == "allow"
-    assert "Verification receipt missing" in out["reason"]
+    assert out["decision"] == "deny"
+    assert "never for a worker" in out["reason"]
 
 
 def test_optimization_reminder_accepts_agy_session_start(tmp_path):

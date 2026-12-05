@@ -38,7 +38,6 @@ try:
 except ImportError:  # pragma: no cover - no flock on Windows
     fcntl = None
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import crew as crewlib
