@@ -24,7 +24,9 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import hook_compat
 import state_prune
 
 AGENT = ("agent_id", "agent_type")
@@ -170,7 +172,9 @@ def record(payload: dict, home: Path) -> Path | None:
 
 def main() -> None:
     with contextlib.suppress(Exception):  # a measurement hook must never block
-        record(json.load(sys.stdin), Path.home())
+        raw = json.load(sys.stdin)
+        if isinstance(raw, dict):
+            record(hook_compat.normalize_input(raw), Path.home())
 
 
 if __name__ == "__main__":

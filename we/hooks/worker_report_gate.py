@@ -28,7 +28,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import hook_compat
 from worker_launch import PR_OWNER_LINE, worker_marker
 
 TAIL_BYTES = 4_000_000
@@ -174,16 +176,18 @@ def decide(payload: dict) -> str | None:
 
 def main() -> None:
     try:
-        payload = json.load(sys.stdin)
+        raw_payload = json.load(sys.stdin)
     except ValueError:
         return
+    if not isinstance(raw_payload, dict):
+        return
     try:
-        reason = decide(payload)
+        reason = decide(hook_compat.normalize_input(raw_payload))
     except Exception as exc:  # fail open: a comfort gate never traps a worker in its turn
         print(f"worker_report_gate: skipped ({type(exc).__name__}: {exc})", file=sys.stderr)
         return
     if reason:
-        print(json.dumps({"decision": "block", "reason": reason}))
+        print(json.dumps(hook_compat.format_stop(raw_payload, reason)))
 
 
 if __name__ == "__main__":

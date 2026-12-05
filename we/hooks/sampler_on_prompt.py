@@ -35,10 +35,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import crew as crew_mod
 import flow_log
+import hook_compat
 import sampler_age
 
 WATCHERS = ("coordinator", "machinery")
@@ -167,11 +169,17 @@ def output(hook_input: dict, environ: dict | None = None) -> dict | None:
 def main() -> int:
     try:
         data = json.loads(sys.stdin.read() or "{}")
-        result = output(data if isinstance(data, dict) else {})
+        raw_input = data if isinstance(data, dict) else {}
+        result = output(hook_compat.normalize_input(raw_input))
     except Exception:
         return 0
     if result:
-        print(json.dumps(result))
+        if hook_compat.is_agy(raw_input):
+            ctx = (result.get("hookSpecificOutput") or {}).get("additionalContext")
+            if ctx:
+                print(json.dumps(hook_compat.format_prompt_context(raw_input, ctx)))
+        else:
+            print(json.dumps(result))
     return 0
 
 

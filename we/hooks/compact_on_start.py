@@ -43,10 +43,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import crew as crewlib
 import epic_state
+import hook_compat
 import render_process
 
 FIELDS = ("name", "role", "state", "topic", "now", "keys", "pr", "note", "status", "work", "epic")
@@ -392,8 +394,9 @@ def main() -> int:
         data = json.loads(sys.stdin.read() or "{}")
     except (ValueError, OSError):
         data = {}
+    raw_input = data if isinstance(data, dict) else {}
     try:
-        text, error = render(data if isinstance(data, dict) else {}, os.environ)
+        text, error = render(hook_compat.normalize_input(raw_input), os.environ)
     except Exception as exc:  # fail open: lost context is a comfort, never a reason to stall
         print(f"compact_on_start: skipped ({type(exc).__name__}: {exc})", file=sys.stderr)
         return 0
@@ -401,8 +404,9 @@ def main() -> int:
         print(error, file=sys.stderr)
         return 1
     if text is not None:
-        out = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
-        json.dump(out, sys.stdout, ensure_ascii=False)
+        out = hook_compat.format_session_start(raw_input, additional_context=text)
+        if out is not None:
+            json.dump(out, sys.stdout, ensure_ascii=False)
     return 0
 
 

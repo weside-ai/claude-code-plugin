@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(SCRIPTS / "command_center"))
 
@@ -50,8 +51,11 @@ def start(hook_input: dict, environ: dict) -> list[str]:
 
 def main() -> int:
     try:
-        hook_input = json.loads(sys.stdin.read() or "{}")
-        start(hook_input if isinstance(hook_input, dict) else {}, dict(os.environ))
+        import hook_compat  # noqa: PLC0415
+
+        raw = json.loads(sys.stdin.read() or "{}")
+        hook_input = hook_compat.normalize_input(raw if isinstance(raw, dict) else {})
+        start(hook_input, dict(os.environ))
     except Exception as exc:  # a session start never fails on the event wiring
         print(f"events_on_start: skipped ({type(exc).__name__}: {exc})", file=sys.stderr)
     return 0

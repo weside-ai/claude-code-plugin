@@ -38,8 +38,10 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import claude_home
+import hook_compat
 
 _FENCE = re.compile(r"^\s{0,3}(```|~~~).*?^\s{0,3}\1[^\n]*$", re.MULTILINE | re.DOTALL)
 _INLINE = re.compile(r"`[^`\n]*`")
@@ -207,11 +209,14 @@ def decide(payload: dict) -> str | None:
 
 def main() -> None:
     try:
-        reason = decide(json.load(sys.stdin))
+        raw_payload = json.load(sys.stdin)
+        if not isinstance(raw_payload, dict):
+            return
+        reason = decide(hook_compat.normalize_input(raw_payload))
     except Exception:
         return
     if reason:
-        print(json.dumps({"decision": "block", "reason": reason}))
+        print(json.dumps(hook_compat.format_stop(raw_payload, reason)))
 
 
 if __name__ == "__main__":

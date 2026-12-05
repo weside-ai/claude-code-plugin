@@ -41,9 +41,11 @@ import os
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import crew as crewlib
+import hook_compat
 import plugin_install
 import render_process
 
@@ -89,14 +91,16 @@ def main() -> int:
         data = json.loads(sys.stdin.read() or "{}")
     except (ValueError, OSError):
         data = {}
-    hook_input = data if isinstance(data, dict) else {}
+    raw_input = data if isinstance(data, dict) else {}
+    hook_input = hook_compat.normalize_input(raw_input)
     text, error = output(hook_input)
     if error:
         print(error, file=sys.stderr)
         return 1
     if text is not None:
-        out = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
-        json.dump(out, sys.stdout, ensure_ascii=False)
+        out = hook_compat.format_session_start(raw_input, additional_context=text)
+        if out is not None:
+            json.dump(out, sys.stdout, ensure_ascii=False)
     return 0
 
 

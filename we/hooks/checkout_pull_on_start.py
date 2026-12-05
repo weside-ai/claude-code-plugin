@@ -21,6 +21,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import hook_compat
+
 FETCH_TIMEOUT = 5
 GIT_TIMEOUT = 5
 ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
@@ -125,29 +128,26 @@ def run(root: Path) -> str | None:
 
 def main() -> int:
     try:
-        payload = json.load(sys.stdin)
+        raw_payload = json.load(sys.stdin)
     except ValueError:
         return 0
     try:
-        if not isinstance(payload, dict):
+        if not isinstance(raw_payload, dict):
             return 0
+        payload = hook_compat.normalize_input(raw_payload)
         root = repo_root(payload.get("cwd") or ".")
         text = run(root) if root else None
     except Exception as exc:
         print(f"checkout_pull_on_start: skipped ({type(exc).__name__}: {exc})", file=sys.stderr)
         return 0
     if text:
-        print(
-            json.dumps(
-                {
-                    "systemMessage": f"we: {text}",
-                    "hookSpecificOutput": {
-                        "hookEventName": "SessionStart",
-                        "additionalContext": f"we: {text}",
-                    },
-                }
-            )
+        out = hook_compat.format_session_start(
+            raw_payload,
+            additional_context=f"we: {text}",
+            system_message=f"we: {text}",
         )
+        if out is not None:
+            print(json.dumps(out))
     return 0
 
 

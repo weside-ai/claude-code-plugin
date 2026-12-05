@@ -93,7 +93,8 @@ we/                               plugin root
                                   session_tokens.py, retro_claim.sh, retro_write.py, optimization_close.py,
                                   pr_ready.sh (draft to ready and back with its `**Draft:**` line)
     statusline                    statusline.js, install_statusline.py
-    hook state                    state_prune.py (ages out per-session hook files), claude_home.py (Claude Code's config dir)
+    hook state                    state_prune.py (ages out per-session hook files), claude_home.py (Claude Code's config dir),
+                                  hook_compat.py (dual Claude Code and Antigravity hook I/O adapter)
     test support                  node_test_procs.py (the node binary and process reaping for statusline tests),
                                   slot_lock.py (the host's test slot: its one holder, the holder's note, who waits)
 docs/                             user docs (index: docs/README.md)

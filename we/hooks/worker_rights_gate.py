@@ -41,21 +41,18 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
+import hook_compat
 
-def _out(decision: str, reason: str) -> None:
-    print(
-        json.dumps(
-            {
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": decision,
-                    "permissionDecisionReason": reason,
-                }
-            }
-        )
+
+def _out(decision: str, reason: str, raw_payload: dict | None = None) -> None:
+    formatted = hook_compat.format_pre_tool_use(
+        raw_payload or {}, decision=decision, reason=reason
     )
+    if formatted is not None:
+        print(json.dumps(formatted))
 
 
 def _marker(payload: dict) -> dict | None:
@@ -166,23 +163,24 @@ def crashed(payload: dict, env: dict, exc: Exception) -> tuple[str, str] | None:
 
 def main() -> None:
     try:
-        payload = json.load(sys.stdin)
+        raw_payload = json.load(sys.stdin)
     except Exception:
         return
-    if not isinstance(payload, dict):
+    if not isinstance(raw_payload, dict):
         return
+    payload = hook_compat.normalize_input(raw_payload)
     env = dict(os.environ)
     try:
         verdict = decide(payload, env)
     except Exception as exc:
         verdict = crashed(payload, env, exc)
         if verdict:
-            _out(*verdict)
+            _out(*verdict, raw_payload=raw_payload)
         return
     if verdict:
         if verdict[0] == "deny":
             record(payload, env, verdict[1])
-        _out(*verdict)
+        _out(*verdict, raw_payload=raw_payload)
 
 
 if __name__ == "__main__":

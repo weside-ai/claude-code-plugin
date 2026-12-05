@@ -41,8 +41,10 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import crew
+import hook_compat
 import state_prune
 
 THROTTLE_S = 120
@@ -273,12 +275,14 @@ def decide(payload: dict, now: float | None = None) -> str | None:
 
 def main() -> None:
     try:
-        payload = json.load(sys.stdin)
-        reason = decide(payload)
+        raw_payload = json.load(sys.stdin)
+        if not isinstance(raw_payload, dict):
+            return
+        reason = decide(hook_compat.normalize_input(raw_payload))
     except Exception:
         return
     if reason:
-        print(json.dumps({"decision": "block", "reason": reason}))
+        print(json.dumps(hook_compat.format_stop(raw_payload, reason)))
 
 
 if __name__ == "__main__":
