@@ -67,9 +67,11 @@ def plugin_options() -> dict:
 
 def wants(payload: dict) -> str | None:
     """The state the event asks for; None leaves the window alone."""
-    event = payload.get("hook_event_name")
+    event = payload.get("hook_event_name") or payload.get("hookEventName")
     if event == "PreToolUse":
-        return ATTENTION if payload.get("tool_name") == "AskUserQuestion" else None
+        tc = payload.get("toolCall") if isinstance(payload.get("toolCall"), dict) else None
+        tool = tc.get("name") if tc else payload.get("tool_name")
+        return ATTENTION if tool in ("AskUserQuestion", "ask_question") else None
     if event == "Notification":
         kind = payload.get("notification_type")
         if kind in WAITING:
@@ -122,6 +124,8 @@ def commands(
 def main() -> None:
     try:
         payload = json.load(sys.stdin)
+        if not isinstance(payload, dict):
+            return
         for cmd in commands(payload, dict(os.environ), plugin_options()):
             subprocess.run(
                 cmd,

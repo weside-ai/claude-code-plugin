@@ -60,6 +60,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import claude_home
 import crew
+import hook_compat
 import render_process
 import wake_poller
 from identity_cache import read_binding
@@ -297,10 +298,22 @@ def wake_companion(hook_input: dict, environ: dict | None = None) -> str | None:
 
 
 if __name__ == "__main__":
-    hook_input = read_input()
+    raw_input = read_input()
+    hook_input = hook_compat.normalize_input(raw_input)
     answer = with_mcp_warning(output(hook_input), hook_input)
     if answer is not None:
-        print(json.dumps(answer))
+        if hook_compat.is_agy(raw_input):
+            specific = answer.get("hookSpecificOutput") or {}
+            formatted = hook_compat.format_session_start(
+                raw_input,
+                additional_context=specific.get("additionalContext"),
+                system_message=answer.get("systemMessage"),
+                session_title=specific.get("sessionTitle"),
+            )
+            if formatted is not None:
+                print(json.dumps(formatted))
+        else:
+            print(json.dumps(answer))
     companion = wake_companion(hook_input)
     if companion:
         with contextlib.suppress(Exception):

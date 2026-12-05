@@ -50,6 +50,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import claude_home
+import hook_compat
 import redaction
 from identity_cache import read_binding
 
@@ -527,9 +528,10 @@ def main() -> None:
 
     # 2. Read hook stdin
     try:
-        hook_input = json.loads(sys.stdin.read())
+        raw_input = json.loads(sys.stdin.read())
     except Exception:
         return
+    hook_input = hook_compat.normalize_input(raw_input) if isinstance(raw_input, dict) else {}
 
     # 3. Only a session bound by /we:materialize stores, under its companion
     companion_name = read_binding(hook_input.get("session_id", ""))
