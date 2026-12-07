@@ -750,6 +750,12 @@ class PollerProcessTest(unittest.TestCase):
     def files_text(self) -> str:
         return "".join(p.read_text(errors="replace") for p in self.news.rglob("*") if p.is_file())
 
+    def test_the_pin_header_is_percent_encoded_utf8(self):
+        # urllib sends a header as latin-1: raw "李雷" raises, raw "Jörg" only works by accident
+        for name, sent in (("J\u00f6rg", "J%C3%B6rg"), ("\u674e\u96f7", "%E6%9D%8E%E9%9B%B7")):
+            wp.call_news_since(self.mcp.url, BEARER, name, None)
+            self.assertEqual(self.mcp.requests[-1]["headers"]["X-Weside-Companion"], sent)
+
     def test_one_cycle_end_to_end_and_the_token_stays_in_memory(self):
         self.mcp.answers = [{"cursor": 10, "handoffs": []}]
         done = self.run_once()
