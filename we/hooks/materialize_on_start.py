@@ -43,6 +43,11 @@ project's tracked ``.claude/settings.json`` entry ``deniedMcpServers: [{"serverN
 failing ``headersHelper`` and ``permissions.deny`` do not stop the connection). ``/we:setup`` writes
 it; on ``startup`` and ``resume`` this hook prints one ``systemMessage`` line when it is missing.
 
+Blank pin: ``WESIDE_COMPANION`` set to spaces or tabs pins no companion, and the MCP server refuses
+the blank pin the ``headersHelper`` still sends (it never falls back to the default companion). On
+``startup`` and ``resume`` this hook says so in one ``systemMessage`` line, so the session does not
+look unpinned without a word. An empty value stays silent: ``wclaude`` choice 0 clears the pin so.
+
 Wake: a session already bound to its pin starts its wake poller here on ``startup`` and
 ``resume`` (``scripts/wake_poller.py``; a fresh session starts it at its bind).
 """
@@ -205,6 +210,29 @@ def with_mcp_warning(answer: dict | None, hook_input: dict) -> dict | None:
     return answer
 
 
+BLANK_PIN_WARNING = (
+    "we: WESIDE_COMPANION is set but blank, so this session runs without a companion and the "
+    "weside MCP refuses its calls. Start it as WESIDE_COMPANION=<Name> claude, or with the "
+    "variable unset or empty for no companion."
+)
+
+
+def with_blank_pin_warning(
+    answer: dict | None, hook_input: dict, environ: dict | None = None
+) -> dict | None:
+    """``answer`` plus the blank-pin ``systemMessage`` on ``startup``/``resume``."""
+    env = os.environ if environ is None else environ
+    value = env.get("WESIDE_COMPANION", "")
+    if not value or value.strip() or hook_input.get("source") not in ("startup", "resume"):
+        return answer
+    answer = dict(answer or {})
+    line = BLANK_PIN_WARNING
+    answer["systemMessage"] = (
+        f"{answer['systemMessage']}\n{line}" if answer.get("systemMessage") else line
+    )
+    return answer
+
+
 def refused_line(cwd: str) -> str | None:
     """The one line for a pin whose crew ``crew.py`` refuses, else None."""
     try:
@@ -298,7 +326,7 @@ def wake_companion(hook_input: dict, environ: dict | None = None) -> str | None:
 
 if __name__ == "__main__":
     hook_input = read_input()
-    answer = with_mcp_warning(output(hook_input), hook_input)
+    answer = with_blank_pin_warning(with_mcp_warning(output(hook_input), hook_input), hook_input)
     if answer is not None:
         print(json.dumps(answer))
     companion = wake_companion(hook_input)

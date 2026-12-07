@@ -397,10 +397,6 @@ class MaterializeOnStartTest(unittest.TestCase):
         )
         self.assertNotIn("weside-", out["hookSpecificOutput"]["additionalContext"])
 
-    def test_empty_pin_is_no_pin(self):
-        self.settings({"autoMaterialize": False})
-        self.assertIsNone(self.run_hook(pin="  "))
-
     def test_unpinned_with_auto_materialize_asks_as_before(self):
         self.settings({"companion": "Nox", "autoMaterialize": True})
         out = self.run_hook()["hookSpecificOutput"]
@@ -416,6 +412,18 @@ class MaterializeOnStartTest(unittest.TestCase):
         self.assertIn("Do not invoke we:materialize", context)
         self.assertNotIn("Before your first reply", context)
         self.assertIn("WESIDE_COMPANION", out["systemMessage"])
+
+    def test_a_blank_pin_is_named_at_start_not_run_silently_unpinned(self):
+        # Lars 07.12.: a set pin that trims to nothing must not start quietly without a pin
+        start = {"session_id": "s1", "source": "startup", "cwd": str(self.home)}
+        for pin in (" ", "\t\t"):
+            out = self.run_hook(pin=pin, hook_input=start)
+            self.assertIn("WESIDE_COMPANION", out["systemMessage"])
+            self.assertIn("blank", out["systemMessage"])
+            self.assertNotIn("hookSpecificOutput", out, "a blank pin is no pin")
+        self.assertIsNone(self.run_hook(pin="", hook_input=start), "choice 0 clears the pin")
+        compact = dict(start, source="compact")
+        self.assertIsNone(self.run_hook(pin=" ", hook_input=compact))
 
     def test_cleared_pin_background_worker_gets_no_user_warning(self):
         self.settings({"companion": "Nox", "autoMaterialize": True})

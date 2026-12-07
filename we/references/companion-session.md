@@ -11,10 +11,13 @@ Launch and pin · Name and binding · Workers · Writeback · Upkeep · Catch-up
 ## Launch and pin
 
 `WESIDE_COMPANION=<Name> claude` pins the session. Start a companion in the repo that holds its `.claude/skills/weside-<name>/`: the harness loads project skills from the start directory only (elsewhere: `Unknown skill`), and a role that works across repos keeps its skill where its sessions start. Keep no copy under `~/.claude/skills/`, it shadows the repo copy. The plugin's `.mcp.json` sends
-`X-Weside-Companion: <Name>` on every weside MCP request through `headersHelper`, never static
+`X-Weside-Companion: <Name>` on every weside MCP request through `headersHelper`, the name
+percent-encoded as UTF-8 (`J%C3%B6rg`; an ASCII name goes unchanged), never static
 `headers`: Claude Code keys the stored OAuth by a hash of the expanded headers, so a pin there makes
 each name a new sign-in (`scripts/test_mcp_config.py`). Every tool acts as
-`<Name>` whatever another session selected; an empty value is no pin. A pinned request never
+`<Name>` whatever another session selected; an empty value is no pin. A value of only spaces or
+tabs is still sent, the server refuses it instead of falling back to the default companion, and the
+session start names it (`hooks/materialize_on_start.py`). A pinned request never
 changes the account's selection: `select_companion` to another name is refused, so talking as a
 second companion takes a second session. An unknown name answers HTTP 422.
 
