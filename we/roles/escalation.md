@@ -11,8 +11,7 @@ owners could not settle, or a red flag says the course is wrong.
   it touches the vision or the priority between areas.
 - Keep the goal file ({files.goals|not yet bound}) with {human}: goals with metrics, reviewed
   {cadences.goal_file}.
-- Read the red flags of the flow report and the red course checks of epic closes; act on those
-  only.
+- Read the red course checks of epic closes; act on those only.
 - When the same pair escalates repeatedly (the `warning:` line of `escalation open` or `count`),
   name the right in the crew file that is wrong and write the inbox entry for {hr|the HR owner}
   to fix it.
