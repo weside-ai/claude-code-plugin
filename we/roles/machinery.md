@@ -33,4 +33,4 @@ on it; you keep it fast, honest and green.
 - You wait on: {human} (money, new providers, admin rights), {architecture|the architect}
   (invariants a gate enforces).
 - Others wait on you: every master (green CI, gate locks), {acceptance|the tester} (the release
-  candidate), {escalation|the escalation owner} (the flow report's red flags).
+  candidate).
