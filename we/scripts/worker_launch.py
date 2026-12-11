@@ -160,7 +160,7 @@ REQUIRED = ("name", "brief")
 SUBAGENT = "subagent"
 MARKER = "we-worker.json"  # an unnamed marker: still read, removed with its name
 BRIEF = "we-brief.md"
-SETTINGS = "we-worker.settings.json"
+SETTINGS = "we-worker.settings.json"  # an unnamed settings file: read when it names the worker
 STOP_WAIT_S = 30
 SESSION_WAIT_S = 10
 
@@ -203,6 +203,10 @@ def brief_path_of(gd: Path, name: str) -> Path:
     return gd / f"we-brief-{name}.md"
 
 
+def settings_path_of(gd: Path, name: str) -> Path:
+    return gd / f"we-settings-{name}.json"
+
+
 def marker_files(gd: Path) -> list[Path]:
     """Every marker file in a git dir, the unnamed one included (`SETTINGS` does not match)."""
     return [p for p in (gd / MARKER, *sorted(gd.glob("we-worker-*.json"))) if p.is_file()]
@@ -240,19 +244,22 @@ def worker_marker(payload: dict) -> dict | None:
 
 
 def clear_marker(worktree: Path | None, name: str | None = None) -> None:
-    """Remove `name`'s marker and brief (and the unnamed ones when they name it); without a name
-    every worker file of the tree. The tree's settings file goes with either."""
+    """Remove `name`'s marker, brief and settings (and the unnamed ones when they name it);
+    without a name every worker file of the tree."""
     gd = git_dir(worktree) if worktree else None
     if gd is None:
         return
     if name is None:
-        paths = [*marker_files(gd), gd / BRIEF, *gd.glob("we-brief-*.md")]
+        paths = [*marker_files(gd), gd / BRIEF, *gd.glob("we-brief-*.md"), gd / SETTINGS]
+        paths += gd.glob("we-settings-*.json")
     else:
-        paths = [marker_path(gd, name), brief_path_of(gd, name)]
+        paths = [marker_path(gd, name), brief_path_of(gd, name), settings_path_of(gd, name)]
         with contextlib.suppress(OSError, json.JSONDecodeError):
             if json.loads((gd / MARKER).read_text()).get("name") == name:
                 paths += [gd / MARKER, gd / BRIEF]
-    for path in (*paths, gd / SETTINGS):
+        if (_settings_env(gd / SETTINGS) or {}).get(NAME_ENV) == name:
+            paths.append(gd / SETTINGS)
+    for path in paths:
         with contextlib.suppress(OSError):
             path.unlink()
 
@@ -539,15 +546,17 @@ def _settings_env(path: Path) -> dict | None:
 def lane_of(state: Path, name: object, cwd: object = None) -> str:
     """The lane a worker was started in: `$WE_WORKER_LANE` of its settings file
     (`worker_rights.worker_env`): `<state>/<name>.settings.json` (`we-worker` writes it), else the
-    one `launch` writes for a `claude --bg` worker in its tree's git dir (`SETTINGS`), when that
-    file names this worker; without one, `build`."""
+    one `launch` writes for a `claude --bg` worker in its tree's git dir (`settings_path_of`, else
+    the unnamed `SETTINGS` when that file names this worker); without one, `build`."""
     if not isinstance(name, str) or not name or "/" in name or name.startswith("."):
         return BUILD
     env = _settings_env(state / f"{name}.settings.json")
     if env is None and isinstance(cwd, str) and cwd:
         gd = git_dir(cwd)
-        env = _settings_env(gd / SETTINGS) if gd is not None else None
-        env = env if env is not None and env.get(NAME_ENV) == name else None
+        env = _settings_env(settings_path_of(gd, name)) if gd is not None else None
+        if env is None and gd is not None:
+            env = _settings_env(gd / SETTINGS)
+            env = env if env is not None and env.get(NAME_ENV) == name else None
     return UTILITY if (env or {}).get(LANE_ENV) == UTILITY else BUILD
 
 
@@ -1974,7 +1983,7 @@ def launch(
         # variables go in as settings (`we-worker` writes its own)
         import worker_rights  # noqa: PLC0415
 
-        settings_path = gd / SETTINGS
+        settings_path = settings_path_of(gd, name)
         off = ticketing_unneeded(brief, worktree)  # read on the worker's login, as `claude_env`
         doc = turn_off(
             {"env": worker_rights.worker_env(key, starter=lead, name=name, lane=lane)},

@@ -144,7 +144,7 @@ with one line: what of the chain serves users in production today, and the next 
 merged artifact its plan names, not the whole story) and every story without a plan, and dispatch until the worker
 limit (L0 §Sessions) is reached. Two stories whose plans share at most two files both start from `origin/<default>` in
 parallel; the second brief names the shared files and says "keep edits local; on a conflict after the first merges,
-merge `origin/<default>` and re-run the affected suites" (Elise 11.12.2026). Sharing more files, the second is dispatched on the
+merge `origin/<default>` and re-run the affected suites" (hr, 11.12.2026). Sharing more files, the second is dispatched on the
 first one's branch head as soon as that one reports (it merges `origin/<default>` after the first merged; its PR waits
 for that merge). Wait for the merge only while the first plan's design is still open (owner, 09.11.2026: "wir müssen keine tage warten").
 

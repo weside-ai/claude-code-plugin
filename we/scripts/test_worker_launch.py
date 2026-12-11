@@ -192,7 +192,7 @@ def test_launch_writes_brief_and_marker_and_runs_in_the_worktree(env):
     launch = _launch_call(env)
     assert launch["argv"] == [
         "--settings",
-        str(gd / wl.SETTINGS),
+        str(wl.settings_path_of(gd, "KEY-1-w1")),
         "--bg",
         "-n",
         "KEY-1-w1",
@@ -235,9 +235,9 @@ def test_a_claude_bg_template_states_the_worker_env_as_settings(env, monkeypatch
     assert wl.read_launched(state)[0][-1]["lane"] == "build"  # the start log keeps the lane
     assert wl.lane_of(state, "KEY-1-w1", str(env["wt"])) == "build"
     wl.clear_marker(env["wt"])
-    assert not (wl.git_dir(env["wt"]) / wl.SETTINGS).exists()
+    assert not wl.settings_path_of(wl.git_dir(env["wt"]), "KEY-1-w1").exists()
     # a utility worker counts in the utility lane through its tree's settings file, and only
-    # under its own name (the file in the git dir belongs to the tree's newest worker)
+    # under its own name (each worker's settings file in the git dir carries its name)
     wl.launch(env["wt"], "KEY-1-w2", env["brief"], utility=True)
     assert wl.lane_of(state, "KEY-1-w2", str(env["wt"])) == "utility"
     assert wl.lane_of(state, "KEY-1-w2") == "build"  # no tree: nothing to read
@@ -337,8 +337,11 @@ def test_two_launches_into_one_tree_keep_their_own_brief_and_marker(env, tmp_pat
     assert (
         wl.worker_marker({"cwd": str(env["wt"]), "session_id": "s-KEY-1-w1"})["name"] == "KEY-1-w1"
     )
+    settings = [wl.settings_path_of(gd, n) for n in ("KEY-1-w1", "KEY-2-w1")]
+    assert all(p.exists() for p in settings)
     wl.stop("KEY-1-w1", env["wt"])
     assert not first.exists() and second.exists()
+    assert not settings[0].exists() and settings[1].exists()
     assert [m["name"] for m in wl.read_markers(env["wt"])] == ["KEY-2-w1"]
 
 

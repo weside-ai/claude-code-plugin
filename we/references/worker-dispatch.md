@@ -191,7 +191,7 @@ Every `we-worker` start passes `--settings` (`worker_launch.py settings`: the re
 as `permissions.allow`, the never-list as `permissions.deny`, the worker's variables as `env`,
 `worker_rights.worker_env`). A `claude --bg` session takes the daemon's environment, not the
 launcher's, so a plain `claude --bg` template gets an env-only `--settings` too
-(`we-worker.settings.json` in the worktree's git dir). Every `claude` call of `worker_launch.py`
+(`we-settings-<name>.json` in the worktree's git dir). Every `claude` call of `worker_launch.py`
 drops `CLAUDE_CONFIG_DIR`, so a pinned master sees the global login's sessions.
 `we-worker --account auto|<name>` asks the project's `agents.accounts_command` for the account
 (`<cmd> --need critical|uncritical`, critical unless one of the brief's first ten lines is
