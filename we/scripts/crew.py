@@ -221,7 +221,7 @@ VERSION_1 = (
 LOCAL_RULES_MAX = 10
 LOCAL_RULE_CHARS = 160
 LABEL_CHARS = 40
-CADENCES = ("rc_train", "bundle", "replenishment", "process_inbox", "goal_file")
+CADENCES = ("rc_train", "replenishment", "process_inbox", "goal_file")
 STATES = ("on_hold", "backlog", "selected", "in_progress", "in_review", "in_test", "done")
 # from here on a story runs: a move out of one of these by another human becomes a question
 RUNNING_STATES = STATES[STATES.index("in_progress") :]
@@ -366,7 +366,6 @@ DEFAULTS: dict[str, Any] = {
     },
     "cadences": {
         "rc_train": "2x daily",
-        "bundle": "daily evening",
         "replenishment": "weekly",
         "process_inbox": "weekly",
         "goal_file": "monthly",
