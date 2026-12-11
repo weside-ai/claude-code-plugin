@@ -229,7 +229,10 @@ move     moves a story to another state when that state's entry rule holds (docs
          process from accept.py, a green verdict entry re-checked here: `move_done`; an entry
          with `suite.passes: true` (the RC's green suite), a walk holds no Done), or from
          any state but done with --already-fixed <owner>/<repo>#<n> (a merged PR fixed it
-         before it was built; row `via: already-fixed`, `pr`), or from `in_progress` or
+         before it was built; row `via: already-fixed`, `pr`), or from any state but done
+         with --walk-only FILE (a story no RC range carries a built commit of, accepted by its
+         walk alone: FILE is the walk's comment with a `Not proven:` line; row
+         `via: walk-only`, `evidence`), or from `in_progress` or
          `in_review` with --pr refs each docs only or in a repo without an RC and --comment-file
          (`/we:merged`; row `via: merged`, `pr`); a `done`
          move carries the transition and then the acceptance comment, and every
@@ -3681,7 +3684,7 @@ def rule_in_review(m):
     if m.extra.get("ticket_already"):
         return []
     was = m.source or "none"
-    if getattr(m.args, "already_fixed", None):
+    if getattr(m.args, "already_fixed", None) or getattr(m.args, "walk_only", None):
         return [f"{m.key} is done already"] if was == "done" else []
     tested = crew_mod.several_humans(m.crew) and crew_mod.state_owners(m.crew, "in_test")
     if _at_merge(m) and not tested:  # an owner of In Test keeps it, also at the merge
@@ -3690,7 +3693,10 @@ def rule_in_review(m):
     if was not in ("in_review", "in_test"):
         line = f"last move is {was}, not {'in_test' if tested else 'in_review'}"
         if was != "done":
-            line += "; a story another merged PR already fixed: --already-fixed <owner>/<repo>#<n>"
+            line += (
+                "; a story another merged PR already fixed: --already-fixed <owner>/<repo>#<n>;"
+                " a story accepted by its walk alone: --walk-only <the walk's comment>"
+            )
         return [line]
     if tested and was != "in_test":
         return [f"{m.key} is in_review: Done comes from in_test (owned by {', '.join(tested)})"]
@@ -3749,6 +3755,9 @@ def rule_done_evidence(m):
     file (the CLI) holding a `Not proven:` line."""
     entry, path = m.args.verdict_entry, m.args.comment_file
     fixed = (getattr(m.args, "already_fixed", None) or "").strip()
+    walk = (getattr(m.args, "walk_only", None) or "").strip()
+    if walk:
+        return _walk_only(m, walk, alone=not (fixed or path or entry is not None))
     if fixed or (entry is None and not path):
         return _already_fixed(m, fixed, path) if fixed else [DONE_VIA_ACCEPT]
     if _at_merge(m):
@@ -3760,22 +3769,34 @@ def rule_done_evidence(m):
         m.extra.update(via="receipt", rc=m.args.rc)
         m.comment = done_comment(entry, m.args.rc, m.args.run_url)
         return []
-    text, failure = _comment_text(path)
+    return _file_evidence(m, path, "--comment-file", via="comment")
+
+
+def _walk_only(m, path, alone):
+    """`--walk-only FILE`: a story no RC carries, accepted by its walk; FILE is the comment."""
+    if not alone:
+        return ["--walk-only stands alone: its file is the comment"]
+    return _file_evidence(m, path, "--walk-only", via="walk-only", evidence=path)
+
+
+def _file_evidence(m, path, flag, **extra):
+    """The comment file as the Done comment, `extra` into the row; or why it does not hold."""
+    text, failure = _comment_text(path, flag)
     if failure:
         return [failure]
-    m.extra["via"] = "comment"
+    m.extra.update(extra)
     m.comment = text
     return []
 
 
-def _comment_text(path):
+def _comment_text(path, flag="--comment-file"):
     """(the comment file's text, None) or (None, why) when unreadable or without `Not proven:`."""
     try:
         text = Path(path).read_text(encoding="utf-8").strip()
     except OSError as exc:
-        return None, f"--comment-file {path}: {exc.strerror}"
+        return None, f"{flag} {path}: {exc.strerror}"
     if not NOT_PROVEN.search(text):
-        return None, f"--comment-file {path} has no line `Not proven: <what>`"
+        return None, f"{flag} {path} has no line `Not proven: <what>`"
     return text, None
 
 
@@ -4152,6 +4173,7 @@ def cmd_move(state, args, crew, now):
             source=source,
             already_fixed=args.already_fixed,
             pr=args.pr,
+            walk_only=args.walk_only,
         )
         print(json.dumps(row, ensure_ascii=False))
         if sample:
@@ -4211,6 +4233,7 @@ def move_done(
     source=None,
     already_fixed=None,
     pr=None,
+    walk_only=None,
 ):
     """The `done` move: its entry rules, then the row, the adapter (transition, then comment) and
     the sample. Returns (row, ops, sample line or None); a refusal raises `BoardError` with one
@@ -4229,6 +4252,7 @@ def move_done(
         run_url=run_url,
         already_fixed=already_fixed,
         pr=pr,
+        walk_only=walk_only,
     )
     m = Move(state, key, "done", None, None, crew, args)
     m.comment = None
@@ -4259,6 +4283,7 @@ def move_done(
         "via": m.extra["via"],
         **({"rc": m.extra["rc"]} if m.extra.get("rc") else {}),
         **({"pr": m.extra["pr"]} if m.extra.get("pr") else {}),
+        **({"evidence": m.extra["evidence"]} if m.extra.get("evidence") else {}),
         "ts": _iso(now),
         "by": _caller(),
         "ticket": adapter.name,
@@ -4492,6 +4517,12 @@ def _add_move_verbs(verbs):
         dest="already_fixed",
         metavar="REF",
         help="done from any state: the merged PR (<owner>/<repo>#<n> or URL) that fixed it already",
+    )
+    mv.add_argument(
+        "--walk-only",
+        dest="walk_only",
+        metavar="FILE",
+        help="done from any state: a story no RC carries, accepted by its walk (comment, `Not proven:`)",
     )
     mv.add_argument("--input", metavar="FILE", help="several humans: the ticket read carried")
     mv.set_defaults(run=cmd_move)

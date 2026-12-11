@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
+import worker_launch as wl
 import worker_supervisor as ws
 
 MIB = 1024 * 1024
@@ -513,6 +514,26 @@ def test_gc_removes_only_dead_sessions_own_files_and_lists_merged_clean_trees(
     assert Path(_gd(live_tree), "we-worker.json").exists()
     assert not Path(_gd(open_tree), "we-worker.json").exists()
     assert f"keep {dirty}: uncommitted changes" in lines and dirty.exists()
+
+
+def test_gc_clears_only_the_dead_worker_s_marker_in_a_shared_tree(tmp_path, repo, monkeypatch):
+    """Two workers launched into one tree each keep a marker of their own name: gc removes the
+    dead one's and leaves the living one's. Red arm: one shared marker went with either."""
+    monkeypatch.setenv("PATH", f"{tmp_path / 'nobin'}{os.pathsep}/usr/bin:/bin")  # no gh
+    state, jobs = tmp_path / "state", tmp_path / "jobs"
+    state.mkdir()
+    jobs.mkdir()
+    tree = _tree(repo, "AC-4-open", merged=False)
+    Path(_gd(tree), "we-worker.json").unlink()
+    old = time.time() - 3600
+    for n, at in (("AC-4-dead", 1.0), ("AC-4-live", 2.0)):
+        marker = Path(_gd(tree), f"we-worker-{n}.json")
+        marker.write_text(json.dumps({"name": n, "launched_at": at}))
+        os.utime(marker, (old, old))
+    rows = [{"name": "AC-4-live", "id": "j", "sessionId": "x", "pid": os.getpid()}]
+    lines = ws.gc(repo, True, sessions=lambda: rows, state=state, jobs=jobs, projects=tmp_path)
+    assert f"removed the marker of AC-4-dead in {tree}" in lines
+    assert [m["name"] for m in wl.read_markers(tree)] == ["AC-4-live"]
 
 
 def _gd(tree):

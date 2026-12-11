@@ -101,6 +101,8 @@ report ends you.
      outside the code under test (good: "equal to the recorded host request"; bad: "equal to the other
      turn's body" when both run through one serializer). A sentence users read about privacy, retention, consent,
      security or a crisis carries, in its AC, the verdict of the crew member with `specialist: legal` where the crew has one.
+   - Before you write a `ci` marker naming a test, `rg` that test for the repo's nightly or parked marker (e.g. `slow_ok`,
+     `parked`): such a test gives no verdict per commit, so its AC goes under **Not proven** with one local run before the PR.
    - Every `receipt` AC gets its check in the staging-check file `.weside/verify.md` names, in the planned state it
      names, check id `AC<n>` (story-plan.md § Verification); `**Staging checks:**` names the file. A repo whose
      `.weside/verify.md` names no staging checks gets no file and no `receipt` marker.

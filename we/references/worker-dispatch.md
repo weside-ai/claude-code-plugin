@@ -8,7 +8,7 @@ description: How the Lead picks and dispatches a dev worker, the dev-only worker
 ## Contents
 
 Choosing the worker · Worker launch backend · Dev-only worker contract · PR-carrying worker · Finish sequence · Card worker · Lead checks around a worker
-(premise check, code graph in the brief, watchdog, lane merge) · Report.
+(premise check, code graph in the brief, while a worker runs, lane merge) · Report.
 
 The Lead (`/we:master`) dispatches; the worker (`/we:develop`) obeys the contract below. A
 worker cannot rely on reading this file: the Lead's brief carries every rule the chunk needs.
@@ -85,7 +85,7 @@ template in force; the master's boot check and `/we:accept` read it there.
   § Choosing the worker. A subagent bills the account of the session that calls it.
 - A command template: each worker is a session of its own, billed to the login the command starts
   it on. Placeholders, each a token of its own: `{name}` (required), `{brief}` (required; becomes
-  `Read <git-dir>/we-brief.md and follow it.`), `{agent}` (the `we:dev-*` agent, as `--agent
+  `Read <git-dir>/we-brief-<name>.md and follow it.`), `{agent}` (the `we:dev-*` agent, as `--agent
   {agent}`, so its effort and model apply), `{lane}` (`--utility` for `launch --utility`, nothing
   for a build start; a `we-worker` template only: a `claude` template with it is refused, its
   worker's settings file carries the lane), `{model}` (`--model=<model>` for `launch --model`,
@@ -227,7 +227,7 @@ prints a tip; `own` gives a start from the main checkout its own tree.
 
 A start from a linked worktree or outside a repo, and a `--resume`, stay where they are, as does
 every start through `worker_launch.py launch` (its cwd is the Lead's worktree). The launcher prints
-the tree; a created or named tree gets the marker `we-worker.json` with name, key, role, starter,
+the tree; a created or named tree gets the marker `we-worker-<name>.json` with name, key, role, starter,
 tree and mode, which `/board` shows on the worker's line.
 
 Every worker's settings carry `autoMemoryEnabled: false`: a worker reads and writes no auto memory,
@@ -285,16 +285,14 @@ With a template, the Lead:
 2. Writes the brief to a file and runs `worker_launch.py launch --worktree <wt> --name <name>
    --agent <we:dev-…> --brief-file <file>` (`--agent` is required when the template has `{agent}`;
    `--utility` for a member of § Utility lane; `--model sonnet|opus` per § Choosing the worker). It puts `Lead: <this session's name>` as the brief's first line
-   (an unnamed Lead is refused: `/rename <KEY>` first), writes the marker `we-worker.json` into the
+   (an unnamed Lead is refused: `/rename <KEY>` first), writes the brief `we-brief-<name>.md` and the marker `we-worker-<name>.json` into the
    worktree's git dir and runs the command there.
 3. Subscribes with `notify_when_idle: true` on its first message to the worker, again on each
    steer. A steer is `SendMessage(to=<name>)`, as for a subagent. A steer that adds work asks for a
-   one-line pickup reply; none within one watchdog interval → stop the worker and start a fresh one
+   one-line pickup reply; none within 25 min → stop the worker and start a fresh one
    from the full brief file, never a second steer (a worker that lost its brief answers no steer).
-4. Arms the watchdog (§ Watchdog). Its exit 4 `exited: <name>` means the session ended: read the
-   report, else `claude logs <name>`.
-5. Stops the worker with `worker_launch.py stop --name <name> --worktree <wt>` instead of
-   `TaskStop`, once its report is integrated or dropped, also after exit 4: it removes the marker
+4. Stops the worker with `worker_launch.py stop --name <name> --worktree <wt>` instead of
+   `TaskStop`, once its report is integrated or dropped, also after it ended: it removes the marker
    and the brief, then the worktree can go or the Lead can work in it.
 
 The plugin ships a launcher: `scripts/we-worker` (installed next to `wclaude` by
@@ -505,21 +503,17 @@ Where `.weside/config.json` → `tools.graphify` is true and the chunk changes a
 outside its own file, the brief names it: `graphify affected "<symbol>" --relation calls --depth 2`
 before the edit. Everything else is `rg`; the brief needs no line for it.
 
-### Watchdog
+### While a worker runs
 
-For a worker expected to run longer than ~30 min: `${CLAUDE_PLUGIN_ROOT}/scripts/watch-worker.sh <wt> <name>`
-as a background command (a Bash call of its own with `run_in_background: true`, never `&` or
-`disown`). It exits on what nobody else reports (a 25-min stall, the worktree gone, the session
-ended) and on its 25-min lifetime cap; a commit is a line it prints and watches on (`--on-commit`
-ends on it); its header lists the lines and exit codes. When the worker's report arrives or the
-worker is stopped, `TaskStop` its watchdog by task id in the same turn, never by a `pkill` pattern.
-A short worker needs none: the report gates send it back to work.
+The worker's report, its idle notice (`notify_when_idle`) and the crew's event lines tell you
+when it ends; start no watcher on a worker. The report gates send a worker that stopped before its
+report back to work.
 
 A worker whose next step waits on another PR's merge pushes, reports what is left and ends; its
 starter resumes it on that merge. Waiting, it holds a slot and polls until its time limit.
 
-An `exited:` line naming `auth` restarts the worker at once with the resume command it names (after
-`usage-limit`: at the reset), one line to the coordinator; a worker that died stays a row in
+A worker that ended without a report and that `we-worker status <name>` marks `auth` restarts at once
+with the resume command it names (after `usage-limit`: at the reset), one line to the coordinator; a worker that died stays a row in
 `claude agents`, so only its living pid counts as alive. `we-worker status` lists window workers too.
 A count you pass on (jobs done of N) comes from `gh run view <id> --json jobs` as you send it, not
 from summed worker reports. A stall gets evidence (`git log -3`, `git status`, the agent's state)

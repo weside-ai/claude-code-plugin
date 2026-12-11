@@ -2761,6 +2761,35 @@ class TestMoveDoneAlreadyFixed:
         assert "--already-fixed <owner>/<repo>#<n>" in capsys.readouterr().err
 
 
+class TestMoveDoneWalkOnly:
+    """A story no RC range carries a built commit of, accepted by its walk alone. Red arm: without
+    the flag the move is refused ("last move is none") and the Done lands in no row."""
+
+    def test_a_walk_only_story_moves_to_done_with_its_evidence(self, moving, capsys, tmp_path):
+        walk = tmp_path / "walk.md"
+        walk.write_text("Walked AC1 on the Pixel.\nNot proven: AC2 offline.\n")
+        adapter = fake()
+        argv = ["move", KEY, "done", "--walk-only", str(walk)]
+        assert act(moving, *argv, adapter=adapter) == 0, capsys.readouterr().err
+        row = transitions(moving)[-1]
+        assert (row["from"], row["to"], row["via"]) == (None, "done", "walk-only")
+        assert row["evidence"] == str(walk)
+        assert adapter.calls[0] == ("move", KEY, "Done")
+        assert adapter.calls[1] == ("comment", KEY, walk.read_text().strip())
+
+    def test_refusals(self, moving, capsys, tmp_path):
+        bare = tmp_path / "bare.md"
+        bare.write_text("Walked AC1.\n")
+        assert act(moving, "move", KEY, "done", "--walk-only", str(bare), adapter=fake()) == 1
+        assert "has no line `Not proven: <what>`" in capsys.readouterr().err
+        assert act(moving, "move", KEY, "done", "--comment-file", "x", adapter=fake()) == 1
+        assert "--walk-only <the walk's comment>" in capsys.readouterr().err
+        with_row(moving, KEY, "done")
+        bare.write_text("Not proven: x\n")
+        assert act(moving, "move", KEY, "done", "--walk-only", str(bare), adapter=fake()) == 1
+        assert f"{KEY} is done already" in capsys.readouterr().err
+
+
 RC_CONFIG = {"raw": json.dumps({"acceptance": {"receipts_workflow": ".github/workflows/r.yml"}})}
 LIB = "https://github.com/acme/lib-repo/pull/3"
 

@@ -170,7 +170,7 @@ the switchover cleanup (``V7_TRANSITION_ENDS``).
 
 Session kind (``session_kind``, read by both SessionStart hooks): ``worker`` (``WE_ROLE=worker``
 without a pin, a session started with ``--agent``, or the process worker the worktree's
-``we-worker.json`` marker names: its own session id, or none recorded yet), ``consult`` (a pin with ``WE_ROLE=worker``:
+``we-worker-<name>.json`` marker names: its own session id, or none recorded yet), ``consult`` (a pin with ``WE_ROLE=worker``:
 the companion answers one request and ends), ``named`` (a pin, ``WE_ROLE`` master or unset),
 ``unnamed`` (no pin). A pin may be a human's companion name (``member`` resolves it); a member
 holding several roles is the one ``WE_ROLE_ID`` names (``role_of_session``).
@@ -197,7 +197,7 @@ _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-from worker_launch import read_marker  # noqa: E402
+from worker_launch import read_markers  # noqa: E402
 
 ROLE_KEYS = (
     "product",
@@ -577,13 +577,12 @@ def holds_role(crew: dict[str, Any], role: str, env: Any, hook_input: dict | Non
 def _is_process_worker(hook_input: dict | None) -> bool:
     if not hook_input or not hook_input.get("cwd"):
         return False
-    marker = read_marker(hook_input.get("cwd"))
-    if not marker:
-        return False
-    recorded = marker.get("session_id")
     current = hook_input.get("session_id")
     # no id on either side: the marker alone says this worktree runs a process worker
-    return not recorded or not current or recorded == current
+    return any(
+        not m.get("session_id") or not current or m.get("session_id") == current
+        for m in read_markers(hook_input.get("cwd"))
+    )
 
 
 def load(
