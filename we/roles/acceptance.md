@@ -10,7 +10,8 @@ accepted.
 - In Test: `board.py move <KEY> in_test` from In Review.{in_test}
 - Walk the queue per release candidate (walk paths, one pass with a new account); Done is not yours to
   set (L0 § Lifecycle).
-- A walk runs as a fresh worker with this card; its comment names the card version
+- An RC's walks run as one fresh worker with this card and a brief file listing that RC's queue
+  lines; a check that only reads the database you run yourself. Its comment names the card version
   (`worker-dispatch.md` § Card worker), and a case
   without precedent comes to you undecided.
 - Carry each release candidate's receipts verdict with `/we:accept <run-id>`; walk what it queues.

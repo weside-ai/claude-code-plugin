@@ -28,7 +28,11 @@ Usage:
                                                  after its line (the exit stays 0)
   lens_verdict.py write ID LENS --failed REASON  record the lens red without findings
   lens_verdict.py decide ID LENS --by ROLE TEXT  the lens holder's one-sentence decision on a
-                                                 panel above the round cap (see Round cap)
+                                                 panel above the round cap (see Round cap); the
+                                                 checkout does not matter: it decides on this
+                                                 checkout's plan or the one on origin/main,
+                                                 whichever is the panel's subject, else refuses
+                                                 naming the bound blob and each blob compared
   lens_verdict.py check ID                       one line per lens and the panel; exit 0 only green
                                                  (a Ready plan neither here nor on origin/main
                                                  is read on every branch and worktree holding
@@ -100,7 +104,7 @@ on, kept by every later capped round), prints the standing findings and the line
 lens holder decides`` (or, when every lens was green, ``round cap: changed after the last round;
 one holder confirms``) and exits 1. ``decide ID LENS --by ROLE "<one sentence>"`` records the
 holder's decision on that lens for today's subject hash: ``ROLE`` is a role key, the lens's own
-when the lens key is one (a crew member's name stands for the one role it holds); refused within the cap, on a stale panel, on a lens without a verdict
+when the lens key is one (a crew member's name stands for the one role it holds); refused within the cap, on a panel whose subject neither this checkout nor origin/main holds (``decide_binding``), on a lens without a verdict
 (record it with ``write --failed``), and on a green lens while another is red. A decided lens
 prints ``lens <lens>: green (decided by <role>: <sentence>)`` (``confirmed`` on a green one); a
 lens green from the earlier round prints ``green (judged round N @ <blob>, round cap)``. A capped
@@ -1230,6 +1234,36 @@ def _role_key(root: Path, by: str) -> str:
     return held[0] if len(held) == 1 else by
 
 
+def decide_binding(root: Path, vid: str, subject: str, doc: dict[str, Any]) -> dict[str, str]:
+    """The plan state a decision is recorded on: the first of this checkout's plan and the plan
+    on ``PLAN_FALLBACK_REF`` whose subject is the panel's, so a holder in a lagging checkout or a
+    scratch tree decides on the subject the panel judged. Neither → refused, naming the blob the
+    panel is bound to and each blob compared."""
+    bound = doc["bound_to"]
+    rel = plan_path(root, subject, doc.get("plan")).relative_to(root).as_posix()
+    seen: list[str] = []
+    try:
+        here = current_binding(root, "ready", subject, doc.get("plan"))
+    except PlanMissingError:
+        here = None
+    if here is not None:
+        if same_subject(root, "ready", here, bound):
+            return here
+        seen.append(f"this checkout has {here['plan_blob'][:8]}")
+    blob = _origin_blob(root, rel)
+    text = _blob_text(root, blob) if blob else None
+    if blob and text is not None:
+        there = {"plan_blob": blob, "plan_subject": subject_hash(text)}
+        if same_subject(root, "ready", there, bound):
+            return there
+        seen.append(f"{PLAN_FALLBACK_REF} has {blob[:8]}")
+    raise RefusedError(
+        f"decide: panel {vid} is stale: bound to blob {bound['plan_blob'][:8]}, "
+        + (", ".join(seen) or f"no plan here nor on {PLAN_FALLBACK_REF}")
+        + f"; run plan ready {subject} first"
+    )
+
+
 def decide(
     root: Path, vid: str, lens: str, by: str, sentence: str, now: str | None = None
 ) -> dict[str, Any]:
@@ -1254,11 +1288,7 @@ def decide(
             raise RefusedError(
                 f"decide: panel {vid} is in round {round_}, within the round cap: the lenses judge"
             )
-        now_bound = current_binding(root, kind, subject, doc.get("plan"))
-        if not same_subject(root, kind, now_bound, doc["bound_to"]):
-            raise RefusedError(
-                f"decide: panel {vid} is stale (the plan changed): run plan ready {subject} first"
-            )
+        now_bound = decide_binding(root, vid, subject, doc)
         v = doc["verdicts"].get(lens)
         if v is None:
             raise RefusedError(

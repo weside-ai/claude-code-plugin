@@ -45,11 +45,7 @@ class or a human signal, that is one question line to its owner, never a silent 
    A master named by the crew (L0 §Sessions) keeps its name; a bound companion session skips it (`references/companion-session.md` § Name and binding).
 3. Read every story plan completely, every ticket with its comments, the epic plan's success
    section (`## Success Criteria` or `## Success Metrics`, `${CLAUDE_PLUGIN_ROOT}/references/epic-plan.md` § Links). A comment that asks for a check is work: answer it by reading the repo now.
-4. Write the run's checklist into the PR body once the PR exists, and before that into your first
-   status message: one line per story step (refine, build, finish, PR, CI green), ticked as you go.
-   Run state lives in that checklist, git and the ticket (owner 25.09.2026: no `docs/plans/*-state.md`).
-   The task tools are not available in every session (absent in `claude -p`, measured 27.09.2026).
-5. An epic plan with `## Orchestration contract` binds the run: its rebuild order, upkeep table,
+4. An epic plan with `## Orchestration contract` binds the run: its rebuild order, upkeep table,
    permissions and stops replace the defaults here. Ask only what it leaves open. A contract may
    add stops; it never arms auto-merge earlier than § Close the run.
 
@@ -64,7 +60,8 @@ class or a human signal, that is one question line to its owner, never a silent 
 | `draft` / `idea` | plan fails the scan, or only a ticket or epic row exists | refine |
 
 Evidence: `git fetch origin`, `git branch -a --list '*<KEY>*'`, `git worktree list`,
-`gh pr list --search <KEY> --state all --json number,state,headRefName`. A refined plan enters
+`gh pr list --search <KEY> --state all --json number,state,headRefName`; run state lives there and in the ticket, never in a
+state file (owner 25.09.2026). A refined plan enters
 Selected by the Ready gate and the lens panel, never by a person approving the story:
 approval is per epic (L0 §Units). The one exception is the master card's unconfirmed-fence rule.
 Reconcile the roster against the epic plan and the ticket's children: a ticket-only story has no
@@ -115,7 +112,7 @@ A refiner is a `we:dev-high` worker `<KEY>-refiner` that you start in a worktree
 from the main checkout creates it under `workers.tree: own`, else `git worktree add --detach <path>
 origin/<default>` and `--tree <path>`; the brief's `Tree:` names it) (L0 §Lifecycle: the epic's
 master starts it; the owner judges, never starts), whose brief (the four headings of `references/worker-dispatch.md`
-§ Name and brief) begins under its goal: "Use the Skill tool with skill `we:plan-story` and args `<KEY>`; carry to Selected" (a bare `/we:plan-story` in a subagent prompt is not proven to run the skill, probe 27.09.2026). Refiners may run in parallel (up to three); each writes its plan and, for `receipt` ACs, the staging-check file the plan's `**Staging checks:**` line names. The
+§ Name and brief) begins under its goal: "Use the Skill tool with skill `we:plan-story` and args `<KEY>`; carry to Selected" (a bare `/we:plan-story` in a subagent prompt is not proven to run the skill, probe 27.09.2026). When the epic's frontmatter says `select: owner`, it reads "carry to Ready (gate and panel green); the owner selects": the refiner's report goes through you to the owner as the select question, and `blocked` is then not an expected end. Refiners may run in parallel (up to three); each writes its plan and, for `receipt` ACs, the staging-check file the plan's `**Staging checks:**` line names. The
 brief carries the context a human would give: epic frame (3–5 lines), the story's intent, scope
 in/out, known constraints and seams, one to three architecture docs to read first, and "a design
 fork you cannot settle → write `## Open Fork` and stop". Its limits section ends with the tree limits, verbatim
@@ -145,10 +142,11 @@ with one line: what of the chain serves users in production today, and the next 
 
 **Fill the slots:** each time a PR merges or a worker ends, list every story whose dependency is now met (the
 merged artifact its plan names, not the whole story) and every story without a plan, and dispatch until the worker
-limit (L0 §Sessions) is reached. Two stories whose plans touch the same files do not build from the same base:
-the second is dispatched on the first one's branch head as soon as that one reports (it merges `origin/<default>`
-after the first merged; its PR waits for that merge). Wait for the merge only while the first plan's design is
-still open (owner, 09.11.2026: "wir müssen keine tage warten").
+limit (L0 §Sessions) is reached. Two stories whose plans share at most two files both start from `origin/<default>` in
+parallel; the second brief names the shared files and says "keep edits local; on a conflict after the first merges,
+merge `origin/<default>` and re-run the affected suites" (hr, 11.12.2026). Sharing more files, the second is dispatched on the
+first one's branch head as soon as that one reports (it merges `origin/<default>` after the first merged; its PR waits
+for that merge). Wait for the merge only while the first plan's design is still open (owner, 09.11.2026: "wir müssen keine tage warten").
 
 **Before every dispatch:** `git fetch origin`, re-read the plan (another session may have built it).
 A plan landed by push (`references/plan-commit.md` step 5) has no docs PR; the waits-for line below does not apply.
@@ -194,8 +192,7 @@ Before the report, message the Lead only for a terminal fact: pushed SHA, green,
 Worker: <name> · started-by <master's name>
 ```
 
-**While a worker runs:** a long one gets its watchdog (`worker-dispatch.md` § Watchdog), never a
-`Monitor` on worker progress: the report arrives as a notification. Refine the next story or draft
+**While a worker runs:** no watcher and no `Monitor` on worker progress (`worker-dispatch.md` § While a worker runs): the report arrives as a notification. Refine the next story or draft
 the PR body. The plugin's report gates
 send a worker that stopped before its report back to work; a result still without the Report fields
 (the hook let it pass, or hit its block cap) gets `SendMessage` to continue at the step it stopped. A steer is `SendMessage(to=<name>)`; it is read

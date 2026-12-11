@@ -58,9 +58,12 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/accept.py queue
 ```
 
 One line per open walk: `<KEY> AC<n> <persona> · <screen> (rc <rc>)`. Start one acceptance worker
-per line through the template `worker_launch.py backend` prints with the agent `we:lens-acceptance`, the persona and the
-screen, bundled per RC. A walk holds no Done: its comment names what it observed and carries a `Not proven: <what>` line;
+per RC through the template `worker_launch.py backend` prints with the agent `we:lens-acceptance`; its brief file lists
+that RC's queue lines with persona and screen. A check that only reads the database needs no worker: run it yourself.
+A walk holds no Done: its comment names what it observed and carries a `Not proven: <what>` line;
 a finding becomes a fix ticket in the story's epic (L0 § Release), no exception for money, auth or tenant. Close each walk with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/accept.py walked <KEY> --comment-file <comment.md>`.
+A story with no built commit in any RC range, accepted by its walk alone, closes with
+`python3 ${CLAUDE_PLUGIN_ROOT}/scripts/board.py move <KEY> done --walk-only <comment.md>` (the row keeps the walk as evidence).
 Right after `walked`, write the outcome of each card line § 5 left waiting on that walk (`yes` when it raised a fix ticket, else `no`).
 
 ## 4 · Finish lines
@@ -90,5 +93,5 @@ Carry the verdict into `brakes.jsonl` too: each `card` line (`worker_rights.py b
 - [ ] every `route:` and `hold:` line reached its member
 - [ ] every epic whose line this run completed is reported to its master
 - [ ] every story whose `depends_on` names a key moved to Done is reported to its master
-- [ ] every open walk has a worker, or is named in your report with why it waits
+- [ ] every RC with an open walk has its worker (a pure database check: you ran it), or is named in your report with why it waits
 - [ ] every unjudged `PASS` card line of a PR in this RC has its outcome, or waits on a named walk

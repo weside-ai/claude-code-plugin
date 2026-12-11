@@ -3,7 +3,7 @@
 
 A worker started through `agents.worker_launch` (`scripts/worker_launch.py`) is a session of its
 own: its plain text never reaches the Lead, and no `SubagentStop` fires, so the prompt hook on
-`^we:dev-(medium|high)$` never sees it. The worktree's marker (`<git-dir>/we-worker.json`) names
+`^we:dev-(medium|high)$` never sees it. The worker's marker (`<git-dir>/we-worker-<name>.json`) names
 the Lead; a turn that sent no `SendMessage` to it is blocked once with the report instruction.
 
   * No marker in the session's worktree, or one naming another session (the Lead working in the
@@ -50,7 +50,7 @@ END_LINES = (
     re.compile(r"parked: \S+ \(.+\)"),
 )
 HEAD_LINES = 400
-BRIEF_REF = re.compile(r"Read (\S+we-brief\.md) and follow it")
+BRIEF_REF = re.compile(r"Read (\S+we-brief(?:-[^\s/]+)?\.md) and follow it")
 OWNER_LINE = re.compile(rf"^{re.escape(PR_OWNER_LINE)}\b", re.MULTILINE)
 
 
