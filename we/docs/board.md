@@ -608,7 +608,8 @@ decision without a ticket names a plan slug as `--key`, as `ask` does. It writes
 `{id: "D<n>", kind: "decision", title: "<area> <kind> <KEY>: <decision>", ts, by}`, then appends
 `{id, kind: "decision", title, ts, by, area, decision, key, text}` to `board-decisions.jsonl`.
 
-**`bundle` — the evening bundle.** The coordinator runs `board.py bundle` at its `bundle` cadence.
+**`bundle` — a digest.** The coordinator runs `board.py bundle` when a summary helps; it has no
+cadence and holds no question back, each one is already its own board item.
 It writes one news item `B-<YYYY-MM-DD>` (`-2`, `-3` for a further bundle that day) of kind `todo`,
 titled `Bundle <date>: <n> decisions · <m> open questions`, its body one line
 `<area>: <kind> <KEY> <text>` per decision since the last bundle, grouped by area, then

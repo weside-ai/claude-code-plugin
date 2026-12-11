@@ -56,8 +56,8 @@ The human approves an epic together with its finish line (L0 §Units); the line 
   - [x] <entry> → line | follow-up epic <KEY> | dropped (<human>, YYYY-MM-DD)
   ```
 
-  The product owner pre-sorts the open (`- [ ]`) entries; the human decides each one in the decision
-  bundle. "Line" adds the key to `line:` (the master writes it with an Updates Log line); "follow-up
+  The product owner pre-sorts the open (`- [ ]`) entries; the human decides each one on the
+  board. "Line" adds the key to `line:` (the master writes it with an Updates Log line); "follow-up
   epic" goes to a new epic plan; "dropped" stays as a checked line. `board.py move <KEY> backlog
   --epic <E>` refuses a key not on `line:` and names this list.
 - **Progress:** `epic_state.py line <epic plan>` prints `n/m line done · k extensions open · age`
