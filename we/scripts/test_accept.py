@@ -574,3 +574,48 @@ def test_run_on_a_board_another_crew_stamped_is_refused(crewed, capsys, monkeypa
     crew_mod.write_stamp(target, "acme/other-crew")
     assert accept.main(["--board", str(target), "run", "--run-id", "1"]) == 3
     assert "acme/other-crew" in capsys.readouterr().err
+
+
+def test_the_carry_line_stays_last_when_stderr_joins_stdout():
+    """A3 (Smoketest 12.12.): a caller that reads `2>&1` found the stderr note behind the
+    `carry:` JSON, so `json.loads` of the last line failed."""
+    code = (
+        "import board, ticket_adapter as t;"
+        "board._print_carry([t.CarryOp('comment', 'PROJ-1', 'x' * 20000)])"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=str(Path(accept.__file__).parent),
+        env={"PYTHONUNBUFFERED": "1", "PATH": "/usr/bin:/bin"},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        check=True,
+    )
+    ops = carry_of(done.stdout)
+    assert ops == [{"op": "comment", "key": "PROJ-1", "text": "x" * 20000}]
+    assert "the ticket is not changed yet" in done.stdout
+
+
+MARKDOWN_ENTRY = {
+    "oracles": {"ci": [4]},
+    "ci_tests": {"4": "app/(auth)/__tests__/mfa.test.tsx"},
+    "checks": [{"ac": 4, "persona": "p", "status": "PASS", "observed": "ran __init__.py, fine"}],
+    "not_proven": "the `__main__` guard and __tests__/x.ts on a device.",
+}
+
+
+class TestDoneCommentMarkdown:
+    """A2 (Smoketest 11.12.): the ticketing system reads the comment as Markdown, so a bare
+    `__tests__` turned bold and the path lost its underscores."""
+
+    ENTRY = MARKDOWN_ENTRY
+
+    def test_a_ci_test_path_is_inline_code(self):
+        text = board.done_comment(self.ENTRY, "v1-rc.1", "https://ci/run/1")
+        assert "Oracle: ci AC4 (`app/(auth)/__tests__/mfa.test.tsx`)" in text
+
+    def test_a_dunder_word_in_free_text_is_inline_code_and_code_spans_stay(self):
+        text = board.done_comment(self.ENTRY, "v1-rc.1", "https://ci/run/1")
+        assert "Observed: AC4 PASS — ran `__init__.py`, fine" in text
+        assert "Not proven: the `__main__` guard and `__tests__/x.ts` on a device." in text
