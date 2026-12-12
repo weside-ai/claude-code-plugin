@@ -285,9 +285,9 @@ names are those of the default board.
 | `owner_queue[].kind`, `.source`, `.owner` | `task` (`board.py ask --kind task`: the card offers **Taken** in place of **Accept** and stamps `taken`; the deliverer sends `accept_task`, § Answers); where the ask's fact comes from (`--source`, shown dimmed under the ask); the member who owns the subject (`--owner`, or `--component` resolved through the crew's `members.*.components`): the deliverer sends that session a copy of every answer (§ Answers) |
 | `owner_queue[].urgent`, `.obsolete` | `true` for a question asked `--urgent` (listed first in the bundle); the reason a question became moot (`board.py blocked --clear`, § Blocked workers) |
 | `sessions[].name` | the session's name as `claude agents` lists it; the live column matches on it |
-| `sessions[].role` | `master` or `worker`; a session other sessions name as `parent` counts as a master |
+| `sessions[].role` | `master` or `worker`; `board.py set` writes it on the caller's own line from `WE_ROLE`, which every start sets (launcher and its `--resume`, `start.py launch`, `we-worker`); a session other sessions name as `parent` counts as a master |
 | `sessions[].parent` | the master a worker reports to; workers are listed under it |
-| `sessions[].state` | `build`, `ci` or `active` (● runs), `wait-owner` (◉ waits, listed first), `idle`, `parked` or `done` (○ rests); anything else `?`. `board.py`'s `SESSION_STATES` owns this list; the pane draws `active` and `parked` as `?` until its lamps follow |
+| `sessions[].state` | `build`, `ci` or `active` (● runs), `wait-owner` (◉ waits, listed first), `idle`, `parked` or `done` (○ rests); anything else `?`. `board.py`'s `SESSION_STATES` owns this list, the pane's `SESSION_LAMPS` (`hooks/board/board.ts`) follows it in the same order |
 | `sessions[].since` | `YYYY-MM-DDTHH:MMZ`: in this state since; a wait (`waiting_on`) is such a state, so `board.py set waiting_on=…` moves it |
 | `sessions[].waiting_on`, `.sla_due` | the role key (or `human`) the session waits on, and when that wait passes the SLA (`YYYY-MM-DDTHH:MMZ`, the crew's `sla.hours` counted only inside `sla.daytime` in `sla.tz`); written by `board.py set` and, for a blocked worker, `board.py blocked` only (§ Questions and decisions) |
 | `sessions[].blocked` | a worker waiting on a permission prompt or on a reply: `kind`, `starter`, `starter_session_id`, `key`, `since`, `waiting_for`, `command` (§ Blocked workers) |
@@ -736,7 +736,7 @@ or `pending` while the session still carries the `carry:` ops and the read-back)
 **Ticket.** `board.ticketing` picks the transport (`ticket_adapter.py`). `none`: nothing to carry.
 `jira`: the script holds no credential; its last stdout line is `carry: [{"op": "transition", "key":
 <KEY>, "status": <board.states.<state>>}]`, which the session executes with its ticketing tool and
-verifies by re-reading the status; stderr says so and names the fallback when no ticketing tool
+verifies by re-reading the status; stderr says so before that line (a caller reading `2>&1` still finds the JSON last) and names the fallback when no ticketing tool
 answers (tell the starter which keys stay unmoved, never report the move as done). A `done` move adds a `{"op": "comment", "key": <KEY>, "text":
 <the acceptance comment>}` after its transition. The row is written before the line, so an
 unexecuted `carry:` shows in `check`.
@@ -780,7 +780,7 @@ writes nothing. Without both config keys it exits 2.
 | Verdict | What `run` does | Output |
 |---|---|---|
 | any, last row `done` | nothing (a `done` entry of the RC that set Done queues its missing walk line, below) | `skip: <KEY> already done` |
-| `done` | `move_done` with the entry: last row `in_review`, `verdict: done`, `suite.passes: true` (the RC's green suite; with no receipt or ci oracle it alone carries a fast-lane story), every check `PASS` and not `NOT TESTABLE`, every receipt AC checked, a non-empty `not_proven`; the row says `via: receipt` and `rc`; the comment is generated (`Accepted by the receipts job <rc> (<run_url>)`, `Oracle:`, `RC suite:` with a green suite, `Persona:`, one `Observed:` per check, one `Walk after Done:` per walk item, `Not proven:`). Then its walk items become one line `{…, after_done: true}`, once per (key, rc), also when a rerun of the RC whose `done` row (`rc`) lacks it | the row and `walk: <queue line>`; a refusal prints `board.py move <KEY> done: refused: <reason>` and the run goes on (exit 1) |
+| `done` | `move_done` with the entry: last row `in_review`, `verdict: done`, `suite.passes: true` (the RC's green suite; with no receipt or ci oracle it alone carries a fast-lane story), every check `PASS` and not `NOT TESTABLE`, every receipt AC checked, a non-empty `not_proven`; the row says `via: receipt` and `rc`; the comment is generated (`Accepted by the receipts job <rc> (<run_url>)`, `Oracle:`, `RC suite:` with a green suite, `Persona:`, one `Observed:` per check, one `Walk after Done:` per walk item, `Not proven:`; Markdown: a ci test and every word with `__` outside a code span stand as inline code). Then its walk items become one line `{…, after_done: true}`, once per (key, rc), also when a rerun of the RC whose `done` row (`rc`) lacks it | the row and `walk: <queue line>`; a refusal prints `board.py move <KEY> done: refused: <reason>` and the run goes on (exit 1) |
 | `walk` | one `board-accept.jsonl` line `{rc, key, outcome: walk, acs, persona, screen, ts}`, unless the key already has an open walk from any RC; the story stays In Review and reaches Done with a later RC's `done` entry | `walk: <queue line>` or `skip: <KEY> walk already queued (rc <rc>)` |
 | `red` | one line `{rc, key, outcome: red, finding, owner, ts}`; `owner` is the entry's when it names a crew member, else `roles.coordinator` | `route: <member> <KEY> <check id> FAIL — <observed>` |
 | `hold` | one line `{rc, key, outcome: hold, reason, ts}` | `hold: <KEY> <reason>` |

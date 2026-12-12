@@ -307,7 +307,8 @@ KINDS = ("accept", "deny", "followup", "update", "withdraw")
 PR_DONE = {"MERGED": "pr_merged", "CLOSED": "pr_closed"}
 # withdraw: the asker's human takes back an `ask --to`
 CLOSING = ("accept", "deny", "withdraw", *PR_DONE.values())
-# The one owner of the session state values; docs/board.md's `sessions[].state` row mirrors it.
+# The one owner of the session state values; docs/board.md's `sessions[].state` row and the
+# pane's SESSION_LAMPS (hooks/board/board.ts) mirror it.
 SESSION_STATES = ("build", "ci", "active", "wait-owner", "idle", "parked", "done")
 SET_FIELDS = ("waiting_on", "state", "now", "topic", "keys", "epic", "wake", "memory")
 CAUSES = ("merge-go", "plan", "prod", "cut-fence", "access-click", "window-go", "info")
@@ -1047,6 +1048,10 @@ def cmd_set(state, args, crew, now):
         line = _session_line(board, name, session_id, rows)
         if own_cwd and line.get("session_id") == session_id:
             line["cwd"] = own_cwd
+            # every start (wclaude, its --resume, start.py launch behind we-wake, we-worker) sets
+            # WE_ROLE; the pane groups by the line's role, so the own line carries it
+            if os.environ.get("WE_ROLE") in ("master", "worker"):
+                line["role"] = os.environ["WE_ROLE"]
         if "waiting_on" in fields:
             ended.append(_apply_wait(line, fields["waiting_on"], crew, now))
             # the session set its own wait: a `blocked` mark of the old wait is over
@@ -2796,8 +2801,10 @@ def _print_carry(ops):
     """The `carry:` last stdout line naming what the session still carries; nothing to carry
     prints nothing (ticket_adapter.py)."""
     if ops:
-        print("carry: " + json.dumps([op.as_json() for op in ops], ensure_ascii=False))
-        print(_carry_note(len(ops)), file=sys.stderr)
+        # the note first: a caller reading `2>&1` still finds the JSON on the last line
+        sys.stdout.flush()
+        print(_carry_note(len(ops)), file=sys.stderr, flush=True)
+        print("carry: " + json.dumps([op.as_json() for op in ops], ensure_ascii=False), flush=True)
 
 
 def _carry_note(count):
@@ -3909,6 +3916,30 @@ def _already_fixed(m, ref, path):
     return []
 
 
+_CODE_SPAN = re.compile(r"(`[^`]*`)")
+_EDGE = "([{\"'"
+
+
+def _md_code(text):
+    """`text` for a Markdown comment: a word with `__` outside a code span becomes inline code,
+    so `__tests__` stays a path and does not turn bold (Smoketest 11.12.)."""
+    parts = _CODE_SPAN.split(str(text))
+    for i in range(0, len(parts), 2):
+        words = re.split(r"(\s+)", parts[i])
+        for j, word in enumerate(words):
+            if "__" not in word:
+                continue
+            core = word.lstrip(_EDGE)
+            lead = word[: len(word) - len(core)]
+            bare = core.rstrip(",.;:!?)]}\"'")
+            # a closing bracket that opened inside the word stays in it: `app/(auth)/x`
+            while bare != core and core[len(bare)] in ")]}" and bare.count("(") > bare.count(")"):
+                bare = core[: len(bare) + 1]
+            words[j] = f"{lead}`{bare}`{core[len(bare) :]}"
+        parts[i] = "".join(words)
+    return "".join(parts)
+
+
 def done_comment(entry, rc, run_url):
     """The acceptance comment of a job-accepted story: one generator (docs/board.md § Acceptance)."""
     oracles = entry.get("oracles") or {}
@@ -3921,7 +3952,7 @@ def done_comment(entry, rc, run_url):
     if ci:
         parts.append(
             "ci "
-            + ", ".join(f"AC{n} ({ci_tests[n]})" if ci_tests.get(n) else f"AC{n}" for n in ci)
+            + ", ".join(f"AC{n} (`{ci_tests[n]}`)" if ci_tests.get(n) else f"AC{n}" for n in ci)
         )
     checks = [c for c in entry.get("checks") or [] if isinstance(c, dict)]
     personas = []
@@ -3936,15 +3967,15 @@ def done_comment(entry, rc, run_url):
         lines.append(f"RC suite: {entry['suite'].get('line') or 'green'}")
     lines.append("Persona: " + (", ".join(personas) or "none"))
     lines += [
-        f"Observed: AC{c.get('ac')} {c.get('status')} — {c.get('observed') or ''}".rstrip()
+        f"Observed: AC{c.get('ac')} {c.get('status')} — {_md_code(c.get('observed') or '')}".rstrip()
         for c in checks
     ]
     lines += [
-        f"Walk after Done: AC{w.get('ac')} {w.get('persona')} · {w.get('screen')}"
+        f"Walk after Done: AC{w.get('ac')} {w.get('persona')} · {_md_code(w.get('screen'))}"
         for w in entry.get("walk") or []
         if isinstance(w, dict)
     ]
-    lines.append(f"Not proven: {str(entry.get('not_proven')).strip()}")
+    lines.append(f"Not proven: {_md_code(str(entry.get('not_proven')).strip())}")
     return "\n".join(lines)
 
 
