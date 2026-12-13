@@ -142,7 +142,7 @@ Findings table: `| # | Source | Bot? | Severity | File:Line | Issue | Thread ID 
   way: list every transition of that state (load, reload, save, add, edit, remove, move, cancel, conflict), fix all of
   them in this round, and put the list in the report. Bad: fix the move the review named, the next review finds the
   edit. Good: one round, a table of nine transitions, each fixed or shown safe.
-- Validate the changed surface only: the repo's static gates and the affected tests by name. The push in § 3 runs the
+- Validate the changed surface only: the repo's static gates and the affected tests (the repo's test selector, else by name). The push in § 3 runs the
   pre-push hooks, so they are not run by hand first, unless the clone has none installed
   (`test -x "$(git rev-parse --git-path hooks/pre-push)"` fails): then run the pre-push stage over the diff range. Never run a full sweep. CI runs the full suite on main. No local LLM review; the CI review re-reviews the fix.
 

@@ -421,7 +421,8 @@ never-list stays denied. A worker started in the main checkout pushes only as on
 The session or worker that writes last on the PR branch runs this once over
 `git diff origin/<default-branch>...HEAD`, committing after each step:
 
-1. The affected tests by name over the finished branch, except a test whose last green run in this
+1. The affected tests over the finished branch: those the repo's test selector picks (its
+   rules name it), by name only where it has none; except a test whose last green run in this
    session was on the current HEAD. The static gates run once, in the pre-push hook of the push and
    again in CI: never by hand before it.
 2. Only when the diff touches money, auth, tenant isolation or a migration: the contract's
