@@ -491,6 +491,12 @@ def launch_command(
             "WE_HUMAN": t.human,
             "WE_START": "",
             "WE_WORKER_STARTER": "",
+            # stated, never inherited: the daemon's environment carries whatever session started it.
+            # A consultation is a worker and its question names its starter (L0-worker); a master
+            # asks on the board and has none.
+            "WE_STARTER": (env.get("WE_WORKER_STARTER") or env.get("WESIDE_COMPANION") or "")
+            if consult
+            else "",
             "WE_STORY_KEY": "",
         }
     }

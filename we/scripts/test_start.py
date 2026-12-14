@@ -281,16 +281,22 @@ def test_launch_starts_a_member_in_the_background_with_its_settings(tmp_path, mo
         "CLAUDE_CONFIG_DIR": "/pinned",
         "CLAUDE_CODE_X": "1",
         "PATH": "/bin",
+        "WESIDE_COMPANION": "Samu",
     }
     ran = Ran()
     out = start.launch(root, "Ada", brief, False, True, env, no_agents, ran)
     argv, kw = ran.calls[0]
     settings = tmp_path / "state" / "Ada.settings.json"
     assert argv == ["claude", "--bg", "-n", "Ada", "--settings", str(settings), brief]
-    assert kw["cwd"] == str(root) and kw["env"] == {"HOME": str(tmp_path), "PATH": "/bin"}
+    assert kw["cwd"] == str(root) and kw["env"] == {
+        "HOME": str(tmp_path),
+        "PATH": "/bin",
+        "WESIDE_COMPANION": "Samu",
+    }
     doc = json.loads(settings.read_text())["env"]
     assert doc["WESIDE_COMPANION"] == "Ada" and doc["WE_ROLE"] == "worker"
     assert doc["WE_ROLE_ID"] == "product" and doc["WE_START"] == ""
+    assert doc["WE_STARTER"] == "Samu", "a consultation answers to the session that launched it"
     assert out.endswith("steer it with SendMessage to Ada")
 
 
@@ -299,10 +305,16 @@ def test_launch_by_role_pins_resumes_and_reads_state_by_default(tmp_path, monkey
     monkeypatch.setenv("WE_WORKER_STATE_DIR", str(tmp_path / "state"))
     cfg = tmp_path / "cfg"
     transcript(cfg / "projects", root, "last", [{"type": "agent-name", "agentName": "Lea"}], 100)
-    env = {"CLAUDE_CONFIG_DIR": str(cfg), "WCLAUDE_PIN": "cswap run main --"}
+    env = {
+        "CLAUDE_CONFIG_DIR": str(cfg),
+        "WCLAUDE_PIN": "cswap run main --",
+        "WE_STARTER": "old-1",
+    }
     ran = Ran()
     start.launch(root, "coordinator", None, False, False, env, no_agents, ran)
     argv = ran.calls[0][0]
+    doc = json.loads(Path(argv[argv.index("--settings") + 1]).read_text())["env"]
+    assert doc["WE_STARTER"] == "", "a master states no starter, never the daemon's stale one"
     assert argv[:4] == ["cswap", "run", "main", "--"]
     assert argv[-3:] == ["--resume", "last", start.READ_STATE]
     ran = Ran()
