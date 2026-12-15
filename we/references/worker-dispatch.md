@@ -327,7 +327,8 @@ arms; it may run the ready merge line `arm_pr.sh` prints (the worker card).
   default branch, or edits files outside its chunk (a brief with `PR owner: worker` hands it the PR:
   § PR-carrying worker). It pushes only when the brief says `Push: yes`, or when the Lead
   says a quota end is near: then it commits its phase and pushes it to `wip/<KEY>-<slug>`. Every push
-  is preceded by the conflict check of `/we:ci-review` § 3 (merge `origin/<default-branch>` only on a conflict).
+  is preceded by the conflict check of `/we:ci-review` § 3 (merge `origin/<default-branch>` only on a conflict,
+  or when the repo's test selector refuses a branch behind it; then test again before the push).
 - No wait loops and no `sleep` in the foreground: the auto mode holds them as a permission prompt. Wait on
   CI with `watch-pr-checks.sh` in the background (the one wait: quota, lock and interval floor), or for the notification;
   never poll a task file with `tail`/`cat` (a process worker's card says the same: `roles/worker.md`).
