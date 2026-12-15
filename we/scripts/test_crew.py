@@ -194,11 +194,29 @@ def test_holds_role_and_cli(tmp_path):
     assert cli({}) == 1
 
 
+def _linked_tree(main: Path, tree: Path) -> Path:
+    """`tree` as a linked worktree of the repo at `main` (created, its files committed); returns
+    the tree's own git dir."""
+    main.mkdir(exist_ok=True)
+
+    def git(*args: str, cwd: Path = main) -> str:
+        return subprocess.run(
+            ["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-q", "--allow-empty", "-m", "init")
+    git("worktree", "add", "-q", "--detach", str(tree))
+    return Path(git("rev-parse", "--absolute-git-dir", cwd=tree))
+
+
 def test_a_process_worker_is_a_worker_whatever_its_environment(tmp_path):
     repo = tmp_path / "wt"
-    repo.mkdir()
-    subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    git_dir = repo / ".git"
+    git_dir = _linked_tree(tmp_path / "main", repo)
     env = {"WESIDE_COMPANION": "Eva", "WE_ROLE": "master"}
     payload = {"cwd": str(repo), "session_id": "s-w"}
     assert crew.session_kind(env, hook_input=payload) == ("named", "Eva")
@@ -207,6 +225,18 @@ def test_a_process_worker_is_a_worker_whatever_its_environment(tmp_path):
     (git_dir / "we-worker.json").write_text(json.dumps({"name": "w1", "session_id": "s-w"}))
     assert crew.session_kind(env, hook_input=payload) == ("worker", "")
     (git_dir / "we-worker.json").write_text(json.dumps({"name": "w1", "session_id": "other"}))
+    assert crew.session_kind(env, hook_input=payload) == ("named", "Eva")
+
+
+def test_a_marker_left_in_the_main_checkout_makes_no_session_a_worker(tmp_path):
+    """14.12.: launches left id-less markers in the main checkout's git dir; every crew session
+    there counted as a worker, got the worker card and no event tail."""
+    main = tmp_path / "main"
+    main.mkdir()
+    subprocess.run(["git", "init", "-q", str(main)], check=True)
+    (main / ".git" / "we-worker-WA-1-build.json").write_text(json.dumps({"name": "WA-1-build"}))
+    env = {"WESIDE_COMPANION": "Eva", "WE_ROLE": "master"}
+    payload = {"cwd": str(main), "session_id": "s-lead"}
     assert crew.session_kind(env, hook_input=payload) == ("named", "Eva")
 
 
@@ -234,7 +264,8 @@ def test_stub_frontmatter_survives_quotes_and_backslashes(tmp_path):
 
 def test_is_role_excludes_a_process_worker_by_session_and_reads_the_role_anywhere(tmp_path):
     core, _biz = workspace(tmp_path)
-    subprocess.run(["git", "init", "-q", str(core)], check=True)
+    tree = tmp_path / "core-wt"
+    tree_git = _linked_tree(core, tree)
     base = {
         k: v
         for k, v in os.environ.items()
@@ -245,7 +276,7 @@ def test_is_role_excludes_a_process_worker_by_session_and_reads_the_role_anywher
     def cli(*args):
         return subprocess.run(
             [sys.executable, str(SCRIPT), "is-role", *args],
-            cwd=core,
+            cwd=tree,
             env=env,
             capture_output=True,
             check=False,
@@ -253,7 +284,7 @@ def test_is_role_excludes_a_process_worker_by_session_and_reads_the_role_anywher
 
     assert cli("coordinator", "--session", "s1") == 0
     assert cli("--session", "s1", "coordinator") == 0
-    (core / ".git" / "we-worker.json").write_text(json.dumps({"name": "w", "session_id": "s-w"}))
+    (tree_git / "we-worker.json").write_text(json.dumps({"name": "w", "session_id": "s-w"}))
     assert cli("coordinator", "--session", "s-w") == 1  # the worker the marker names
     assert cli("coordinator") == 1  # no session id: the marker alone decides
     assert cli("coordinator", "--session", "s-lead") == 0  # the Lead working in the worker's tree

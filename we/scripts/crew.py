@@ -197,7 +197,7 @@ _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-from worker_launch import read_markers  # noqa: E402
+from worker_launch import main_checkout, read_markers  # noqa: E402
 
 ROLE_KEYS = (
     "product",
@@ -576,6 +576,10 @@ def holds_role(crew: dict[str, Any], role: str, env: Any, hook_input: dict | Non
 
 def _is_process_worker(hook_input: dict | None) -> bool:
     if not hook_input or not hook_input.get("cwd"):
+        return False
+    if main_checkout(Path(hook_input["cwd"])) is not None:
+        # a worker never runs in the main checkout (role card worker § At start); a marker there is
+        # a launch's leftover and would turn every crew session in it into a worker
         return False
     current = hook_input.get("session_id")
     # no id on either side: the marker alone says this worktree runs a process worker
