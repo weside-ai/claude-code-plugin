@@ -234,7 +234,9 @@ def test_a_marker_left_in_the_main_checkout_makes_no_session_a_worker(tmp_path):
     main = tmp_path / "main"
     main.mkdir()
     subprocess.run(["git", "init", "-q", str(main)], check=True)
-    (main / ".git" / "we-worker-WA-1-build.json").write_text(json.dumps({"name": "WA-1-build"}))
+    (main / ".git" / "we-worker-PROJ-1-build.json").write_text(
+        json.dumps({"name": "PROJ-1-build"})
+    )
     env = {"WESIDE_COMPANION": "Eva", "WE_ROLE": "master"}
     payload = {"cwd": str(main), "session_id": "s-lead"}
     assert crew.session_kind(env, hook_input=payload) == ("named", "Eva")
