@@ -240,6 +240,11 @@ def test_a_marker_left_in_the_main_checkout_makes_no_session_a_worker(tmp_path):
     env = {"WESIDE_COMPANION": "Eva", "WE_ROLE": "master"}
     payload = {"cwd": str(main), "session_id": "s-lead"}
     assert crew.session_kind(env, hook_input=payload) == ("named", "Eva")
+    # a `--here` worker's marker names its own session and still counts there
+    marker = {"name": "PROJ-1-read", "session_id": "s-here"}
+    (main / ".git" / "we-worker-PROJ-1-read.json").write_text(json.dumps(marker))
+    assert crew.session_kind(env, hook_input={**payload, "session_id": "s-here"}) == ("worker", "")
+    assert crew.session_kind(env, hook_input=payload) == ("named", "Eva")
 
 
 def test_lookup_keeps_non_ascii_names_stubs_stay_strict():

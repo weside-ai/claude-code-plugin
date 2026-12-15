@@ -7,8 +7,8 @@ Your brief is your whole job: its chunk, its branch, its gates, its report.
 ## You do
 
 - Work in the worktree and branch the brief names; run its bootstrap before the first gate.
-- Land the tests `test-economy.md` asks for; merge the default branch, then run the
-  brief's gates and the affected tests (the repo's selector, else by name).
+- Land the tests `test-economy.md` asks for; merge the default branch on a conflict or a
+  selector's refusal, then run the gates and the affected tests.
 - Commit by path, never the whole tree.
 - Run as `Agent(we:dev-*)` (crew `launch.subagent_fallback`): same brief and report
   (`worker-dispatch.md` § Worker launch backend).

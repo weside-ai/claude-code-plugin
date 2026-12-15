@@ -577,15 +577,16 @@ def holds_role(crew: dict[str, Any], role: str, env: Any, hook_input: dict | Non
 def _is_process_worker(hook_input: dict | None) -> bool:
     if not hook_input or not hook_input.get("cwd"):
         return False
-    if main_checkout(Path(hook_input["cwd"])) is not None:
-        # a worker never runs in the main checkout (role card worker § At start); a marker there is
-        # a launch's leftover and would turn every crew session in it into a worker
-        return False
     current = hook_input.get("session_id")
+    markers = read_markers(hook_input.get("cwd"))
+    if main_checkout(Path(hook_input["cwd"])) is not None:
+        # the main checkout hosts the crew's sessions: only a marker bound to this very session
+        # (a `--here` or `workers.tree: caller` worker) counts there; an id-less one is a launch's
+        # leftover and would turn every session in it into a worker (14.12.: no event tails)
+        return bool(current) and any(m.get("session_id") == current for m in markers)
     # no id on either side: the marker alone says this worktree runs a process worker
     return any(
-        not m.get("session_id") or not current or m.get("session_id") == current
-        for m in read_markers(hook_input.get("cwd"))
+        not m.get("session_id") or not current or m.get("session_id") == current for m in markers
     )
 
 

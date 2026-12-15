@@ -493,7 +493,8 @@ def launch_command(
             "WE_WORKER_STARTER": "",
             # stated, never inherited: the daemon's environment carries whatever session started it.
             # A consultation is a worker and its question names its starter (L0-worker); a master
-            # asks on the board and has none.
+            # asks on the board and has none. No `claude agents` lookup as in `we-worker`: a launch
+            # comes from a crew session, which carries its pin; "" falls back per L0-worker.
             "WE_STARTER": (env.get("WE_WORKER_STARTER") or env.get("WESIDE_COMPANION") or "")
             if consult
             else "",
