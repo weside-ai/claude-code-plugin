@@ -808,7 +808,9 @@ by hand with `event_poller.py ensure`): it reads GitHub and the cluster for the 
 queue, new issues) and routes each event kind to crew roles (`event_routes.py` owns the block's
 schema). Each member's session runs a tail
 (`event_tail.py`, whose docstring owns folding, digests and the line text) that writes the lines
-routed to its roles into its own inbox; a line never carries a title. A running session starts its
+routed to its roles into its own inbox; a line never carries a title. A session in a repo without
+the block whose `config.json` points at that crew's file (`"crew": "../<repo>/.weside/crew.json"`)
+gets the tail of the crew file's repo, never a poller of its own. A running session starts its
 tail without a restart: `hooks/events_on_start.py`, run in the project with `{"session_id": "<its id>"}` on stdin.
 
 What finds no running session waits in the coordinator's delta, `delta.jsonl` in the folder
