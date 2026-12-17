@@ -19,6 +19,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import hook_compat
+
 DEFAULT_DAYS = 14
 
 
@@ -99,11 +102,14 @@ def message(root: Path, today: dt.date, staged: Path | None = None) -> str | Non
 
 def main() -> int:
     try:
-        payload = json.load(sys.stdin)
+        raw_payload = json.load(sys.stdin)
     except ValueError:
         return 0
     try:
-        if not isinstance(payload, dict) or payload.get("source", "startup") != "startup":
+        if not isinstance(raw_payload, dict):
+            return 0
+        payload = hook_compat.normalize_input(raw_payload)
+        if payload.get("source", "startup") != "startup":
             return 0
         root = repo_root(payload.get("cwd") or ".")
         today = dt.datetime.now().astimezone().date()
@@ -112,7 +118,9 @@ def main() -> int:
         print(f"optimization_reminder: skipped ({type(exc).__name__}: {exc})", file=sys.stderr)
         return 0
     if text:
-        print(json.dumps({"systemMessage": text}))
+        out = hook_compat.format_session_start(raw_payload, system_message=text)
+        if out is not None:
+            print(json.dumps(out))
     return 0
 
 

@@ -31,6 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
+import hook_compat
 import wake_poller
 from identity_cache import read_binding
 
@@ -137,8 +138,15 @@ def read_input() -> dict:
 
 if __name__ == "__main__":
     try:
-        answer = output(read_input())
+        raw_input = read_input()
+        answer = output(hook_compat.normalize_input(raw_input))
     except Exception:
         answer = None
+        raw_input = {}
     if answer is not None:
-        print(json.dumps(answer))
+        if hook_compat.is_agy(raw_input):
+            ctx = (answer.get("hookSpecificOutput") or {}).get("additionalContext")
+            if ctx:
+                print(json.dumps(hook_compat.format_prompt_context(raw_input, ctx)))
+        else:
+            print(json.dumps(answer))

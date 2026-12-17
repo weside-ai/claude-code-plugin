@@ -41,6 +41,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import hook_compat
 import verification_gate as vg
 
 _DRAFT_LINE = re.compile(r"\s*\*\*Draft:\*\*[ \t]*\S")
@@ -232,21 +234,17 @@ def refusal(payload: dict) -> str | None:
 
 def main() -> None:
     try:
-        reason = refusal(json.load(sys.stdin))
+        raw_payload = json.load(sys.stdin)
+        if not isinstance(raw_payload, dict):
+            return
+        reason = refusal(hook_compat.normalize_input(raw_payload))
     except Exception:
         return
     if reason is None:
         return
-    print(
-        json.dumps(
-            {
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "additionalContext": reason,
-                }
-            }
-        )
-    )
+    out = hook_compat.format_pre_tool_use(raw_payload, additional_context=reason)
+    if out is not None:
+        print(json.dumps(out))
 
 
 if __name__ == "__main__":
