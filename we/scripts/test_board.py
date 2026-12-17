@@ -304,6 +304,7 @@ class TestSet:
             "name": "lead-12",
             "session_id": "sid-12",
             "cwd": str(crewless / "work"),
+            "role": "master",
             "state": "ci",
             "now": "phase 3",
             "updated_at": "2026-11-03T10:00Z",
@@ -322,6 +323,7 @@ class TestSet:
             "name": "fresh-1",
             "session_id": "sid-12",
             "cwd": str(crewless / "work"),
+            "role": "master",
             "state": "active",
             "updated_at": "2026-11-03T10:00Z",
         }
@@ -415,6 +417,36 @@ class TestSet:
         doc = (HERE.parent / "docs" / "board.md").read_text(encoding="utf-8")
         row = next(x for x in doc.splitlines() if x.startswith("| `sessions[].state` |"))
         assert set(re.findall(r"`([a-z-]+)`", row.split("|")[2])) == set(board.SESSION_STATES)
+
+    @pytest.mark.parametrize("role", ["master", "worker"])
+    def test_the_line_takes_its_role_from_we_role(self, crewless, monkeypatch, role):
+        """B2 (Samu 12.12.): a master restarted by we-wake, --resume or the launcher kept
+        `WE_ROLE=master` but its line had no `role`, so the pane listed it under no master."""
+        monkeypatch.setenv("WE_ROLE", role)
+        (crewless / "agents.json").write_text(
+            json.dumps([{"sessionId": "sid-new", "name": "lead-12"}]), encoding="utf-8"
+        )
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sid-new")
+        assert go(crewless, "set", "state=build") == 0
+        assert line_of(crewless, "lead-12")["role"] == role
+
+    def test_for_never_writes_a_role(self, crewed, monkeypatch):
+        pin(monkeypatch, "otto")
+        assert go(crewed, "set", "--for", "other", "now=x") == 0
+        assert "role" not in line_of(crewed, "other")
+
+    def test_without_we_role_the_line_keeps_its_role(self, crewless, monkeypatch):
+        monkeypatch.delenv("WE_ROLE", raising=False)
+        assert go(crewless, "set", "now=x") == 0
+        assert "role" not in line_of(crewless, "lead-12")
+
+    def test_the_pane_knows_every_session_state(self):
+        """B1 (Samu 12.12.): `set` took `active`, the pane counted it as no lamp."""
+        ts = (HERE.parent / "hooks" / "board" / "board.ts").read_text(encoding="utf-8")
+        block = re.search(r"SESSION_LAMPS[^{]*\{([^}]*)\}", ts)
+        assert block, "board.ts has no SESSION_LAMPS"
+        keys = re.findall(r"'?([a-z-]+)'?\s*:", block.group(1))
+        assert keys == list(board.SESSION_STATES)
 
     def test_for_is_the_coordinators(self, crewed, capsys, monkeypatch):
         pin(monkeypatch, "ada")
@@ -2761,6 +2793,35 @@ class TestMoveDoneAlreadyFixed:
         assert "--already-fixed <owner>/<repo>#<n>" in capsys.readouterr().err
 
 
+class TestMoveDoneWalkOnly:
+    """A story no RC range carries a built commit of, accepted by its walk alone. Red arm: without
+    the flag the move is refused ("last move is none") and the Done lands in no row."""
+
+    def test_a_walk_only_story_moves_to_done_with_its_evidence(self, moving, capsys, tmp_path):
+        walk = tmp_path / "walk.md"
+        walk.write_text("Walked AC1 on the Pixel.\nNot proven: AC2 offline.\n")
+        adapter = fake()
+        argv = ["move", KEY, "done", "--walk-only", str(walk)]
+        assert act(moving, *argv, adapter=adapter) == 0, capsys.readouterr().err
+        row = transitions(moving)[-1]
+        assert (row["from"], row["to"], row["via"]) == (None, "done", "walk-only")
+        assert row["evidence"] == str(walk)
+        assert adapter.calls[0] == ("move", KEY, "Done")
+        assert adapter.calls[1] == ("comment", KEY, walk.read_text().strip())
+
+    def test_refusals(self, moving, capsys, tmp_path):
+        bare = tmp_path / "bare.md"
+        bare.write_text("Walked AC1.\n")
+        assert act(moving, "move", KEY, "done", "--walk-only", str(bare), adapter=fake()) == 1
+        assert "has no line `Not proven: <what>`" in capsys.readouterr().err
+        assert act(moving, "move", KEY, "done", "--comment-file", "x", adapter=fake()) == 1
+        assert "--walk-only <the walk's comment>" in capsys.readouterr().err
+        with_row(moving, KEY, "done")
+        bare.write_text("Not proven: x\n")
+        assert act(moving, "move", KEY, "done", "--walk-only", str(bare), adapter=fake()) == 1
+        assert f"{KEY} is done already" in capsys.readouterr().err
+
+
 RC_CONFIG = {"raw": json.dumps({"acceptance": {"receipts_workflow": ".github/workflows/r.yml"}})}
 LIB = "https://github.com/acme/lib-repo/pull/3"
 
@@ -3359,7 +3420,7 @@ class TestMoveDone:
         assert ops[1].value.splitlines() == [
             "Accepted by the receipts job v1.4.0-rc.2 "
             "(https://example.org/acme/app/actions/runs/4242)",
-            "Oracle: receipt AC1, AC2 · ci AC3 (tests/test_export.py::test_export_csv)",
+            "Oracle: receipt AC1, AC2 · ci AC3 (`tests/test_export.py::test_export_csv`)",
             "RC suite: suite/full success on aaaaaaaaaaaa",
             "Persona: free-user",
             "Observed: AC1 PASS — 200 with a CSV of 3 rows",

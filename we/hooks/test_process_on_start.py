@@ -124,10 +124,27 @@ def test_workers_get_the_short_form_and_a_consultation_the_l0(tmp_path):
     assert len(short) <= 1_500
     assert context(run(tmp_path, root, {"WE_ROLE": "worker"})) == short
     assert context(run(tmp_path, root, {}, agent_type="we:dev-medium")) == short
-    git_dir = root / ".git"
-    (git_dir / "we-worker.json").write_text(json.dumps({"name": "PROJ-7-build"}))
-    assert context(run(tmp_path, root, {"WE_ROLE": "master", "WESIDE_COMPANION": "Ada"})) == short
-    (git_dir / "we-worker.json").unlink()
+    # a process worker's marker sits in its own linked tree; one left in the main checkout is a
+    # leftover and turns nobody there into a worker
+    git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "init"], check=True)
+    tree = tmp_path / "repo-wt"
+    subprocess.run([*git, "worktree", "add", "-q", "--detach", str(tree)], check=True)
+    tree_git = Path(
+        subprocess.run(
+            ["git", "-C", str(tree), "rev-parse", "--absolute-git-dir"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+    )
+    named = {"WE_ROLE": "master", "WESIDE_COMPANION": "Ada"}
+    (tree_git / "we-worker.json").write_text(json.dumps({"name": "PROJ-7-build"}))
+    assert context(run(tmp_path, tree, named)) == short
+    (root / ".git" / "we-worker.json").write_text(json.dumps({"name": "PROJ-7-build"}))
+    assert context(run(tmp_path, root, named)) != short
+    (root / ".git" / "we-worker.json").unlink()
     consult = context(run(tmp_path, root, {"WE_ROLE": "worker", "WESIDE_COMPANION": "Ada"}))
     assert consult == render_process.render_l0(crew)
 

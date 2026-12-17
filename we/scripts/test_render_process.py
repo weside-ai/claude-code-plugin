@@ -19,10 +19,7 @@ HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "render_process.py"
 GENERIC = HERE / "fixtures" / "crew-v2-generic.json"
 
-INBOX = (
-    "**The board is Hal's only inbox:** the push line, the bundle and an escalation each point at "
-    "a board item."
-)
+INBOX = "**The board is Hal's only inbox:** each push or escalation links a board item."
 ONE_WAY = "A one-way PR merges\n  on Hal's board yes: the master asks it on the board (`board.py ask --cause merge-go"
 
 
@@ -144,8 +141,8 @@ def test_the_phrase_tests_go_red_on_the_previous_text(tmp_path):
     process.mkdir()
     old = (rp.PROCESS / "L0.md").read_text()
     old = old.replace(
-        "- **The board is {human.local}'s only inbox:** the push line, the bundle and an "
-        "escalation each point at a board item.\n",
+        "- **The board is {human.local}'s only inbox:** each push or escalation links a board "
+        "item.\n",
         "",
     )
     old = old.replace(

@@ -1259,22 +1259,29 @@ def gc(
     base = wl.default_branch(top)
     for tree in _worktrees(top):
         path, branch = tree.get("path"), tree.get("branch")
-        marker = wl.read_marker(path)
-        if not (path and marker) or marker.get("name") in living:
-            continue
-        gd = wl.git_dir(path)
-        if gd is None or not _old(gd / wl.MARKER, now):
+        markers = wl.read_markers(path) if path else []
+        gd = wl.git_dir(path) if markers else None
+        dead = [
+            m
+            for m in markers
+            if m.get("name") not in living
+            and gd is not None
+            and any(_old(f, now) for f in (wl.marker_path(gd, m["name"]), gd / wl.MARKER))
+        ]
+        if not dead:
             continue
         clean = wl._git(Path(path), "status", "--porcelain") == ""
-        if clean and branch and merged(top, branch, base):
+        if len(dead) == len(markers) and clean and branch and merged(top, branch, base):
+            names = ", ".join(m["name"] for m in dead)
             lines.append(
-                f"worktree {path} ({branch} merged, {marker.get('name')} not living): remove with "
+                f"worktree {path} ({branch} merged, {names} not living): remove with "
                 + wl.remove_command(top, path)
             )
             continue
-        if apply:
-            wl.clear_marker(Path(path))
-        lines.append(f"{verb} the marker of {marker.get('name')} in {path}")
+        for marker in dead:
+            if apply:
+                wl.clear_marker(Path(path), marker["name"])
+            lines.append(f"{verb} the marker of {marker['name']} in {path}")
         if not clean:
             lines.append(f"keep {path}: uncommitted changes")
     if unlisted:

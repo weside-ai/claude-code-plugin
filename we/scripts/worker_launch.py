@@ -15,7 +15,7 @@ Template grammar: split like a shell line (`shlex`), then a token that is exactl
 utility start (`launch --utility`) and vanishes for a build start, `{model}` becomes
 `--model=<model>` for `launch --model <model>` and vanishes without one. Any other `{…}` refuses, so is a
 placeholder inside a token (`--x={name}`). `{name}` and `{brief}` are required. `{brief}` is the
-one-line prompt `Read <git-dir>/we-brief.md and follow it.`: the brief never passes through a
+one-line prompt `Read <git-dir>/we-brief-<name>.md and follow it.`: the brief never passes through a
 shell. The command runs without a shell, cwd = the worker's worktree.
 
 The name (one owner, read by `launch`, by `check` and through `check` by `we-worker`): a worker
@@ -23,13 +23,15 @@ name starts with a match of the crew's `naming.key` (default `[A-Z]+-\\d+`), alo
 `-<chunk>` (`check_name`); a name without one refuses. The brief's shape is not checked (its four
 fields: `references/worker-dispatch.md`).
 
-`launch` checks the name first, then writes two files into the worktree's own git dir (untracked,
-removed with the worktree): `we-brief.md` (the brief under a first `Lead:` line) and `we-worker.json`
-(the marker: name, key, lead, agent, launched_at, and the worker's `session_id` from `claude agents --json`). The hooks treat a session
-as a process worker only when the marker's `session_id` is its own (`worker_marker`), so the Lead
-working in the same worktree is never one (`hooks/worker_report_gate.py`,
-`hooks/worker_rights_gate.py`); `scripts/watch-worker.sh` reads the marker by name. `stop` removes both
-files, also for a session that already ended. Every start, `launch`'s and `we-worker`'s, appends one
+`launch` checks the name first, then writes two files per worker name into the worktree's own git
+dir (untracked, removed with the worktree): `we-brief-<name>.md` (the brief under a first `Lead:`
+line) and `we-worker-<name>.json` (the marker: name, key, lead, agent, launched_at, and the worker's
+`session_id` from `claude agents --json`). Per name, because workers launched back to back into one
+shared checkout each read their own brief and keep their own marker. `read_marker` gives the tree's
+newest marker; the hooks treat a session as a process worker only when one of the tree's markers
+carries its own `session_id` (`worker_marker`), so the Lead working in the same worktree is never
+one (`hooks/worker_report_gate.py`, `hooks/worker_rights_gate.py`); `scripts/watch-worker.sh` reads
+the marker by name. `stop` removes the stopped name's files, also for a session that already ended. Every start, `launch`'s and `we-worker`'s, appends one
 line to `<state dir>/launched.jsonl` (§ the starter log, above `record_launch`).
 
 Usage:
@@ -156,9 +158,9 @@ from pathlib import Path
 PLACEHOLDERS = ("name", "agent", "brief", "lane", "model")
 REQUIRED = ("name", "brief")
 SUBAGENT = "subagent"
-MARKER = "we-worker.json"
+MARKER = "we-worker.json"  # an unnamed marker: still read, removed with its name
 BRIEF = "we-brief.md"
-SETTINGS = "we-worker.settings.json"
+SETTINGS = "we-worker.settings.json"  # an unnamed settings file: read when it names the worker
 STOP_WAIT_S = 30
 SESSION_WAIT_S = 10
 
@@ -193,32 +195,71 @@ def git_dir(cwd: Path | str) -> Path | None:
     return Path(out) if out else None
 
 
+def marker_path(gd: Path, name: str) -> Path:
+    return gd / f"we-worker-{name}.json"
+
+
+def brief_path_of(gd: Path, name: str) -> Path:
+    return gd / f"we-brief-{name}.md"
+
+
+def settings_path_of(gd: Path, name: str) -> Path:
+    return gd / f"we-settings-{name}.json"
+
+
+def marker_files(gd: Path) -> list[Path]:
+    """Every marker file in a git dir, the unnamed one included (`SETTINGS` does not match)."""
+    return [p for p in (gd / MARKER, *sorted(gd.glob("we-worker-*.json"))) if p.is_file()]
+
+
+def read_markers(cwd: Path | str | None) -> list[dict]:
+    """Every process-worker marker of the worktree holding `cwd`, oldest launch first."""
+    gd = git_dir(cwd) if cwd else None
+    found = []
+    for path in marker_files(gd) if gd else ():
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        if isinstance(data, dict) and data.get("name"):
+            found.append(data)
+    return sorted(found, key=lambda d: d.get("launched_at") or 0)
+
+
 def read_marker(cwd: Path | str | None) -> dict | None:
-    """The process-worker marker of the worktree holding `cwd`, or None (also on any read error)."""
-    if not cwd:
-        return None
-    gd = git_dir(cwd)
-    if gd is None:
-        return None
-    try:
-        data = json.loads((gd / MARKER).read_text())
-    except (OSError, json.JSONDecodeError):
-        return None
-    return data if isinstance(data, dict) and data.get("name") else None
+    """The newest process-worker marker of the worktree holding `cwd`, or None (also on any read
+    error)."""
+    markers = read_markers(cwd)
+    return markers[-1] if markers else None
 
 
 def worker_marker(payload: dict) -> dict | None:
-    """The marker when the hook payload's session is the process worker it names, else None."""
-    marker = read_marker(payload.get("cwd"))
+    """The marker whose `session_id` is the hook payload's session, else None."""
     session = payload.get("session_id")
-    if marker and session and marker.get("session_id") == session:
-        return marker
-    return None
+    if not session:
+        return None
+    return next(
+        (m for m in read_markers(payload.get("cwd")) if m.get("session_id") == session), None
+    )
 
 
-def clear_marker(worktree: Path | None) -> None:
+def clear_marker(worktree: Path | None, name: str | None = None) -> None:
+    """Remove `name`'s marker, brief and settings (and the unnamed ones when they name it);
+    without a name every worker file of the tree."""
     gd = git_dir(worktree) if worktree else None
-    for path in (gd / MARKER, gd / BRIEF, gd / SETTINGS) if gd else ():
+    if gd is None:
+        return
+    if name is None:
+        paths = [*marker_files(gd), gd / BRIEF, *gd.glob("we-brief-*.md"), gd / SETTINGS]
+        paths += gd.glob("we-settings-*.json")
+    else:
+        paths = [marker_path(gd, name), brief_path_of(gd, name), settings_path_of(gd, name)]
+        with contextlib.suppress(OSError, json.JSONDecodeError):
+            if json.loads((gd / MARKER).read_text()).get("name") == name:
+                paths += [gd / MARKER, gd / BRIEF]
+        if (_settings_env(gd / SETTINGS) or {}).get(NAME_ENV) == name:
+            paths.append(gd / SETTINGS)
+    for path in paths:
         with contextlib.suppress(OSError):
             path.unlink()
 
@@ -505,15 +546,17 @@ def _settings_env(path: Path) -> dict | None:
 def lane_of(state: Path, name: object, cwd: object = None) -> str:
     """The lane a worker was started in: `$WE_WORKER_LANE` of its settings file
     (`worker_rights.worker_env`): `<state>/<name>.settings.json` (`we-worker` writes it), else the
-    one `launch` writes for a `claude --bg` worker in its tree's git dir (`SETTINGS`), when that
-    file names this worker; without one, `build`."""
+    one `launch` writes for a `claude --bg` worker in its tree's git dir (`settings_path_of`, else
+    the unnamed `SETTINGS` when that file names this worker); without one, `build`."""
     if not isinstance(name, str) or not name or "/" in name or name.startswith("."):
         return BUILD
     env = _settings_env(state / f"{name}.settings.json")
     if env is None and isinstance(cwd, str) and cwd:
         gd = git_dir(cwd)
-        env = _settings_env(gd / SETTINGS) if gd is not None else None
-        env = env if env is not None and env.get(NAME_ENV) == name else None
+        env = _settings_env(settings_path_of(gd, name)) if gd is not None else None
+        if env is None and gd is not None:
+            env = _settings_env(gd / SETTINGS)
+            env = env if env is not None and env.get(NAME_ENV) == name else None
     return UTILITY if (env or {}).get(LANE_ENV) == UTILITY else BUILD
 
 
@@ -1111,7 +1154,8 @@ def write_marker(tree: Path, starter_session: str | None = None, **fields: objec
     doc = {k: v for k, v in fields.items() if v not in (None, "")}
     doc["tree"] = str(tree)
     doc["launched_at"] = time.time()
-    (gd / MARKER).write_text(json.dumps(doc, indent=2) + "\n")
+    path = marker_path(gd, str(fields.get("name") or "worker"))
+    path.write_text(json.dumps(doc, indent=2) + "\n")
     record_launch(
         str(fields.get("name") or ""),
         fields.get("key"),  # type: ignore[arg-type]
@@ -1119,7 +1163,7 @@ def write_marker(tree: Path, starter_session: str | None = None, **fields: objec
         starter_session,
         **({"lane": fields["lane"]} if fields.get("lane") else {}),
     )
-    return gd / MARKER
+    return path
 
 
 # --- the starter log ---------------------------------------------------------------------------
@@ -1910,7 +1954,7 @@ def launch(
     if gd is None:
         raise LaunchError(f"{worktree} is no git worktree")
     lead = lead_address(sessions(), os.environ.get("CLAUDE_CODE_SESSION_ID"))
-    brief_path, marker_path = gd / BRIEF, gd / MARKER
+    brief_path, marker_file = brief_path_of(gd, name), marker_path(gd, name)
     brief_path.write_text(
         f"Lead: {lead} — send your report as one SendMessage to it; "
         f"your plain text never reaches it.\n\n{brief.rstrip()}\n"
@@ -1923,7 +1967,7 @@ def launch(
         "lane": lane,
         "launched_at": time.time(),
     }
-    marker_path.write_text(json.dumps(marker, indent=2) + "\n")
+    marker_file.write_text(json.dumps(marker, indent=2) + "\n")
     argv = render(
         tokens,
         {
@@ -1939,7 +1983,7 @@ def launch(
         # variables go in as settings (`we-worker` writes its own)
         import worker_rights  # noqa: PLC0415
 
-        settings_path = gd / SETTINGS
+        settings_path = settings_path_of(gd, name)
         off = ticketing_unneeded(brief, worktree)  # read on the worker's login, as `claude_env`
         doc = turn_off(
             {"env": worker_rights.worker_env(key, starter=lead, name=name, lane=lane)},
@@ -1957,10 +2001,10 @@ def launch(
     except OSError as exc:
         failed, detail = True, str(exc)
     if failed:
-        clear_marker(worktree)
+        clear_marker(worktree, name)
         raise LaunchError(f"{argv[0]} {detail}")
     marker["session_id"] = _session_of(name, worktree)
-    marker_path.write_text(json.dumps(marker, indent=2) + "\n")
+    marker_file.write_text(json.dumps(marker, indent=2) + "\n")
     if not marker["session_id"]:
         print(
             f"worker_launch: {name} not listed by claude agents --json within {SESSION_WAIT_S} s; "
@@ -1971,7 +2015,7 @@ def launch(
     record_launch(name, key, lead, os.environ.get("CLAUDE_CODE_SESSION_ID"), lane=lane)
     if out.stdout.strip():
         print(out.stdout.strip())
-    return marker_path
+    return marker_file
 
 
 def _running(rows: list[dict], name: str, cwd: str | None = None) -> list[dict]:
@@ -2119,7 +2163,7 @@ def stop(name: str, worktree: Path | None = None, wait_s: float = STOP_WAIT_S) -
             + (f"claude stop {r['id']}" if r.get("id") else f"kill {r.get('pid', '<pid>')}")
         )
     if not rows:
-        clear_marker(worktree)
+        clear_marker(worktree, name)
         raise LaunchError(f"no running session named {name}")
     launcher = launcher_with_verbs(worktree)
     ids = [_stop_one(row, launcher) for row in rows]
@@ -2129,7 +2173,7 @@ def stop(name: str, worktree: Path | None = None, wait_s: float = STOP_WAIT_S) -
             pids = ", ".join(f"{r.get('id')} pid {r.get('pid', '?')}" for r in left)
             raise LaunchError(f"{name} still running {wait_s:.0f} s after stop ({pids})", 3)
         time.sleep(1)
-    clear_marker(worktree)
+    clear_marker(worktree, name)
     _timing("WorkerStop", name=name, cwd=cwd, ids=ids)
     return ids
 

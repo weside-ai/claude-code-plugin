@@ -229,7 +229,10 @@ move     moves a story to another state when that state's entry rule holds (docs
          process from accept.py, a green verdict entry re-checked here: `move_done`; an entry
          with `suite.passes: true` (the RC's green suite), a walk holds no Done), or from
          any state but done with --already-fixed <owner>/<repo>#<n> (a merged PR fixed it
-         before it was built; row `via: already-fixed`, `pr`), or from `in_progress` or
+         before it was built; row `via: already-fixed`, `pr`), or from any state but done
+         with --walk-only FILE (a story no RC range carries a built commit of, accepted by its
+         walk alone: FILE is the walk's comment with a `Not proven:` line; row
+         `via: walk-only`, `evidence`), or from `in_progress` or
          `in_review` with --pr refs each docs only or in a repo without an RC and --comment-file
          (`/we:merged`; row `via: merged`, `pr`); a `done`
          move carries the transition and then the acceptance comment, and every
@@ -304,7 +307,8 @@ KINDS = ("accept", "deny", "followup", "update", "withdraw")
 PR_DONE = {"MERGED": "pr_merged", "CLOSED": "pr_closed"}
 # withdraw: the asker's human takes back an `ask --to`
 CLOSING = ("accept", "deny", "withdraw", *PR_DONE.values())
-# The one owner of the session state values; docs/board.md's `sessions[].state` row mirrors it.
+# The one owner of the session state values; docs/board.md's `sessions[].state` row and the
+# pane's SESSION_LAMPS (hooks/board/board.ts) mirror it.
 SESSION_STATES = ("build", "ci", "active", "wait-owner", "idle", "parked", "done")
 SET_FIELDS = ("waiting_on", "state", "now", "topic", "keys", "epic", "wake", "memory")
 CAUSES = ("merge-go", "plan", "prod", "cut-fence", "access-click", "window-go", "info")
@@ -1044,6 +1048,10 @@ def cmd_set(state, args, crew, now):
         line = _session_line(board, name, session_id, rows)
         if own_cwd and line.get("session_id") == session_id:
             line["cwd"] = own_cwd
+            # every start (wclaude, its --resume, start.py launch behind we-wake, we-worker) sets
+            # WE_ROLE; the pane groups by the line's role, so the own line carries it
+            if os.environ.get("WE_ROLE") in ("master", "worker"):
+                line["role"] = os.environ["WE_ROLE"]
         if "waiting_on" in fields:
             ended.append(_apply_wait(line, fields["waiting_on"], crew, now))
             # the session set its own wait: a `blocked` mark of the old wait is over
@@ -2793,8 +2801,10 @@ def _print_carry(ops):
     """The `carry:` last stdout line naming what the session still carries; nothing to carry
     prints nothing (ticket_adapter.py)."""
     if ops:
-        print("carry: " + json.dumps([op.as_json() for op in ops], ensure_ascii=False))
-        print(_carry_note(len(ops)), file=sys.stderr)
+        # the note first: a caller reading `2>&1` still finds the JSON on the last line
+        sys.stdout.flush()
+        print(_carry_note(len(ops)), file=sys.stderr, flush=True)
+        print("carry: " + json.dumps([op.as_json() for op in ops], ensure_ascii=False), flush=True)
 
 
 def _carry_note(count):
@@ -3681,7 +3691,7 @@ def rule_in_review(m):
     if m.extra.get("ticket_already"):
         return []
     was = m.source or "none"
-    if getattr(m.args, "already_fixed", None):
+    if getattr(m.args, "already_fixed", None) or getattr(m.args, "walk_only", None):
         return [f"{m.key} is done already"] if was == "done" else []
     tested = crew_mod.several_humans(m.crew) and crew_mod.state_owners(m.crew, "in_test")
     if _at_merge(m) and not tested:  # an owner of In Test keeps it, also at the merge
@@ -3690,7 +3700,10 @@ def rule_in_review(m):
     if was not in ("in_review", "in_test"):
         line = f"last move is {was}, not {'in_test' if tested else 'in_review'}"
         if was != "done":
-            line += "; a story another merged PR already fixed: --already-fixed <owner>/<repo>#<n>"
+            line += (
+                "; a story another merged PR already fixed: --already-fixed <owner>/<repo>#<n>;"
+                " a story accepted by its walk alone: --walk-only <the walk's comment>"
+            )
         return [line]
     if tested and was != "in_test":
         return [f"{m.key} is in_review: Done comes from in_test (owned by {', '.join(tested)})"]
@@ -3749,6 +3762,9 @@ def rule_done_evidence(m):
     file (the CLI) holding a `Not proven:` line."""
     entry, path = m.args.verdict_entry, m.args.comment_file
     fixed = (getattr(m.args, "already_fixed", None) or "").strip()
+    walk = (getattr(m.args, "walk_only", None) or "").strip()
+    if walk:
+        return _walk_only(m, walk, alone=not (fixed or path or entry is not None))
     if fixed or (entry is None and not path):
         return _already_fixed(m, fixed, path) if fixed else [DONE_VIA_ACCEPT]
     if _at_merge(m):
@@ -3760,22 +3776,34 @@ def rule_done_evidence(m):
         m.extra.update(via="receipt", rc=m.args.rc)
         m.comment = done_comment(entry, m.args.rc, m.args.run_url)
         return []
-    text, failure = _comment_text(path)
+    return _file_evidence(m, path, "--comment-file", via="comment")
+
+
+def _walk_only(m, path, alone):
+    """`--walk-only FILE`: a story no RC carries, accepted by its walk; FILE is the comment."""
+    if not alone:
+        return ["--walk-only stands alone: its file is the comment"]
+    return _file_evidence(m, path, "--walk-only", via="walk-only", evidence=path)
+
+
+def _file_evidence(m, path, flag, **extra):
+    """The comment file as the Done comment, `extra` into the row; or why it does not hold."""
+    text, failure = _comment_text(path, flag)
     if failure:
         return [failure]
-    m.extra["via"] = "comment"
+    m.extra.update(extra)
     m.comment = text
     return []
 
 
-def _comment_text(path):
+def _comment_text(path, flag="--comment-file"):
     """(the comment file's text, None) or (None, why) when unreadable or without `Not proven:`."""
     try:
         text = Path(path).read_text(encoding="utf-8").strip()
     except OSError as exc:
-        return None, f"--comment-file {path}: {exc.strerror}"
+        return None, f"{flag} {path}: {exc.strerror}"
     if not NOT_PROVEN.search(text):
-        return None, f"--comment-file {path} has no line `Not proven: <what>`"
+        return None, f"{flag} {path} has no line `Not proven: <what>`"
     return text, None
 
 
@@ -3888,6 +3916,30 @@ def _already_fixed(m, ref, path):
     return []
 
 
+_CODE_SPAN = re.compile(r"(`[^`]*`)")
+_EDGE = "([{\"'"
+
+
+def _md_code(text):
+    """`text` for a Markdown comment: a word with `__` outside a code span becomes inline code,
+    so `__tests__` stays a path and does not turn bold (Smoketest 11.12.)."""
+    parts = _CODE_SPAN.split(str(text))
+    for i in range(0, len(parts), 2):
+        words = re.split(r"(\s+)", parts[i])
+        for j, word in enumerate(words):
+            if "__" not in word:
+                continue
+            core = word.lstrip(_EDGE)
+            lead = word[: len(word) - len(core)]
+            bare = core.rstrip(",.;:!?)]}\"'")
+            # a closing bracket that opened inside the word stays in it: `app/(auth)/x`
+            while bare != core and core[len(bare)] in ")]}" and bare.count("(") > bare.count(")"):
+                bare = core[: len(bare) + 1]
+            words[j] = f"{lead}`{bare}`{core[len(bare) :]}"
+        parts[i] = "".join(words)
+    return "".join(parts)
+
+
 def done_comment(entry, rc, run_url):
     """The acceptance comment of a job-accepted story: one generator (docs/board.md § Acceptance)."""
     oracles = entry.get("oracles") or {}
@@ -3900,7 +3952,7 @@ def done_comment(entry, rc, run_url):
     if ci:
         parts.append(
             "ci "
-            + ", ".join(f"AC{n} ({ci_tests[n]})" if ci_tests.get(n) else f"AC{n}" for n in ci)
+            + ", ".join(f"AC{n} (`{ci_tests[n]}`)" if ci_tests.get(n) else f"AC{n}" for n in ci)
         )
     checks = [c for c in entry.get("checks") or [] if isinstance(c, dict)]
     personas = []
@@ -3915,15 +3967,15 @@ def done_comment(entry, rc, run_url):
         lines.append(f"RC suite: {entry['suite'].get('line') or 'green'}")
     lines.append("Persona: " + (", ".join(personas) or "none"))
     lines += [
-        f"Observed: AC{c.get('ac')} {c.get('status')} — {c.get('observed') or ''}".rstrip()
+        f"Observed: AC{c.get('ac')} {c.get('status')} — {_md_code(c.get('observed') or '')}".rstrip()
         for c in checks
     ]
     lines += [
-        f"Walk after Done: AC{w.get('ac')} {w.get('persona')} · {w.get('screen')}"
+        f"Walk after Done: AC{w.get('ac')} {w.get('persona')} · {_md_code(w.get('screen'))}"
         for w in entry.get("walk") or []
         if isinstance(w, dict)
     ]
-    lines.append(f"Not proven: {str(entry.get('not_proven')).strip()}")
+    lines.append(f"Not proven: {_md_code(str(entry.get('not_proven')).strip())}")
     return "\n".join(lines)
 
 
@@ -4152,6 +4204,7 @@ def cmd_move(state, args, crew, now):
             source=source,
             already_fixed=args.already_fixed,
             pr=args.pr,
+            walk_only=args.walk_only,
         )
         print(json.dumps(row, ensure_ascii=False))
         if sample:
@@ -4211,6 +4264,7 @@ def move_done(
     source=None,
     already_fixed=None,
     pr=None,
+    walk_only=None,
 ):
     """The `done` move: its entry rules, then the row, the adapter (transition, then comment) and
     the sample. Returns (row, ops, sample line or None); a refusal raises `BoardError` with one
@@ -4229,6 +4283,7 @@ def move_done(
         run_url=run_url,
         already_fixed=already_fixed,
         pr=pr,
+        walk_only=walk_only,
     )
     m = Move(state, key, "done", None, None, crew, args)
     m.comment = None
@@ -4259,6 +4314,7 @@ def move_done(
         "via": m.extra["via"],
         **({"rc": m.extra["rc"]} if m.extra.get("rc") else {}),
         **({"pr": m.extra["pr"]} if m.extra.get("pr") else {}),
+        **({"evidence": m.extra["evidence"]} if m.extra.get("evidence") else {}),
         "ts": _iso(now),
         "by": _caller(),
         "ticket": adapter.name,
@@ -4492,6 +4548,12 @@ def _add_move_verbs(verbs):
         dest="already_fixed",
         metavar="REF",
         help="done from any state: the merged PR (<owner>/<repo>#<n> or URL) that fixed it already",
+    )
+    mv.add_argument(
+        "--walk-only",
+        dest="walk_only",
+        metavar="FILE",
+        help="done from any state: a story no RC carries, accepted by its walk (comment, `Not proven:`)",
     )
     mv.add_argument("--input", metavar="FILE", help="several humans: the ticket read carried")
     mv.set_defaults(run=cmd_move)

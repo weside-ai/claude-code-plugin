@@ -114,7 +114,7 @@
 # A start refuses (exit 2, before any claude call) a name that does not start with the story key (crew
 # `naming.key`, `<key>-<chunk>`; `worker_launch.py check`). The brief is the last argument; a --bg
 # start without one (none, or a flag last) refuses (exit 2; a window start may be empty), so does a last argument that is blank (`"$(cat <brief>)"` of an empty or unwritten
-# file); a --resume needs none, its prompt is the brief when given. The brief also lands in
+# file); a --resume needs none, its prompt is the brief when given, else "continue where you stopped". The brief also lands in
 # <state dir>/<name>.brief.md, which the worker's SessionStart hook names (`worker_launch.py
 # settings`): a SendMessage that reaches the new session before its start prompt pushes that prompt
 # out, the file keeps it. Every start appends one line to <state dir>/launched.jsonl
@@ -233,9 +233,14 @@ _is_worker() { # <kind> <pid> <cwd> [<name>]: a background session, a worktree w
       "${WE_WORKER_STATE_DIR:-$HOME/.claude/we-state/workers}/${4:--}.settings.json" 2>/dev/null && return 1
     return 0
   fi
-  local gd  # the marker as worker_launch.read_marker reads it: a JSON object whose name is <name>
+  local gd  # a marker as worker_launch.read_markers reads it: a JSON object whose name is <name>
   if [[ "$3" != - ]] && gd=$(git -C "$3" rev-parse --absolute-git-dir 2>/dev/null) &&
-    python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if isinstance(d,dict) and d.get("name") and d.get("name")==sys.argv[2] else 1)' "$gd/we-worker.json" "${4:--}" 2>/dev/null; then
+    python3 -I -c 'import json,sys
+for f in sys.argv[2:]:
+    try: d=json.load(open(f))
+    except (OSError,ValueError): continue
+    if isinstance(d,dict) and d.get("name") and d.get("name")==sys.argv[1]: sys.exit(0)
+sys.exit(1)' "${4:--}" "$gd/we-worker-${4:--}.json" "$gd/we-worker.json" 2>/dev/null; then
     return 0
   fi
   [[ "$2" != - && -r "/proc/$2/environ" ]] && tr '\0' '\n' <"/proc/$2/environ" | grep -qx 'WE_ROLE=worker'
@@ -638,6 +643,10 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 set -- ${cargs[@]+"${cargs[@]}"}
+# A resume without a brief sends a standard prompt: without one the resumed session sits idle.
+if [[ $resuming -eq 1 && -z "$brief" ]]; then
+  set -- ${cargs[@]+"${cargs[@]}"} "continue where you stopped"
+fi
 
 # The worker's tree: named (--tree), the caller's (--here, a linked worktree, no repo, a resume), or
 # created beside the main checkout. A created or named tree carries the launcher's marker.

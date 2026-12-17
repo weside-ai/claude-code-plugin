@@ -408,12 +408,13 @@ export const groupSessions = (sessions: readonly BoardSession[], isRed: (s: Boar
 
 export type Lamp = 'runs' | 'waits' | 'quiet' | 'unknown'
 
-export const lampOf = (state: string | undefined | null): Lamp => {
-  if (state === 'build' || state === 'ci') return 'runs'
-  if (state === 'wait-owner') return 'waits'
-  if (state === 'idle' || state === 'done') return 'quiet'
-  return 'unknown'
+// Every state `board.py set` takes (its SESSION_STATES, same order; test_board.py pins the two) and its lamp.
+export const SESSION_LAMPS: Readonly<Record<string, Lamp>> = {
+  build: 'runs', ci: 'runs', active: 'runs', 'wait-owner': 'waits', idle: 'quiet', parked: 'quiet', done: 'quiet',
 }
+
+export const lampOf = (state: string | undefined | null): Lamp =>
+  (state && Object.prototype.hasOwnProperty.call(SESSION_LAMPS, state) ? SESSION_LAMPS[state] : undefined) ?? 'unknown'
 
 export type Liveness = 'busy' | 'waiting' | 'idle' | 'blocked' | 'gone'
 

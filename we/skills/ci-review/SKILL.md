@@ -40,8 +40,10 @@ A skip is legitimate only when one of these holds:
 
 - **Every skipped BLOCKING or WARNING needs the evidence on the PR.** Reply in the thread, or post
   `gh pr comment $PR --body …` for a summary finding. A Codex skip is one line per finding,
-  `Codex #<n> skipped: <path:line or sha> <reason>` (`<n>` = its number in the review); any other shape
-  is dropped and Codex re-posts the finding. A Codex WARNING on lines unchanged since a head whose Codex
+  `Codex #<n> skipped: <path:line or sha> <reason>` (`<n>` = its number in the review; a sha of at least 10 hex
+  characters), posted after the newest Codex review; any other shape or an earlier reply is dropped and Codex re-posts
+  the finding. Where the repo reruns the gate on a cited skip (a workflow on the comment), wait for that run; else rerun
+  the failed Codex job (`gh run rerun <id> --failed`). A Codex WARNING on lines unchanged since a head whose Codex
   check passed is skipped citing that head (`Codex #<n> skipped: <sha> unchanged since that head's PASS`), never on a
   one-way PR (owner 12.11.2026). Otherwise the re-review posts the same verdict and
   the gate stays red. In the report, say that the gate needs a human override.
@@ -140,7 +142,7 @@ Findings table: `| # | Source | Bot? | Severity | File:Line | Issue | Thread ID 
   way: list every transition of that state (load, reload, save, add, edit, remove, move, cancel, conflict), fix all of
   them in this round, and put the list in the report. Bad: fix the move the review named, the next review finds the
   edit. Good: one round, a table of nine transitions, each fixed or shown safe.
-- Validate the changed surface only: the repo's static gates and the affected tests by name. The push in § 3 runs the
+- Validate the changed surface only: the repo's static gates and the affected tests (the repo's test selector, else by name). The push in § 3 runs the
   pre-push hooks, so they are not run by hand first, unless the clone has none installed
   (`test -x "$(git rev-parse --git-path hooks/pre-push)"` fails): then run the pre-push stage over the diff range. Never run a full sweep. CI runs the full suite on main. No local LLM review; the CI review re-reviews the fix.
 

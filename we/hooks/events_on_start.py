@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """SessionStart hook: starts the crew's event poller and this session's event tail.
 
-Only in a project whose ``.weside/config.json`` has an ``events:`` block; elsewhere nothing,
-exit 0. A worker's session (or a consultation) starts nothing either. Otherwise:
+Only in a project whose ``.weside/config.json`` has an ``events:`` block, or whose crew file
+(``crew.find``: its own or the one its ``crew`` pointer names) lies in a repo with that block: then
+poller and tail are that repo's, so a session in a repo that only points at the crew still gets the
+crew's lines without a second poller. Its own block wins. Elsewhere nothing, exit 0. A worker's
+session (or a consultation) starts nothing either. Otherwise:
 
 1. ``event_poller.ensure``: the project's one poller (``scripts/command_center/event_poller.py``,
    rooted in the main worktree), unless one runs; it starts with ``HOME``, ``PATH`` and ``LANG`` only, never a ``CLAUDE_*``
@@ -28,14 +31,18 @@ sys.path.insert(0, str(SCRIPTS / "command_center"))
 
 
 def start(hook_input: dict, environ: dict) -> list[str]:
-    """What it started (``events: …`` lines); [] outside a project with ``events:``."""
+    """What it started (``events: …`` lines); [] when neither the project nor its crew's repo
+    has ``events:``."""
     import crew as crew_mod  # noqa: PLC0415  (import cost only where the hook acts)
     import event_poller  # noqa: PLC0415
     import event_tail  # noqa: PLC0415
 
     cwd = hook_input.get("cwd") or os.getcwd()
     root = event_poller.project_root(cwd)
-    if root is None or event_poller.read_block(root / ".weside" / "config.json") is None:
+    if root is not None and not _has_events(event_poller, root):
+        crew_file = crew_mod.find(root)  # the crew pointer: its file's repo may hold the block
+        root = event_poller.project_root(crew_file.parent) if crew_file else None
+    if root is None or not _has_events(event_poller, root):
         return []
     kind, _ = crew_mod.session_kind(environ, hook_input.get("agent_type"), hook_input)
     if kind in ("worker", "consult"):
@@ -46,6 +53,10 @@ def start(hook_input: dict, environ: dict) -> list[str]:
         env["CLAUDE_CODE_SESSION_ID"] = str(hook_input["session_id"])
     said.append(event_tail.spawn(root, env))
     return said
+
+
+def _has_events(event_poller, root: Path) -> bool:
+    return event_poller.read_block(root / ".weside" / "config.json") is not None
 
 
 def main() -> int:

@@ -285,9 +285,9 @@ names are those of the default board.
 | `owner_queue[].kind`, `.source`, `.owner` | `task` (`board.py ask --kind task`: the card offers **Taken** in place of **Accept** and stamps `taken`; the deliverer sends `accept_task`, § Answers); where the ask's fact comes from (`--source`, shown dimmed under the ask); the member who owns the subject (`--owner`, or `--component` resolved through the crew's `members.*.components`): the deliverer sends that session a copy of every answer (§ Answers) |
 | `owner_queue[].urgent`, `.obsolete` | `true` for a question asked `--urgent` (listed first in the bundle); the reason a question became moot (`board.py blocked --clear`, § Blocked workers) |
 | `sessions[].name` | the session's name as `claude agents` lists it; the live column matches on it |
-| `sessions[].role` | `master` or `worker`; a session other sessions name as `parent` counts as a master |
+| `sessions[].role` | `master` or `worker`; `board.py set` writes it on the caller's own line from `WE_ROLE`, which every start sets (launcher and its `--resume`, `start.py launch`, `we-worker`); a session other sessions name as `parent` counts as a master |
 | `sessions[].parent` | the master a worker reports to; workers are listed under it |
-| `sessions[].state` | `build`, `ci` or `active` (● runs), `wait-owner` (◉ waits, listed first), `idle`, `parked` or `done` (○ rests); anything else `?`. `board.py`'s `SESSION_STATES` owns this list; the pane draws `active` and `parked` as `?` until its lamps follow |
+| `sessions[].state` | `build`, `ci` or `active` (● runs), `wait-owner` (◉ waits, listed first), `idle`, `parked` or `done` (○ rests); anything else `?`. `board.py`'s `SESSION_STATES` owns this list, the pane's `SESSION_LAMPS` (`hooks/board/board.ts`) follows it in the same order |
 | `sessions[].since` | `YYYY-MM-DDTHH:MMZ`: in this state since; a wait (`waiting_on`) is such a state, so `board.py set waiting_on=…` moves it |
 | `sessions[].waiting_on`, `.sla_due` | the role key (or `human`) the session waits on, and when that wait passes the SLA (`YYYY-MM-DDTHH:MMZ`, the crew's `sla.hours` counted only inside `sla.daytime` in `sla.tz`); written by `board.py set` and, for a blocked worker, `board.py blocked` only (§ Questions and decisions) |
 | `sessions[].blocked` | a worker waiting on a permission prompt or on a reply: `kind`, `starter`, `starter_session_id`, `key`, `since`, `waiting_for`, `command` (§ Blocked workers) |
@@ -608,7 +608,8 @@ decision without a ticket names a plan slug as `--key`, as `ask` does. It writes
 `{id: "D<n>", kind: "decision", title: "<area> <kind> <KEY>: <decision>", ts, by}`, then appends
 `{id, kind: "decision", title, ts, by, area, decision, key, text}` to `board-decisions.jsonl`.
 
-**`bundle` — the evening bundle.** The coordinator runs `board.py bundle` at its `bundle` cadence.
+**`bundle` — a digest.** The coordinator runs `board.py bundle` when a summary helps; it has no
+cadence and holds no question back, each one is already its own board item.
 It writes one news item `B-<YYYY-MM-DD>` (`-2`, `-3` for a further bundle that day) of kind `todo`,
 titled `Bundle <date>: <n> decisions · <m> open questions`, its body one line
 `<area>: <kind> <KEY> <text>` per decision since the last bundle, grouped by area, then
@@ -695,6 +696,7 @@ adds. Every rule runs before any write; a refusal writes no row, calls no adapte
 | `move <KEY> in_test` | the crew maps an In Test status (`board.states.in_test`, default null: no In Test step) and the key is `in_review`; owned per § Several humans | as above; `the crew maps no in_test status` without the mapping |
 | `move <KEY> in_review --pr REF…` | every `REF` (a URL, `<owner>/<repo>#<n>`, or a bare number) is `MERGED` by `gh pr view` and carries `<KEY>` as a whole token in its head branch or title, or on a body line that starts with `Ticket(s)`, `Refs`, `Closes`, `Fixes`, `Resolves` or `Delivers` followed by a colon or directly by a key (a story delivered by a bundle PR or another story's PR); a bare number is refused as ambiguous when the plan's phases name a `**Repo:**` other than the checkout's `origin` | as above |
 | `move <KEY> done --already-fixed REF [--comment-file FILE]` | from any state but `done`: `REF` (`<owner>/<repo>#<n>` or a URL) is `MERGED` by `gh pr view`, the PR that fixed the story before it was built; the row says `via: already-fixed` and `pr`, the comment names the PR and adds the file's text | as above |
+| `move <KEY> done --walk-only FILE` | from any state but `done`: a story no RC range carries a built commit of, accepted by its walk alone; `FILE` is the walk's comment with a `Not proven:` line; the row says `via: walk-only` and `evidence` (the file's path), the comment is the file's text | as above |
 | `move <KEY> done --pr REF… --comment-file FILE` | `/we:merged` (L0 § Lifecycle): last row `in_progress` or `in_review` (with an owner of `in_test`, § Several humans, only from `in_test`); every `REF` (`<owner>/<repo>#<n>` or a URL) `MERGED` and linked to the key; each either changes only docs (every file of `gh pr view --json files` lies under `docs/` or is a `README.md` or `CHANGELOG.md`; `SKILL.md`, `AGENTS.md` and role cards take the RC) or lands in a repo whose `.weside/config.json` on its default branch has no `acceptance.receipts_workflow` (`gh api …/contents`, a 404 is none); the file holds a `Not proven:` line. The row says `via: merged` and `pr`, the comment opens with one `Done at merge: <url> (docs only\|no RC)` per PR | as above |
 | `move <KEY> done --comment-file FILE` | the key's last row is `in_review` or `in_test` (`last move is <state>, not in_review`; with an owner of `in_test` only `in_test`, § Several humans), and the file holds a line matching `^Not proven:\s*\S`; the row says `via: comment` and the file's text is the comment. A receipts verdict reaches `done` only through `accept.py` (§ Acceptance), which calls `move_done` in process with the entry; the CLI has no `--verdict` | as above |
 
@@ -734,7 +736,7 @@ or `pending` while the session still carries the `carry:` ops and the read-back)
 **Ticket.** `board.ticketing` picks the transport (`ticket_adapter.py`). `none`: nothing to carry.
 `jira`: the script holds no credential; its last stdout line is `carry: [{"op": "transition", "key":
 <KEY>, "status": <board.states.<state>>}]`, which the session executes with its ticketing tool and
-verifies by re-reading the status; stderr says so and names the fallback when no ticketing tool
+verifies by re-reading the status; stderr says so before that line (a caller reading `2>&1` still finds the JSON last) and names the fallback when no ticketing tool
 answers (tell the starter which keys stay unmoved, never report the move as done). A `done` move adds a `{"op": "comment", "key": <KEY>, "text":
 <the acceptance comment>}` after its transition. The row is written before the line, so an
 unexecuted `carry:` shows in `check`.
@@ -778,7 +780,7 @@ writes nothing. Without both config keys it exits 2.
 | Verdict | What `run` does | Output |
 |---|---|---|
 | any, last row `done` | nothing (a `done` entry of the RC that set Done queues its missing walk line, below) | `skip: <KEY> already done` |
-| `done` | `move_done` with the entry: last row `in_review`, `verdict: done`, `suite.passes: true` (the RC's green suite; with no receipt or ci oracle it alone carries a fast-lane story), every check `PASS` and not `NOT TESTABLE`, every receipt AC checked, a non-empty `not_proven`; the row says `via: receipt` and `rc`; the comment is generated (`Accepted by the receipts job <rc> (<run_url>)`, `Oracle:`, `RC suite:` with a green suite, `Persona:`, one `Observed:` per check, one `Walk after Done:` per walk item, `Not proven:`). Then its walk items become one line `{…, after_done: true}`, once per (key, rc), also when a rerun of the RC whose `done` row (`rc`) lacks it | the row and `walk: <queue line>`; a refusal prints `board.py move <KEY> done: refused: <reason>` and the run goes on (exit 1) |
+| `done` | `move_done` with the entry: last row `in_review`, `verdict: done`, `suite.passes: true` (the RC's green suite; with no receipt or ci oracle it alone carries a fast-lane story), every check `PASS` and not `NOT TESTABLE`, every receipt AC checked, a non-empty `not_proven`; the row says `via: receipt` and `rc`; the comment is generated (`Accepted by the receipts job <rc> (<run_url>)`, `Oracle:`, `RC suite:` with a green suite, `Persona:`, one `Observed:` per check, one `Walk after Done:` per walk item, `Not proven:`; Markdown: a ci test and every word with `__` outside a code span stand as inline code). Then its walk items become one line `{…, after_done: true}`, once per (key, rc), also when a rerun of the RC whose `done` row (`rc`) lacks it | the row and `walk: <queue line>`; a refusal prints `board.py move <KEY> done: refused: <reason>` and the run goes on (exit 1) |
 | `walk` | one `board-accept.jsonl` line `{rc, key, outcome: walk, acs, persona, screen, ts}`, unless the key already has an open walk from any RC; the story stays In Review and reaches Done with a later RC's `done` entry | `walk: <queue line>` or `skip: <KEY> walk already queued (rc <rc>)` |
 | `red` | one line `{rc, key, outcome: red, finding, owner, ts}`; `owner` is the entry's when it names a crew member, else `roles.coordinator` | `route: <member> <KEY> <check id> FAIL — <observed>` |
 | `hold` | one line `{rc, key, outcome: hold, reason, ts}` | `hold: <KEY> <reason>` |
@@ -806,7 +808,9 @@ by hand with `event_poller.py ensure`): it reads GitHub and the cluster for the 
 queue, new issues) and routes each event kind to crew roles (`event_routes.py` owns the block's
 schema). Each member's session runs a tail
 (`event_tail.py`, whose docstring owns folding, digests and the line text) that writes the lines
-routed to its roles into its own inbox; a line never carries a title. A running session starts its
+routed to its roles into its own inbox; a line never carries a title. A session in a repo without
+the block whose `config.json` points at that crew's file (`"crew": "../<repo>/.weside/crew.json"`)
+gets the tail of the crew file's repo, never a poller of its own. A running session starts its
 tail without a restart: `hooks/events_on_start.py`, run in the project with `{"session_id": "<its id>"}` on stdin.
 
 What finds no running session waits in the coordinator's delta, `delta.jsonl` in the folder

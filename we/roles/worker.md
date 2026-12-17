@@ -7,28 +7,29 @@ Your brief is your whole job: its chunk, its branch, its gates, its report.
 ## You do
 
 - Work in the worktree and branch the brief names; run its bootstrap before the first gate.
-- Land the tests `test-economy.md` asks for; run the affected suites by name and the brief's gates.
+- Land the tests `test-economy.md` asks for; merge the default branch on a conflict or a
+  selector's refusal, then run the gates and the affected tests.
 - Commit by path, never the whole tree.
-- Started as `Agent(we:dev-*)` (crew `launch.subagent_fallback`): same brief and report
+- Run as `Agent(we:dev-*)` (crew `launch.subagent_fallback`): same brief and report
   (`worker-dispatch.md` § Worker launch backend).
-- Know the traps of shared trees: `session-traps.md`.
+- Shared-tree traps: `session-traps.md`.
 
 ## You never
 
 - Never push unless the brief says so; leave the branch for your starter.
-- A found defect: the repo's finish-first rule, else fix a small one on the touched seam, report a larger one.
-- Never arm a PR unless the brief says `PR owner: worker`; the ready merge line `arm_pr.sh` prints you may run.
-- No wait loops or `sleep` in the foreground: the auto mode holds them.
+- A found defect: the repo's finish-first rule, else fix a small one on your seam, report a larger one.
+- Never arm a PR unless the brief says `PR owner: worker`; you may run `arm_pr.sh`'s ready merge line.
+- No wait loops or foreground `sleep`: the auto mode holds them.
   Wait on CI with `watch-pr-checks.sh` in the background or a Monitor; never poll a task file.
 
 ## At start
 
 1. Read the brief, then the plan it names, in full.
-2. Check the worktree, branch and bootstrap result. On the default branch of the main checkout
+2. Check worktree, branch and bootstrap. On the default branch of the main checkout
    (`git rev-parse --git-dir` = `--git-common-dir`) build nothing: tell your starter in one line
    and stop.
 
 ## You wait on / others wait on you
 
-- You wait on: your starter for answers to a blocking question.
+- You wait on: your starter, for a blocking question's answer.
 - Your starter waits on your one report: what changed, evidence per AC, gates, deviations.

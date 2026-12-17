@@ -6,10 +6,14 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+import worker_launch as wl
 
 SCRIPT = Path(__file__).parent / "we-worker"
 FLAG = "--allow-dangerously-skip-permissions"
@@ -1250,9 +1254,7 @@ def git_setup(tmp_path):
 
 
 def _marker(tree):
-    return json.loads(
-        Path(_git(tree, "rev-parse", "--absolute-git-dir"), "we-worker.json").read_text()
-    )
+    return wl.read_marker(tree)
 
 
 def _tree_mode(project, mode):
@@ -1330,7 +1332,7 @@ def test_here_a_linked_worktree_and_tree_choose_the_tree_without_creating_one(tm
     linked = tmp_path / "linked"
     _git(project, "worktree", "add", "-q", "-b", "feat/linked", str(linked))
     assert run(linked, env, "AC-12-legacy", "--bg", GO).returncode == 0
-    assert not Path(_git(linked, "rev-parse", "--absolute-git-dir"), "we-worker.json").exists()
+    assert wl.read_marker(linked) is None
     proc = run(project, env, "AC-12-fix", "--tree", str(linked), "--bg", GO)
     assert proc.returncode == 0, proc.stderr
     assert [c["cwd"] for c in started(tmp_path)] == [str(project), str(linked), str(linked)]
@@ -1348,7 +1350,7 @@ def test_under_tree_caller_a_start_in_the_main_checkout_stays_there_with_a_tip(t
     assert "works in the main checkout" in proc.stderr and "workers.tree: own" in proc.stderr
     assert [c["cwd"] for c in started(tmp_path)] == [str(project)]
     assert not (tmp_path / "project-AC-12-impl").exists()
-    assert not Path(_git(project, "rev-parse", "--absolute-git-dir"), "we-worker.json").exists()
+    assert wl.read_marker(project) is None
 
 
 @pytest.mark.parametrize(
@@ -1581,6 +1583,16 @@ def test_a_resume_without_a_prompt_writes_no_brief(tmp_path):
     ]
     assert not any("your brief is the file" in c for c in hooks)
     assert not (tmp_path / "home/.claude/we-state/workers/AC-12-impl.brief.md").exists()
+
+
+def test_a_resume_without_a_prompt_tells_the_session_to_continue(tmp_path):
+    """Measured 12.12.: a resume without a brief sent no prompt; the resumed copy sat idle on its
+    old limit line. It gets the standard prompt, a given prompt still wins."""
+    project, env = setup(tmp_path)
+    sid = "0123abcd-0000-0000-0000-000000000000"
+    assert run(project, env, "AC-12-impl", "--bg", "--resume", sid).returncode == 0
+    (call,) = started(tmp_path)
+    assert call["argv"][-3:] == ["--resume", sid, "continue where you stopped"]
 
 
 def test_stop_removes_the_brief_file_with_the_settings(tmp_path):

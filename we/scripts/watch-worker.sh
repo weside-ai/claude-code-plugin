@@ -40,7 +40,7 @@ gone() { echo "gone: $NAME ($WT is no git worktree)"; exit 2; }
 exited() {
   local gd
   gd=$(git -C "$WT" rev-parse --absolute-git-dir 2>/dev/null) || return 1
-  [ -f "$gd/we-worker.json" ] || return 1
+  [ -f "$gd/we-worker-$NAME.json" ] || [ -f "$gd/we-worker.json" ] || return 1
   python3 "$(dirname "$0")/worker_launch.py" alive --name "$NAME" >/dev/null 2>&1
   [ $? -eq 1 ]
 }

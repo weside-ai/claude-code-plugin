@@ -1491,6 +1491,30 @@ def test_decide_turns_the_panel_green_and_a_later_change_makes_it_stale(repo):
     assert code == 1 and "lens product: red (BLOCKING a.py:1)" in out
 
 
+def test_decide_from_a_lagging_checkout_records_on_the_plan_main_carries(repo):
+    """The holder decides from a checkout whose plan is behind: the panel's subject is on
+    origin/main, so the decision lands there. Red arm: the checkout's plan alone made it "stale"."""
+    vid = capped_panel(repo)
+    red_round(repo, "v3")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "v3")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    write_plan(repo, PLAN)  # this checkout lags behind main
+    code, _, err = run("decide", vid, "product", "--by", "product", "Accepted.")
+    assert code == 0, err
+    doc = json.loads(verdict_file(repo, vid).read_text())
+    want = lv.subject_hash(PLAN.replace("**Then** c", "**Then** c v3"))
+    assert doc["verdicts"]["product"]["decision"]["subject"] == want
+    bound = doc["bound_to"]["plan_blob"][:8]
+    write_plan(repo, PLAN.replace("**Then** c", "**Then** c v9"))
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "v9")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    code, _, err = run("decide", vid, "product", "--by", "product", "again")
+    assert code == 1 and f"bound to blob {bound}, this checkout has " in err
+    assert ", origin/main has " in err
+
+
 def test_a_change_after_an_all_green_round_needs_one_confirmation(repo):
     write_plan(repo, PLAN)
     green_panel(repo)

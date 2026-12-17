@@ -69,21 +69,41 @@ class HelperOutputTest(unittest.TestCase):
                 self.assertEqual(code, 0)
                 self.assertEqual(headers, {})
 
-    def test_name_is_sent(self):
+    def test_ascii_name_is_sent_byte_for_byte(self):
+        # every name prod holds today matches ^[a-zA-Z0-9]+$: the encoded pin equals the raw one
         for code, headers in self._each_shell("Vyra"):
             self.assertEqual(code, 0)
             self.assertEqual(headers, {"X-Weside-Companion": "Vyra"})
 
-    def test_quote_backslash_and_format_chars_survive_as_json(self):
-        for value in ('Ky"ra', "a\\b", "%s%d", "$(id)", "`id`"):
+    def test_name_is_percent_encoded_utf8(self):
+        cases = {
+            "J\u00f6rg": "J%C3%B6rg",
+            "Anna Lena": "Anna%20Lena",
+            "\u674e\u96f7": "%E6%9D%8E%E9%9B%B7",
+            "a-b.c_d~e": "a-b.c_d~e",
+            'Ky"ra': "Ky%22ra",
+            "a\\b": "a%5Cb",
+            "%s%d": "%25s%25d",
+            "$(id)": "%24%28id%29",
+            "`id`": "%60id%60",
+        }
+        for value, sent in cases.items():
             for code, headers in self._each_shell(value):
                 self.assertEqual(code, 0)
-                self.assertEqual(headers, {"X-Weside-Companion": value})
+                self.assertEqual(headers, {"X-Weside-Companion": sent})
 
     def test_control_characters_are_dropped(self):
         for code, headers in self._each_shell("Vy\nra\r\t"):
             self.assertEqual(code, 0)
             self.assertEqual(headers, {"X-Weside-Companion": "Vyra"})
+
+    def test_a_blank_pin_is_still_sent(self):
+        # HTTP trims a header of spaces and tabs to "", which the server reads as no pin; encoded,
+        # it arrives and the server refuses the blank pin (422) instead of falling to the default
+        for value, sent in ((" ", "%20"), ("\t\t", "%09%09"), (" \t ", "%20%20")):
+            for code, headers in self._each_shell(value):
+                self.assertEqual(code, 0)
+                self.assertEqual(headers, {"X-Weside-Companion": sent})
 
 
 if __name__ == "__main__":

@@ -20,7 +20,8 @@ Lifecycle
 Per cycle
     ``weside auth token --api-url <origin of the MCP URL>`` (stdout kept in memory only) →
     JSON-RPC ``tools/call news_since`` at ``WESIDE_MCP_URL`` (default the plugin's MCP URL) with
-    ``X-Weside-Companion: <companion>``. The CLI keeps credentials per environment, so the token
+    ``X-Weside-Companion: <companion>``, percent-encoded UTF-8 like the plugin's ``headersHelper``
+    (urllib sends a header as latin-1, so a raw „李雷“ would raise). The CLI keeps credentials per environment, so the token
     always comes for the origin the poller calls, never for the CLI config's default ``api_url``.
     The call sends ``handoffs=true`` and ``after=<handoff_cursor>`` (0 when the file has none). Handoff answer
     ``{"cursor": N, "handoffs": [{"id": <id>, "from": "room:<id>" | null}]}``: every listed handoff gets one line of one wake, and
@@ -461,7 +462,7 @@ def call_news_since(
             "Authorization": f"Bearer {bearer}",
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
-            "X-Weside-Companion": companion,
+            "X-Weside-Companion": urllib.parse.quote(companion, safe=""),
         },
     )
     try:

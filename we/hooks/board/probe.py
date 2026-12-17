@@ -14,7 +14,7 @@ pointers share it) stays, one in another crew's repo or in a repo without a
 crew drops out, and one whose `cwd` is missing or no longer exists stays with `crew: "unknown"`.
 Without the flag every session on the host is listed.
 
-A session in a tree whose launcher marker (`we-worker.json` in its git dir, `scripts/worker_launch.py`)
+A session in a tree whose launcher marker (`we-worker-<name>.json` in its git dir, `scripts/worker_launch.py`)
 names it carries the marker's `role`, `starter` and `tree`.
 
 A failing, unparsable or non-list `claude agents --json` prints `{"error": …}`: the pane shows the
@@ -68,7 +68,11 @@ def marker_of(cwd, name):
             gd = gd if gd is None or gd.is_absolute() else (Path(cwd) / gd)
         else:
             gd = dot
-        data = json.loads((gd / "we-worker.json").read_text()) if gd else None
+        data = None
+        for file in (f"we-worker-{name}.json", "we-worker.json") if gd else ():
+            if (gd / file).is_file():
+                data = json.loads((gd / file).read_text())
+                break
     except (OSError, ValueError):
         return {}
     if not isinstance(data, dict) or data.get("name") != name:

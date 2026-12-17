@@ -170,7 +170,7 @@ the switchover cleanup (``V7_TRANSITION_ENDS``).
 
 Session kind (``session_kind``, read by both SessionStart hooks): ``worker`` (``WE_ROLE=worker``
 without a pin, a session started with ``--agent``, or the process worker the worktree's
-``we-worker.json`` marker names: its own session id, or none recorded yet), ``consult`` (a pin with ``WE_ROLE=worker``:
+``we-worker-<name>.json`` marker names: its own session id, or none recorded yet), ``consult`` (a pin with ``WE_ROLE=worker``:
 the companion answers one request and ends), ``named`` (a pin, ``WE_ROLE`` master or unset),
 ``unnamed`` (no pin). A pin may be a human's companion name (``member`` resolves it); a member
 holding several roles is the one ``WE_ROLE_ID`` names (``role_of_session``).
@@ -197,7 +197,7 @@ _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-from worker_launch import read_marker  # noqa: E402
+from worker_launch import main_checkout, read_markers  # noqa: E402
 
 ROLE_KEYS = (
     "product",
@@ -221,7 +221,7 @@ VERSION_1 = (
 LOCAL_RULES_MAX = 10
 LOCAL_RULE_CHARS = 160
 LABEL_CHARS = 40
-CADENCES = ("rc_train", "bundle", "replenishment", "flow_report", "process_inbox", "goal_file")
+CADENCES = ("rc_train", "replenishment", "process_inbox", "goal_file")
 STATES = ("on_hold", "backlog", "selected", "in_progress", "in_review", "in_test", "done")
 # from here on a story runs: a move out of one of these by another human becomes a question
 RUNNING_STATES = STATES[STATES.index("in_progress") :]
@@ -366,9 +366,7 @@ DEFAULTS: dict[str, Any] = {
     },
     "cadences": {
         "rc_train": "2x daily",
-        "bundle": "daily evening",
         "replenishment": "weekly",
-        "flow_report": "weekly",
         "process_inbox": "weekly",
         "goal_file": "monthly",
     },
@@ -579,13 +577,17 @@ def holds_role(crew: dict[str, Any], role: str, env: Any, hook_input: dict | Non
 def _is_process_worker(hook_input: dict | None) -> bool:
     if not hook_input or not hook_input.get("cwd"):
         return False
-    marker = read_marker(hook_input.get("cwd"))
-    if not marker:
-        return False
-    recorded = marker.get("session_id")
     current = hook_input.get("session_id")
+    markers = read_markers(hook_input.get("cwd"))
+    if main_checkout(Path(hook_input["cwd"])) is not None:
+        # the main checkout hosts the crew's sessions: only a marker bound to this very session
+        # (a `--here` or `workers.tree: caller` worker) counts there; an id-less one is a launch's
+        # leftover and would turn every session in it into a worker (14.12.: no event tails)
+        return bool(current) and any(m.get("session_id") == current for m in markers)
     # no id on either side: the marker alone says this worktree runs a process worker
-    return not recorded or not current or recorded == current
+    return any(
+        not m.get("session_id") or not current or m.get("session_id") == current for m in markers
+    )
 
 
 def load(

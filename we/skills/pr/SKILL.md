@@ -10,7 +10,7 @@ needs: [ticketing]
 
 For a branch built outside `/we:master`; master § Push, PR, CI does the same inside a run.
 
-1. Run the repo's static gates and the affected tests by name first, unless this session already ran them green on
+1. Run the repo's static gates and the affected tests first (the repo's test selector, else by name), unless this session already ran them green on
    the current HEAD; red → stop and report.
 2. `git fetch`; merge `origin/<base>` only on a conflict (`/we:ci-review` § 3; never rebase: that needs a
    force-push, the user's call). A merge conflict goes to the user. Then `git push -u origin <branch>` once.

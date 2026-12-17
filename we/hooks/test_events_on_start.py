@@ -113,3 +113,40 @@ def test_a_master_without_a_companion_gets_a_tail_a_worker_none(tmp_path, spawne
     spawned.calls.clear()
     assert events_on_start.start({"cwd": str(root)}, environ(tmp_path, WE_ROLE="worker")) == []
     assert spawned.calls == []
+
+
+def pointing_repo(tmp: Path, crew: str, events: dict | None = None) -> Path:
+    """A repo whose `config.json` points at another repo's crew file (no crew file of its own)."""
+    repo = tmp / "infra"
+    (repo / ".weside").mkdir(parents=True)
+    config = {"crew": crew, **({"events": events} if events is not None else {})}
+    (repo / ".weside" / "config.json").write_text(json.dumps(config))
+    return repo
+
+
+def test_a_crew_pointer_leads_to_the_events_of_the_crew_repo(tmp_path, spawned):
+    core = ter.project(tmp_path)
+    infra = pointing_repo(tmp_path, "../repo/.weside/crew.json")
+    said = events_on_start.start(
+        {"cwd": str(infra), "session_id": "sid-k"}, environ(tmp_path, WESIDE_COMPANION="Kiska")
+    )
+    assert said == ["events: poller 4242 started", "events: tail 4242 for kiska"]
+    poller, tail = spawned.calls
+    assert poller["argv"][-2:] == ["--root", str(core.resolve())]
+    assert tail["argv"][-2:] == ["--root", str(core.resolve())]
+
+
+def test_the_own_events_block_wins_over_the_crew_pointer(tmp_path, spawned):
+    ter.project(tmp_path)
+    infra = pointing_repo(tmp_path, "../repo/.weside/crew.json", events={"routes": ter.ROUTES})
+    events_on_start.start({"cwd": str(infra)}, environ(tmp_path, WESIDE_COMPANION="Kiska"))
+    assert [c["argv"][-1] for c in spawned.calls] == [str(infra.resolve())] * 2
+
+
+def test_a_pointer_to_a_repo_without_events_starts_nothing(tmp_path, spawned):
+    core = ter.project(tmp_path)
+    (core / ".weside" / "config.json").write_text(json.dumps({"stack": []}))
+    infra = pointing_repo(tmp_path, "../repo/.weside/crew.json")
+    env = environ(tmp_path, WESIDE_COMPANION="Kiska")
+    assert events_on_start.start({"cwd": str(infra)}, env) == []
+    assert spawned.calls == []

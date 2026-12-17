@@ -349,3 +349,8 @@ test('waitingQueue: open questions first and counted, an old answer off the view
   expect(shown.struck.map(q => q.id)).toEqual(['Q1031'])
   expect(waitingQueue(queue, given, undefined, now + 30 * 60_000).struck).toEqual([])
 })
+
+test('a master in state active runs: the pane knows every state board.py set takes (Samu 12.12.)', () => {
+  const sessions: BoardSession[] = [{ name: 'a', role: 'master', state: 'active' }]
+  expect(countBoard(sessions)).toEqual({ masters: 1, runs: 1, waits: 0, quiet: 0, ci: 0 })
+})

@@ -12,7 +12,7 @@ from the crew in force for the cwd (``crew.py``, ``flow.log_dir`` and ``sla.tz``
 
 Writers: the workspace sampler (one ``append`` subprocess per line), ``board.py log`` (the
 coordinator's ``correction`` lines). Readers: ``sampler_age.py``, the prompt hook
-``hooks/sampler_on_prompt.py`` and the weekly flow report. Every write is one whole line in one
+``hooks/sampler_on_prompt.py`` and ``flow_report.py``. Every write is one whole line in one
 ``write`` on a file opened ``O_APPEND``: nothing in the file is ever rewritten.
 
 Line schema (this docstring owns it; the report codes against it). Every line: ``ts`` (UTC ISO,

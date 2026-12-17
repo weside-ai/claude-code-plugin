@@ -183,7 +183,7 @@ def test_launch_writes_brief_and_marker_and_runs_in_the_worktree(env):
     )
     assert out.returncode == 0, out.stderr
     gd = wl.git_dir(env["wt"])
-    brief = (gd / wl.BRIEF).read_text()
+    brief = wl.brief_path_of(gd, "KEY-1-w1").read_text()
     assert brief.startswith("Lead: LEAD-1 — ") and 'Run Skill("we:develop") for KEY.' in brief
     marker = wl.read_marker(env["wt"])
     assert marker["name"] == "KEY-1-w1" and marker["lead"] == "LEAD-1"
@@ -192,13 +192,13 @@ def test_launch_writes_brief_and_marker_and_runs_in_the_worktree(env):
     launch = _launch_call(env)
     assert launch["argv"] == [
         "--settings",
-        str(gd / wl.SETTINGS),
+        str(wl.settings_path_of(gd, "KEY-1-w1")),
         "--bg",
         "-n",
         "KEY-1-w1",
         "--agent",
         "we:dev-medium",
-        f"Read {gd / wl.BRIEF} and follow it.",
+        f"Read {wl.brief_path_of(gd, 'KEY-1-w1')} and follow it.",
     ]
     assert Path(launch["cwd"]).resolve() == env["wt"].resolve()
     assert [r["cwd"] for r in _rows(env) if r["name"] == "KEY-1-w1"] == [launch["cwd"]]
@@ -235,9 +235,9 @@ def test_a_claude_bg_template_states_the_worker_env_as_settings(env, monkeypatch
     assert wl.read_launched(state)[0][-1]["lane"] == "build"  # the start log keeps the lane
     assert wl.lane_of(state, "KEY-1-w1", str(env["wt"])) == "build"
     wl.clear_marker(env["wt"])
-    assert not (wl.git_dir(env["wt"]) / wl.SETTINGS).exists()
+    assert not wl.settings_path_of(wl.git_dir(env["wt"]), "KEY-1-w1").exists()
     # a utility worker counts in the utility lane through its tree's settings file, and only
-    # under its own name (the file in the git dir belongs to the tree's newest worker)
+    # under its own name (each worker's settings file in the git dir carries its name)
     wl.launch(env["wt"], "KEY-1-w2", env["brief"], utility=True)
     assert wl.lane_of(state, "KEY-1-w2", str(env["wt"])) == "utility"
     assert wl.lane_of(state, "KEY-1-w2") == "build"  # no tree: nothing to read
@@ -319,13 +319,42 @@ def test_unnamed_lead_refuses(env, monkeypatch):
     assert not any("--bg" in c["argv"] for c in _calls(env))
 
 
+def test_two_launches_into_one_tree_keep_their_own_brief_and_marker(env, tmp_path):
+    """Workers launched back to back into one shared checkout: each prompt names its own brief,
+    the stop of one leaves the other's files. Red arm: one shared `we-brief.md` hands the first
+    worker its sibling's brief."""
+    env["configure"](TEMPLATE)
+    other = tmp_path / "other.md"
+    other.write_text('## Goal\nRun Skill("we:develop") for KEY-2.\n')
+    wl.launch(env["wt"], "KEY-1-w1", env["brief"], "we:dev-medium")
+    wl.launch(env["wt"], "KEY-2-w1", other, "we:dev-medium")
+    gd = wl.git_dir(env["wt"])
+    first, second = (wl.brief_path_of(gd, n) for n in ("KEY-1-w1", "KEY-2-w1"))
+    assert "for KEY." in first.read_text() and "for KEY-2." in second.read_text()
+    prompts = [c["argv"][-1] for c in _calls(env) if "--bg" in c["argv"]]
+    assert prompts == [f"Read {first} and follow it.", f"Read {second} and follow it."]
+    assert [m["name"] for m in wl.read_markers(env["wt"])] == ["KEY-1-w1", "KEY-2-w1"]
+    assert (
+        wl.worker_marker({"cwd": str(env["wt"]), "session_id": "s-KEY-1-w1"})["name"] == "KEY-1-w1"
+    )
+    settings = [wl.settings_path_of(gd, n) for n in ("KEY-1-w1", "KEY-2-w1")]
+    assert all(p.exists() for p in settings)
+    wl.stop("KEY-1-w1", env["wt"])
+    assert not first.exists() and second.exists()
+    assert not settings[0].exists() and settings[1].exists()
+    assert [m["name"] for m in wl.read_markers(env["wt"])] == ["KEY-2-w1"]
+
+
 def test_failed_launch_removes_its_files(env, monkeypatch):
     env["configure"]("claude --bg -n {name} {brief}")
     monkeypatch.setenv("STUB_LAUNCH_FAILS", "1")
     with pytest.raises(wl.LaunchError, match="exited 7: boom"):
         wl.launch(env["wt"], "KEY-1-w1", env["brief"])
     gd = wl.git_dir(env["wt"])
-    assert not (gd / wl.MARKER).exists() and not (gd / wl.BRIEF).exists()
+    assert (
+        not wl.marker_path(gd, "KEY-1-w1").exists()
+        and not wl.brief_path_of(gd, "KEY-1-w1").exists()
+    )
 
 
 def test_launch_refuses_on_the_subagent_backend(env):
@@ -342,7 +371,10 @@ def test_stop_and_alive(env):
     assert ["stop", "bg1"] in [c["argv"] for c in _calls(env)]
     assert _run("alive", "--name", "KEY-1-w1").returncode == 1
     gd = wl.git_dir(env["wt"])
-    assert not (gd / wl.MARKER).exists() and not (gd / wl.BRIEF).exists()
+    assert (
+        not wl.marker_path(gd, "KEY-1-w1").exists()
+        and not wl.brief_path_of(gd, "KEY-1-w1").exists()
+    )
     out = _run("stop", "--name", "KEY-1-w1")
     assert out.returncode == 1 and "no running session named KEY-1-w1" in out.stderr
 
@@ -655,7 +687,10 @@ class TestCheckName:
             and "worker_launch: worker name build-fix carries no story key" in out.stderr
         )
         gd = wl.git_dir(env["wt"])
-        assert not (gd / wl.BRIEF).exists() and not (gd / wl.MARKER).exists()
+        assert (
+            not wl.brief_path_of(gd, "KEY-1-w1").exists()
+            and not wl.marker_path(gd, "KEY-1-w1").exists()
+        )
         assert not any("--bg" in c["argv"] for c in _calls(env))
 
 
