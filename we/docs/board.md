@@ -891,9 +891,8 @@ hour shows `?` with its reason or age, and the load `?` with it; a failed comman
 (limits unread)`, never the older value.
 
 `hooks/board/limits.py` runs the command at most once a minute while the pane is open (15 s timeout),
-in the crew's repo, and owns the schema it reads: `quota` and `pod` with `ratio` (null with `why`),
-`age_s`, `window`, `sessions`, `max_sessions`, and `resets` as `[{name, at}]`, labelled in the crew's
-time zone. Without the setting no process runs and the header stays as it is.
+in the crew's repo, and owns the schema it reads (its docstring). Without the setting no process runs
+and the header stays as it is.
 
 ## The live column
 
