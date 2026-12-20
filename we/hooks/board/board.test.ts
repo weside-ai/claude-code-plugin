@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import {
-  acceptVariantOf, ageDays, answerPrompt, answersPathOf, clip, countBoard, deliveriesPathOf, freshness, groupSessions, isClosed, isMasterProfile, isResting, lastAnswers,
+  acceptVariantOf, ageDays, limitsLine, answerPrompt, answersPathOf, clip, countBoard, deliveriesPathOf, freshness, groupSessions, isClosed, isMasterProfile, isResting, lastAnswers,
   liveByName,
   majorityMode, newsShelf, ownName, pack, parseBoard, sessionAge, shelveNews, shownAnswer, sortQueue, waitingQueue, startModeOf, unreadNews, wrapTitle,
 } from './board'
@@ -353,4 +353,21 @@ test('waitingQueue: open questions first and counted, an old answer off the view
 test('a master in state active runs: the pane knows every state board.py set takes (Samu 12.12.)', () => {
   const sessions: BoardSession[] = [{ name: 'a', role: 'master', state: 'active' }]
   expect(countBoard(sessions)).toEqual({ masters: 1, runs: 1, waits: 0, quiet: 0, ci: 0 })
+})
+
+// The load's colour is its place in the target band: under 0.8 more is possible, 0.8–1 is right, above 1 a limit comes.
+test('limitsLine colours the load by the target band and stays off without the setting', () => {
+  const view = (value: number | null) => ({
+    at: 0,
+    load: { value, quota: { ratio: value, window: '7d' }, pod: { ratio: 0.5, sessions: 3, max_sessions: 9 }, resets: [] },
+  })
+  const head = (value: number | null) => limitsLine(view(value))![0]![0]!
+  expect(head(0.5)).toEqual({ text: 'Load 0.50', bold: true, color: 'warning' })
+  expect(head(0.8).color).toBe('success')
+  expect(head(1).color).toBe('success')
+  expect(head(1.01).color).toBe('error')
+  expect(head(null)).toEqual({ text: 'Load ?', bold: true, color: 'warning' })
+  expect(limitsLine(view(0.9))![0]!.map(p => p.text).join('')).toBe('Load 0.90 (quota 7d 0.90 · pod 0.50)')
+  expect(limitsLine({ at: 0, off: true })).toBeUndefined()
+  expect(limitsLine(null)).toBeUndefined()
 })

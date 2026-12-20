@@ -207,6 +207,21 @@ export type BoardFile = {
   sessionAgeHours?: SessionAgeHours
 }
 
+// One ratio of the load line, as hooks/board/limits.py passes it on: null with `why` when unknown.
+export type LimitsPart = { ratio: number | null; age_s?: number; why?: string; window?: string; sessions?: number; max_sessions?: number }
+
+export type LimitsLoad = {
+  // The larger ratio, null while either part is unknown.
+  value: number | null
+  quota: LimitsPart
+  pod: LimitsPart
+  resets: { name: string; at: string; label: string }[]
+}
+
+// The last run of hooks/board/limits.py: `off` without the crew's `board.limits_command`, else the
+// load or the error; `at` is when it ran.
+export type LimitsView = { at: number; off?: boolean; load?: LimitsLoad; error?: string }
+
 export type SessionAgeHours = { grey: number; stale: number }
 
 // What hooks/board/probe.py prints per running session: verdict-sized facts, no environment values.
@@ -399,6 +414,7 @@ declare module 'claude-code' {
       flowCrew: CrewFlowView | null
       boardView: Shaped<BoardView | null>
       boardLive: Shaped<LiveView | null>
+      boardLimits: Shaped<LimitsView | null>
       boardAnswers: Shaped<BoardAnswersView | null>
       boardDeliveries: Shaped<BoardDeliveriesView | null>
       boardOpen: boolean

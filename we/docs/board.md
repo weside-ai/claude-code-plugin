@@ -69,7 +69,8 @@ second ● = start mode
 ## Layout
 
 From the top: the header with the board's age and a counter (a bar of the masters by lamp, how many
-are active, how many questions wait for you, how many sessions are in CI), the `priorities` line, the
+are active, how many questions wait for you, how many sessions are in CI; with a load line, § Limits,
+only the questions and CI), the `priorities` line, the
 unread `news` in one frame with the folded **▸ Log** under it (§ News) and, when set, the older `notes` folded to one line. Then one frame with the open questions, oldest first (only they count as waiting), and one frame per
 master with its workers inside, each worker on one line cut to the pane. A master whose group neither
 runs nor waits (`idle` or `done`, workers too) and a headless worker group at rest fold into the
@@ -870,6 +871,29 @@ past adds one `todo` news item `ST<issue>` for the coordinator (`staging accepta
 the block remembers it per issue number, so a hotfix RC that carries the acceptance over (new title
 and `rc:`, same issue and `opened:`) adds none. A booking is order, not security: whoever can write
 issues can forge or close one.
+
+## Limits
+
+With the crew's `board.limits_command` set (`scripts/crew.py`), the header carries a load line in place
+of the masters counter: one number normalised to 1, so the owner can tell the coordinator to scale up
+or down.
+
+```text
+Load 0.72 more possible (quota 7d 0.72 · pod 0.58) · Sessions 14/≈19 · next resets: account 4 Tue 06:00, account 14 Sat 22:00
+```
+
+The load is the larger of two ratios the command measures: the **quota** (its burn until the resets
+over the headroom left; `window` names the window that binds) and the **pod** (the sessions' memory
+over the usable memory, with the sessions that memory holds at the measured memory per session). The
+target band is 0.8 to 1: green inside it, yellow below 0.8 (`more possible`: the crew builds slower
+than it could), red above 1 (it runs into a limit). A part whose reading is missing or older than an
+hour shows `?` with its reason or age, and the load `?` with it; a failed command shows `Load ?
+(limits unread)`, never the older value.
+
+`hooks/board/limits.py` runs the command at most once a minute while the pane is open (15 s timeout),
+in the crew's repo, and owns the schema it reads: `quota` and `pod` with `ratio` (null with `why`),
+`age_s`, `window`, `sessions`, `max_sessions`, and `resets` as `[{name, at}]`, labelled in the crew's
+time zone. Without the setting no process runs and the header stays as it is.
 
 ## The live column
 
