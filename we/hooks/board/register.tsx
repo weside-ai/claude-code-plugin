@@ -9,11 +9,12 @@ type On = Parameters<Register>[0]
 
 import type {
   BoardAnswerKind, BoardAnswersView, BoardDeliveriesView, BoardDelivery, BoardLogItem, BoardNewsItem, BoardNewsKind, BoardQueueItem, BoardSession, BoardView,
-  BoardWork, FlowPhase, LiveView, WorkNode,
+  BoardWork, FlowPhase, LimitsView, LiveView, WorkNode,
 } from '../../types'
 import {
   acceptVariantOf, ageDays, answersPathOf, clip, countBoard, deliveriesPathOf, freshness, groupSessions, isClosed, isMasterOf, isResting, lampOf, lastAnswers,
-  liveByName, majorityMode, ownName, pack, parseBoard, sessionAge, shelveNews, shownAnswer, stagingLines, startModeOf, waitingQueue, wrapTitle,
+  limitsLine, liveByName, majorityMode, ownName, pack, parseBoard, sessionAge, shelveNews, shownAnswer, stagingLines, startModeOf, waitingQueue,
+  wrapTitle,
 } from './board'
 import type { Lamp, Liveness, SessionGroup, StartMode } from './board'
 import {
@@ -37,6 +38,10 @@ const WORK_MS = 120_000
 
 const view = atom({ plugin: 'we', key: 'boardView' } as const, null, { shape: 'board-view-1' })
 const live = atom({ plugin: 'we', key: 'boardLive' } as const, null, { shape: 'board-live-1' })
+const limits = atom({ plugin: 'we', key: 'boardLimits' } as const, null, { shape: 'board-limits-1' })
+// The limits command runs at most once a minute, one run at a time; the script ends its command before this wait.
+const LIMITS_MS = 60_000
+const LIMITS_WAIT_MS = 20_000
 const answers = atom({ plugin: 'we', key: 'boardAnswers' } as const, null, { shape: 'board-answers-1' })
 const deliveries = atom({ plugin: 'we', key: 'boardDeliveries' } as const, null, { shape: 'board-deliveries-1' })
 const isOpen = atom({ plugin: 'we', key: 'boardOpen' } as const, false)
@@ -236,6 +241,36 @@ async function probeOnce($: $) {
     const error = err instanceof Error ? err.message : String(err)
     await update($, live, v => ({ sessions: v?.sessions ?? [], at: v?.at ?? 0, error }))
   }
+}
+
+// The header's load line (limits.py runs the crew's board.limits_command). Without a crew no
+// process runs: the setting lives in the crew file. A failed run replaces the reading with its error.
+let limiting: Promise<void> | undefined
+function loadLimits($: $, force = false): Promise<void> {
+  limiting ??= limitsOnce($, force).finally(() => {
+    limiting = undefined
+  })
+  return limiting
+}
+
+async function limitsOnce($: $, force: boolean) {
+  const at = await $.clock.now()
+  if (!crewFile) {
+    await update($, limits, () => ({ at, off: true }))
+    return
+  }
+  const before = await read($, limits)
+  if (!force && before && at - before.at < LIMITS_MS) return
+  let next: LimitsView
+  try {
+    const run = await $.process.run(['python3', '-I', `${$.plugin.root}/hooks/board/limits.py`, '--crew', crewFile], { timeoutMs: LIMITS_WAIT_MS })
+    const out = JSON.parse(run.stdout || '{}') as { off?: boolean; load?: LimitsView['load']; error?: string }
+    next = out.off ? { at, off: true } : out.load && run.exitCode === 0 ? { at, load: out.load } : { at, error: out.error ?? `limits.py exit ${run.exitCode}` }
+  } catch (err) {
+    next = { at, error: err instanceof Error ? err.message : String(err) }
+  }
+  if (next.error && next.error !== before?.error) $.ui.log(`board: limits: ${next.error}`)
+  await update($, limits, () => next)
 }
 
 // ── The deliverer (deliver.ts) ───────────────────────────────────────────────────────────────────
@@ -633,6 +668,7 @@ function refreshAll($: $, file: string) {
     void loadAnswers($, file, true)
     void loadDeliveries($, file, true)
     void probe($).then(() => markStale($, file))
+    void loadLimits($, true)
     void loadWork($, undefined, true)
   })
 }
@@ -703,6 +739,7 @@ export async function startBoard($: $, options: PluginOptions) {
       void loadAnswers($, file, true)
       void loadDeliveries($, file, true)
       void probe($).then(() => markStale($, file))
+      void loadLimits($)
     })
   })
   $.clock.every(WORK_MS, () => {
@@ -769,6 +806,7 @@ export const registerBoard = (on: On, options: PluginOptions) => {
     const { Box, Text, Button } = $.ui.resolve(e)
     const v = await read($, view)
     const l = await read($, live)
+    const limitsView = await read($, limits)
     const given = (await read($, answers))?.byId ?? {}
     const deliveriesView = await read($, deliveries)
     const ledgerRows = deliveriesView?.rows ?? {}
@@ -1066,13 +1104,18 @@ export const registerBoard = (on: On, options: PluginOptions) => {
     const cells = (n: number) => (counts.masters ? Math.round((n / counts.masters) * barWidth) : 0)
     const runCells = cells(counts.runs)
     const waitCells = Math.min(barWidth - runCells, cells(counts.waits))
+    const capacity = limitsLine(limitsView)
+    // With the load line the masters counter leaves the header (AC4): its share counts every master on
+    // the board, parked ones included, and says nothing about the limits; the waits and CI stay.
     const counter: Part[][] = [
-      [
-        { text: '█'.repeat(runCells), color: LAMP.runs.color },
-        { text: '█'.repeat(waitCells), color: LAMP.waits.color },
-        { text: '░'.repeat(barWidth - runCells - waitCells), color: 'inactive' },
-        { text: `  ${counts.runs + counts.waits}/${counts.masters} masters active`, bold: true },
-      ],
+      capacity
+        ? []
+        : [
+            { text: '█'.repeat(runCells), color: LAMP.runs.color },
+            { text: '█'.repeat(waitCells), color: LAMP.waits.color },
+            { text: '░'.repeat(barWidth - runCells - waitCells), color: 'inactive' },
+            { text: `  ${counts.runs + counts.waits}/${counts.masters} masters active`, bold: true },
+          ],
       queue.open.length ? [{ text: `${queue.open.length} waiting for you`, color: 'warning', bold: true }] : [],
       counts.ci ? [{ text: `${counts.ci} in CI` }] : [],
     ]
@@ -1090,7 +1133,8 @@ export const registerBoard = (on: On, options: PluginOptions) => {
           width,
           'head',
         )}
-        {counts.masters > 0 && lines(counter, width, 'count', ' · ')}
+        {capacity && lines(capacity, width, 'limits', ' · ')}
+        {(capacity ? counter.some(seg => seg.length > 0) : counts.masters > 0) && lines(counter, width, 'count', ' · ')}
         {board?.priorities && <Text dimColor>{board.priorities}</Text>}
         {stagingLines(board?.staging, now).map((segs, i) => lines(segs, width, `staging-${i}`))}
         {news.length > 0 && (

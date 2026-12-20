@@ -393,3 +393,73 @@ test('/board shows each session line\'s age, grey from 6 h, red and stale from 2
   expect(drawn.some(line => line.includes('● greyed') && line.includes('8 h'))).toBe(true)
   expect(drawn).toContain('[ + 1 idle/other (1 stale) ]')
 })
+
+// The load line (docs/board.md § Limits): the crew's limits command, through limits.py, gives the quota's
+// and the pod's ratio; the line shows the larger, the parts, the sessions the pod holds and the next resets.
+const LIMITED = JSON.stringify({
+  updated: '2026-12-20T22:00:00+00:00',
+  updated_by: 'Orchestrator',
+  owner_queue: [{ id: 'Q1', session: 'apps', ask: 'Go?', since: '2026-12-20' }],
+  sessions: [
+    { name: 'apps', role: 'master', state: 'build' },
+    { name: 'kernel', role: 'master', state: 'idle' },
+  ],
+})
+
+const loadOf = (quota: number | null, pod: number | null, extra: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    load: {
+      value: quota === null || pod === null ? null : Math.max(quota, pod),
+      quota: quota === null ? { ratio: null, age_s: 7_200, why: 'reading stale' } : { ratio: quota, window: '7d', age_s: 120 },
+      pod: pod === null ? { ratio: null, why: 'no memory limit' } : { ratio: pod, sessions: 14, max_sessions: 19 },
+      resets: [{ name: 'account 4', at: '2026-12-22T05:00:00Z', label: 'Tue 06:00' }, { name: 'account 14', at: '2026-12-26T21:00:00Z', label: 'Sat 22:00' }],
+      ...extra,
+    },
+  })
+
+const limitsPane = async ($: Parameters<Parameters<typeof test>[2]>[0], on: Parameters<Parameters<typeof test>[2]>[1], limits: ReturnType<typeof RUN>) => {
+  const clock = mock.clock(on, { now: Date.parse('2026-12-20T22:05:00Z') })
+  mock.store(on)
+  on('env.get', () => ({ value: '/home/me' }))
+  on('fs.exists', () => ({ value: true }))
+  on('fs.stat', () => ({ value: { kind: 'file', size: 1, mtimeMs: 1, isLink: false } }))
+  on('fs.read', (_$, e) => ({ value: String((e as { path?: unknown }).path).endsWith('.jsonl') ? '' : LIMITED }))
+  on('process.run', (_$, e) => {
+    const argv = e.argv.map(String)
+    if (argv.some(a => a.endsWith('/hooks/board/limits.py'))) return limits
+    if (argv.some(a => a.endsWith('/hooks/board/probe.py'))) return RUN(JSON.stringify({ sessions: [] }))
+    if (argv.some(a => a.endsWith('/scripts/crew.py')) && argv.includes('path')) return RUN('/work/acme/.weside/crew.json\n')
+    if (argv.some(a => a.endsWith('/scripts/board.py'))) return RUN('/home/me/.claude/we-state/board.json\n')
+    return RUN('')
+  })
+  on('session.id', () => ({ value: 's1' }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.register', () => ({ value: { command: 'board' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.version', () => ({ value: { version: '2.1.317', base: '2.1.317' } }))
+  await $.session.start({ cwd: '/work/acme', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'board', args: '', origin: { kind: 'composer' } } as never)
+  await clock.settle()
+  const ui = await $.ui.mount({ plugin: 'we', surface: 'terminal', component: 'Pane', requestId: 'we-board', props: { bodyColumns: 140 } as never })
+  const drawn = paint((await ui.drawn()) as never, 140)
+  await ui.unmount()
+  return { drawn }
+}
+
+test('/board with a limits command shows the load in the target band, its parts, the sessions and the next resets, without the masters counter', async ($, on) => {
+  const { drawn } = await limitsPane($, on, RUN(loadOf(0.72, 0.58)))
+  expect(drawn).toContain('Load 0.72 more possible (quota 7d 0.72 · pod 0.58) · Sessions 14/≈19 · next resets: account 4 Tue 06:00, account 14 Sat 22:00')
+  expect(drawn).toContain('1 waiting for you')
+  expect(drawn.some(line => line.includes('masters active'))).toBe(false)
+})
+
+test('/board shows ? and the age for a stale part, never the older value', async ($, on) => {
+  const { drawn } = await limitsPane($, on, RUN(loadOf(null, 0.58)))
+  expect(drawn.some(line => line.startsWith('Load ? (quota ? (2 h) · pod 0.58) · Sessions 14/≈19'))).toBe(true)
+})
+
+test('/board shows Load ? when the limits command fails', async ($, on) => {
+  const { drawn } = await limitsPane($, on, RUN(JSON.stringify({ error: 'limits command exit 1: cswap missing' })))
+  expect(drawn.some(line => line.startsWith('Load ? (limits unread)'))).toBe(true)
+  expect(drawn.some(line => line.includes('masters active'))).toBe(false)
+})
