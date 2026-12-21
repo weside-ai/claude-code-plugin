@@ -877,6 +877,18 @@ def test_a_crash_still_denies_the_hard_prod_part(world, monkeypatch, capsys, com
     assert out["permissionDecisionReason"].startswith(f"never for a worker ({item}")
 
 
+@pytest.mark.usefixtures("own_state_dir")
+def test_a_crash_still_denies_a_push_to_the_repos_own_default_branch(world, monkeypatch, capsys):
+    """No deny glob names `develop` any more, so the crash path reads the default branch itself."""
+    _git(world["repo"], "update-ref", "refs/remotes/origin/develop", "HEAD")
+    _git(world["repo"], "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+    for branch in ("develop", "main"):
+        _crash(world, monkeypatch, f"git push origin {branch}")
+        out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+        assert out["permissionDecision"] == "deny"
+        assert f"main (git push to {branch})" in out["permissionDecisionReason"]
+
+
 # ---------------------------------------------------------------- the settings record (AC 8)
 
 

@@ -488,11 +488,11 @@ NEVER = (
 HARD = ("secrets", "delete", "main", "guard bypass (git push of a tag)", "merge")
 
 
-def hard_never(command: str) -> str | None:
-    """The `HARD` never-list item `command` hits, judged on the text alone (no git, no crew file,
-    `main`/`master` as the protected names): what the gate still denies after it crashed."""
+def hard_never(command: str, cwd: str | None = None) -> str | None:
+    """The `HARD` never-list item `command` hits, judged on the text (no crew file; git only
+    names the default branch of `cwd`): what the gate still denies after it crashed."""
     text = command.replace("\\\n", " ")
-    main = "|".join(MAIN_NAMES)
+    main = "|".join(re.escape(b) for b in sorted(protected_branches(cwd)))
     for item, pattern in NEVER:
         if not item.startswith(HARD):
             continue
