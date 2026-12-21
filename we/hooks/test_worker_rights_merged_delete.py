@@ -140,5 +140,5 @@ def test_a_deletion_that_does_not_hold_is_refused(repo, monkeypatch, command, en
 
 def test_the_settings_carry_no_deletion_deny_rule():
     """A merged branch passes, so the permission layer must not deny what the gate allows."""
-    rules = wr.never_rules({"main"})
+    rules = wr.never_rules()
     assert not [r for r in rules if "push" in r and ("--del" in r or " -d " in r or " :" in r)]
