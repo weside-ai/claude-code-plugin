@@ -570,6 +570,22 @@ Follow-up and Update keep a question. Each drop appends one line
 (`reason` `answered`, `withdrawn`, `read`, `returned` or `expired`), so a dropped id is never handed out again. Leftovers from before the pass go on the
 first write after the update.
 
+**Parked lines of finished work.** Only the verb `board.py prune [--jira FILE]` also removes
+session lines; no other write does. A `parked` line goes when its `epic` and all its `keys` are done:
+by the ticket status in `FILE` (a JSON object key → status name, the shape `check --jira` reads) where
+it names the key, else by the key's last row in the transitions log. That log holds few epics, so the coordinator
+reads the epics' statuses with its ticketing tool first; `prune` prints `kept <name>: no status for
+<keys>` for each line that only waits for one. A line stays with a `wake` trigger (a bare dash is none), a
+`waiting_on`, an open question of its session, a crew member's name, an open key, neither epic nor
+keys, or an `updated_at` less than 24 h old (`PRUNE_AFTER_H`). A trigger written only in `now` is not
+read: it belongs in `wake`.
+
+**`remove` — one line by hand.** `board.py remove --for <name> --reason "<why>"` is the
+coordinator's; without `--for` a session removes its own line. Only a `parked` or `done` line goes, a
+`wake` trigger does not hold it: the reason says why it is over. Both verbs append `{session, to: "removed",
+reason, ts, by, line}` to `board-transitions.jsonl`, `line` being the whole line, so a wrong removal is
+put back from there; the row has no `key` and changes no story's state.
+
 ### Blocked workers
 
 A sampler outside every session (it holds no crew role) polls `claude agents --json` and marks a

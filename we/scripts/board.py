@@ -13,7 +13,8 @@ Usage:
            [--pr REF [--one-way CLASS [--supersede] [--codex-finding T]... --codex-reason T]]
            [--to HUMAN]
   board.py [--board FILE] close-merged
-  board.py [--board FILE] prune
+  board.py [--board FILE] prune [--jira FILE]
+  board.py [--board FILE] remove [--for NAME] --reason "<why>"
   board.py [--board FILE] log correction <session> <kind>
   board.py [--board FILE] blocked <name> --kind <permission|chat> [--waiting-on ROLE]
            [--starter NAME] [--key KEY] [--command TEXT]
@@ -142,6 +143,17 @@ prune    drops what is handled from board.json (docs/board.md § Pruning) and pr
          to board-questions.jsonl. Every write of board.json runs the same pass, so leftovers go
          on the first write after an update; it also moves a `decision` or `sample` item and an
          older item without an id from `news` into `log` (`tidy_news`, the newest LOG_KEEP kept).
+         The verb alone (no other write) also removes the `parked` session lines of finished work
+         (`finished_line`): the line's epic and all its keys are done, by `--jira FILE` (a JSON
+         object key → status name, as `check` reads) where it names the key, else by the key's last
+         row in board-transitions.jsonl. A line stays with a `wake` trigger, a `waiting_on`, an
+         open question of its session, a member's name, neither epic nor keys, or an `updated_at`
+         younger than PRUNE_AFTER_H. It prints `removed <name>: <why>` per line, and `kept <name>:
+         no status for <keys>` where only an unread ticket holds a line.
+remove   takes a `parked` or `done` line off the board: the session's own, or with `--for` another
+         session's (the coordinator). `--reason` is one line. `remove` and `prune` append one row
+         `{session, to: "removed", reason, ts, by, line}` to board-transitions.jsonl (`line`: the
+         whole line as it stood; no `key`, so no story's state changes).
          A wait that ends or changes on a line (`set`, `blocked`) appends one row
          `{key, session, waiting_on, since, ended, duration_s}` to board-waits.jsonl.
 log      `log correction <session> <kind>` (the coordinator): one `correction` line in the flow log
@@ -1072,6 +1084,92 @@ def cmd_set(state, args, crew, now):
             ensure_ascii=False,
         )
     )
+    return 0
+
+
+def _no_trigger(text):
+    """Whether a `wake` value names no trigger: missing, blank or only a dash."""
+    return not str(text or "").strip(" -\u2013\u2014")
+
+
+def finished_line(line, done, asking, crew, now):
+    """Why the parked `line` of finished work leaves the board: `(reason, [])`, or `(None, keys)`
+    with the keys whose status is all that is missing (`[]`: the line stays for another cause).
+    `done(key)` is True, False or None (not known); `asking` holds the names of sessions with an
+    open question. The rule is in the module docstring under `prune`."""
+    if line.get("state") != "parked" or not _no_trigger(line.get("wake")):
+        return None, []
+    if line.get("waiting_on") or line.get("name") in asking or _is_member(crew, line.get("name")):
+        return None, []
+    touched = _parse_ts(line.get("updated_at"))
+    if touched is None or now - touched < timedelta(hours=PRUNE_AFTER_H):
+        return None, []
+    named = line.get("keys") if isinstance(line.get("keys"), list) else []
+    keys = list(dict.fromkeys(str(k) for k in [line.get("epic"), *named] if k))
+    states = {key: done(key) for key in keys}
+    if not keys or False in states.values():
+        return None, []
+    unknown = [key for key in keys if states[key] is None]
+    return (None, unknown) if unknown else (f"finished: {', '.join(keys)} done", [])
+
+
+def _log_removed(state, removed, by, now):
+    """One transitions row per removed line; without `key`, so no story's last state moves."""
+    for line, reason in removed:
+        state.append_transition(
+            {
+                "session": line.get("name"),
+                "to": "removed",
+                "reason": reason,
+                "ts": _iso(now),
+                "by": by,
+                "line": line,
+            }
+        )
+
+
+def cmd_remove(state, args, crew, now):
+    reason = args.reason.strip()
+    if not reason or "\n" in reason:
+        raise BoardError("board.py remove: --reason needs one line that says why")
+    own, session_id = None, None
+    if args.for_ is None:
+        own, session_id = own_session_name(verb="remove")
+    elif not crew_mod.holds_role(crew, "coordinator", os.environ):
+        raise BoardError(
+            f"board.py remove: --for {args.for_}: only the coordinator removes another session's line"
+        )
+    name = args.for_ if own is None else own
+    by = own or _caller()
+    ended = []
+
+    def mutate(board):
+        sessions = board.get("sessions") or []
+        found = [s for s in sessions if isinstance(s, dict) and s.get("name") == name]
+        if not found:
+            raise BoardError(f"board.py remove: no line named {name} on the board")
+        line = found[0]
+        if own and line.get("session_id") not in (None, session_id):
+            raise BoardError(
+                f"board.py remove: the line {name} belongs to another session of that name; "
+                "the coordinator removes it with --for"
+            )
+        if line.get("state") not in ("parked", "done"):
+            raise BoardError(
+                f"board.py remove: {name} is {line.get('state') or 'without a state'}; only a "
+                "parked or done line is removed"
+            )
+        if line.get("waiting_on"):
+            ended.append(_wait_row(line, crew, now))
+        board["sessions"] = [s for s in sessions if s is not line]
+        return line
+
+    def after(line):
+        _log_removed(state, [(line, reason)], by, now)
+        _log_waits(state, ended)
+
+    state.write_board(mutate, after=after)
+    print(f"removed {name}: {reason}")
     return 0
 
 
@@ -2698,10 +2796,40 @@ def cmd_news_worker(state, args, _crew, now):
     return 0
 
 
-def cmd_prune(state, _args, _crew, _now):
-    state.write_board(lambda _board: UNCHANGED)  # the pass inside write_board does the work
-    gone = [line["id"] for line in state.last_pruned]
-    print("pruned: " + (", ".join(gone) if gone else "none"))
+def cmd_prune(state, args, crew, now):
+    tickets = _jira_snapshot(args.jira, "prune") if args.jira else {}
+    removed, kept = [], []
+
+    def mutate(board):
+        last = state.last_rows()
+
+        def done(key):
+            if key in tickets:
+                return state_of_status(crew, tickets[key]) == "done"
+            return last[key].get("to") == "done" if key in last else None
+
+        asking = {q.get("session") for q in board.get("owner_queue") or [] if isinstance(q, dict)}
+        sessions = board.get("sessions") or []
+        for line in [s for s in sessions if isinstance(s, dict)]:
+            reason, unknown = finished_line(line, done, asking, crew, now)
+            if reason:
+                removed.append((line, reason))
+            elif unknown:
+                kept.append((line.get("name"), unknown))
+        if not removed:
+            return UNCHANGED  # the pass inside write_board still drops handled entries
+        gone = {id(line) for line, _reason in removed}
+        board["sessions"] = [s for s in sessions if id(s) not in gone]
+        return removed
+
+    by = _caller()
+    state.write_board(mutate, after=lambda _r: _log_removed(state, removed, by, now))
+    ids = [line["id"] for line in state.last_pruned]
+    print("pruned: " + (", ".join(ids) if ids else "none"))
+    for line, reason in removed:
+        print(f"removed {line.get('name')}: {reason}")
+    for name, unknown in kept:
+        print(f"kept {name}: no status for {', '.join(unknown)} (name it in --jira FILE)")
     return 0
 
 
@@ -4328,18 +4456,18 @@ def move_done(
     return row, ops, sample
 
 
-def _jira_snapshot(path):
+def _jira_snapshot(path, verb="check"):
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except OSError as exc:
-        raise BoardError(f"board.py check: --jira {path}: {exc.strerror}", code=2) from None
+        raise BoardError(f"board.py {verb}: --jira {path}: {exc.strerror}", code=2) from None
     except ValueError:
-        raise BoardError(f"board.py check: --jira {path}: no valid JSON", code=2) from None
+        raise BoardError(f"board.py {verb}: --jira {path}: no valid JSON", code=2) from None
     if not isinstance(data, dict) or not all(
         isinstance(k, str) and isinstance(v, str) for k, v in data.items()
     ):
         raise BoardError(
-            f"board.py check: --jira {path}: needs an object of key → status name", code=2
+            f"board.py {verb}: --jira {path}: needs an object of key → status name", code=2
         )
     return data
 
@@ -4655,6 +4783,18 @@ def _add_read_verbs(verbs):
     pa.set_defaults(run=cmd_path)
 
 
+def _add_cleanup_verbs(verbs):
+    pr = verbs.add_parser(
+        "prune", help="drop handled questions, news and the parked lines of finished epics"
+    )
+    pr.add_argument("--jira", metavar="FILE", help="JSON object key → status name")
+    pr.set_defaults(run=cmd_prune)
+    rm = verbs.add_parser("remove", help="take a parked or done session line off the board")
+    rm.add_argument("--for", dest="for_", metavar="NAME", help="another session (coordinator)")
+    rm.add_argument("--reason", required=True, help="one line why")
+    rm.set_defaults(run=cmd_remove)
+
+
 def parser():
     p = argparse.ArgumentParser(prog="board.py", description="The board's verbs for a session.")
     p.add_argument(
@@ -4736,9 +4876,7 @@ def parser():
     verbs.add_parser(
         "close-merged", help="drop merge-go questions whose PR merged or closed"
     ).set_defaults(run=cmd_close_merged)
-    verbs.add_parser(
-        "prune", help="drop answered questions and handled news from the board"
-    ).set_defaults(run=cmd_prune)
+    _add_cleanup_verbs(verbs)
     _add_flow_verbs(verbs)
 
     d = verbs.add_parser(
