@@ -103,11 +103,14 @@ def _absent_names(names: set[str], ref: str, spec: list[str], whole_word: bool) 
     if not names:
         return set()
     any_name = "|".join(re.escape(n) for n in sorted(names))
-    lines = subprocess.run(
+    out = subprocess.run(
         ["git", "grep", "-h", "-a", "-E", "-e", any_name, ref, *spec],
         capture_output=True,
         check=False,
-    ).stdout
+    )
+    if out.returncode not in (0, 1):  # 1 is "no hit"; an error read as one passes every (new) name
+        raise RuntimeError(out.stderr.decode(errors="replace").strip() or "git grep failed")
+    lines = out.stdout
 
     def held(name: str) -> bool:
         raw = name.encode()

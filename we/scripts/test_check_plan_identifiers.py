@@ -1,6 +1,7 @@
 """check-plan-identifiers.py against a real git repo with an `origin/main` ref."""
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -214,3 +215,23 @@ def test_the_tree_is_searched_once_per_kind_of_claim(repo, tmp_path):
         check=False,
     )
     assert trace.read_text().count("built-in: git grep") == 2
+
+
+def test_a_failed_search_is_an_error_not_an_absent_name(repo, tmp_path):
+    """`ThreadLock (new)` is on main; a git that cannot search must not let it pass."""
+    shim = tmp_path / "bin" / "git"
+    shim.parent.mkdir()
+    real = shutil.which("git")
+    shim.write_text(f'#!/bin/sh\n[ "$1" = grep ] && exit 128\nexec {real} "$@"\n')
+    shim.chmod(0o755)
+    plan = tmp_path / "plan.md"
+    plan.write_text("`ThreadLock` (new)\n")
+    out = subprocess.run(
+        [sys.executable, str(SCRIPT), str(plan), "--ref", "origin/main"],
+        cwd=repo,
+        env={**os.environ, "PATH": f"{shim.parent}{os.pathsep}{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (out.returncode, out.stderr) == (2, "check-plan-identifiers: git grep failed\n")
