@@ -1,5 +1,6 @@
 """check-plan-identifiers.py against a real git repo with an `origin/main` ref."""
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -157,3 +158,59 @@ def test_the_plan_of_a_merged_story_does_not_fire(repo, tmp_path):
         check=False,
     )
     assert out.returncode == 1 and "exists: fresh_thing" in out.stdout
+
+
+def test_only_a_commit_with_the_exact_story_key_counts(repo, tmp_path):
+    """PROJ-377 built `fresh_thing`: the plan of PROJ-37 fires, a prefix of the key is no match."""
+    (repo / "fresh.py").write_text("def fresh_thing():\n    pass\n")
+    _commit(repo, "feat: fresh thing\n\nPROJ-377")
+    (repo / "note.txt").write_text("unrelated\n")
+    _commit(repo, "docs(PROJ-37): names no new code")
+    codes = {}
+    for key in ("PROJ-37", "PROJ-377"):
+        plan = tmp_path / f"{key}-story.md"
+        plan.write_text("`fresh_thing` (new) lands here.\n")
+        codes[key] = subprocess.run(
+            [sys.executable, str(SCRIPT), str(plan), "--ref", "origin/main"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            check=False,
+        ).returncode
+    assert codes == {"PROJ-37": 1, "PROJ-377": 0}
+
+
+def test_names_inside_or_overlapping_a_found_name_are_found(repo):
+    """`git grep -o` prints one name per place: `turn_kind`, `kind_spec` and `spec_row` share one."""
+    (repo / "row.py").write_text("turn_kind_spec_row = 1\n")
+    (repo / "blob.bin").write_bytes(b"\x00 blob_only \x00")
+    _commit(repo, "row")
+    names = ["turn_kind_spec_row", "turn_kind", "kind_spec", "spec_row", "blob_only", "gone_name"]
+    code, out = check(repo, " ".join(f"`{n}`" for n in names) + "\n")
+    assert (code, out) == (1, ["missing: gone_name (line 1)", "6 claims checked, 1 missing"])
+
+
+def test_a_new_name_beside_a_longer_one_is_found_as_a_whole_word(repo):
+    """`mail.send` stands in `mail.send.nowhere` as a whole word, `mail.send.now` does not."""
+    (repo / "row.py").write_text("mail.send.nowhere = 1\n")
+    _commit(repo, "row")
+    code, out = check(repo, "`mail.send` (new) and `mail.send.now` (new)\n")
+    assert code == 1
+    assert [line.split()[1] for line in out if line.startswith("exists:")] == ["mail.send"]
+
+
+def test_the_tree_is_searched_once_per_kind_of_claim(repo, tmp_path):
+    """A pass per missing name kept a large repo's plan check busy for minutes."""
+    trace = tmp_path / "trace.log"
+    plan = tmp_path / "plan.md"
+    plan.write_text(
+        "`gone_a` `gone_b` `gone_c`, `fresh_a` (new) `fresh_b` (new) `fresh_c` (new)\n"
+    )
+    subprocess.run(
+        [sys.executable, str(SCRIPT), str(plan), "--ref", "origin/main"],
+        cwd=repo,
+        env={**os.environ, "GIT_TRACE": str(trace)},
+        capture_output=True,
+        check=False,
+    )
+    assert trace.read_text().count("built-in: git grep") == 2
