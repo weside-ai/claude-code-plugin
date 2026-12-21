@@ -4238,6 +4238,161 @@ class TestPrune:
         assert capsys.readouterr().out.strip() == "pruned: none"
 
 
+OLD = "2026-10-20T10:00Z"
+FINISHED = {
+    "name": "lead-old",
+    "state": "parked",
+    "epic": "PROJ-1",
+    "keys": ["PROJ-2"],
+    "now": "all merged",
+    "updated_at": OLD,
+}
+
+
+def park(state_dir, *rows, moves=()):
+    """`rows` on the board beside its live lines, and one transitions row per `(key, state)`."""
+    data = board_of(state_dir)
+    data["sessions"] += rows
+    (state_dir / "board.json").write_text(json.dumps(data), encoding="utf-8")
+    with open(state_dir / "board-transitions.jsonl", "a", encoding="utf-8") as fh:
+        for key, to in moves:
+            fh.write(json.dumps({"key": key, "to": to, "ts": "2026-10-20T09:00:00Z"}) + "\n")
+
+
+def names(state_dir):
+    return [s["name"] for s in board_of(state_dir)["sessions"]]
+
+
+def removed(state_dir):
+    return [r for r in jsonl(state_dir / "board-transitions.jsonl") if r["to"] == "removed"]
+
+
+ALL_DONE = (("PROJ-1", "done"), ("PROJ-2", "done"))
+
+
+class TestPruneParkedLines:
+    def test_a_parked_line_of_a_finished_epic_goes_and_is_logged_whole(self, crewed, capsys):
+        park(crewed, FINISHED, moves=ALL_DONE)
+        assert go(crewed, "prune") == 0
+        assert names(crewed) == ["lead-12", "other"]
+        assert removed(crewed) == [
+            {
+                "session": "lead-old",
+                "to": "removed",
+                "reason": "finished: PROJ-1, PROJ-2 done",
+                "ts": "2026-11-03T10:00:00Z",
+                "by": "lead-12",
+                "line": FINISHED,
+            }
+        ]
+        assert "removed lead-old: finished: PROJ-1, PROJ-2 done" in capsys.readouterr().out
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"wake": "release with abc1234 is on prod"},
+            {"state": "idle"},
+            {"waiting_on": "machinery"},
+            {"name": "asker"},  # LIVE's open Q7
+            {"name": "Ada"},  # a member of the crew
+            {"updated_at": "2026-11-03T09:00Z"},
+            {"keys": ["PROJ-2", "PROJ-3"]},  # PROJ-3 is in review
+            {"epic": "PROJ-3"},
+            {"epic": None, "keys": None},
+        ],
+    )
+    def test_a_line_that_may_still_be_needed_stays(self, crewed, change):
+        row = {**FINISHED, **change}
+        park(crewed, row, moves=(*ALL_DONE, ("PROJ-3", "in_review")))
+        assert go(crewed, "prune") == 0
+        assert row["name"] in names(crewed) and removed(crewed) == []
+
+    def test_a_reopened_key_holds_the_line(self, crewed):
+        park(crewed, FINISHED, moves=(*ALL_DONE, ("PROJ-2", "in_progress")))
+        go(crewed, "prune")
+        assert "lead-old" in names(crewed)
+
+    def test_a_dash_is_no_trigger_and_keys_alone_suffice(self, crewed):
+        park(crewed, {**FINISHED, "epic": None, "wake": "—"}, moves=ALL_DONE)
+        go(crewed, "prune")
+        assert "lead-old" not in names(crewed)
+
+    def test_an_unread_epic_is_named_and_the_jira_file_settles_it(self, crewed, tmp_path, capsys):
+        park(crewed, FINISHED, moves=[("PROJ-2", "done")])
+        go(crewed, "prune")
+        assert "lead-old" in names(crewed)
+        assert "kept lead-old: no status for PROJ-1" in capsys.readouterr().out
+        tickets = tmp_path / "tickets.json"
+        tickets.write_text(json.dumps({"PROJ-1": "In Progress"}))
+        go(crewed, "prune", "--jira", str(tickets))
+        assert "lead-old" in names(crewed)
+        tickets.write_text(json.dumps({"PROJ-1": "Done"}))
+        go(crewed, "prune", "--jira", str(tickets))
+        assert "lead-old" not in names(crewed)
+
+    def test_the_ticket_wins_over_the_log(self, crewed, tmp_path):
+        park(crewed, FINISHED, moves=ALL_DONE)
+        tickets = tmp_path / "tickets.json"
+        tickets.write_text(json.dumps({"PROJ-2": "In Progress"}))
+        go(crewed, "prune", "--jira", str(tickets))
+        assert "lead-old" in names(crewed)
+
+    def test_another_write_removes_no_line(self, crewed):
+        park(crewed, FINISHED, moves=ALL_DONE)
+        assert go(crewed, "set", "now=phase 3") == 0
+        assert "lead-old" in names(crewed)
+
+
+class TestRemove:
+    def test_the_coordinator_removes_a_line_and_the_reason_is_logged(
+        self, crewed, monkeypatch, capsys
+    ):
+        row = {**FINISHED, "waiting_on": "machinery", "since": "2026-11-03T09:00Z"}
+        park(crewed, row)
+        pin(monkeypatch, "otto")
+        assert go(crewed, "remove", "--for", "lead-old", "--reason", "epic closed") == 0
+        assert names(crewed) == ["lead-12", "other"]
+        [entry] = removed(crewed)
+        assert (entry["session"], entry["reason"], entry["by"]) == (
+            "lead-old",
+            "epic closed",
+            "lead-12",
+        )
+        assert entry["line"] == row and "key" not in entry
+        assert waits(crewed)[-1]["duration_s"] == 3600
+        assert capsys.readouterr().out.strip() == "removed lead-old: epic closed"
+
+    def test_only_the_coordinator_removes_another_line(self, crewed, capsys):
+        park(crewed, FINISHED)
+        assert go(crewed, "remove", "--for", "lead-old", "--reason", "x") == 1
+        assert "only the coordinator" in capsys.readouterr().err
+        assert "lead-old" in names(crewed) and removed(crewed) == []
+
+    def test_a_session_removes_its_own_line_once_parked(self, crewed, capsys):
+        assert go(crewed, "remove", "--reason", "finished") == 1
+        assert "lead-12 is build" in capsys.readouterr().err
+        go(crewed, "set", "state=done")
+        assert go(crewed, "remove", "--reason", "finished") == 0
+        assert names(crewed) == ["other"]
+
+    def test_a_namesakes_line_is_not_the_callers(self, crewed, capsys):
+        data = board_of(crewed)
+        data["sessions"][0].update(state="parked", session_id="sid-else")
+        (crewed / "board.json").write_text(json.dumps(data))
+        assert go(crewed, "remove", "--reason", "finished") == 1
+        assert "another session of that name" in capsys.readouterr().err
+
+    @pytest.mark.parametrize(
+        "who, reason", [("nobody", "x"), ("lead-old", " "), ("lead-old", "a\nb")]
+    )
+    def test_a_refusal_writes_nothing(self, crewed, monkeypatch, who, reason):
+        park(crewed, FINISHED)
+        pin(monkeypatch, "otto")
+        before = (crewed / "board.json").read_bytes()
+        assert go(crewed, "remove", "--for", who, "--reason", reason) == 1
+        assert (crewed / "board.json").read_bytes() == before and removed(crewed) == []
+
+
 class TestSessionStamp:
     def test_set_stamps_updated_at_on_the_line(self, crewless):
         go(crewless, "set", "now=phase 3")
