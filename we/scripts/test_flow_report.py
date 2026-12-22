@@ -301,7 +301,7 @@ def test_questions_brakes_and_ready_rounds(tmp_path):
     r = rows["Question answer time"]
     assert (r["n"], r["median"], r["value"]) == (1, 2.0, "1 unanswered")
     r = rows["Brakes per day"]
-    assert (r["n"], r["value"]) == (4, "deny worker_rights_gate 0.2/d · brief 0.1/d")
+    assert (r["n"], r["value"]) == (4, "deny worker_rights_gate 0.3/d · brief 0.1/d")
     r = rows["Brake outcomes"]
     assert (r["n"], r["value"]) == (
         3,

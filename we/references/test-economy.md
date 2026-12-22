@@ -2,7 +2,7 @@
 name: test-economy
 description: Which tests a build worker writes — the leading question, extend before you add, the risk stagger, the two malformed kinds, the cheapest stage — and what the PR's test line shows. Shared by /we:develop, /we:ci-review, /we:plan-story and the acceptance lens.
 owner: hr
-review: 2026-12-02
+review: 2027-01-05
 ---
 
 # Test economy

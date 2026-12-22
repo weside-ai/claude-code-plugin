@@ -102,6 +102,9 @@ waits on whom, a wake window, a crew setting) is kept: its target is the crew fi
 (`.weside/crew.json`), the process L0 (`plugin:process/L0.md`) or the role file that sets it. Only a
 friction no file in the repo or the plugin could change is dropped.
 
+Ask in this order: can something go that causes the friction (`remove`)? Else a gate or a script? Last an
+instruction line.
+
 Map each to an entry: target file (path-bound rule > always-loaded instruction file > crew file or
 role file > `docs/` > plugin file, the L0 included), pattern (`gap` for a missing instruction, `remove` for one that did not help; otherwise the audit id it matches, e.g.
 `G2-volatile` for a line the code contradicts, `G2-conflict` for two files that disagree,
@@ -119,7 +122,7 @@ The entry body carries the proposed lines. Evidence line: `- <date> retro PR #<N
 ## Write
 
 1. Per finding, its key per the store reference § Inbox entry (stable keys: inbox, staging and
-   `LEDGER.md` on the same target file first); a target outside the repo is `target: ~/<path>`.
+   `LEDGER*.md` on the same target file first); a target outside the repo is `target: ~/<path>`.
    Every entry, new or a repeat, goes through `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/retro_write.py <dir> <body-file>`
    (the whole entry written to the scratchpad first): it creates the file exclusively or appends the evidence lines
    to the file that holds the key. Never `cat >` or the Write tool into the inbox: parallel writers of one broadcast

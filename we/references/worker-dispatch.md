@@ -116,6 +116,11 @@ plus its session id (§ Dev-only worker contract, **Signature**).
   `pytest tests/auth` · `## Limits and when to stop` no push, no migration; stop after the commit ·
   `Worker: AB-12-fix · started-by ab-master`.
 
+The build brief of a T2 story, or of a plan older than three days, also carries: "Before the first
+commit report to your starter: the size of the change measured on today's main (files, app lines)
+against the cap, every place where the plan and the code disagree (`path:line`), and the pins that are
+missing. Wait for the go. Above the cap you propose the cut; the starter decides it."
+
 `Tools and sources` carries pointers, not copied text: the worker reads the source itself.
 
 - Bad: a ticket host name typed from memory, or a walk's personas pasted from the last brief.
@@ -124,7 +129,7 @@ plus its session id (§ Dev-only worker contract, **Signature**).
   its instruments file, each by its path in the repo.
 
 Every denial of the worker rights brake is one line in `<state dir>/brakes.jsonl`
-(`worker_rights.brake_log`): the count of false alarms. A crash of the brake is a defect, not a
+(`worker_rights.brake_log`) whose `danger` says whether the refusal named a danger or only a form: the count of false alarms. A crash of the brake is a defect, not a
 brake: it fails open with one `crash` line (the exception's class, never its message), and denies only the hard items
 (`worker_rights.HARD`: secrets, deletion, a push to main or of a tag, a merge past the checks).
 `check` names a living session of the same key on stderr: a follow-up goes to it by `SendMessage`.
@@ -291,8 +296,8 @@ With a template, the Lead:
    steer. A steer is `SendMessage(to=<name>)`, as for a subagent. A steer that adds work asks for a
    one-line pickup reply; none within 25 min → stop the worker and start a fresh one
    from the full brief file, never a second steer (a worker that lost its brief answers no steer).
-4. Stops the worker with `worker_launch.py stop --name <name> --worktree <wt>` instead of
-   `TaskStop`, once its report is integrated or dropped, also after it ended: it removes the marker
+4. Reads `git log` and `git status` of the worker's tree (work it reported may be uncommitted or unpushed),
+   then stops the worker with `worker_launch.py stop --name <name> --worktree <wt>` instead of `TaskStop`, once its report is integrated or dropped, also after it ended: it removes the marker
    and the brief, then the worktree can go or the Lead can work in it.
 
 The plugin ships a launcher: `scripts/we-worker` (installed next to `wclaude` by
@@ -313,8 +318,8 @@ The hooks treat a session as the worker only when the marker names its session i
 working in the worker's tree is never one.
 
 The worker reports by one `SendMessage` to its `Lead:`; its plain text never reaches the Lead. The
-Stop hook `worker_report_gate.py` blocks a turn without that message. A worker never
-arms; it may run the ready merge line `arm_pr.sh` prints (the worker card).
+Stop hook `worker_report_gate.py` blocks a turn without that message. A worker
+arms only when its brief says `PR owner: worker`; it may run the ready merge line `arm_pr.sh` prints (the worker card).
 
 ## Dev-only worker contract
 

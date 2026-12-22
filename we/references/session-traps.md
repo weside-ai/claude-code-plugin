@@ -77,8 +77,8 @@ cards point here instead of repeating them.
 
 ## Commands and processes
 
-- **Long commands write to a file, not a pipe.** The harness backgrounds a command that runs longer
-  than a few seconds, so a `| tail` or `| grep` loses the output: redirect (`cmd > out.txt 2>&1`) and
+- **Long commands write to a file, not a pipe.** A foreground Bash call moves to the
+  background at its timeout, 120 s by default (measured 22.12. on Claude Code 2.1.354), so a `| tail` or `| grep` loses the output: redirect (`cmd > out.txt 2>&1`) and
   read the file.
 
 ## Gates and checks you build

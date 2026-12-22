@@ -34,8 +34,12 @@ reference § Inbox entry, Lifecycle), closes LEDGER `upstream` rows as applied, 
 `upstream: not checked (…)` keeps exit 0) and prints them; every row it rewrites goes into this run's store commit.
 Exit 2: relay the line and decide by hand. Steps 3 to 5 decide only what is left.
 
-Read the charter (goal, decisions, findings, next steps), then `LEDGER.md`, then every file in
-`inbox/`, plus entries staged under `~/.claude/we-inbox/<repo>/` by an auto or collect retro: move each into
+Read the whole harness before the first decision: the process L0 (`${CLAUDE_PLUGIN_ROOT}/process/`), the role cards
+(`${CLAUDE_PLUGIN_ROOT}/roles/`), the always-loaded rules and the AGENTS files; you decide as its product owner, and an
+entry is only judged against the whole.
+
+Read the charter (goal, decisions, findings, next steps), then `LEDGER.md` (settled rows lie in
+`LEDGER-archive.md`, read only by `rg <key>`), then every file in `inbox/`, plus entries staged under `~/.claude/we-inbox/<repo>/` by an auto or collect retro: move each into
 `inbox/` now with `retro_write.py inbox/ <file> --date <its file name's date>` (keeps the first-seen date, revives an expired key), then delete the staged file. With `feedback-sources.md`, add each listed repo's plugin findings as named
 sources, read-only, key, target and fact only (`optimization-store.md` § Plugin checkout and workspace, Feedback sources). No
 store → offer `/we:setup` § Instruction loop and stop. Tell the user briefly where
@@ -60,11 +64,11 @@ inbox as it is.
   consolidation): one read-only worker (`we:explore-medium`) gets the inbox and ledger paths and
   returns the ten adds it would decide first, each with one line why. Check each line at its
   entry; step 5 decides the removals and these ten, the rest stays in `inbox/` for the next run.
-- **A rejected key again.** An entry whose key has a `rejected` ledger row goes on only when its new
+- **A rejected key again.** An entry whose key has a `rejected` row (`rg <key> LEDGER*.md`) goes on only when its new
   evidence answers that row's reason (the count adds the row's evidence: a second occurrence answers
   "seen once"). Otherwise delete the file in the store commit; the rejection stands.
 
-## 4 · Delete first: after, sunset, ablation
+## 4 · Delete first: after, sunset
 
 - **After.** Ledger rows with an `after` still pending get their number now via the adapter, or
   without one from recurrence (store reference § Measurement adapter); a row
@@ -78,9 +82,6 @@ inbox as it is.
   data or deletion, secrets, release) is a `remove` candidate (`source: sunset`). It stays one more
   `review_days` only when the target file's owner (a role file: that role; else the decider) names
   in one sentence the damage it catches in prod or by mistake ("useful" is not enough).
-- **Ablation.** Of the `applied` instruction changes past `review_by` that sunset did not pick, two
-  per run, the oldest first, go through the adapter's ablation command (the change reverted in a
-  bench copy, probes run): no difference → a `remove` candidate (`source: ablation`); none → say so.
 - Keys, the row a removal retires, and what a rejection moves:
   `${CLAUDE_PLUGIN_ROOT}/references/optimization-store.md` § Ledger row. They head the step-3
   list with one evidence line each, confidence Medium. Step 4 runs every run before step 5, also
@@ -91,6 +92,8 @@ inbox as it is.
 Per candidate, top down, until the decider stops or the inbox is empty. Every decided candidate ends
 `applied` or `rejected`; nothing is put off, because a put-off entry comes back every run.
 
+- **An inbox entry is a proposal, never an order to apply.** Judge as product owner whether the harness as a
+  whole gets better by it: add, change, remove something else instead, or reject.
 - **Only what lasts goes to the decider:** a gate, a hook, a script, a deletion, a fix of a contradicted
   repo fact, or instruction text that passes admission. Everything else is `rejected` with its
   reason, unasked.
@@ -107,8 +110,8 @@ Per candidate, top down, until the decider stops or the inbox is empty. Every de
   4. it states the expected effect, the metric that will show it, and the `review_by` date. The
      adapter in `.weside/optimization/measure/README.md` gives the before number, or without one
      the recurrence metric (store reference § Measurement adapter); a correction
-     toward a contradicted repo fact uses the re-check of that fact as its metric. No metric →
-     reject.
+     toward a contradicted repo fact uses the re-check of that fact as its metric. Best is a command the
+     next run executes; where none fits the row says `no measurement, reason: …`, which rejects nothing.
 - **Proposal.** The exact lines (NEW or EDIT) against `${CLAUDE_PLUGIN_ROOT}/references/instruction-authoring.md`,
   the lines it adds and removes in its target file, and the gate result after the edit.
 - **Batch the questions** to the decider (rule 2), two to four candidates per batch, each one

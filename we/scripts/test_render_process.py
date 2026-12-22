@@ -113,7 +113,7 @@ def test_owners_decide_cut_and_fence_and_the_release_names_the_manual_rc():
     text = rp.render_l0(generic())
     assert (
         "- An owner decides cut and fence questions of their area unless a new outcome, money, law"
-        " or the vision\n  is touched; a board line records it and Hal may overturn it.\n"
+        " or the vision\n  is touched; Hal may overturn it.\n"
     ) in text
     release = text.split("## Release", 1)[1].split("\n## ", 1)[0]
     assert "The RC train is the repo's scheduled job" in release and "else cut by hand." in release
@@ -375,7 +375,6 @@ def test_the_master_card_carries_the_effort_rule():
         "use a read-only\n  subagent for a wide read or a review",
         "give a story to one worker (the default)",
         "two to\n  four workers only for independent chunks",
-        "Multi-agent work costs ~15\u00d7 the tokens.",
         "Parked, you end your process instead of idling with your context",
     ):
         assert phrase in card, phrase
@@ -580,18 +579,19 @@ def test_serves_counts_the_reserve(tmp_path, monkeypatch):
 
 
 SECURITY = HERE / "fixtures" / "crew-v2-security.json"
-# one line: on call (woken, not running); a worker with its card reviews each card hit
+# one line: on call (woken, not running); where a card hit's review is described
 SECURITY_LINE = (
-    "  - {security} owns its label, runs on call; a worker with its card reviews each card hit."
+    "  - {security} owns its label, runs on call; card hits: `worker-dispatch.md` § Card worker."
 )
 BOUND_SECURITY_LINE = (
-    "  - Bo owns its label, runs on call; a worker with its card reviews each card hit."
+    "  - Bo owns its label, runs on call; card hits: `worker-dispatch.md` § Card worker."
 )
 TRUST_LINE = (
-    "- On a card hit (`trust-loosening`, `brake-review`): a read-only subagent with {security}'s "
-    "card reviews the head (no worktree, no slot; `worker-dispatch.md` § Card worker), you post its "
-    "file as a PR comment; auto-merge does not wait on it; on a one-way PR it goes to {human} with "
-    "the T2 panel."
+    "- On a card hit (`trust-loosening`, `brake-review`): the review with {security}'s card per `worker-dispatch.md` "
+    "§ Card worker, you post its file as a PR comment. On a T2 diff that changes app code you start it "
+    "when the PR opens, so its file is read before the merge; it never holds a green PR longer than "
+    "the card runs, and a tests-only or docs-only hit does not wait. On a one-way PR it goes to "
+    "{human} with the T2 panel."
 )
 
 
@@ -660,11 +660,7 @@ def test_an_optional_role_token_with_a_fallback_keeps_its_line():
 def test_the_master_card_carries_the_trust_loosening_order_only_when_bound():
     assert TRUST_LINE in (rp.ROLES / "master.md").read_text(encoding="utf-8")
     with_owner = rp.render_card(bound(), "master")
-    assert (
-        "- On a card hit (`trust-loosening`, `brake-review`): a read-only subagent with Bo's "
-        "card reviews the head (no worktree, no slot; `worker-dispatch.md` § Card worker), you post "
-        "its file as a PR comment; auto-merge does not wait on it;" in with_owner
-    )
+    assert TRUST_LINE.replace("{security}", "Bo").split("{human}")[0] in with_owner
     assert "trust-loosening" not in rp.render_card(generic(), "master")
 
 
@@ -676,10 +672,10 @@ def test_the_security_card_names_label_lens_review_and_signature(crew):
         "Where the crew's `t2_panel` names a `security` lens, keep its question file current",
         "Never hold up a two-way diff that touches auth beyond the card's verdict.",
         "keep its question file current and sample every 5th verdict post hoc.",
-        "A card hit (`trust-loosening`, `brake-review`, every one-way PR) is reviewed by a fresh "
-        "worker its master starts with this card",
+        "A card hit (`trust-loosening`, `brake-review`, every one-way PR) is reviewed "
+        "with this card per `worker-dispatch.md` § Card worker",
         "a BLOCKING becomes a board item for Hal.",
-        "the card version (`worker-dispatch.md` § Card worker);",
+        "why it still holds and the card version;",
         "A case without precedent it escalates to you undecided",
     ):
         assert phrase in card, phrase

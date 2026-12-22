@@ -285,9 +285,8 @@ A worker briefed `PR owner: worker` runs steps 2–3 and its fix rounds; you act
     `refused: head moved` → run it again on the new head; any other line → report it.
   - A code PR with a `plan: waits for <docs PR> and Selected` line (§ Build) is armed only once that
     docs PR merged and the story is Selected and pulled; no check holds it until then.
-  - **Card hit** (and every one-way PR): start a security card worker on the head
-    (`<KEY>-card`, `worker_launch.py launch --utility`, `references/worker-dispatch.md` § Worker launch
-    backend; brief per § Card worker there); it writes its verdict to a file, you post it
+  - **Card hit** (and every one-way PR): start the security card review on the head when the PR
+    opens, per `references/worker-dispatch.md` § Card worker; it writes its verdict to a file, you post it
     unchanged. It is input for the people who read the PR, not a condition of the arm.
   - **One-way:** post the T2 panel and the card verdict, then post the merge question yourself with
     the PR link, the class and both verdicts:

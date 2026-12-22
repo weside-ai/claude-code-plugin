@@ -237,6 +237,16 @@ class TestRefusals:
         assert len(world.transitions()[0]["pr"]) == 2
         assert "merged (PRs #7, acme/lib#3)" in capsys.readouterr().out
 
+    def test_a_title_that_counts_phases_holds_until_the_last_one(self, world, capsys):
+        """A story shipped its phases as PRs of one repo and package; closing after the first would
+        have moved it half built."""
+        world.worker()
+        world.gh["prs"]["acme/app"][0]["title"] = f"{KEY}: server seam (phase 1 of 2)"
+        world.save()
+        assert close(KEY) == 1
+        assert "held: phase 2 of 2 open" in capsys.readouterr().out
+        assert world.transitions() == []
+
     def test_an_unbuilt_phase_holds_in_review(self, world, capsys):
         """A two-phase story went In Review on its first PR. Red arm: the move on PR #7 alone."""
         world.write(

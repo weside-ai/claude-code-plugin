@@ -138,7 +138,7 @@ this section, never between. A fork or a `scope change:` line still ends you wit
 2. **Land** per `${CLAUDE_PLUGIN_ROOT}/references/plan-commit.md` steps 4–5 from your own tree (a worktree off
    the default branch, so no scratch tree): its `check-plan-identifiers.py` is the check of your code claims,
    no other pass follows. By push, `plan_push.py` exits 0. The PR way: open the docs PR, send its URL to your
-   starter in one line (a worker never arms; the starter does), and wait in the background with
+   starter in one line (who arms: that step), and wait in the background with
    `watch-pr-checks.sh <PR> --until-merged` for `merged`.
 3. **Panel, only for a risk plan.** Try step 5 first: `board.py select` takes a plan whose computed tier is
    `T0` without a panel. Refused in group `lenses`: Skill tool, skill `we:lens`, args `ready <KEY>`; you run its steps.

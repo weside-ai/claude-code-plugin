@@ -31,7 +31,8 @@ One writer for "this story's build is over". In the order it runs:
    moves the ticket itself (with a crew file by the printed `board.py move`, a hand move in the
    transitions log). **An unbuilt phase** (`unbuilt_phase`): with two or more phases in the
    checkout's repo, each needs a merged PR whose merge commit touches one of its paths; a phase
-   without paths, and a merge commit git cannot read (named), count as built.
+   without paths, and a merge commit git cannot read (named), count as built. A merged PR whose title
+   says `phase <n> of <m>` holds until every phase up to m has one.
 3. **Teardown** (`--keep-worktrees` skips it). A worktree is the story's when its launcher marker
    names the key, or its branch is the head branch of one of the story's PRs or carries the key
    as a whole token. Each one stays, named, when it is the caller's own tree, a living session
@@ -711,6 +712,9 @@ def _given(key: str, ref: str, ctx: dict) -> dict:
     return given
 
 
+_TITLE_PHASE = re.compile(r"\bphase (\d{1,2}) (?:of|von) (\d{1,2})\b", re.IGNORECASE)
+
+
 def _own_phase(phase, own: str) -> bool:
     if not phase.repo:
         return True
@@ -719,7 +723,14 @@ def _own_phase(phase, own: str) -> bool:
 
 
 def unbuilt_phase(key: str, ctx: dict, merged: list) -> str | None:
-    """The held line for the first own-repo phase no merged PR's merge commit touches, or None."""
+    """The held line for the first phase the merged PRs' titles leave open (`phase 1 of 2`), else for
+    the first own-repo phase no merged PR's merge commit touches, or None."""
+    named = [_TITLE_PHASE.search(p["title"]) for p in merged]
+    of = max((int(m.group(2)) for m in named if m), default=0)
+    built = {int(m.group(1)) for m in named if m}
+    still = next((n for n in range(1, of + 1) if n not in built), None)
+    if still is not None:
+        return f"held: phase {still} of {of} open"
     own = [p for p in ctx.get("phases") or [] if _own_phase(p, ctx["own"])]
     if len(own) < 2:
         return None
