@@ -87,7 +87,7 @@ The quoted line, why it no longer fits, and the proposed replacement text.
   of the existing file (`ls inbox/*-<key>.md`); it never creates a second file. The repeat count is
   the number of evidence lines across every file carrying the key; it is the entry's weight.
 - **Pattern ids** reuse the prompt-audit taxonomy that ships with Claude Code (`claude-api` skill,
-  `shared/prompt-audit.md`): `G1a`–`G1f`, the Group 2 rows as `G2-verbose`, `G2-freedom`,
+  `shared/prompt-audit.md`): `G1a`–`G1i`, the Group 2 rows as `G2-verbose`, `G2-freedom`,
   `G2-recency`, `G2-volatile`, `G2-conflict`, `G2-time`, `G2-history`, `G2-triggers`, then `G3`,
   `G4`. Six ids sit outside it: `gate:<check>` for a gate violation, `guideline-changed` for a
   changed source, `gap` for a missing instruction (action `add`), `remove` (below), `sunset` and `ablation` for a

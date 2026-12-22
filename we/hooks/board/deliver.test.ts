@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
-import { answerLines, askerName, askerText, BUSY_MAX_MS, deliveryLine, isFinal, keyOf, ledgerState, markerRows, noticeMatches, rebuildWaits, transcriptVerdict, versionAtLeast, writerNote } from './deliver'
+import { answerLines, askerName, askerText, brokenDelivery, BUSY_MAX_MS, deliveryLine, isFinal, keyOf, ledgerState, markerRows, noticeMatches, rebuildWaits, transcriptVerdict, versionAtLeast, writerNote } from './deliver'
 import type { Awaiting } from './deliver'
 
 type T$ = Parameters<TestBody>[0]
@@ -956,22 +956,19 @@ test('rebuildWaits: any request still owed blocks a new one; a stored or refused
 })
 
 // `board.answer_to: asker` (stamped on the question by board.py ask): the asker gets the answer
-// directly, the coordinator only a copy line; a gone asker's starter comes before the routing line.
+// directly, the coordinator nothing; a gone asker's starter comes before the routing line.
 const directBoard = (starter?: string) =>
   boardOf({
     owner_queue: [{ id: 'Q1', session: 'asker', key: 'PROJ-40', since: '2026-11-03', answer_to: 'asker', ...(starter ? { starter } : {}) }],
   })
 
-test('answer_to asker: the asker gets the answer and the coordinator one copy line', async ($, on) => {
+test('answer_to asker: the asker gets the answer and the coordinator nothing', async ($, on) => {
   const { clock, h } = await coordinator($, on, { board: directBoard('lead') })
   await h.click({ id: 'Q1', answer: 'accept', ts: iso(T0 + 1_000), session: 'foxy' })
   await clock.advance(3_000)
   expect(h.sent).toEqual([{ to: 'asker', text: 'Q1: proposal accepted (answered from the board pane in foxy)' }])
-  expect(h.submitted).toEqual(['Q1: accept — copy for the queue; the answer goes to asker directly, do not relay it (answered from the board pane in foxy)'])
-  expect(h.rows('Q1').map(r => [r.role, r.delivered])).toEqual([
-    ['asker', true],
-    ['coordinator', true],
-  ])
+  expect(h.submitted).toEqual([])
+  expect(h.rows('Q1').map(r => [r.role, r.delivered])).toEqual([['asker', true]])
 })
 
 test('answer_to asker: a gone asker hands the answer to its starter, the coordinator routes nothing', async ($, on) => {
@@ -1050,6 +1047,26 @@ test('answer_to asker: a Follow-up whose asker is gone and has no starter leaves
   await clock.advance(9_000)
   expect(h.submitted.some(t => t.includes('talk to'))).toBe(false)
   expect(h.submitted.filter(t => t.includes('did not reach asker'))).toHaveLength(1)
+})
+
+test('two failed deliveries in a row are a broken delivery, a delivered one ends it, an owner copy says nothing', () => {
+  const row = (id: string, role: string, min: number, delivered: boolean, reason?: string) =>
+    JSON.stringify({ id, answer_ts: iso(T0), to: 'x', role, click_ts: iso(T0), ts: iso(T0 + min * 60_000), delivered, ...(reason ? { reason } : {}) })
+  const broken = (...rows: string[]) => brokenDelivery(ledgerState(rows.join('\n')).rows)
+  const noSession = '$.session.send is not available in this mode'
+  const first = [row('Q1', 'asker', 0, true), row('Q2', 'asker', 1, false, noSession)]
+  expect(broken(...first)).toBeUndefined()
+  expect(broken(...first, row('Q2', 'owner', 2, false, 'gone'))).toBeUndefined()
+  const second = [...first, row('Q2', 'route', 3, false, 'not stored after a resubmit')]
+  expect(broken(...second)).toEqual({ since: iso(T0 + 60_000), reason: 'not stored after a resubmit' })
+  expect(broken(...second, row('Q3', 'asker', 4, true))).toBeUndefined()
+})
+
+test('the pane head says since when the delivery is broken and why', async ($, on) => {
+  const row = (id: string, min: number) => JSON.stringify({ id, answer_ts: iso(T0), to: 'x', role: 'asker', click_ts: iso(T0), ts: iso(T0 - min * 60_000), delivered: false, reason: 'no session' })
+  const { ui } = await paneIn($, on, { ledger: [EPOCH.trim(), row('Q1', 5), row('Q2', 3)].join('\n') })
+  expect(await ui.find({ type: 'Text', text: /delivery broken since .* UTC \(no session\)/ })).toBeDefined()
+  await ui.unmount()
 })
 
 test('transcriptVerdict without a seen mark: the stored prompt counts, anything else is lost, never busy', () => {

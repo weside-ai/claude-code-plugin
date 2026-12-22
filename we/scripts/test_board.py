@@ -177,6 +177,7 @@ def test_a_relative_crew_board_file_is_read_beside_the_crew_file(tmp_path, monke
 
 import fcntl  # noqa: E402
 import os  # noqa: E402
+import shlex  # noqa: E402
 import shutil  # noqa: E402
 from datetime import datetime, timedelta, timezone  # noqa: E402
 
@@ -1341,6 +1342,34 @@ class TestMergeQuestion:
         assert board_of(crewless)["owner_queue"][-1]["checks"] == (
             "required checks: none reported by gh"
         )
+
+    @pytest.mark.parametrize(
+        ("ask", "ref"),
+        [
+            ("Shall I merge PR #5 now?", "5"),
+            (f"The migration is reviewed. Merge {PR_URL}?", PR_URL),
+            ("Darf ich o/r#5 mergen?", "o/r#5"),
+            ("Soll PR 5 jetzt mergen?", "5"),
+        ],
+    )
+    def test_a_merge_asked_without_its_flags_prints_the_complete_command(
+        self, crewless, capsys, ask, ref
+    ):
+        """Q1783: the owner's yes posted no go, and the same merge went to the owner again."""
+        before = board_of(crewless)["owner_queue"]
+        assert go(crewless, *ask_argv(), "--ask", ask) == 1
+        err = capsys.readouterr().err
+        call = next(x for x in err.splitlines() if "corrected call: " in x)
+        argv = shlex.split(call.split("corrected call: board.py ", 1)[1])
+        assert argv[argv.index("--ask") + 1] == ask
+        assert argv[argv.index("--cause") + 1] == "merge-go"
+        assert argv[argv.index("--pr") + 1] == ref and "--one-way" in argv
+        assert board_of(crewless)["owner_queue"] == before
+
+    def test_a_question_that_only_reports_a_merge_is_asked(self, crewless):
+        answer_with(crewless, CLEAR)
+        ask = "PR #5 is merged. Shall the banner go live today?"
+        assert go(crewless, *ask_argv(), "--ask", ask) == 0
 
     def test_one_way_without_merge_go_is_refused(self, crewless, capsys):
         assert go(crewless, *ask_argv(), "--one-way", "money") == 1
@@ -3162,13 +3191,36 @@ class TestCheck:
             'drift: PROJ-3 jira "In Review" board selected',
         ]
 
-    @pytest.mark.parametrize("content", [None, "{not json", '["PROJ-1"]', '{"PROJ-1": 3}'])
+    @pytest.mark.parametrize(
+        "export",
+        [
+            [{"key": KEY, "status": "In Progress"}, {"key": "PROJ-3", "status": "Backlog"}],
+            {
+                "issues": [
+                    {"key": KEY, "fields": {"status": {"name": "In Progress"}}},
+                    {"key": "PROJ-3", "status": {"name": "Backlog"}},
+                ]
+            },
+        ],
+    )
+    def test_a_ticket_export_lists_only_the_rows_that_differ(self, moving, capsys, export):
+        with_row(moving, KEY, "in_review")
+        path = moving / "export.json"
+        path.write_text(json.dumps(export), encoding="utf-8")
+        assert act(moving, "check", "--tickets", str(path)) == 1
+        assert capsys.readouterr().out.splitlines() == [
+            f'drift: {KEY} jira "In Progress" board in_review'
+        ]
+
+    @pytest.mark.parametrize(
+        "content", [None, "{not json", '["PROJ-1"]', '[{"key": "PROJ-1"}]', '{"PROJ-1": 3}']
+    )
     def test_an_unusable_snapshot_is_exit_2(self, moving, capsys, content):
         path = moving / "jira.json"
         if content is not None:
             path.write_text(content, encoding="utf-8")
         assert act(moving, "check", "--jira", str(path)) == 2
-        assert "board.py check: --jira" in capsys.readouterr().err
+        assert "board.py check: --tickets" in capsys.readouterr().err
 
 
 class TestTransitionsLog:
@@ -4716,6 +4768,25 @@ def test_blocked_keeps_the_id_of_a_live_session_sharing_the_name(crewed, capsys)
     assert go(crewed, "blocked", WORKER, "--kind", "permission", "--starter", "lead-12") == 0
     assert line_of(crewed, WORKER)["session_id"] == "sid-a"
     assert "/rename" in capsys.readouterr().err
+
+
+def test_the_coordinator_restamps_its_line_after_a_restart_under_another_name(crewed, capsys):
+    """20.12.: a dead registration kept the coordinator's name, the new session ran as `Otto (2)`
+    and its line kept the dead id."""
+    name = board.crew_mod.deliverer(board.load_crew())
+    data = board_of(crewed)
+    data["sessions"] = [{"name": name, "session_id": "dead"}, {"name": "other", "session_id": "x"}]
+    (crewed / "board.json").write_text(json.dumps(data), encoding="utf-8")
+    pin_env = {"WESIDE_COMPANION": name, "WE_ROLE": "master"}
+    with pytest.MonkeyPatch.context() as mp:
+        for key, value in pin_env.items():
+            mp.setenv(key, value)
+        assert go(crewed, "set", "--for", name, "session_id=self") == 0
+        assert line_of(crewed, name)["session_id"] == "sid-12"
+        for argv in (("--for", "other", "session_id=self"), ("--for", name, "session_id=dead")):
+            assert go(crewed, "set", *argv) == 1
+        assert "coordinator's own line" in capsys.readouterr().err
+    assert line_of(crewed, "other")["session_id"] == "x"
 
 
 def test_set_folds_a_duplicate_line_of_the_same_session(crewless):

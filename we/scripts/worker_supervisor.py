@@ -24,7 +24,9 @@ holding the row by its session id (a starting background row lists no pid yet):
 - a worker idle (`state` `idle` or `done`, or a window worker's `status` `idle`) after a turn that
   sent its marker's starter no report (`hooks/worker_report_gate.py`'s `reported` false; the gate
   lets the second stop pass) for `workers.unreported_notify_minutes` (default 5) gets one line to its
-  starter, once per turn: `<name> idle since <HH:MM> UTC without a report: <its last text line>`;
+  starter, once per turn: `<name> idle since <HH:MM> UTC without a report: <its last text line>`,
+  with `, <n> background task(s) running` after `report` while its job still runs one
+  (`tasks_in_flight`: it may only wait on its CI watcher);
   a worker whose process ends with no end reason and no report gets `<name> ended without a
   report: <its last text line>` instead, unless the idle line already named that turn. Both go over
   the inbox socket, else as a board news item: a report left as plain text reached its starter
@@ -490,9 +492,11 @@ class Idle:
         self.quiet_said.add(turn)
         hhmm = dt.datetime.fromtimestamp(self.quiet_since, dt.timezone.utc).strftime("%H:%M")
         why = last_line(self.projects, self.sid) or "no text line"
+        tasks = tasks_in_flight(self.jobs, row)
+        waits = f", {tasks} background task(s) running" if tasks else ""
         self.tell(
             f"unreported-{int(self.quiet_since)}",
-            f"{self.name} idle since {hhmm} UTC without a report: {why}",
+            f"{self.name} idle since {hhmm} UTC without a report{waits}: {why}",
         )
 
     def ended_unreported(self) -> None:

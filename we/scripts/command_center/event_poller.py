@@ -411,6 +411,7 @@ class Poller:
             due=due,
             sessions=self.sessions,
             key_rx=epic_owner.key_rx(self.crew),
+            ledger=self.ledger(),
         )
         found = rnd.run_all() if self.block is not None else []
         resolver = self.resolver(block, found)
@@ -481,6 +482,11 @@ class Poller:
         write_json(self.dir / "heartbeat.json", beat)
         self.log(f"round events={len(rows)} delta={len(delta)} errors={len(rnd.errors)}")
         return beat
+
+    def ledger(self) -> Path:
+        """The delivery ledger beside the crew's board (``board-deliveries.jsonl``)."""
+        board = crew_mod.resolve_board(self.root, self.env)
+        return board.with_name(f"{board.stem}-deliveries.jsonl")
 
     def resolver(self, block: dict, found: list) -> epic_owner.Resolver | None:
         """The round's view of board and snapshot, only when a found kind routes to its master."""

@@ -16,6 +16,10 @@ the Lead; a turn that sent no `SendMessage` to it is blocked once with the repor
     else in the transcript's first prompts) makes the worker its PR's owner: the report's last line
     is then one of the three end lines (`END_LINES`, `references/worker-dispatch.md` § PR-carrying
     worker), because the starter acts on that line alone. Any other last line blocks once.
+  * Background work the transcript leaves open (`question_gate.running_work`: a CI watcher, a
+    Monitor, an async agent) passes: the turn ends to wait for its notification, as
+    `/we:ci-review` § 4 orders, and the report comes in a later turn. A turn that ends for good
+    beside a leftover process is named to the starter by `worker_supervisor.py`.
   * Deterministic, no LLM judgement: a Stop prompt hook would run on every stop of every session.
   * `stop_hook_active` passes (one block per stop); every read error passes (fail-open).
 """
@@ -154,14 +158,18 @@ def reported(transcript: str, lead: str) -> bool:
     return last_report(transcript, lead) is not None
 
 
-def decide(payload: dict) -> str | None:
+def decide(payload: dict) -> str | None:  # noqa: PLR0911
     if payload.get("stop_hook_active") or payload.get("agent_id"):
         return None
     marker = worker_marker(payload)
     if not marker or not marker.get("lead") or not payload.get("transcript_path"):
         return None
+    from question_gate import running_work  # noqa: PLC0415
+
     lead = str(marker["lead"])
     try:
+        if running_work(payload["transcript_path"]):
+            return None  # it waits on a notification: neither its report nor its end line is due
         sent = last_report(payload["transcript_path"], lead)
         if sent is None:
             return BLOCK.format(lead=lead)

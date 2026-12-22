@@ -1237,14 +1237,16 @@ def brake_rows(brakes: list, since: datetime, until: datetime, src: str) -> list
 
 def outcome_row(brakes: list, since: datetime, until: datetime, src: str) -> dict:
     """``Brake outcomes``: per brake type in the window, how many of its lines a later ``outcome``
-    line judged ``danger: yes`` (the danger was there) or ``no`` (a false alarm), and how many no
-    one judged. An outcome counts in the window of its own ``ts``; ``n`` is the judged count."""
+    line judged ``danger: yes`` (the danger was there) or ``no`` (a false alarm), a ``deny`` line that
+    carries the gate's own ``danger`` counts at once, and how many no one judged. An outcome counts in the window of its own ``ts``; ``n`` is the judged count."""
     in_window = [b for b in brakes if (t := parse_ts(b.get("ts"))) and since <= t <= until]
     brakes_by = Counter(b.get("type") for b in in_window if b.get("type") != "outcome")
     judged: dict = {}
     for b in in_window:
         if b.get("type") == "outcome" and b.get("danger") in ("yes", "no"):
             judged.setdefault(b.get("kind"), Counter())[b["danger"]] += 1
+        elif b.get("type") == "deny" and isinstance(b.get("danger"), bool):  # the gate's own word
+            judged.setdefault("deny", Counter())["yes" if b["danger"] else "no"] += 1
     parts = []
     for kind in sorted(set(brakes_by) | set(judged), key=str):
         c = judged.get(kind, Counter())

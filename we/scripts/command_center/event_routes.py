@@ -44,7 +44,8 @@ over the board (``epic_owner.py``); every crew may name it. Without a running ma
 lands in the coordinator's delta with the epic (``event_poller.py``).
 
 Routing (``targets``): a kind goes to the targets of its route; ``poll_error`` and
-``config_error`` go to ``machinery`` when no route names them; ``pr_run_queued_long`` without a
+``config_error`` go to ``machinery`` when no route names them, ``delivery_broken`` to the
+``coordinator`` with a push; ``pr_run_queued_long`` without a
 route of its own goes to ``epic_master`` as a digest (``FALLBACK``, ``DIGEST_FALLBACK``): the
 pull request's master acts on its own queue, like the other ``pr_*`` kinds; one without a story
 (a fork, a branch without a key) takes the ``run_queued_long`` route instead (``route_kind``). ``damage`` is true for a kind of
@@ -111,7 +112,9 @@ FALLBACK = {
     "poll_error": ["machinery"],
     "config_error": ["machinery"],
     "pr_run_queued_long": [EPIC_MASTER],
+    "delivery_broken": ["coordinator"],
 }
+PUSH_FALLBACK = ("delivery_broken",)  # pushed without a route: the board itself is the broken way
 DIGEST_FALLBACK = ("pr_run_queued_long",)  # without a route of its own: the fallback, as digest
 
 
@@ -171,6 +174,7 @@ def validate(block: Any, crew: dict[str, Any] | None) -> dict[str, Any]:  # noqa
     if not isinstance(contexts, list) or not all(isinstance(c, str) and c for c in contexts):
         raise EventsError("events: sources.rc.status_contexts must be a list of status contexts")
     _validate_sessions(sources.get("sessions"))
+    _validate_rate_limit(sources.get("rate_limit"))
     _validate_prod_release(sources.get("prod_release"))
     out["push"] = _validate_push(out.get("push"))
     routes = {} if out.get("routes") is None else out["routes"]
@@ -261,6 +265,16 @@ def _validate_sessions(cfg: Any) -> None:
         raise EventsError("events: sources.sessions.waiting must be a list of waiting states")
 
 
+def _validate_rate_limit(cfg: Any) -> None:
+    if cfg is None or isinstance(cfg, bool):
+        return
+    below = cfg.get("below", 1) if isinstance(cfg, dict) and set(cfg) <= {"below"} else None
+    if not isinstance(below, int) or isinstance(below, bool) or below < 1:
+        raise EventsError(
+            "events: sources.rate_limit must be true or {below: <whole number >= 1>}"
+        )
+
+
 def _validate_prod_release(cfg: Any) -> None:
     if cfg is None:
         return
@@ -326,7 +340,8 @@ def sessions_interval(block: dict[str, Any]) -> int | None:
 
 
 def push(block: dict[str, Any], kind: str) -> bool:
-    return bool(((block.get("routes") or {}).get(kind) or {}).get("push"))
+    route = (block.get("routes") or {}).get(kind)
+    return kind in PUSH_FALLBACK if route is None else bool(route.get("push"))
 
 
 def route_kind(block: dict[str, Any], kind: str, fields: dict[str, Any] | None = None) -> str:
@@ -495,7 +510,11 @@ def line(row: dict[str, Any]) -> str:  # noqa: PLR0911, PLR0912
         n = _int(f.get("number"))
         return f"new issue {repo}#{n} · {GH}/{repo}/issues/{n}"
     if k == "rate_limit":
-        return f"rate_limit core remaining {_int(f.get('remaining'))}"
+        back = " · recovered" if f.get("recovered") else ""
+        return f"rate_limit core remaining {_int(f.get('remaining'))}{back}"
+    if k == "delivery_broken":
+        since = str(f.get("since") or "")[:16].replace("T", " ")
+        return f"board delivery broken since {since} UTC ({f.get('reason')})"
     if k == "poll_error":
         return f"poll error: {_int(f.get('count'))} failures · " + " · ".join(
             str(x) for x in f.get("first") or []

@@ -96,8 +96,12 @@ wait_min}``)
     ``kubectl get jobs,deployments`` (read only, only when the kubeconfig file exists): a Job not
     owned by a CronJob whose ``Failed`` condition turned true within 24 h, a Deployment whose
     ``Progressing`` condition has reason ``ProgressDeadlineExceeded`` (once per generation).
-``rate_limit`` (``rate_limit: true``)
-    Hourly, the bot token's ``core.remaining``.
+``rate_limit`` (``rate_limit: true`` or ``{below}``)
+    Hourly the bot token's ``core.remaining`` is read; it is an event only under ``below`` (default
+    1000), and once when it is back above.
+``delivery_broken`` (always on; ``ledger``, the crew's ``board-deliveries.jsonl``)
+    The board's answers reach nobody: the newest deliveries failed two or more times in a row
+    (``broken_delivery``). Once per outage, keyed by its first failure; reads one local file.
 ``disk`` / ``local_check`` (``events.local_checks``: a list of commands)
     Each command runs with a 120 s timeout; each stdout line is one event: of the kind its first
     word names, lower-cased, when that word is ``disk``, else ``local_check``. The command is the
@@ -154,6 +158,7 @@ KINDS = (
     "rc_cut_waiting",
     "rollout_stuck",
     "rate_limit",
+    "delivery_broken",
     "disk",
     "local_check",
     "poll_error",
@@ -167,6 +172,7 @@ KINDS = (
 )
 PR_KINDS = ("pr_checks_red", "pr_conflict", "pr_review_verdict", "pr_green", "pr_merged")
 DAMAGE_KINDS = ("prod_gate_blocked",)  # damage by nature; a route may mark more
+RATE_BELOW = 1000
 HOUR = 3600
 DAY = 24 * HOUR
 TRUSTED_EVENTS = frozenset({"push", "schedule", "workflow_dispatch"})
@@ -336,6 +342,38 @@ def iso(t: float) -> str:
     return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def broken_delivery(ledger: str | Path | None) -> dict[str, str] | None:
+    """``{since, reason}`` when the newest deliveries of the board's ledger failed two or more times
+    in a row, else None: the rule of ``hooks/board/deliver.ts`` ``brokenDelivery`` (per recipient
+    the newest row; an owner's copy and a resubmit say nothing about the way)."""
+    try:
+        lines = Path(ledger or "").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    rows: dict[tuple, tuple[str, dict]] = {}
+    for line in lines:
+        with contextlib.suppress(ValueError):
+            row = json.loads(line)
+            if not isinstance(row, dict) or not isinstance(row.get("delivered"), bool):
+                continue
+            key = (row.get("id"), row.get("answer_ts"), row.get("role"))
+            ts = str(
+                row.get("ts") or ""
+            )  # one writer format: ISO UTC, so text order is time order
+            if key not in rows or ts >= rows[key][0]:
+                rows[key] = (ts, row)
+    failed: list[tuple[str, dict]] = []
+    for ts, row in sorted(rows.values(), key=lambda r: r[0], reverse=True):
+        if row.get("role") == "owner" or row.get("reason") == "resubmitted":
+            continue
+        if row["delivered"]:
+            break
+        failed.append((ts, row))
+    if len(failed) < 2:
+        return None
+    return {"since": failed[-1][0], "reason": str(failed[0][1].get("reason") or "not delivered")}
+
+
 def event_id(key: str) -> str:
     return hashlib.sha1(key.encode("utf-8")).hexdigest()[:16]
 
@@ -386,6 +424,7 @@ class Round:
         due: set[str] | None = None,
         sessions: Callable[[], list[dict]] = list_sessions,
         key_rx: str | re.Pattern | None = None,
+        ledger: str | Path | None = None,
     ):
         self.src = sources or {}
         self.key_rx = (
@@ -393,6 +432,7 @@ class Round:
         )
         self.due = due  # the source groups this round runs (``main``, ``sessions``); None: all
         self.list_sessions = sessions
+        self.ledger = ledger
         self.st = state
         self.now = now
         self.local_checks = list(local_checks or [])
@@ -515,6 +555,8 @@ class Round:
                     step()
                 except Exception as exc:
                     self.errors.append(f"source {key}: {type(exc).__name__}")
+        if main:
+            self.delivery_broken()
         if main and (self.src.get("rc") or {}).get("trusted_authors"):
             try:
                 self.red_markers()
@@ -1375,14 +1417,33 @@ class Round:
             return
         data = self.gh("rate_limit")
         left = ((data or {}).get("resources") or {}).get("core", {}).get("remaining")
-        if isinstance(left, int):
-            self.st["rate_ts"] = self.now
+        if not isinstance(left, int):
+            return
+        self.st["rate_ts"] = self.now
+        cfg = self.src.get("rate_limit")
+        below = cfg.get("below", RATE_BELOW) if isinstance(cfg, dict) else RATE_BELOW
+        low, was = left < below, bool(self.st.get("rate_low"))
+        self.st["rate_low"] = low
+        if low or was:
             self.emit(
                 "rate_limit",
                 f"rate:{int(self.now // HOUR)}",
                 "rate_limit",
                 iso(self.now),
                 remaining=left,
+                **({} if low else {"recovered": True}),
+            )
+
+    def delivery_broken(self) -> None:
+        found = broken_delivery(self.ledger)
+        if found and self.new(f"delivery:{found['since']}"):
+            self.emit(
+                "delivery_broken",
+                f"delivery:{found['since']}",
+                "board delivery",
+                found["since"],
+                since=found["since"],
+                reason=name_of(found["reason"], 80),
             )
 
     def session_waiting(self) -> None:

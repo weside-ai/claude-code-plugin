@@ -39,7 +39,7 @@ Usage:
   board.py [--board FILE] supersede <Q> --by <Q2> [--reason T]
   board.py [--board FILE] move <KEY> <on_hold|backlog|in_progress|in_review|in_test|done>
            [--reopen TEXT] [--epic EPIC] [--pr REF]… [--comment-file FILE] [--input FILE]
-  board.py [--board FILE] check --jira FILE
+  board.py [--board FILE] check --tickets FILE
   board.py [--board FILE] book staging --until <YYYY-MM-DDTHH:MMZ>
   board.py [--board FILE] unbook [<rc tag>]
   board.py [--board FILE] staging
@@ -70,7 +70,8 @@ delivered records that the coordinator carried a question's newest answer itself
 set      writes the caller's own session line (found by `name` through `claude agents --json`
          and CLAUDE_CODE_SESSION_ID; appended with `name` and `session_id` when absent; its `cwd`
          follows the session's; `_session_line` keeps one line per session). `--for`
-         writes another line and is the coordinator's. `waiting_on=<role>` stamps `since` and
+         writes another line and is the coordinator's; `--for <its own name> session_id=self` binds
+         its line to this session after a restart under another name. `waiting_on=<role>` stamps `since` and
          `sla_due` (the crew's `sla`, counted in daytime hours); the same role keeps them, another
          resets them, `waiting_on=` ends a wait and clears all three. `state` and `now` never touch
          `since`. `topic=<text>` and `keys=<KEY>[,<KEY>…]` (each a match of the crew's
@@ -101,7 +102,9 @@ ask      posts a question for the owner after a cold reader (`cold_reader.py`) u
          `board.answer_to` (crew, else the repo's `.weside/config.json`) is `coordinator` (docs/board.md § Delivery). `--urgent` stamps
          `urgent: true` on the item and the log line; `bundle` lists urgent questions first.
          A `merge-go` question needs `--pr` (a URL, `<owner>/<repo>#<n>` or a number) on an OPEN
-         PR (`gh pr view`), else it is refused before the reader; the item keeps `pr_url`.
+         PR (`gh pr view`), else it is refused before the reader; the item keeps `pr_url`. A text
+         that asks to merge a PR without `--cause merge-go --pr` is refused with the complete
+         command (`_merge_flags_refusal`).
          `--one-way <class>` (only with merge-go) stamps `one_way`: the pane then names Accept
          Go (it writes `accept`) beside the PR link; the asking session arms on it with
          `arm_pr.sh <PR>`. The item keeps the PR's `head`. One open one-way question per PR: another
@@ -254,8 +257,9 @@ move     moves a story to another state when that state's entry rule holds (docs
          ticketing adapter once (`ticket_adapter.py`, by `board.ticketing`) and, with
          `board.ticketing: jira`, print `carry: <JSON list>` as the last line for the session
          to execute with its ticketing tool. A refusal writes, calls and carries nothing.
-check    compares a ticketing snapshot (`--jira FILE`: a JSON object key → status name, read by
-         the session; the script reads no ticketing system) with the transitions log and the
+check    compares a ticket export (`--tickets FILE`, alias `--jira`: JSON, an object key → status
+         name, a list of `{key, status}` or a search result's `issues`; the session fetches it in
+         one query, the script reads no ticketing system) with the transitions log and the
          board: one `drift:` line per mismatch, one `error:` line per unknown status, exit 1;
          else `no drift (<n> keys)`. Exit 2 for an unusable snapshot.
 book     books staging for the caller's session until a UTC minute (docs/board.md § Staging): one
@@ -322,7 +326,17 @@ CLOSING = ("accept", "deny", "withdraw", *PR_DONE.values())
 # The one owner of the session state values; docs/board.md's `sessions[].state` row and the
 # pane's SESSION_LAMPS (hooks/board/board.ts) mirror it.
 SESSION_STATES = ("build", "ci", "active", "wait-owner", "idle", "parked", "done")
-SET_FIELDS = ("waiting_on", "state", "now", "topic", "keys", "epic", "wake", "memory")
+SET_FIELDS = (
+    "waiting_on",
+    "state",
+    "now",
+    "topic",
+    "keys",
+    "epic",
+    "wake",
+    "memory",
+    "session_id",
+)
 CAUSES = ("merge-go", "plan", "prod", "cut-fence", "access-click", "window-go", "info")
 DECISION_KINDS = ("cut", "fence", "process")
 ASK_FIELDS = ("session", "key", "key_title", "ask", "recommendation", "cause")
@@ -1029,6 +1043,22 @@ def _wait_row(line, crew, now):
     }
 
 
+def _restamped(name, fields, crew):
+    """The caller's session id when `--for <name>` carries `session_id=self`, else None: after a
+    restart a dead registration may keep the coordinator's name, so its own `set` finds no line."""
+    value = fields.pop("session_id", None)
+    if value is None:
+        return None
+    own = os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
+    line = crew_mod.deliverer(crew)
+    if name != line or not own or value not in ("self", own):
+        raise BoardError(
+            f"board.py set: session_id=self goes on the coordinator's own line ({line}), from the "
+            "session that takes it over"
+        )
+    return own
+
+
 def cmd_set(state, args, crew, now):
     fields, failures, fixed = _parse_assignments(args.assignments, crew)
     if failures and fixed:
@@ -1042,7 +1072,7 @@ def cmd_set(state, args, crew, now):
         raise BoardError("\n".join(failures))
     rows, own_cwd = [], None
     if args.for_ is not None:
-        name, session_id = args.for_, None
+        name, session_id = args.for_, _restamped(args.for_, fields, crew)
     else:
         rows = _agent_rows("set")
         name, session_id = own_session_name(rows=rows)
@@ -1994,12 +2024,58 @@ def _on_hold_refusal(state, args, crew):
     return None
 
 
+_PR_IN_TEXT = re.compile(
+    r"(https://github\.com/[\w.-]+/[\w.-]+/pull/\d+)|((?<![\w/])[\w.-]+/[\w.-]+#\d+)|(?:(?<![\w#&])#|\bPR\s+)(\d+)\b"
+)
+# the act, not its past (`merged`, `gemergt`): a question that only reports a merge is no go
+_MERGE_ASK = re.compile(r"\b(?:merge|merges|mergen|mergst|mergt|merging)\b", re.IGNORECASE)
+_SENTENCE = re.compile(r"(?<=[.!?])\s+|\n")
+
+
+def _merge_flags_refusal(args):
+    """A question that asks to merge a PR without `--cause merge-go --pr` gets the complete command
+    back: only that form posts the go `arm_pr.sh` reads, so without it the human answers a one-way
+    merge twice (Q1783, Q1785)."""
+    cause, pr = (args.cause or "").strip(), (args.pr or "").strip()
+    if cause == "merge-go" and pr:
+        return None
+    text = "\n".join(t for t in (args.ask, args.recommendation) if t)
+    named = next(
+        (m for part in _SENTENCE.split(text) if _MERGE_ASK.search(part)
+         for m in [_PR_IN_TEXT.search(part)] if m),
+        None,
+    )  # fmt: skip
+    if not named and cause != "merge-go":
+        return None
+    ref = pr or (next(g for g in named.groups() if g) if named else "<PR>")
+    argv = ["ask"]
+    for field in ASK_FIELDS:
+        value = "merge-go" if field == "cause" else getattr(args, field)
+        argv += ["--" + field.replace("_", "-"), value]
+    argv += ["--pr", ref, "--one-way", args.one_way or "<class>"]
+    for flag in ("codex_reason", "replace", "source", "owner", "component"):
+        if getattr(args, flag, None):
+            argv += ["--" + flag.replace("_", "-"), getattr(args, flag)]
+    for finding in args.codex_finding or []:
+        argv += ["--codex-finding", finding]
+    argv += [f"--{f}" for f in ("urgent", "supersede", "distinct") if getattr(args, f, False)]
+    return (
+        "board.py ask: this asks for a merge: a merge-go question needs --pr <ref>, and only it posts the go. "
+        + _corrected(argv)
+        + "\n(<class> is the one-way class risk-class prints; without one drop --one-way. A "
+        "question about something else leaves the merge out of the sentence with the PR.)"
+    )
+
+
 def _ask_gate(state, args, crew):
     """The field check, the on-hold read of a merge-go and the PR check, before any write:
     the PR url, or `CARRY` while the session has to read the ticket; a refusal raises."""
     failures = _ask_failures(args, crew)
     if failures:
         raise BoardError("\n".join(failures))
+    flags = _merge_flags_refusal(args)
+    if flags:
+        raise BoardError(flags)
     held = _on_hold_refusal(state, args, crew)
     if held is CARRY:
         return CARRY
@@ -3811,11 +3887,17 @@ DONE_VIA_ACCEPT = (
 )
 
 
-def rule_in_review(m):
+NO_MOVE = (
+    "The board held no move for this story: its merged PR is in the release candidate, so the "
+    "receipts verdict closes it without an In Review step."
+)
+
+
+def rule_in_review(m):  # noqa: PLR0911
     """Done comes from in_review, or from in_test; with an owner of in_test (several humans) only
     from in_test. `--pr` at the merge (no RC, docs only) also comes from in_progress, unless
     in_test has an owner. `--already-fixed` (a story another merged PR already fixed) comes from any
-    state but done. A ticket already Done (`ticket_already`) gets its row."""
+    state but done, and a verdict entry closes a story the board has no move of (`NO_MOVE`). A ticket already Done (`ticket_already`) gets its row."""
     if m.extra.get("ticket_already"):
         return []
     was = m.source or "none"
@@ -3825,6 +3907,10 @@ def rule_in_review(m):
     if _at_merge(m) and not tested:  # an owner of In Test keeps it, also at the merge
         ok = ("in_progress", "in_review")
         return [] if was in ok else [f"last move is {was}, not in_progress or in_review"]
+    if not m.source and m.args.verdict_entry is not None and not tested:
+        # the receipts job found the story's merged PR in the RC; nobody moved it at the merge
+        m.extra["no_move"] = True
+        return []
     if was not in ("in_review", "in_test"):
         line = f"last move is {was}, not {'in_test' if tested else 'in_review'}"
         if was != "done":
@@ -3903,6 +3989,8 @@ def rule_done_evidence(m):
             return failures
         m.extra.update(via="receipt", rc=m.args.rc)
         m.comment = done_comment(entry, m.args.rc, m.args.run_url)
+        if m.extra.get("no_move"):
+            m.comment = f"{NO_MOVE}\n{m.comment}"
         return []
     return _file_evidence(m, path, "--comment-file", via="comment")
 
@@ -4456,18 +4544,29 @@ def move_done(
     return row, ops, sample
 
 
+def _ticket_status(row):
+    """The status name of one export row: `status`, `status.name` or `fields.status.name`."""
+    fields = row.get("fields")
+    status = row.get("status", fields.get("status") if isinstance(fields, dict) else None)
+    return status.get("name") if isinstance(status, dict) else status
+
+
 def _jira_snapshot(path, verb="check"):
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except OSError as exc:
-        raise BoardError(f"board.py {verb}: --jira {path}: {exc.strerror}", code=2) from None
+        raise BoardError(f"board.py {verb}: --tickets {path}: {exc.strerror}", code=2) from None
     except ValueError:
-        raise BoardError(f"board.py {verb}: --jira {path}: no valid JSON", code=2) from None
+        raise BoardError(f"board.py {verb}: --tickets {path}: no valid JSON", code=2) from None
+    if isinstance(data, dict) and isinstance(data.get("issues"), list):
+        data = data["issues"]
+    if isinstance(data, list) and all(isinstance(r, dict) for r in data):
+        data = {r.get("key"): _ticket_status(r) for r in data}
     if not isinstance(data, dict) or not all(
         isinstance(k, str) and isinstance(v, str) for k, v in data.items()
     ):
         raise BoardError(
-            f"board.py {verb}: --jira {path}: needs an object of key → status name", code=2
+            f"board.py {verb}: --tickets {path}: needs key and status name per ticket", code=2
         )
     return data
 
@@ -4687,7 +4786,10 @@ def _add_move_verbs(verbs):
     mv.set_defaults(run=cmd_move)
 
     ck = verbs.add_parser("check", help="board-vs-ticketing drift over a snapshot")
-    ck.add_argument("--jira", required=True, metavar="FILE", help="JSON object key → status name")
+    ck.add_argument(
+        "--tickets", "--jira", dest="jira", required=True, metavar="FILE",
+        help="ticket export: key and status name per ticket, JSON",
+    )  # fmt: skip
     ck.set_defaults(run=cmd_check)
 
 

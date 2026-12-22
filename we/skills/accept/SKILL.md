@@ -58,7 +58,8 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/accept.py queue
 ```
 
 One line per open walk: `<KEY> AC<n> <persona> · <screen> (rc <rc>)`. Start one acceptance worker
-per RC through the template `worker_launch.py backend` prints with the agent `we:lens-acceptance`; its brief file lists
+per RC through the template `worker_launch.py backend` prints with the agent `we:dev-medium` and a read-only brief (`references/worker-dispatch.md`
+§ Card worker); its brief file carries the acceptance card and lists
 that RC's queue lines with persona and screen. A check that only reads the database needs no worker: run it yourself.
 A walk holds no Done: its comment names what it observed and carries a `Not proven: <what>` line;
 a finding becomes a fix ticket in the story's epic (L0 § Release), no exception for money, auth or tenant. Close each walk with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/accept.py walked <KEY> --comment-file <comment.md>`.

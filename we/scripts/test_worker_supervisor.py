@@ -379,6 +379,17 @@ def test_unreported_idle_line(box, repo):
     assert not [t for t in box["sent"] if "report" in t], box["sent"]
 
 
+def test_unreported_idle_line_names_running_background_tasks(box, repo):
+    ws.wl.write_marker(repo, name=NAME, starter="lead")
+    _transcript(box["projects"], [GO, LAST])
+    job = box["jobs"] / "bg1"
+    job.mkdir(parents=True)
+    job.joinpath("state.json").write_text(json.dumps({"state": "done", "inFlight": {"tasks": 1}}))
+    box["run"](LIVE, *_minutes(20, state="done"), GONE, limits=QUIET, tree=str(repo))
+    (line,) = [t for t in box["sent"] if "without a report" in t]
+    assert "without a report, 1 background task(s) running: AC 1 green" in line
+
+
 def test_plain_exit_line(box, repo):
     ws.wl.write_marker(repo, name=NAME, starter="lead")
     _transcript(box["projects"], [GO, LAST])

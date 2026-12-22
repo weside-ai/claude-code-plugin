@@ -15,9 +15,6 @@ Longer than 150 lines because the thread query and the gate checks are load-bear
 4. One round means collect, fix, validate locally, commit once, resolve the threads, merge the base only on a conflict (§ 3), and push once. Wait with a background `scripts/watch-pr-checks.sh` (§ 4), never `gh run watch` (`references/session-traps.md` § CI and checks), never a sleep loop and never a `Monitor` for a CI job (30-min cap, shorter than a backend test job).
 5. The run stops only in a terminal state (green · cap · blocked) or before a protected action (a merge other than the one `arm_pr.sh` prints on `ready`, a force-push, a rebase). Every other status note goes in the same message as the next tool call.
 
-The built-in `/autofix-pr` covers the same job and is the benchmark this skill is measured against.
-It needs a real PR. This skill does not call it.
-
 `--ci-only` collects sources 1 and 4 only, skips the thread steps, and still fixes and pushes.
 
 ## Severity

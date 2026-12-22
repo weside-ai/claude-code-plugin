@@ -18,7 +18,7 @@ import {
 } from './board'
 import type { Lamp, Liveness, SessionGroup, StartMode } from './board'
 import {
-  NOTICE, REBUILD_ID, RESUBMITTED, STUCK_MS, answerLines, askerName, stuckAnswers, askerText, ownerText, starterText, deliveryLine, isMissed, keyOf, ledgerState, markerRows, noticeMatches, pendingLines, promptTextOf, rebuildWaits, rowOf,
+  NOTICE, REBUILD_ID, RESUBMITTED, STUCK_MS, answerLines, askerName, brokenDelivery, stuckAnswers, askerText, ownerText, starterText, deliveryLine, isMissed, keyOf, ledgerState, markerRows, noticeMatches, pendingLines, promptTextOf, rebuildWaits, rowOf,
   storedHits, transcriptVerdict, versionAtLeast,
 } from './deliver'
 import type { Awaiting, Delivery, Ledger, Seen } from './deliver'
@@ -825,6 +825,7 @@ export const registerBoard = (on: On, options: PluginOptions) => {
 
     const board = v.board
     const stuck = stuckAnswers(given, ledgerRows, deliveriesView?.epoch, now)
+    const broken = brokenDelivery(ledgerRows)
     const fresh = freshness(board?.updated, now)
     const freshColor = fresh?.level === 'stale' ? 'error' : fresh?.level === 'warn' ? 'warning' : undefined
     const sessions = board?.sessions ?? []
@@ -1173,6 +1174,9 @@ export const registerBoard = (on: On, options: PluginOptions) => {
         {v.error && <Text color="error">{`File: ${v.error}`}</Text>}
         {board && !coordinatorFor(board) && (
           <Text color="error">{clip('⚠ No coordinator: the board has no updated_by and the crew file names no roles.coordinator; answers stay undelivered.', width)}</Text>
+        )}
+        {broken && (
+          <Text color="error">{clip(`⚠ delivery broken since ${broken.since.slice(0, 10)} ${broken.since.slice(11, 16)} UTC (${broken.reason})`, width)}</Text>
         )}
         {stuck.length > 0 && (
           <Text color="error">

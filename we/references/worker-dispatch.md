@@ -28,8 +28,8 @@ worker cannot rely on reading this file: the Lead's brief carries every rule the
   27.09.2026). The Lead writes the reason as one line in `description`; no reason, no `dev-high`
   (01.10.2026: 9 of 121 dispatches named none). A clearly bounded single fix stays medium: the bench
   (n = 27) found no difference there, and high costs about a third more time and money.
-- **Model of a worker a master starts** (owner 28.11.2026): Sonnet 5.5 for a normal chunk, Opus 5.5
-  for a demanding one; demanding is a chunk with a `dev-high` reason from the list above. The master
+- **Model of a worker a master starts** (owner 28.11.2026, decided on the 5.5 models): Sonnet for a
+  normal chunk, Opus for a demanding one, each the version its alias resolves to; demanding is a chunk with a `dev-high` reason from the list above. The master
   picks it at the start: `we-worker <name> --bg --model sonnet "<brief>"` (the brief stays the last
   argument), through a template `worker_launch.py launch … --model sonnet`; `--model` beats the
   agent file's `model: opus` (measured 28.11.2026), the agent keeps setting the effort. The rule
@@ -172,7 +172,7 @@ line). The master starts a utility worker with `worker_launch.py launch --utilit
 `{lane}`); a full build never.
 
 **Room on the machine.** A start of either lane that passes its cap also needs room, both or
-it waits (Kiska, 22.11.: the host's memory guard killed workers six times at 94 % working set, four
+it waits (machinery owner, 22.11.: the host's memory guard killed workers six times at 94 % working set, four
 of them at 10 workers, each set off by one tsc or pytest peak of 2 to 2.5 GiB): the own cgroup's
 working set (`memory.current − memory.stat file + memory.stat shmem`) below
 `max_working_set_ratio` (0.84, a share: 0 < r ≤ 1) of `memory.max`, or of MemTotal in `/proc/meminfo` when the limit

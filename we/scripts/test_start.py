@@ -98,12 +98,27 @@ def test_plan_without_coordinator_fails(tmp_path):
     ],
 )
 def test_check_against_the_crew(tmp_path, env, ok):
-    lines, result = start.check(repo(tmp_path), env)
+    lines, result = start.check(repo(tmp_path), env, no_agents)
     assert result is ok
-    assert len(lines) == 4
+    assert len(lines) == 5
     assert lines[0] == "ok    human the-human (the human), runs product, coordinator, masters"
     if "CLAUDE_CONFIG_DIR" not in env:
         assert lines[3].startswith("FAIL") and "/we:pin on" in lines[3]
+
+
+@pytest.mark.parametrize("kind, ok", [("interactive", True), ("background", False)])
+def test_check_fails_where_the_coordinator_cannot_deliver(tmp_path, kind, ok):
+    env = {
+        "WESIDE_COMPANION": "Lea",
+        "WE_ROLE": "master",
+        "CLAUDE_CONFIG_DIR": "/p",
+        "CLAUDE_CODE_SESSION_ID": "s-1",
+    }
+    lines, result = start.check(
+        repo(tmp_path), env, lambda: [{"sessionId": "s-1", "name": "Lea (2)", "kind": kind}]
+    )
+    assert result is ok
+    assert ok or (lines[4].startswith("FAIL") and "interactive tmux session" in lines[4])
 
 
 def test_restore_prints_the_crew_command_or_fails(tmp_path, capsys):

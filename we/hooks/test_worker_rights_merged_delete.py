@@ -89,6 +89,10 @@ def never(repo, command):
         f"{PUSH} --delete feat/done 2>&1",
         f"cd . && {PUSH} --delete feat/done 2>&1",
         f"cd . && {PUSH} --delete feat/done 2>&1 | tail -1",
+        # chained beside other plain commands, after a push or a merge
+        f"{PUSH} feat/mine && {PUSH} --delete feat/done && echo ok",
+        f"gh pr view 7; {PUSH} --delete feat/done; {PUSH} :feat/done",
+        f"cd .; {PUSH} --delete feat/done",
     ],
 )
 def test_a_merged_branch_passes(repo, command):
@@ -123,11 +127,11 @@ def test_a_merged_branch_passes_from_a_main_checkout(repo):
         (f"{PUSH} --delete feat/open 2>&1", {}, "feat/open ("),
         (f"cd . && {PUSH} --delete main 2>&1", {}, "main is a protected branch"),
         # what is still no form of its own
-        (f"cd .; {PUSH} --delete feat/done", {}, "of its own"),
-        (f"cd . && {PUSH} --delete feat/done && echo ok", {}, "of its own"),
+        (f"{PUSH} --delete feat/done && {PUSH} --delete feat/open", {}, "feat/open ("),
+        (f"{PUSH} feat/mine; {PUSH} --delete main; echo", {}, "main is a protected branch"),
         (f"cd . && {PUSH} --delete feat/open 2>&1 | tail -1", {}, "feat/open ("),
-        (f"{PUSH} --delete feat/done 2>&1 | xargs echo", {}, "of its own"),
-        (f"cd $X && {PUSH} --delete feat/done", {}, "of its own"),
+        (f"{PUSH} --delete feat/done 2>&1 | xargs echo", {}, "only as a plain"),
+        (f"cd $X && {PUSH} --delete feat/done", {}, "only as a plain"),
     ],
 )
 def test_a_deletion_that_does_not_hold_is_refused(repo, monkeypatch, command, env, reason):
@@ -136,6 +140,12 @@ def test_a_deletion_that_does_not_hold_is_refused(repo, monkeypatch, command, en
     found = never(repo, command)
     assert found and found.startswith("delete (git push "), found
     assert reason in found, found
+
+
+def test_a_deletion_that_holds_does_not_open_a_push_beside_it(repo):
+    _git(repo, "checkout", "-q", "main")
+    found = never(repo, f"{PUSH} --delete feat/done && git push")
+    assert found and found.startswith("main (a git push from main"), found
 
 
 def test_the_settings_carry_no_deletion_deny_rule():

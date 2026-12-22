@@ -11,7 +11,7 @@ Interview the user about the plan until every branch of the design tree is resol
 One question per turn, each with your recommended answer: "I'd go with X because Y — agree?"
 Before each question, check whether the repo already answers it: code, instruction files, ADRs, plans, ticket comments.
 Questions are for judgement calls the repo cannot settle; a fact you can read is never a question.
-The grill ends when the user says so or no branch is left; then summarise the decisions in at most five lines.
+The grill ends when the user says so or no branch is left; then summarise the decisions, one line per decision.
 
 ## Discipline
 
@@ -57,7 +57,7 @@ exists. Without either, one paragraph (context, decision, why) in `docs/adr/NNNN
 
 ## The summary
 
-At most five lines, one decision each, with who decided. Before a plan run the summary becomes part of the
+One line per decision, with who decided. Before a plan run the summary becomes part of the
 refiner's brief.
 
 ---
