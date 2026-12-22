@@ -4,9 +4,10 @@
 Claude Code loads rules only at start and at compact, so a checkout behind `origin/<default>`
 means the session works by stale rules. On every source (startup, resume, clear, compact) the
 hook runs `git fetch` and `git merge --ff-only origin/<default>`, but only when HEAD is on the
-default branch, `git status --porcelain --ignore-submodules=dirty` is empty and no
-`index.lock` exists (another session is committing). Otherwise it prints one line,
-"Checkout N commits behind <default>, not pulled: <reason>". A linked worktree on a feature
+default branch, no tracked file differs from it and no `index.lock` exists (another session is
+committing). Untracked files and a moved submodule pointer do not hold the pull: a shared checkout
+always has some, and git itself refuses a merge that would overwrite one. Otherwise it prints one
+line, "Checkout N commits behind <default>, not pulled: <reason>", which names the files. A linked worktree on a feature
 branch is left alone, silently. Never stash, reset, merge commit or submodule update.
 Opt out with `"checkout_pull": false` in `.weside/config.json`.
 Fail open: a network error gives up silently after `FETCH_TIMEOUT` seconds; any other error
@@ -26,6 +27,7 @@ import hook_compat
 
 FETCH_TIMEOUT = 5
 GIT_TIMEOUT = 5
+NAMES_SHOWN = 5
 ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
 
 
@@ -83,10 +85,28 @@ def blocker(root: Path, default: str) -> str | None:
         return f"HEAD on {branch or 'a detached HEAD'}"
     if locked(root):
         return LOCKED
-    status = git(root, "status", "--porcelain", "--ignore-submodules=dirty")
-    if status.returncode != 0 or status.stdout.strip():
-        return "uncommitted changes"
-    return None
+    changed = git(root, "diff", "HEAD", "--name-only", "-z", "--ignore-submodules=all")
+    if changed.returncode != 0:
+        return "git diff failed"
+    names = [n for n in changed.stdout.split("\0") if n]
+    return f"uncommitted changes in {listed(names)}" if names else None
+
+
+def listed(names: list[str]) -> str:
+    more = len(names) - NAMES_SHOWN
+    return ", ".join(names[:NAMES_SHOWN]) + (f" and {more} more" if more > 0 else "")
+
+
+def refusal(root: Path, default: str, stderr: str) -> str:
+    """Why git refused the fast-forward: another session's lock, local commits, or the local
+    files it would overwrite (git lists them on tab-indented lines)."""
+    if locked(root):
+        return LOCKED
+    ref = f"refs/remotes/origin/{default}"
+    if git(root, "merge-base", "--is-ancestor", "HEAD", ref).returncode != 0:
+        return "not a fast-forward"
+    names = [line.strip() for line in stderr.splitlines() if line.startswith("\t")]
+    return f"git keeps local files: {listed(names)}" if names else "git refused the merge"
 
 
 def fetch(root: Path) -> bool:
@@ -117,10 +137,8 @@ def run(root: Path) -> str | None:
     reason = blocker(root, default)
     if reason is None:
         merged = git(root, "merge", "--ff-only", "-q", f"refs/remotes/origin/{default}")
-        if merged.returncode == 0:
-            reason = None
-        else:
-            reason = LOCKED if locked(root) else "not a fast-forward"
+        if merged.returncode != 0:
+            reason = refusal(root, default, merged.stderr)
     if reason is None:
         return None
     return f"Checkout {count} commits behind {default}, not pulled: {reason}"

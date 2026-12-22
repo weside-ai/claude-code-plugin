@@ -41,13 +41,32 @@ def test_authoring_states_the_fixture():
     assert per == FIXTURE["cap"]["per"]
     cut = FIXTURE["cap"]["cut_min"]
     assert ("no cut found" in AUTHORING) == (cut is None)
+    live = FIXTURE["interactive"]
+    said = " ".join(AUTHORING.split())
+    assert (
+        f"an interactive session (Claude Code {live['claude_code']}, probed {live['recorded']}, "
+        f"`--interactive`) gets up to {live['cap']['whole_max']:,} chars whole"
+    ) in said
     assert f"gated at {render_process.BUDGET:,} chars" in AUTHORING
 
 
-def test_the_gate_is_below_the_recorded_cap():
-    cap = FIXTURE["cap"]
-    assert cap["whole_max"] >= render_process.BUDGET
-    assert cap["cut_min"] is None or cap["cut_min"] > render_process.BUDGET
+def test_the_gate_is_below_the_cap_of_an_interactive_session():
+    """The 10,098 gate of old sat above it: an L0 of 10,062 chars passed and arrived cut."""
+    live = FIXTURE["interactive"]
+    assert live["cap"]["whole_max"] == render_process.HOOK_CAP
+    assert live["cap"]["cut_min"] == render_process.HOOK_CAP + 1
+    assert render_process.BUDGET + render_process.HOOK_ROOM == render_process.HOOK_CAP
+    summed = probe.summary([{"form": "context", "hooks": [c]} for c in live["cases"]])
+    assert {k: summed[k] for k in ("whole_max", "cut_min")} == live["cap"]
+    assert [c["chars"] for c in live["cases"]] == list(probe.INTERACTIVE_SIZES)
+
+
+def test_hook_context_reads_the_transcript_attachment():
+    entry = {"type": "attachment", "attachment": {"type": "hook_additional_context"}}
+    entry["attachment"]["content"] = ["START-00000001", "END-00000002"]
+    text = "\n".join(['{"type":"user"}', json.dumps(entry), '{"half'])
+    assert probe.hook_context(text) == "START-00000001\nEND-00000002"
+    assert probe.hook_context('{"type":"user"}') is None
 
 
 def test_payload_and_classify():

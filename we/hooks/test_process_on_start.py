@@ -16,6 +16,7 @@ GENERIC = SCRIPTS / "fixtures" / "crew-v2-generic.json"
 sys.path.insert(0, str(SCRIPTS))
 
 import crew as crewlib  # noqa: E402
+import plugin_install  # noqa: E402
 import render_process  # noqa: E402
 
 SOURCES = ("startup", "resume", "clear", "compact")
@@ -76,7 +77,7 @@ def test_every_source_gets_the_same_l0_per_session_kind(tmp_path):
     for kind, env in KINDS.items():
         texts = {context(run(tmp_path, root, env, source=s)) for s in SOURCES}
         assert texts == {full}, kind
-        assert len(full) <= 10_098
+        assert len(full) <= render_process.BUDGET
 
 
 def test_over_budget_prints_nothing_names_the_file_and_exits_1(tmp_path):
@@ -87,13 +88,13 @@ def test_over_budget_prints_nothing_names_the_file_and_exits_1(tmp_path):
     assert done.returncode == 1
     assert done.stdout == ""
     [line] = done.stderr.splitlines()
-    assert "> 10098; not loaded, read " in line and line.split("read ")[1].startswith(
-        str(render_process.PROCESS / "L0.md")
-    )
+    assert f"> {render_process.BUDGET}; not loaded, read " in line and line.split("read ")[
+        1
+    ].startswith(str(render_process.PROCESS / "L0.md"))
 
 
 def test_red_arm_without_the_budget_check_the_over_budget_l0_is_printed(tmp_path):
-    """Control: the same crew through the hook with the 10,098 check removed goes through."""
+    """Control: the same crew through the hook with the budget check removed goes through."""
     data = json.loads(GENERIC.read_text())
     data["local_rules"] = ["r" * 160] * 10
     root = repo(tmp_path, data)
@@ -114,7 +115,9 @@ def test_red_arm_without_the_budget_check_the_over_budget_l0_is_printed(tmp_path
         text=True,
         check=False,
     )
-    assert len(json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]) > 10_098
+    assert len(json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]) > (
+        render_process.BUDGET
+    )
 
 
 def test_workers_get_the_short_form_and_a_consultation_the_l0(tmp_path):
@@ -313,6 +316,23 @@ def test_compact_behind_prints_the_installed_l0_after_the_line(tmp_path):
     # only a compaction hands over: a resume is a fresh process and loads the installed one itself
     startup = context(run(tmp_path, root, env, source="startup"))
     assert "NEWER L0" not in startup and "installed:" not in startup
+
+
+def test_compact_behind_never_prints_the_10062_chars_that_arrived_as_a_preview(tmp_path):
+    """The size measured on 2026-12-22: an L0 plus the version line of 10,062 chars reached the
+    sessions as a 2 KB preview. Over the cap the newer L0 comes whole, without the line."""
+    root = repo(tmp_path)
+    own = plugin_root(tmp_path / "cache", "9.3.0")
+    line = len(plugin_install.stale_line("9.3.0", "9.4.0")) + 2
+    for total, with_line in ((10_000, True), (10_001, False), (10_062, False)):
+        shutil.rmtree(tmp_path / "cache" / "9.4.0", ignore_errors=True)
+        shutil.rmtree(tmp_path / "cfg", ignore_errors=True)
+        suffix = len(f" from {tmp_path / 'cache' / '9.4.0'} after 9.3.0")
+        new = plugin_root(tmp_path / "cache", "9.4.0", "L" * (total - line - suffix))
+        env = {**installed(tmp_path, new), "CLAUDE_PLUGIN_ROOT": str(own), "WE_ROLE": "master"}
+        text = context(run(tmp_path, root, env, source="compact"))
+        assert len(text) == (total if with_line else total - line), total
+        assert text.startswith("plugin 9.3.0 loaded") is with_line, total
 
 
 def test_compact_with_an_unreadable_newer_folder_falls_back_silently(tmp_path):

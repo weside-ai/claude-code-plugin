@@ -43,8 +43,8 @@ which story next, which worker, which fix. The WHAT stays with {product|the prod
   under ~200 lines, so a fresh start reads it whole.
 - Ask the HOW of the epic's owner (its `owner-<slug>` label), else of
   {architecture|the architect}.
-- On a Follow-up to your board question complete it with what it lacked (options, consequences,
-  recommendation) and offer {human.local} to talk it over in your window.
+- On a Follow-up to your board question post it anew with `--replace <Q>`, completed with what it lacked (options,
+  consequences, recommendation), and offer {human.local} to talk it over in your window; what a No leaves open is a new one.
 - Decide two-way doors yourself and record them in the PR.
 - While your epic's plan lacks its user, metric or scope fence (L0 §Units, running epics),
   {product|the product owner} approves each story's plan before you pull it.

@@ -68,7 +68,7 @@ def test_dirty_tree_is_not_pulled_and_reported(pair):
     (pair / "a").write_text("changed")
     before = head(pair)
     line = hook.run(pair)
-    assert line == "Checkout 1 commits behind main, not pulled: uncommitted changes"
+    assert line == "Checkout 1 commits behind main, not pulled: uncommitted changes in a"
     assert head(pair) == before
 
 
@@ -111,3 +111,53 @@ def test_config_opt_out_leaves_the_checkout_alone(pair):
     before = head(pair)
     assert hook.run(pair) is None
     assert head(pair) == before
+
+
+def test_an_untracked_file_does_not_hold_the_pull(pair):
+    (pair / "notes.txt").write_text("mine")
+    assert hook.run(pair) is None
+    assert (pair / "b").exists()
+    assert (pair / "notes.txt").read_text() == "mine"
+
+
+def test_an_untracked_file_the_merge_would_overwrite_is_kept_and_named(pair):
+    (pair / "b").write_text("mine")
+    before = head(pair)
+    line = hook.run(pair)
+    assert line == "Checkout 1 commits behind main, not pulled: git keeps local files: b"
+    assert head(pair) == before
+    assert (pair / "b").read_text() == "mine"
+
+
+@pytest.fixture
+def with_submodule(pair, tmp_path):
+    """``pair`` with a submodule ``sub`` (two commits) on origin's main, and origin one ahead."""
+    lib = tmp_path / "lib"
+    sh(tmp_path, "init", "-q", "-b", "main", str(lib))
+    commit(lib, "one")
+    sh(pair, "pull", "-q", "origin", "main")
+    sh(pair, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(lib), "sub")
+    sh(pair, "commit", "-qm", "sub")
+    sh(pair, "push", "-q", "origin", "main")
+    other = tmp_path / "other"
+    sh(other, "pull", "-q", "origin", "main")
+    commit(other, "c")
+    sh(other, "push", "-q", "origin", "main")
+    return pair
+
+
+def test_a_moved_submodule_pointer_does_not_hold_the_pull(with_submodule):
+    commit(with_submodule / "sub", "two")  # the submodule's HEAD is no longer the recorded one
+    moved = head(with_submodule / "sub")
+    assert hook.run(with_submodule) is None
+    assert (with_submodule / "c").exists()
+    assert head(with_submodule / "sub") == moved
+
+
+def test_many_changed_files_are_named_up_to_the_cap(pair):
+    names = [f"f{i}" for i in range(7)]
+    for name in names:
+        (pair / name).write_text(name)
+    sh(pair, "add", *names)
+    line = hook.run(pair)
+    assert line.endswith("not pulled: uncommitted changes in f0, f1, f2, f3, f4 and 2 more")
