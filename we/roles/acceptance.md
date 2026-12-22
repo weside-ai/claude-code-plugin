@@ -19,7 +19,8 @@ accepted.
 - Record each batch's cost and duration.
 - Run the prod release by the release runbook ({release.runbook|not yet bound}) on {human}'s
   word, from the accepted candidate's commit.
-- Keep the acceptance lens question file current ({lenses.acceptance.questions|not yet bound}).
+- Keep the acceptance lens question file current ({lenses.acceptance.questions|not yet bound});
+  add a corpus case the day the lens misses a finding.
 - Turn a walk finding or a defect after Done into a fix story in its epic, with the receipt that would have
   caught it.
 

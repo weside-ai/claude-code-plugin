@@ -102,8 +102,8 @@ PROCESS = _HERE.parent / "process"
 ROLES = _HERE.parent / "roles"
 # Claude Code hands an interactive session a hook output of up to HOOK_CAP chars whole and a 2 KB
 # preview of a longer one (probe-hook-cap.py --interactive, AUTHORING.md § Measured facts). What a
-# hook prints, its notice lines included, stays HOOK_ROOM below it: a session on an older plugin
-# puts its own line above the text a newer one renders.
+# hook renders, the reserve for one notice line included, stays HOOK_ROOM below it. The version line
+# ``process_on_start.py`` puts above a newer L0 after a compaction may use that room, up to HOOK_CAP.
 HOOK_CAP = 10_000
 HOOK_ROOM = 300
 BUDGET = HOOK_CAP - HOOK_ROOM
