@@ -113,7 +113,7 @@ def test_owners_decide_cut_and_fence_and_the_release_names_the_manual_rc():
     text = rp.render_l0(generic())
     assert (
         "- An owner decides cut and fence questions of their area unless a new outcome, money, law"
-        " or the vision\n  is touched; Hal may overturn it.\n"
+        " or the vision\n  is touched; a board line records it, Hal may overturn it.\n"
     ) in text
     release = text.split("## Release", 1)[1].split("\n## ", 1)[0]
     assert "The RC train is the repo's scheduled job" in release and "else cut by hand." in release
