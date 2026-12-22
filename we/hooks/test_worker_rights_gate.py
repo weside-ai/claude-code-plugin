@@ -634,6 +634,8 @@ def _main_checkout_with_tree(world, owner="worker"):
         "git -C {tree} push origin feat/ABC-12-tree && echo done",
         "git -C {tree} push origin feat/ABC-12-tree\ngit status",
         "git -C {tree} fetch >/dev/null 2>&1; git -C {tree} push; gh pr view 7",
+        "cd {tree} && git fetch origin && git rebase origin/main && git push",
+        "cd {tree} && git branch --show-current && git tag -l && git push",
     ],
 )
 def test_a_push_is_judged_in_the_tree_git_runs_it_in(world, command):
@@ -673,6 +675,38 @@ def test_a_push_is_judged_in_the_tree_git_runs_it_in(world, command):
         ("cd {tree} && git push 2>&1 | sh", "main (a git push from main:"),
         ("cd {tree} && git push | tail -1; git push", "main (a git push from main:"),
         ("cd $TREE && git push", "main (a git push from main:"),
+        # what the gate reads before the chain runs is changed by the chain itself: a tree that
+        # does not exist yet, a tag it makes, a branch it switches or renames
+        (
+            "git clone {main} fresh && cd fresh && git commit -am x && git push",
+            "main (a git push from main:",
+        ),
+        ("git clone {main} fresh && git -C fresh push", "main (a git push from main:"),
+        ("gh repo clone acme/core fresh && cd fresh && git push", "main (a git push from main:"),
+        ("cp -r {main} fresh && cd fresh && git push", "main (a git push from main:"),
+        (
+            "git -C {tree} tag v2.0.0 && git -C {tree} push origin v2.0.0",
+            "main (a git push from main:",
+        ),
+        (
+            "cd {tree} && git tag -a v2.0.0 -m x && git push origin v2.0.0",
+            "main (a git push from main:",
+        ),
+        (
+            "cd {tree} && git fetch . HEAD:refs/tags/v2.0.0 && git push origin v2.0.0",
+            "main (a git push from main:",
+        ),
+        ("cd {tree} && git branch -M main && git push", "main (a git push from main:"),
+        ("cd {tree} && git branch -m main && git push", "main (a git push from main:"),
+        ("cd {tree} && git rebase origin/main main && git push", "main (a git push from main:"),
+        ("cd {tree} && git rebase --abort && git push", "main (a git push from main:"),
+        ("cd {tree} && gh pr checkout 5 && git push", "main (a git push from main:"),
+        ("cd {tree} && git stash branch main && git push", "main (a git push from main:"),
+        (
+            "cd {tree} && git config push.default matching && git push",
+            "main (a git push from main:",
+        ),
+        ("cd {tree} && git remote set-url origin x && git push", "main (a git push from main:"),
     ],
 )
 def test_a_push_from_a_main_checkout_stays_denied_outside_its_own_tree(world, command, why):

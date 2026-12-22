@@ -585,21 +585,49 @@ _OPAQUE_HEADS = {
     "trap", "export", "declare", "typeset", "local", "readonly", "set", "unset", "shopt", "alias",
     "pushd", "popd",
 }  # fmt: skip
-# git subcommands that move a tree to another branch before a later push reads it
-_BRANCH_MOVERS = {"checkout", "switch", "symbolic-ref", "worktree", "update-ref"}
+# git subcommands that leave the branch a tree is on, its tags, its remotes and its config as the
+# gate reads them before the chain runs; any other one (`_moves_refs`) leaves the chain unread
+_STILL_VERBS = {
+    "add", "blame", "cat-file", "check-ignore", "cherry", "cherry-pick", "clean", "commit",
+    "describe", "diff", "fetch", "for-each-ref", "grep", "log", "ls-files", "ls-remote",
+    "ls-tree", "merge", "merge-base", "mv", "pull", "push", "reset", "restore", "rev-list",
+    "rev-parse", "revert", "rm", "shortlog", "show", "status",
+}  # fmt: skip
+_BRANCH_READS = {"--show-current", "-v", "-vv", "-a", "-r", "--all", "--remotes", "--list"}
+_BRANCH_DELETES = {"-d", "-D", "--delete"}
 # redirects that move output only; any other `<` or `>` leaves the chain unread
 _OUTPUT_REDIRECT = re.compile(r"(?<=\s)(?:\d?>&\d|(?:&|\d)?>>?[ \t]*/dev/null)(?=[\s;|&]|$)")
 _QUOTED_OPERATOR = re.compile(r"""(['"])[;&|\n]+\1""")
 
 
-def read_chain(text: str, cwd: str | None) -> list[tuple[list[str], list[str]]] | None:  # noqa: PLR0911, PLR0912
+def _moves_refs(argv: list[str]) -> bool:
+    """Whether the `git` or `gh` command `argv` may change what a later push in the chain is judged
+    by: the branch a tree is on, a tag, a remote, or the tree itself. In doubt yes. `rebase` stays
+    only as `git rebase <upstream>`: a second word names a branch to switch to, and `--continue`
+    or `--abort` returns to one."""
+    if os.path.basename(argv[0]) == "gh":
+        words = _gh_split(argv)[0][:2]
+        return words[:1] == ["co"] or words == ["pr", "checkout"] or words[:1] == ["repo"]
+    verb, *args = _git_globals(argv)[0] or [""]
+    if verb == "branch":
+        return not (set(args[:1]) & _BRANCH_DELETES or set(args) <= _BRANCH_READS)
+    if verb == "tag":
+        return bool(args) and args[0] not in ("-l", "--list")
+    if verb == "rebase":
+        return len(args) > 1 or any(a.startswith("-") for a in args)
+    if verb in ("fetch", "pull"):  # a refspec writes any ref, `fetch . HEAD:refs/tags/v2`
+        return any(":" in a for a in args)
+    return verb not in _STILL_VERBS
+
+
+def read_chain(text: str, cwd: str | None) -> list[tuple[list[str], list[str]]] | None:  # noqa: PLR0911
     """Each simple command of a chain as (argv, the directories it may run in), or None when the
     text does not show that plainly. A `cd <dir>` holds alone for what `&&` ties to it; after `;`,
     `||` or a newline it may have failed, so the directory before it counts too, as it does for a `cd` behind `||`, which may not
-    run. None for a
-    substitution, a group, a heredoc, a backslash, a background `&`, a redirect other than
+    run. None for a substitution, a group, a heredoc, a backslash, a background `&`, a redirect other than
     `_OUTPUT_REDIRECT`, a word of `_OPAQUE_HEADS`, an assignment, a variable as the command, a path
-    to `git`, a git call that moves a branch, or a `cd` whose place the shell decides."""
+    to `git`, a command that may move a branch or a tag (`_moves_refs`), or a `cd` whose place the
+    shell decides."""
     text = _OUTPUT_REDIRECT.sub(" ", text.strip())
     if re.search(r"\$\(|`|\\|GIT_", text) or _QUOTED_OPERATOR.search(text):
         return None
@@ -628,10 +656,8 @@ def read_chain(text: str, cwd: str | None) -> list[tuple[list[str], list[str]]] 
             name = os.path.basename(head)
             if name in _OPAQUE_HEADS or ASSIGNMENT.fullmatch(head) or _SHELL_PLACE.search(head):
                 return None
-            if name == "git":
-                verb = _git_globals(argv)[0][:1]
-                if head != "git" or not verb or verb[0] in _BRANCH_MOVERS:
-                    return None
+            if (name == "git" and head != "git") or (name in ("git", "gh") and _moves_refs(argv)):
+                return None
             if name == "cd":
                 target = argv[1] if len(argv) == 2 else "-"
                 target = os.path.expanduser(target) if target.startswith("~/") else target
@@ -657,7 +683,9 @@ def read_chain(text: str, cwd: str | None) -> list[tuple[list[str], list[str]]] 
 def chain_pushes(text: str, cwd: str | None) -> list[tuple[list[str], list[Where]]] | None:
     """Every push of a chain as (argv, the places git may run it in), or None when `read_chain`
     does not read the chain, a push is not in the plain form of `simple_push`, or the text names
-    a push no part shows (inline code, a quoted text): the caller then keeps its strict reading."""
+    a push no part shows (inline code, a quoted text), or a push's place is no git tree yet (a
+    `clone` in the same chain makes it, on the default branch): the caller then keeps its
+    strict reading."""
     chain = read_chain(text, cwd)
     if chain is None:
         return None
@@ -667,7 +695,10 @@ def chain_pushes(text: str, cwd: str | None) -> list[tuple[list[str], list[Where
             continue
         if simple_push(shlex.join(argv)) is None:
             return None
-        pushes.append((argv, [git_target(argv, d) or d for d in dirs]))
+        places = [git_target(argv, d) or d for d in dirs]
+        if any(_git(p, "rev-parse", "--git-dir") is None for p in places):
+            return None
+        pushes.append((argv, places))
     named = {len(re.findall(_GIT_PUSH, t)) for t in (text, normalised(text))}
     return pushes if named == {len(pushes)} else None
 
