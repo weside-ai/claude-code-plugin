@@ -653,6 +653,9 @@ def test_a_push_is_judged_in_the_tree_git_runs_it_in(world, command):
         ("git -C {tree} push; git push", "main (a git push from main:"),
         ("git -C {tree} push && git -C {main} push", "main (a git push from main:"),
         ("git -C {tree} push origin main", "main (git push to main)"),
+        # a `cd` behind `||` is skipped when the command before it succeeds: the cwd counts
+        ("true || cd {tree} && git push origin HEAD", "main (a git push from main:"),
+        ("ls; true || cd {tree} && git status && git push", "main (a git push from main:"),
         # red arms of the written forms: the check still runs on them, and on main they hold
         ("cd {main} && git push", "main (a git push from main:"),
         ("cd {main} && git push 2>&1", "main (a git push from main:"),

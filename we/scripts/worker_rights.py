@@ -595,7 +595,8 @@ _QUOTED_OPERATOR = re.compile(r"""(['"])[;&|\n]+\1""")
 def read_chain(text: str, cwd: str | None) -> list[tuple[list[str], list[str]]] | None:  # noqa: PLR0911, PLR0912
     """Each simple command of a chain as (argv, the directories it may run in), or None when the
     text does not show that plainly. A `cd <dir>` holds alone for what `&&` ties to it; after `;`,
-    `||` or a newline it may have failed, so the directory before it counts too. None for a
+    `||` or a newline it may have failed, so the directory before it counts too, as it does for a `cd` behind `||`, which may not
+    run. None for a
     substitution, a group, a heredoc, a backslash, a background `&`, a redirect other than
     `_OUTPUT_REDIRECT`, a word of `_OPAQUE_HEADS`, an assignment, a variable as the command, a path
     to `git`, a git call that moves a branch, or a `cd` whose place the shell decides."""
@@ -614,7 +615,7 @@ def read_chain(text: str, cwd: str | None) -> list[tuple[list[str], list[str]]] 
     fallback: list[str] = []  # where a failed `cd` leaves the shell
     out: list[tuple[list[str], list[str]]] = []
     argv: list[str] = []
-    piped = False
+    piped = alternative = False  # behind a `|`; behind a `||`, which may skip the command
     for token in [*tokens, ";"]:
         if not token or not all(c in "();<>|&\n" for c in token):
             argv.append(token)
@@ -642,11 +643,12 @@ def read_chain(text: str, cwd: str | None) -> list[tuple[list[str], list[str]]] 
                 ):
                     return None
                 fallback += here
-                here = [os.path.join(d, target) for d in here]
+                moved = [os.path.join(d, target) for d in here]
+                here = [*moved, *here] if alternative else moved
             else:
                 out.append((argv, list(here)))
             argv = []
-        piped = op == "|"
+        piped, alternative = op == "|", op == "||"
         if op in (";", "||"):
             here, fallback = list(dict.fromkeys([*here, *fallback])), []
     return out
