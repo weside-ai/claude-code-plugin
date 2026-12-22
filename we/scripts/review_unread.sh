@@ -12,6 +12,9 @@
 # no head but links its workflow run, so it counts only when that run belongs to <head sha> and no
 # `<!-- claude-code-review -->` verdict is newer. One GraphQL call reads both; of the comments the
 # newest 100. A failed read says one short line on stderr.
+# That comment is written by a project's own `.github/workflows/claude-code-review.yml` (weside-core and
+# its sibling repos) when it lets an exhausted quota pass as green; they own the format. A workflow that
+# fails the check on a quota, like this repo's, writes none: the red check already says it.
 set -uo pipefail
 
 REPO=${1:-} PR=${2:-} SHA=${3:-}
