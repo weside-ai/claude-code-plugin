@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 import crew as crewlib
+import plugin_install
 import pytest
 import render_process as rp
 
@@ -20,7 +21,7 @@ SCRIPT = HERE / "render_process.py"
 GENERIC = HERE / "fixtures" / "crew-v2-generic.json"
 
 INBOX = "**The board is Hal's only inbox:** each push or escalation links a board item."
-ONE_WAY = "A one-way PR merges\n  on Hal's board yes: the master asks it on the board (`board.py ask --cause merge-go"
+ONE_WAY = "A one-way PR merges on Hal's board yes: the master asks (`board.py ask --cause merge-go"
 
 
 @pytest.fixture(autouse=True)
@@ -113,10 +114,10 @@ def test_owners_decide_cut_and_fence_and_the_release_names_the_manual_rc():
     text = rp.render_l0(generic())
     assert (
         "- An owner decides cut and fence questions of their area unless a new outcome, money, law"
-        " or the vision\n  is touched; a board line records it, Hal may overturn it.\n"
+        " or the vision is touched; a board line records it, Hal may overturn it.\n"
     ) in text
     release = text.split("## Release", 1)[1].split("\n## ", 1)[0]
-    assert "The RC train is the repo's scheduled job" in release and "else cut by hand." in release
+    assert "the RC train is the repo's scheduled job" in release and "else cut by hand." in release
     assert "Until the RC train job ships" not in text
     assert "today's rules hold" not in text
 
@@ -125,6 +126,38 @@ def test_the_l0_keeps_room_for_the_notice_line():
     for data in (None, DEFAULTS_ONLY):
         crew = generic() if data is None else crewlib._merge(data)
         assert len(rp.render_l0(crew)) + NOTICE_RESERVE <= rp.BUDGET
+
+
+def test_what_a_hook_prints_stays_300_chars_below_the_cap_with_its_notice_line():
+    """Red arm (2026-12-22): the L0 of 9,917 chars plus the version line of 145 was 10,062 and
+    arrived as a preview. The reserve holds either notice line, and both at once still fit."""
+    stale = len(plugin_install.stale_line("99.999.99", "99.999.99")) + 2
+    assert rp.HOOK_CAP - rp.BUDGET >= 300
+    assert stale <= rp.NOTICE_CHARS
+    for crew in (generic(), all_bound(), {**all_bound(), "humans": {}}):
+        for kind in ("full", "worker"):
+            clean = {**crew, "crew_error": None, "unknown_keys": []}
+            assert len(rp.render_l0(clean, kind)) + stale <= rp.HOOK_CAP - 300
+            assert (
+                len(rp.render_l0({**crew, "crew_error": "x" * 400}, kind)) + stale <= rp.HOOK_CAP
+            )
+
+
+def test_every_question_for_the_human_is_a_board_item():
+    talk = rp.render_l0(generic()).split("## Talking and the board", 1)[1].split("\n## ", 1)[0]
+    for phrase in (
+        "Every question that needs Hal's answer is one the moment it is asked, also one out of a "
+        "conversation, a No or a Follow-up; no board item, no wait.",
+        "Gather the peers' answers first, post one version, change it with `--replace <Q>`.",
+        "The chat names the Q number and does not repeat the question to be answered there; in a "
+        "live talk with Hal ask in both.",
+    ):
+        assert phrase in talk, phrase
+
+
+def test_unwrap_joins_continuations_and_keeps_items_and_paragraphs():
+    text = "- a\n  b\n  - c\n    d\n\n| x |\npara\nline"
+    assert rp.unwrap(text) == "- a b\n  - c d\n\n| x |\npara\nline"
 
 
 def test_capacity_numbers_and_cadence_owners_left_the_l0():
@@ -142,8 +175,8 @@ def test_the_phrase_tests_go_red_on_the_previous_text(tmp_path):
     old = (rp.PROCESS / "L0.md").read_text()
     old = old.replace(
         "- **The board is {human.local}'s only inbox:** each push or escalation links a board "
-        "item.\n",
-        "",
+        "item. ",
+        "- ",
     )
     old = old.replace(
         "then arms with `arm_pr.sh`.",
@@ -156,8 +189,8 @@ def test_the_phrase_tests_go_red_on_the_previous_text(tmp_path):
 
 
 WORKER_ENDS = (
-    "- **Workers execute one chunk and end**; a PR chunk ends at its merge or a `user merge` {label};\n"
-    "  the worker watches to green, its starter to the merge or its event line."
+    "- **Workers execute one chunk and end**; a PR chunk ends at its merge or a `user merge` {label}; "
+    "the worker watches to green, its starter to the merge or its event line."
 )
 REARM = (
     "2. Also after a compaction: re-arm the watch per `/we:master` § Push, PR, CI step 4"
@@ -178,7 +211,7 @@ def test_the_watch_phrases_go_red_on_the_previous_text(tmp_path):
     roles.mkdir()
     l0 = (rp.PROCESS / "L0.md").read_text(encoding="utf-8")
     old_l0 = l0.replace(
-        WORKER_ENDS.format(label="{question_label}") + " Masters",
+        WORKER_ENDS.format(label="{question_label}").replace("; the", ";\n  the") + " Masters",
         "- **Workers execute one chunk and end.** Masters",
     )
     assert old_l0 != l0
@@ -518,7 +551,7 @@ def _without_notice_token(kind: str) -> str:
 @pytest.mark.parametrize("kind", ["full", "worker"])
 def test_a_clean_crew_renders_as_without_the_notice_token(kind):
     crew = {**generic(), "unknown_keys": []}
-    assert rp.render_l0(crew, kind) == rp.render(_without_notice_token(kind), crew)
+    assert rp.render_l0(crew, kind) == rp.unwrap(rp.render(_without_notice_token(kind), crew))
     assert "crew.json" not in rp.render_l0(crew, kind).split("\n")[0]
 
 
@@ -532,7 +565,7 @@ def test_unknown_keys_render_one_notice_line_first(tmp_path, kind, capsys):
         "crew.json: unknown keys ignored: limitz, limits.masterz, roles.auditor, "
         "members.ada.titel, fallback.securty, lenses.product.keepr"
     )
-    assert rest == rp.render(_without_notice_token(kind), crew)
+    assert rest == rp.unwrap(rp.render(_without_notice_token(kind), crew))
     assert text.count("unknown keys ignored") == 1
 
 
@@ -613,7 +646,7 @@ def test_an_unbound_crew_renders_as_the_template_without_the_security_line(kind)
     name = "L0-worker.md" if kind == "worker" else "L0.md"
     text = (rp.PROCESS / name).read_text(encoding="utf-8")
     text = text.replace(SECURITY_LINE + "\n", "")
-    expected = rp.render(text, crew)
+    expected = rp.unwrap(rp.render(text, crew))
     assert rp.render_l0(crew, kind) == expected
     assert "owns its label" not in rp.render_l0(crew, kind)
     assert "Bo (security)" in rp.render_l0(crew, "full")

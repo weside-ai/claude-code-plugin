@@ -110,7 +110,7 @@ The Done-row sample sits beside them but in the crew file's `acceptance` block (
 receipt for the acceptance keeper; `lenses.acceptance.sample` stays the lens sampler's
 (`${CLAUDE_PLUGIN_ROOT}/docs/board.md` § Acceptance).
 
-`checkout_pull` (default `true`): every session start fast-forwards a clean checkout on the default
+`checkout_pull` (default `true`): every session start fast-forwards a checkout without tracked changes on the default
 branch to `origin`; `false` turns it off (`hooks/checkout_pull_on_start.py`).
 
 `/we:merged` moves a landed story to In Review, never to Done (L0 §Lifecycle;

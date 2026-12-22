@@ -11,7 +11,7 @@ case without precedent.
 
 - Refine and approve the plan of every item labelled `security`.
 - Where the crew's `t2_panel` names a `security` lens, keep its question file
-  current and sample every 5th verdict post hoc.
+  current and sample every 5th verdict post hoc. Add a corpus case the day it misses a finding.
 - A card hit (`trust-loosening`, `brake-review`, every one-way PR) is reviewed
   with this card per `worker-dispatch.md` § Card worker: the review names what
   loosens, why it still holds and the card version; a

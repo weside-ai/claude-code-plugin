@@ -19,7 +19,7 @@ consumer repo. A line carrying `<!-- ref-ok -->` is exempt.
 
 Check `process-render` (on by default, only in a repo whose root declares a crew,
 `scripts/crew.py`): every role's rendered crew process (`scripts/render_process.py --all-roles`)
-stays within `render_process.BUDGET` (10,098 chars, below Claude Code's hook cap,
+stays within `render_process.BUDGET` (Claude Code's hook cap less the room,
 `AUTHORING.md` § Measured facts); a crew `crew.py` refuses is an error too.
 
 Check `role-cards` (in the plugin repo, which holds `we/roles/`, and in a repo whose root declares
@@ -565,7 +565,7 @@ def key_terms(line: str) -> set[str]:
 def _l0_lines(crew: dict) -> list[str]:
     lines = []
     for kind in ("full", "worker"):
-        for line in render_process.render_l0(crew, kind).split("\n"):
+        for line in render_process.render_wrapped(crew, kind).split("\n"):
             if len(normalized(line).split()) >= 4:
                 lines.append(line)
     return lines
@@ -655,7 +655,7 @@ def _check_addenda(repo: Repo, crew: dict, cards: Path, l0: list[str]) -> None:
             continue
         parts = render_process.Parts(role, card, (addendum, text.strip("\n")), [], [])
         try:
-            render_process.compose(parts)
+            render_process.compose(parts, render_process.BUDGET - render_process.NOTES_CHARS)
         except render_process.RenderError as exc:
             repo.error("card-size", rel, str(exc))
 

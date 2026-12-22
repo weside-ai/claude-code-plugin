@@ -126,8 +126,8 @@ def output(hook_input: dict, environ: dict | None = None) -> tuple[str | None, s
     if handed:
         text, old, new = handed
         full = f"{plugin_install.stale_line(old, new)}\n\n{text}"
-        # the newer L0 whole beats the line: over the budget Claude Code shows only a preview
-        return (full if len(full) <= render_process.BUDGET else text), None
+        # the newer L0 whole beats the line: over the cap Claude Code shows only a preview
+        return (full if len(full) <= render_process.HOOK_CAP else text), None
     cwd = hook_input.get("cwd") or os.getcwd()
     crew_path = None
     try:

@@ -87,14 +87,15 @@ Where Claude Code does the job, point at it instead of re-implementing it:
 - SessionStart hook output (Claude Code 2.1.317, `claude -p`, probed 2026-11-03 by
   `scripts/probe-hook-cap.py`, fixture `scripts/fixtures/hook-cap.json`): `additionalContext`
   arrived whole up to 50,000 chars, judged per hook (two 9,895-char hooks in one event both whole);
-  no cut found. An interactive session showed an 11.6 KB SessionStart output as a 2 KB preview, so
-  the crew process stays gated at 10,098 chars per hook (`render_process.BUDGET`); a probe that
-  finds a cut below 10,098 changes the gate, not the text.
+  no cut found. But an interactive session (Claude Code 2.1.356, probed 2026-12-22, `--interactive`)
+  gets up to 10,000 chars whole and a 2 KB preview from 10,001 on; it counts characters, not bytes.
+  So the crew process stays gated at 9,700 chars per hook (`render_process.BUDGET`: `HOOK_CAP` less
+  `HOOK_ROOM`), one notice line included; only the version line after a compaction may use the room; a probe that finds a lower cap changes the gate first.
 - Role cards (`roles/<role>.md`, one per `crew.ROLE_KEYS` key plus `master`, `worker`,
   `specialist`; an `OPTIONAL_ROLE_KEYS` key may stay unbound, and an L0 line holding its bare
   token drops then) carry exactly the headings `Cornerstone`, `You do`, `You never`, `At start`,
   `You wait on / others wait on you`, in that order; ≤ 5,500 chars raw (`specialist` ≤ 1,800,
-  `worker` ≤ 1,500), a repo addendum ≤ 3,500, card plus addendum ≤ 10,098 rendered; role tokens,
+  `worker` ≤ 1,500), a repo addendum ≤ 3,500, card plus addendum ≤ 9,100 rendered (the budget less the role hook's notes); role tokens,
   never names; no line repeats the L0, every "never" names the move instead, and its reason where the reason is not obvious (gate:
   `scripts/check-instruction-budget.py`, checks `card-*`).
 

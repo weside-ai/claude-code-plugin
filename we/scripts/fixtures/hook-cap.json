@@ -149,5 +149,57 @@
     "whole_max": 12000,
     "cut_min": null,
     "per": null
+  },
+  "interactive": {
+    "claude_code": "2.1.356",
+    "recorded": "2026-12-22",
+    "cases": [
+      {
+        "chars": 9700,
+        "start": true,
+        "end": true,
+        "whole": true,
+        "received": 9700
+      },
+      {
+        "chars": 9990,
+        "start": true,
+        "end": true,
+        "whole": true,
+        "received": 9990
+      },
+      {
+        "chars": 10000,
+        "start": true,
+        "end": true,
+        "whole": true,
+        "received": 10000
+      },
+      {
+        "chars": 10001,
+        "start": true,
+        "end": false,
+        "whole": false,
+        "received": 2304
+      },
+      {
+        "chars": 10010,
+        "start": true,
+        "end": false,
+        "whole": false,
+        "received": 2304
+      },
+      {
+        "chars": 10062,
+        "start": true,
+        "end": false,
+        "whole": false,
+        "received": 2304
+      }
+    ],
+    "cap": {
+      "whole_max": 10000,
+      "cut_min": 10001
+    }
   }
 }

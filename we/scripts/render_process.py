@@ -100,11 +100,21 @@ import rule_loading  # noqa: E402
 
 PROCESS = _HERE.parent / "process"
 ROLES = _HERE.parent / "roles"
-BUDGET = 10_098  # below the 11.6 KB output a session showed as a 2 KB preview (AUTHORING.md)
-# the crew notice line, its two newlines included (reserved in every L0 measure); a longer notice
-# keeps NOTICE_HEAD leading characters, then "…", then its end
+# Claude Code hands an interactive session a hook output of up to HOOK_CAP chars whole and a 2 KB
+# preview of a longer one (probe-hook-cap.py --interactive, AUTHORING.md § Measured facts). What a
+# hook renders, the reserve for one notice line included, stays HOOK_ROOM below it. The version line
+# ``process_on_start.py`` puts above a newer L0 after a compaction may use that room, up to HOOK_CAP.
+HOOK_CAP = 10_000
+HOOK_ROOM = 300
+BUDGET = HOOK_CAP - HOOK_ROOM
+# one notice line above the L0, its two newlines included (reserved in every L0 measure): the crew
+# notice, or ``plugin_install.stale_line`` after a compaction; both at once still fit HOOK_CAP. A
+# longer crew notice keeps NOTICE_HEAD leading characters, then "…", then its end
 NOTICE_CHARS = 160
 NOTICE_HEAD = 60
+# the role hook's notes beside the card (``start_notes``, a missing extra repo), reserved where the
+# budget gate measures a card plus its addendum
+NOTES_CHARS = 600
 CARD_RAW_BUDGET = 5_500
 ADDENDUM_BUDGET = 3_500
 CARD_HEADINGS = (
@@ -332,8 +342,19 @@ def render(template: str, crew: dict[str, Any]) -> str:
 
 def render_l0(crew: dict[str, Any], kind: str = "full", process: Path = PROCESS) -> str:
     """The L0 (``kind`` ``full``) or the worker short form (``worker``) for ``crew``."""
+    return unwrap(render_wrapped(crew, kind, process))
+
+
+def render_wrapped(crew: dict[str, Any], kind: str = "full", process: Path = PROCESS) -> str:
+    """``render_l0`` with the template's own line breaks (the budget gate compares lines)."""
     name = "L0-worker.md" if kind == "worker" else "L0.md"
     return render((process / name).read_text(encoding="utf-8"), crew)
+
+
+def unwrap(text: str) -> str:
+    """``text`` with each indented continuation line joined to its list item: the template stays
+    readable in the editor, and no character of the budget goes to indentation."""
+    return re.sub(r"\n +(?=[^-\s])", " ", text)
 
 
 def role_text(crew: dict[str, Any], role: str, process: Path = PROCESS) -> str:
