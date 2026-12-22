@@ -251,6 +251,8 @@ A worker briefed `PR owner: worker` runs steps 2–3 and its fix rounds; you act
    - exit 10 (no workflow ran on the head) → push an empty commit once; again 10 → report.
    - exit 11 (the review hit its quota; auto-merge left as it was) → rerun the review check after the
      quota resets, then watch again.
+   - `WARNING: Claude Review did not read <sha8> (quota)` before a green or merged line (`arm_pr.sh`: before
+     `ready`) → no gate; run the printed `gh run rerun` after the reset and read its verdict.
    - exit 13 (a failed job never started: zero steps, billing or runner) → no rerun; one line to the
      coordinator with the watcher's annotation.
    - exit 14 (another watcher holds this PR) → nothing to do; its notification carries the result.

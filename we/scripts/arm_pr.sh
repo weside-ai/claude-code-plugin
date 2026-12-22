@@ -43,6 +43,8 @@
 #   crew: <reason> (the crew file's merge block is unreadable)                   exit 2
 #   ready: all required checks green on <sha> — merge: gh pr merge <PR> --<method> --match-head-commit <sha>
 #                                                                                exit 3
+#     before it a `WARNING: Claude Review did not read <sha8> (quota)…` line when the review's quota
+#     left that head unread (review_unread.sh; a hint, not under `--check`)
 #   refused: draft | refused: <state>                                            exit 4
 #   refused: label <name> — only the human merges it                             exit 4
 #   refused: armed by workflow — the step is gh pr ready                         exit 4
@@ -323,6 +325,8 @@ while :; do
       # required) and HAS_HOOKS merge like CLEAN: the required checks were judged by name above.
       case "$MSTATE" in CLEAN|UNSTABLE|HAS_HOOKS) ;; *) arm; continue ;; esac
       [ "$REVIEW" != REVIEW_REQUIRED ] && [ "$REVIEW" != CHANGES_REQUESTED ] || { arm; continue; }
-      one_way_comment "ready for the printed merge"; ready_line; exit 3 ;;
+      one_way_comment "ready for the printed merge"
+      "$HERE/review_unread.sh" "$REPO" "$PR" "$SHA"  # before the verdict: callers read the last line
+      ready_line; exit 3 ;;
   esac
 done

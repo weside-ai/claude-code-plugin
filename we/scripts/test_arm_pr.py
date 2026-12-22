@@ -53,6 +53,11 @@ if args[:2] == ["api", "graphql"]:
         if answer == "ok":
             out({"data": {"enablePullRequestAutoMerge": {"pullRequest": {"autoMergeRequest": {}}}}})
         sys.stderr.write(answer + "\n"); sys.exit(1)
+    if "checkSuites" in query:  # review_unread.sh
+        if os.environ.get("FAKE_UNREAD_FAILS"):
+            sys.stderr.write("HTTP 502\n"); sys.exit(1)
+        unread = os.path.join(d, "unread.json")
+        out(json.load(open(unread)) if os.path.exists(unread) else {"data": {}})
     s = pop("reads")
     nodes = [{"__typename": "CheckRun", "name": n, "status": st, "conclusion": c, "isRequired": r,
               "startedAt": at[0] if at else None}
@@ -915,3 +920,67 @@ def test_the_default_branch_is_read_with_the_repo_as_a_positional(tmp_path):
     for c in views:
         assert "--repo" not in c and "-R" not in c
         assert c[2] == "o/r" or not c[2].startswith("-")
+
+
+T4, T5, T6 = (f"2026-12-22T0{h}:00:00Z" for h in (4, 5, 6))
+PASS = "<!-- claude-code-review -->\n<!-- VERDICT:PASS -->\n## Code Review"
+
+
+def status(cause, run_id):
+    """The status comment of a review that ended without a verdict, as the review workflow posts it."""
+    return (
+        "<!-- claude-review-status -->\n<!-- VERDICT:ERROR -->\n## Code Review — not run\n\n"
+        f"Claude review produced no verdict ({cause}): re-run later.\n\n"
+        f"Details: [this run](https://github.com/o/r/actions/runs/{run_id})."
+    )
+
+
+def unread_answer(*comments):
+    """review_unread.sh's GraphQL answer: the head's runs 41 and 42, the PR's (body, updatedAt)."""
+    suites = [{"workflowRun": None}, *({"workflowRun": {"databaseId": r}} for r in (41, 42))]
+    nodes = [{"body": b, "updatedAt": at} for b, at in comments]
+    repo = {
+        "object": {"checkSuites": {"nodes": suites}},
+        "pullRequest": {"comments": {"nodes": nodes}},
+    }
+    return {"data": {"repository": repo}}
+
+
+@pytest.mark.parametrize(
+    ("comments", "hint"),
+    [
+        ([(status("quota", 42), T5)], True),
+        ([(PASS, T4), (status("quota", 42), T5)], True),  # the verdict is an older head's
+        ([(PASS, T5)], False),
+        ([(status("quota", 42), T5), (PASS, T6)], False),
+        ([(status("quota", 9), T5)], False),
+        ([(status("auth", 42), T5)], False),
+        (None, False),
+    ],
+    ids=[
+        "quota",
+        "quota-after-pass",
+        "pass",
+        "pass-after-quota",
+        "old-head",
+        "auth",
+        "unreadable",
+    ],
+)
+def test_ready_says_when_the_quota_left_the_head_unread(tmp_path, comments, hint):
+    """A hint before the `ready` line (callers read the last line), never another exit."""
+    if comments is not None:
+        (tmp_path / "unread.json").write_text(json.dumps(unread_answer(*comments)))
+    env = {"FAKE_UNREAD_FAILS": "1"} if comments is None else {}
+    code, out, calls = run(tmp_path, [{"head": NEW, "checks": GREEN}], [CLEAN], env_extra=env)
+    assert code == 3 and out[-1].startswith(f"ready: all required checks green on {NEW} ")
+    assert out[:-1] == (
+        [
+            f"WARNING: Claude Review did not read {NEW[:8]} (quota); "
+            "rerun it after the reset: gh run rerun 42 -R o/r"
+        ]
+        if hint
+        else []
+    )
+    assert len([c for c in calls if "checkSuites" in " ".join(c)]) == 1
+    assert ("not readable" in (tmp_path / "stderr.log").read_text()) == (comments is None)
