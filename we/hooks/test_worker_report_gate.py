@@ -102,6 +102,25 @@ def test_outside_a_repo_passes(tmp_path):
 OWNER_BRIEF = '## Goal\nRun Skill("we:develop") for ABC-1.\n## Output\nPR owner: worker\n'
 
 
+def _launched(task="b1"):
+    return {**_result(), "toolUseResult": {"backgroundTaskId": task}}
+
+
+def _ended(task="b1"):
+    note = f"<task-id>{task}</task-id><status>completed</status>"
+    return _prompt(f"<task-notification>{note}</task-notification>")
+
+
+def test_a_turn_that_waits_on_background_work_passes_until_it_ended(tmp_path):
+    wt = _repo(tmp_path)
+    waiting = [_prompt(OWNER_BRIEF), _launched(), _say("The watcher runs.")]
+    assert _run(tmp_path, wt, waiting) is None
+    interim = [_prompt(OWNER_BRIEF), _launched(), _report("pushed 3fa9c1d, CI runs"), _result()]
+    assert _run(tmp_path, wt, interim) is None  # no end line is due yet
+    out = _run(tmp_path, wt, [*waiting, _ended(), _say("CI is green.")])
+    assert out["decision"] == "block" and "without your report" in out["reason"]
+
+
 def _report(text):
     block = {
         "type": "tool_use",

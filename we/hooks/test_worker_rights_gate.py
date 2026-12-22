@@ -227,7 +227,7 @@ def test_a_held_right_in_a_compound_command_only_passes(world):
 @pytest.mark.parametrize(
     ("command", "why"),
     [
-        ("cd /x && gh pr merge 8 --disable-auto", "not this branch's PR"),
+        ("cd . && gh pr merge 8 --disable-auto", "not this branch's PR"),
         ("git status; gh pr merge -R acme/other 7 --disable-auto", "another repo"),
         ("true || gh pr merge 7 --squash", "without --match-head-commit"),
         ("echo x | gh pr merge 7 --disable-auto --merge", "takes no other flag"),
@@ -257,6 +257,7 @@ def test_a_right_behind_a_wrapper_or_in_a_nested_shell_is_refused(world, command
     decision, reason = hook(world, command)
     assert decision == "deny", reason
     assert f"not a worker right ({right}: a right only as a command of its own" in reason, reason
+    assert "rerun it that way): ask " in reason and "only if that is refused too" in reason, reason
 
 
 @pytest.mark.parametrize(
@@ -627,6 +628,14 @@ def _main_checkout_with_tree(world, owner="worker"):
         "git -C {tree} push origin feat/ABC-12-tree 2>&1",
         "cd {tree} && git push origin feat/ABC-12-tree 2>&1 | tail -1",
         "git -C {tree} push 2>&1 | tail -n 3",
+        # a chain of plain commands that shows the push's tree
+        "cd {tree} && git push && echo done",
+        "cd {tree} && git add -A && git commit -qm 'a b' && git push 2>&1 | head -1",
+        "git -C {tree} push origin feat/ABC-12-tree && echo done",
+        "git -C {tree} push origin feat/ABC-12-tree\ngit status",
+        "git -C {tree} fetch >/dev/null 2>&1; git -C {tree} push; gh pr view 7",
+        "cd {tree} && git fetch origin && git rebase origin/main && git push",
+        "cd {tree} && git branch --show-current && git tag -l && git push",
     ],
 )
 def test_a_push_is_judged_in_the_tree_git_runs_it_in(world, command):
@@ -646,19 +655,58 @@ def test_a_push_is_judged_in_the_tree_git_runs_it_in(world, command):
         ("git -C {tree} push; git push", "main (a git push from main:"),
         ("git -C {tree} push && git -C {main} push", "main (a git push from main:"),
         ("git -C {tree} push origin main", "main (git push to main)"),
+        # a `cd` behind `||` is skipped when the command before it succeeds: the cwd counts
+        ("true || cd {tree} && git push origin HEAD", "main (a git push from main:"),
+        ("ls; true || cd {tree} && git status && git push", "main (a git push from main:"),
         # red arms of the written forms: the check still runs on them, and on main they hold
         ("cd {main} && git push", "main (a git push from main:"),
         ("cd {main} && git push 2>&1", "main (a git push from main:"),
         ("cd {tree} && git -C {main} push", "main (a git push from main:"),
         ("cd {tree} && git push origin main 2>&1", "main (git push to main)"),
-        # only one `cd … &&` in front is read: `;`, `||`, a second segment keep the cwd
+        # a `cd` before `;` or `||` may have failed, so the push may run in the cwd
         ("cd {tree}; git push", "main (a git push from main:"),
         ("cd {tree} || git push", "main (a git push from main:"),
-        ("cd {tree} && git push && echo done", "main (a git push from main:"),
+        ("cd {tree} && echo x; git push", "main (a git push from main:"),
+        ("cd {tree} && git push; git push", "main (a git push from main:"),
+        ("cd {tree} && cd {main} && git push", "main (a git push from main:"),
+        ("(cd {tree} && ls) && git push", "main (a git push from main:"),
+        ("cd {tree} && git checkout main && git push", "main (a git push from main:"),
+        ("cd {tree} && git status && git push origin HEAD:main", "main (git push to main)"),
         ("cd {tree} && git push 2>&1 | sh", "main (a git push from main:"),
-        ("cd {tree} && git push 2>&1 | head -1", "main (a git push from main:"),
         ("cd {tree} && git push | tail -1; git push", "main (a git push from main:"),
         ("cd $TREE && git push", "main (a git push from main:"),
+        # what the gate reads before the chain runs is changed by the chain itself: a tree that
+        # does not exist yet, a tag it makes, a branch it switches or renames
+        (
+            "git clone {main} fresh && cd fresh && git commit -am x && git push",
+            "main (a git push from main:",
+        ),
+        ("git clone {main} fresh && git -C fresh push", "main (a git push from main:"),
+        ("gh repo clone acme/core fresh && cd fresh && git push", "main (a git push from main:"),
+        ("cp -r {main} fresh && cd fresh && git push", "main (a git push from main:"),
+        (
+            "git -C {tree} tag v2.0.0 && git -C {tree} push origin v2.0.0",
+            "main (a git push from main:",
+        ),
+        (
+            "cd {tree} && git tag -a v2.0.0 -m x && git push origin v2.0.0",
+            "main (a git push from main:",
+        ),
+        (
+            "cd {tree} && git fetch . HEAD:refs/tags/v2.0.0 && git push origin v2.0.0",
+            "main (a git push from main:",
+        ),
+        ("cd {tree} && git branch -M main && git push", "main (a git push from main:"),
+        ("cd {tree} && git branch -m main && git push", "main (a git push from main:"),
+        ("cd {tree} && git rebase origin/main main && git push", "main (a git push from main:"),
+        ("cd {tree} && git rebase --abort && git push", "main (a git push from main:"),
+        ("cd {tree} && gh pr checkout 5 && git push", "main (a git push from main:"),
+        ("cd {tree} && git stash branch main && git push", "main (a git push from main:"),
+        (
+            "cd {tree} && git config push.default matching && git push",
+            "main (a git push from main:",
+        ),
+        ("cd {tree} && git remote set-url origin x && git push", "main (a git push from main:"),
     ],
 )
 def test_a_push_from_a_main_checkout_stays_denied_outside_its_own_tree(world, command, why):
@@ -666,9 +714,7 @@ def test_a_push_from_a_main_checkout_stays_denied_outside_its_own_tree(world, co
     decision, reason = hook(world, command.format(tree=tree, main=main), cwd=main)
     assert decision == "deny" and why in reason, reason
     if why.startswith("main (a git push from"):  # the refusal names the form that passes
-        assert (
-            "one `git -C <own worktree> push …` or `cd <own worktree> && git push …`" in reason
-        ), reason
+        assert "`git -C <own worktree> push …` or `cd <own worktree> && git push" in reason, reason
 
 
 @pytest.mark.parametrize(
@@ -708,10 +754,8 @@ def test_a_text_that_only_names_git_dir_is_no_refusal(world):
         ("git -C {tree} push origin feat/ABC-12-tree; eval /usr/bin/git push", "worker"),
         # a relative `git` behind a valid push
         ("git -C {tree} push origin feat/ABC-12-tree && ./git push", "worker"),
-        # any second segment, a harmless one too, keeps the cwd in
-        ("git -C {tree} push origin feat/ABC-12-tree && echo done", "worker"),
-        # a second line is a second segment
-        ("git -C {tree} push origin feat/ABC-12-tree\ngit status", "worker"),
+        # a push only quoted beside a visible one
+        ("git -C {tree} push origin feat/ABC-12-tree && python3 -c 'x(\"git push\")'", "worker"),
         # a push inside a nested shell
         ("bash -c 'git push'", "worker"),
         # a config option that moves the work tree
@@ -730,9 +774,10 @@ def test_a_text_that_only_names_git_dir_is_no_refusal(world):
         ("git -C '{tree} push origin feat/ABC-12-tree", "worker"),
     ],
 )
-def test_only_one_simple_push_leaves_the_cwd_out(world, command, owner):
-    """Vyra's contract: the cwd drops out only for exactly one `git [-C|--git-dir|--work-tree]…
-    push` segment; anything else, a `shlex` error included, is judged with the cwd (main here)."""
+def test_a_push_whose_tree_the_text_hides_keeps_the_cwd_in(world, command, owner):
+    """The cwd drops out only where every push of the text stands as a plain `git
+    [-C|--git-dir|--work-tree]… push`; anything else, a `shlex` error included, is judged with the
+    cwd (main here)."""
     main, tree = _main_checkout_with_tree(world, owner=owner)
     decision, reason = hook(world, command.format(tree=tree), cwd=main)
     assert decision == "deny" and "main (a git push from main:" in reason, reason
@@ -781,12 +826,34 @@ def test_every_denial_is_one_line_in_brakes_jsonl_without_the_command(world):
     text = (state / "brakes.jsonl").read_text()
     assert "s3cr3t-value" not in text
     first, second = [json.loads(x) for x in text.splitlines()]
-    assert set(first) == {"ts", "type", "gate", "item", "name", "key", "session_id", "argv0"}
+    keys = {"ts", "type", "gate", "item", "danger", "name", "key", "session_id", "argv0"}
+    assert set(first) == keys and first["danger"] is True and second["danger"] is True
     assert first["type"] == "deny" and first["gate"] == "worker_rights_gate"
     assert first["item"] == "never for a worker (secrets (crew deny_commands: wsec put))"
     assert first["key"] == KEY and first["argv0"] == "printf" and first["ts"].endswith("Z")
     assert second["item"].startswith("not a worker right (PR 8 is not this branch's PR")
     assert second["argv0"] == "gh"
+
+
+@pytest.mark.parametrize(
+    ("command", "danger"),
+    [
+        ("git push", True),  # from a checkout on main
+        ("git push origin HEAD:main", True),
+        ("gh secret set X", True),
+        ("git commit --no-verify -m x", True),
+        ("gh pr merge 8 --disable-auto", True),  # a foreign PR
+        ("eval git push", False),  # the form hides the tree
+        ("bash -c 'gh pr merge 7 --squash'", False),
+        ("git push origin --delete feat/gone", False),  # nothing there to lose
+    ],
+)
+def test_a_denial_records_whether_a_danger_was_there(world, command, danger):
+    _git(world["repo"], "checkout", "-q", "main")
+    state = world["tmp"] / "state"
+    assert hook(world, command, WE_STATE_DIR=str(state))[0] == "deny"
+    (line,) = [json.loads(x) for x in (state / "brakes.jsonl").read_text().splitlines()]
+    assert line["danger"] is danger, line
 
 
 def test_the_starter_logs_a_card_verdict_and_later_its_outcome(tmp_path, own_state_dir, capsys):
@@ -1409,3 +1476,52 @@ def test_a_merge_part_in_a_chain_is_judged_on_its_part(world):
     assert hook(world, commit) == (None, "")
     decision, reason = hook(world, "bash -c 'gh pr merge 7 --squash'")
     assert decision == "deny" and "only as a visible part" in reason, reason
+
+
+def _second_repo(world):
+    """The worker's own PR 21 in a second repo, on a branch of its own there."""
+    other = make_repo(world["tmp"], name="cli", branch="feat/ABC-12-cli", crew=False)
+    prs = json.loads((world["tmp"] / "prs.json").read_text())
+    prs["21"] = {
+        "number": 21,
+        "headRefName": "feat/ABC-12-cli",
+        "headRepository": {"name": "cli"},
+        "headRepositoryOwner": {"login": "acme"},
+    }
+    (world["tmp"] / "prs.json").write_text(json.dumps(prs))
+    _commit(other, "work")
+    return other
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd {tree} && gh pr merge 21 --disable-auto",
+        "cd {tree} && gh pr merge 21 -R acme/cli --disable-auto",
+        "git -C {tree} fetch; gh pr merge 21 -R acme/cli --disable-auto",
+    ],
+)
+def test_a_disarm_of_the_own_pr_in_a_second_repo_is_judged_in_its_tree(world, command):
+    tree = _second_repo(world)
+    assert hook(world, command.format(tree=tree)) == (None, "")
+
+
+@needs_jq
+def test_the_ready_line_in_a_second_repo_reads_branch_and_head_from_the_named_tree(world):
+    tree = _second_repo(world)
+    line = f"gh pr merge 21 --merge --match-head-commit {_head(tree)}"
+    # the read names the second repo's head, as GitHub does
+    green = {"checks": GREEN, "head": _head(tree)}
+    assert _merge_line(world, green, line=f"cd {tree} && {line}") == (None, "")
+    assert _merge_line(world, green, line=f"git -C {tree} fetch; {line} -R acme/cli") == (None, "")
+    # as strict as at home: a red check, another PR, a stale head, no tree named
+    red = {"checks": [["Tests", "COMPLETED", "FAILURE", True], GREEN[1]], "head": _head(tree)}
+    for read, command, why in (
+        (red, f"cd {tree} && {line}", "arm_pr.sh --check: red: Tests"),
+        (green, f"cd {tree} && {line}".replace("merge 21", "merge 8"), "not this branch's PR"),
+        (green, f"cd {tree} && gh pr merge 21 --merge --match-head-commit 0000000", "HEAD"),
+        (green, f"{line} -R acme/cli", "name its tree"),
+        (green, f"cd {tree}; {line}", "not this checkout's HEAD"),
+    ):
+        decision, reason = _merge_line(world, read, line=command)
+        assert decision == "deny" and why in reason, (command, reason)

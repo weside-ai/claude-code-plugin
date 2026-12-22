@@ -21,7 +21,7 @@ owner writes or approves it before a worker builds it. Each story is one PR per 
 action (release, a staging deploy the epic's Orchestration contract does not grant, anything destructive); an open question parks only the chunk it blocks. Every other
 status note goes into the same message as your next tool call. A question for the human is, in a
 repo with a crew, posted with `board.py ask` (L0 §Talking and the board); without a crew
-as plain text at the end of your message, your recommendation last.
+through `AskUserQuestion`, or, where `permissions.deny` blocks that tool, as plain text at the end of your message, your recommendation last.
 Phrase it per `${CLAUDE_PLUGIN_ROOT}/skills/grill/SKILL.md` § Discipline. An
 `idle_notification` that repeats a delivered report gets no message; only a new fact does.
 
@@ -146,7 +146,7 @@ limit (L0 §Sessions) is reached. Two stories whose plans share at most two file
 parallel; the second brief names the shared files and says "keep edits local; on a conflict after the first merges,
 merge `origin/<default>` and re-run the affected suites" (hr, 11.12.2026). Sharing more files, the second is dispatched on the
 first one's branch head as soon as that one reports (it merges `origin/<default>` after the first merged; its PR waits
-for that merge). Wait for the merge only while the first plan's design is still open (owner, 09.11.2026: "wir müssen keine tage warten").
+for that merge). Wait for the merge only while the first plan's design is still open (owner, 09.11.2026).
 
 **Before every dispatch:** `git fetch origin`, re-read the plan (another session may have built it).
 A plan landed by push (`references/plan-commit.md` step 5) has no docs PR; the waits-for line below does not apply.
@@ -285,9 +285,8 @@ A worker briefed `PR owner: worker` runs steps 2–3 and its fix rounds; you act
     `refused: head moved` → run it again on the new head; any other line → report it.
   - A code PR with a `plan: waits for <docs PR> and Selected` line (§ Build) is armed only once that
     docs PR merged and the story is Selected and pulled; no check holds it until then.
-  - **Card hit** (and every one-way PR): start a security card worker on the head
-    (`<KEY>-card`, `worker_launch.py launch --utility`, `references/worker-dispatch.md` § Worker launch
-    backend; brief per § Card worker there); it writes its verdict to a file, you post it
+  - **Card hit** (and every one-way PR): start the security card review on the head when the PR
+    opens, per `references/worker-dispatch.md` § Card worker; it writes its verdict to a file, you post it
     unchanged. It is input for the people who read the PR, not a condition of the arm.
   - **One-way:** post the T2 panel and the card verdict, then post the merge question yourself with
     the PR link, the class and both verdicts:
@@ -308,11 +307,11 @@ A worker briefed `PR owner: worker` runs steps 2–3 and its fix rounds; you act
   `${CLAUDE_PLUGIN_ROOT}/skills/retro/SKILL.md` § Auto mode with the friction in the brief; it is the
   one agent that keeps running after the run closes. The closing message says
   `retro: <friction> | skipped (<reason>)`.
-- The closing message starts with `PR #<n> · <branch> · <worktree> · CI <state> · auto-merge|user merge`, then at most
-  three items someone owes. For a user merge it is the `/we:standup --branch` output. While a follow-up runs on the
+- The closing message starts with `PR #<n> · <branch> · <worktree> · CI <state> · auto-merge|user merge`, then only what
+  someone still owes, each with its owner. For a user merge it is the `/we:standup --branch` output. While a follow-up runs on the
   branch, every message says "do not merge yet". A finding on the run's own diff (a Codex finding, a type error, a
   fallback) is decided per finish-first and reported, never asked: a question on its own diff stalls the run on a call
-  the Lead can make (final sim 28.09.2026), unless its fix replaces a design the plan fixed (another mechanism, a
+  the Lead can make, unless its fix replaces a design the plan fixed (another mechanism, a
   dropped AC, a changed interface): that goes back to the epic owner first. On a one-way PR whose T2 panel is green, a
   NOTE goes into one follow-up PR from the default branch after the merge, named in the PR body; only a BLOCKING or
   WARNING reopens the head (owner 12.11.2026). Knowledge goes into the plan. A product question mid-run becomes one

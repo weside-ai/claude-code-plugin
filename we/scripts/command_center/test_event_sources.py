@@ -99,7 +99,7 @@ def sources(tmp: Path) -> dict:
             "wait_min": 30,
         },
         "rollout": {"namespace": "staging", "kubeconfig": str(tmp / "kubeconfig")},
-        "rate_limit": True,
+        "rate_limit": {"below": 5000},
     }
 
 
@@ -636,6 +636,61 @@ def test_an_unreadable_queued_recheck_waits_for_the_next_round(tmp_path):
     data["gh"]["repos/acme/app/actions/runs/301"] = one
     later = run_round(tmp_path, data, state, now=data["now"] + 60, srcs=srcs)
     assert [e.object for e in later] == ["run:301"]
+
+
+NOW = 1_797_800_000.0
+
+
+def _delivery(qid: str, role: str, minute: int, ok: bool, reason: str = "") -> str:
+    row = {"id": qid, "answer_ts": "2026-12-20T17:00:00.000Z", "role": role, "to": "x"}
+    row |= {"ts": f"2026-12-20T17:{minute:02d}:00.000Z", "delivered": ok}
+    return json.dumps({**row, **({"reason": reason} if reason else {})}) + "\n"
+
+
+def test_a_broken_delivery_is_one_event_per_outage(tmp_path):
+    """20.12.: every delivery failed for nine hours and nobody noticed."""
+    ledger, state = tmp_path / "board-deliveries.jsonl", {}
+
+    def found() -> list[es.Event]:
+        rnd = es.Round({}, state, NOW, root=str(tmp_path), ledger=ledger)
+        return rnd.run_all()
+
+    assert found() == []  # no ledger
+    text = _delivery("Q1", "asker", 0, True) + _delivery("Q2", "asker", 1, False, "no session")
+    ledger.write_text(text + _delivery("Q2", "owner", 2, False, "gone"))
+    assert found() == []  # one failure; an owner's copy does not count
+    ledger.write_text(text + _delivery("Q2", "route", 3, False, "not stored after a resubmit"))
+    (event,) = found()
+    assert event_routes.render(event.row(es.iso(NOW), False)) == (
+        "board delivery broken since 2026-12-20 17:01 UTC (not stored after a resubmit)"
+    )
+    assert found() == []  # the same outage
+    assert event_routes.push({"routes": {}}, event.kind)
+    assert event_routes.targets({}, event.kind) == ["coordinator"]
+    ledger.write_text(ledger.read_text() + _delivery("Q3", "asker", 4, True))
+    assert es.broken_delivery(ledger) is None
+
+
+def test_rate_limit_is_an_event_only_under_its_floor_and_once_on_recovery(tmp_path, monkeypatch):
+    left, state = [0], {}
+    monkeypatch.setattr(
+        es.Round, "gh", lambda _s, _p: {"resources": {"core": {"remaining": left[0]}}}
+    )
+    seen = []
+    for hour, remaining in enumerate((4000, 900, 400, 3000, 3000)):
+        left[0] = remaining
+        rnd = es.Round({"rate_limit": True}, state, NOW + hour * 3600, root=str(tmp_path))
+        seen.append([event_routes.line(e.row("", False)) for e in rnd.run_all()])
+    assert seen == [
+        [],
+        ["rate_limit core remaining 900"],
+        ["rate_limit core remaining 400"],
+        ["rate_limit core remaining 3000 · recovered"],
+        [],
+    ]
+    left[0] = 900
+    rnd = es.Round({"rate_limit": {"below": 500}}, {}, NOW, root=str(tmp_path))
+    assert rnd.run_all() == []
 
 
 def test_two_local_checks_fold_apart(tmp_path):

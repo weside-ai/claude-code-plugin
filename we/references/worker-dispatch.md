@@ -28,8 +28,8 @@ worker cannot rely on reading this file: the Lead's brief carries every rule the
   27.09.2026). The Lead writes the reason as one line in `description`; no reason, no `dev-high`
   (01.10.2026: 9 of 121 dispatches named none). A clearly bounded single fix stays medium: the bench
   (n = 27) found no difference there, and high costs about a third more time and money.
-- **Model of a worker a master starts** (owner 28.11.2026): Sonnet 5.5 for a normal chunk, Opus 5.5
-  for a demanding one; demanding is a chunk with a `dev-high` reason from the list above. The master
+- **Model of a worker a master starts** (owner 28.11.2026, decided on the 5.5 models): Sonnet for a
+  normal chunk, Opus for a demanding one, each the version its alias resolves to; demanding is a chunk with a `dev-high` reason from the list above. The master
   picks it at the start: `we-worker <name> --bg --model sonnet "<brief>"` (the brief stays the last
   argument), through a template `worker_launch.py launch … --model sonnet`; `--model` beats the
   agent file's `model: opus` (measured 28.11.2026), the agent keeps setting the effort. The rule
@@ -116,6 +116,11 @@ plus its session id (§ Dev-only worker contract, **Signature**).
   `pytest tests/auth` · `## Limits and when to stop` no push, no migration; stop after the commit ·
   `Worker: AB-12-fix · started-by ab-master`.
 
+The build brief of a T2 story, or of a plan older than three days, also carries: "Before the first
+commit report to your starter: the size of the change measured on today's main (files, app lines)
+against the cap, every place where the plan and the code disagree (`path:line`), and the pins that are
+missing. Wait for the go. Above the cap you propose the cut; the starter decides it."
+
 `Tools and sources` carries pointers, not copied text: the worker reads the source itself.
 
 - Bad: a ticket host name typed from memory, or a walk's personas pasted from the last brief.
@@ -124,7 +129,7 @@ plus its session id (§ Dev-only worker contract, **Signature**).
   its instruments file, each by its path in the repo.
 
 Every denial of the worker rights brake is one line in `<state dir>/brakes.jsonl`
-(`worker_rights.brake_log`): the count of false alarms. A crash of the brake is a defect, not a
+(`worker_rights.brake_log`) whose `danger` says whether the refusal named a danger or only a form: the count of false alarms. A crash of the brake is a defect, not a
 brake: it fails open with one `crash` line (the exception's class, never its message), and denies only the hard items
 (`worker_rights.HARD`: secrets, deletion, a push to main or of a tag, a merge past the checks).
 `check` names a living session of the same key on stderr: a follow-up goes to it by `SendMessage`.
@@ -172,7 +177,7 @@ line). The master starts a utility worker with `worker_launch.py launch --utilit
 `{lane}`); a full build never.
 
 **Room on the machine.** A start of either lane that passes its cap also needs room, both or
-it waits (Kiska, 22.11.: the host's memory guard killed workers six times at 94 % working set, four
+it waits (machinery owner, 22.11.: the host's memory guard killed workers six times at 94 % working set, four
 of them at 10 workers, each set off by one tsc or pytest peak of 2 to 2.5 GiB): the own cgroup's
 working set (`memory.current − memory.stat file + memory.stat shmem`) below
 `max_working_set_ratio` (0.84, a share: 0 < r ≤ 1) of `memory.max`, or of MemTotal in `/proc/meminfo` when the limit
@@ -291,8 +296,8 @@ With a template, the Lead:
    steer. A steer is `SendMessage(to=<name>)`, as for a subagent. A steer that adds work asks for a
    one-line pickup reply; none within 25 min → stop the worker and start a fresh one
    from the full brief file, never a second steer (a worker that lost its brief answers no steer).
-4. Stops the worker with `worker_launch.py stop --name <name> --worktree <wt>` instead of
-   `TaskStop`, once its report is integrated or dropped, also after it ended: it removes the marker
+4. Reads `git log` and `git status` of the worker's tree (work it reported may be uncommitted or unpushed),
+   then stops the worker with `worker_launch.py stop --name <name> --worktree <wt>` instead of `TaskStop`, once its report is integrated or dropped, also after it ended: it removes the marker
    and the brief, then the worktree can go or the Lead can work in it.
 
 The plugin ships a launcher: `scripts/we-worker` (installed next to `wclaude` by
@@ -313,8 +318,8 @@ The hooks treat a session as the worker only when the marker names its session i
 working in the worker's tree is never one.
 
 The worker reports by one `SendMessage` to its `Lead:`; its plain text never reaches the Lead. The
-Stop hook `worker_report_gate.py` blocks a turn without that message. A worker never
-arms; it may run the ready merge line `arm_pr.sh` prints (the worker card).
+Stop hook `worker_report_gate.py` blocks a turn without that message. A worker
+arms only when its brief says `PR owner: worker`; it may run the ready merge line `arm_pr.sh` prints (the worker card).
 
 ## Dev-only worker contract
 
@@ -415,7 +420,9 @@ Rights: under `worker` the settings allow the push, `gh pr create`, `gh pr edit`
 without a prompt; the gate judges only `arm_pr.sh` (with `WE_ROLE=worker`), a `gh pr edit` removing a
 hold label, and for every owner `gh pr merge` as `--disable-auto` or the `--match-head-commit <checkout
 HEAD>` line while `arm_pr.sh --check` answers `ready` (`scripts/worker_rights.py`, its docstring); the
-never-list stays denied. A worker started in the main checkout pushes only as one `git -C <own worktree> push …` or `cd <own worktree> && git push …`, a trailing `2>&1 | tail -N` allowed, never with a second segment, because only those forms name the tree the gate checks.
+never-list stays denied. A worker started in the main checkout names its tree in the push, `git -C <own worktree> push …` or
+`cd <own worktree> && git push …`: the gate judges a push in the tree it runs in, and other plain
+commands may stand beside it.
 
 ## Finish sequence (the last writer, before the first push)
 

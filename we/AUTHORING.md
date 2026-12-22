@@ -10,7 +10,7 @@ A line stays only if a session would act worse without it. Four kinds of line qu
 1. A fact the model cannot derive from the repo or from Claude Code itself: a file layout the skill
    writes, a state format, a verb's contract with another verb.
 2. A decision the product owner made, with its date.
-3. A measured trap: something the Opus 5.5 bench or the transcripts showed going wrong, stated as
+3. A measured trap: something a bench or the transcripts showed going wrong, stated as
    the fact and the fix, never as the story.
 4. A pointer to the gate, script or built-in that enforces or does the thing.
 
@@ -75,14 +75,14 @@ Where Claude Code does the job, point at it instead of re-implementing it:
   branches did not (18 runs, 16.10.2026). One implementer is the normal case; parallel only for
   disjoint files with a fixed contract.
 - The Lead produced more output tokens than all workers together. Keep the Lead's own reading and
-  re-checking small; delegate reading.
+  re-checking small: delegate a sweep over many files, read a handful directly.
 - The most frequent loss of autonomy is ending a turn with an announcement instead of the next
   action. Skills that run long say which stops are wanted (nothing can move without the user, or a
   protected action) and that every other status note goes into the same message as the next tool
   call.
 - The most frequent correction is a wrong assumption about the environment or an earlier decision.
   Skills read the repo's instruction files and decision records before assuming.
-- Claude Review (Opus 5.5 `medium`) is the required review gate. Whether Codex reviews is the repo's
+- Claude Review (model and effort: `.github/workflows/claude-code-review.yml`) is the required review gate. Whether Codex reviews is the repo's
   setting (`review.codex_check`); it holds the merge only where the repo requires its check.
 - SessionStart hook output (Claude Code 2.1.317, `claude -p`, probed 2026-11-03 by
   `scripts/probe-hook-cap.py`, fixture `scripts/fixtures/hook-cap.json`): `additionalContext`

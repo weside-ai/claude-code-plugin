@@ -295,7 +295,7 @@ names are those of the default board.
 | `sessions[].updated_at` | `YYYY-MM-DDTHH:MMZ`: when the line was last written; `board.py set` stamps it, a hand write should too. The pane shows the line's age (this, else `since`) beside its lamps: dim while fresh, grey from 6 h, red and marked `stale` from 24 h; a stale line folded into **+ N idle/other** is counted on that button (`(1 stale)`), never hidden without a trace |
 | `session_age_hours` | optional `{"grey": 6, "stale": 24}`: moves both age thresholds (board.ts `SESSION_AGE_HOURS`); a pair that is not `0 < grey < stale` is ignored |
 | `sessions[].priority` | a number, lower first; sessions without one after those with one; shown as `P<n>` in the title, or before `direction` |
-| `sessions[].cwd`, `.session_id` | optional, never shown: the directory the session runs in and its Claude Code session id (`board.py set` refreshes both on its own line; two live sessions sharing a name keep the first one's id, and one session keeps one line), so the orchestrator keeps the list of its masters and can restore one after a workspace crash in the right directory with `claude --resume <session_id>`; a master's `cwd` is also the repo its work tree is read from (§ Work) |
+| `sessions[].cwd`, `.session_id` | optional, never shown: the directory the session runs in and its Claude Code session id (`board.py set` refreshes both on its own line; two live sessions sharing a name keep the first one's id, and one session keeps one line; the coordinator restarted under another name binds its line with `board.py set --for <its name> session_id=self`), so the orchestrator keeps the list of its masters and can restore one after a workspace crash in the right directory with `claude --resume <session_id>`; a master's `cwd` is also the repo its work tree is read from (§ Work) |
 | `sessions[].work` | optional: a master's ready work tree, which replaces the derived one (§ Work) |
 | `companion`, `keys`, `topic`, `now`, `pr`, `direction`, `note` | shown as written: name in brackets, ticket keys, topic (dimmed), current step, PR number, `P<priority> · direction`, a warning line; a worker shows lamp, name, keys, PR, live status, start lamp and `now` on one line |
 
@@ -349,8 +349,9 @@ orchestrator's session, the one whose name equals `updated_by`, or, while that f
 session's repo, read once at session start, and only when the board is that crew's `board.file`); found by matching its session id against
 `claude agents --json`. It runs from session start, pane open or not, every three seconds, and at
 once after a press in that session. The pane says it in red above the queue when neither names a
-coordinator, and when a press (a line without `via`) has had no verdict from any recipient for five
-minutes. Per line it writes one row per recipient to
+coordinator, when a press (a line without `via`) has had no verdict from any recipient for five
+minutes, and as `delivery broken since <time> (<reason>)` from the second delivery in a row that
+failed (`owner` copies aside); the event poller pushes that once per outage (`delivery_broken`). Per line it writes one row per recipient to
 `board-deliveries.jsonl` beside the answers file (through `hooks/board/deliveries.py`, append-only):
 
 ```json
@@ -359,7 +360,7 @@ minutes. Per line it writes one row per recipient to
 
 | Recipient (`role`) | When | Carrier | Delivered when |
 |---|---|---|---|
-| `coordinator` (the orchestrator) | always, unless the line came from its own chat (`via: chat`, `session` = the orchestrator) | a prompt as if typed: `<id>: proposal accepted` (an Accept on a one-way `merge-go` with its PR, **Go**: ``<id>: the owner's go on <pr_url> — the asking session arms that PR with `arm_pr.sh`; `board.py show <id>` keeps the go``; **Taken** on a task: `<id>: taken — the owner does this task; do not do it yourself`), `<id>: proposal denied`, `<id>: follow-up. Complete the question with what it lacks (options, consequences, recommendation) and offer to talk it over.` or `<id>: please check whether this question is still current and correctly worded (goal still active? needs an update?)`, then where it was written (`(answered from the board pane in <session>)`, `(answered in the chat of <session>)` or `(answered on ticket <KEY> (<human>))` after a space: transparency, no check), then on lines of their own the question (`The question: "<ask>"`), its recommendation (`The recommendation accepted: "…"`, `denied` on a Deny) and the owner's words when the line has a `quote` | the session stored the prompt as a user row |
+| `coordinator` (the orchestrator) | always, unless the line came from its own chat (`via: chat`, `session` = the orchestrator) or goes to its asker directly (`answer_to: asker`; a Follow-up still names whom to talk to) | a prompt as if typed: `<id>: proposal accepted` (an Accept on a one-way `merge-go` with its PR, **Go**: ``<id>: the owner's go on <pr_url> — the asking session arms that PR with `arm_pr.sh`; `board.py show <id>` keeps the go``; **Taken** on a task: `<id>: taken — the owner does this task; do not do it yourself`), `<id>: proposal denied`, `<id>: follow-up. Complete the question with what it lacks (options, consequences, recommendation) and offer to talk it over.` or `<id>: please check whether this question is still current and correctly worded (goal still active? needs an update?)`, then where it was written (`(answered from the board pane in <session>)`, `(answered in the chat of <session>)` or `(answered on ticket <KEY> (<human>))` after a space: transparency, no check), then on lines of their own the question (`The question: "<ask>"`), its recommendation (`The recommendation accepted: "…"`, `denied` on a Deny) and the owner's words when the line has a `quote` | the session stored the prompt as a user row |
 | `asker` (`owner_queue[].session`; the live name of its `asker_id` when a live session has that id) | unless the line was written in the asker's own session, or the asker is the coordinator (its `coordinator` prompt carries the answer, and its delivered row lets `prune` drop the question); a question no longer on the board has none | a message to that session: the same text, for **Update** `check whether <id> is still current and well worded; re-ask it with a new id or withdraw it` | the engine queued it there |
 | `owner` (`owner_queue[].owner`) | unless it is the coordinator, the asker or the session that wrote the line | a message to that session: the coordinator's text plus `(copy for the owner of this subject)`; a refusal is a ledger row only, no routing line | the engine queued it there |
 | `starter` (`owner_queue[].starter`) | only on a question with `answer_to: asker`, once the asker refused or was not reached | a message to the asker's starter: the asker's text plus `(for <asker>, which did not take it: carry it on or act on it)` | the engine queued it there |
@@ -371,13 +372,11 @@ opt-out. The crew file's value beats the asking repo's `.weside/config.json`, so
 the same way from any repo. `board.py ask` stamps the question with `asker_id` (the
 asking session's id) and the launcher marker's `starter`, both only when `--session` is the
 caller itself, and, under `asker`, `answer_to: asker`. On
-such a question the asker gets the answer as above and the coordinator's prompt is one copy line,
-`<id>: <kind> — copy for the queue; the answer goes to <asker> directly, do not relay it` with the
-writer note; an asker that is gone hands it to its starter (role `starter`), and only when that
+such a question the asker gets the answer as above and the coordinator nothing while that works
+(the board shows the answer); an asker that is gone hands it to its starter (role `starter`), and only when that
 fails too does the coordinator get the routing line. A **Follow-up** on such a question sends the
 asker the `followup` text (complete the question with what it lacks and offer to talk it over, the
-starter the same text when the asker is gone) and the coordinator `followup_route` in place of the
-copy line (`<id>: Follow-up → tell the owner in one line: talk to <asker> (<cwd>). Do not answer or
+starter the same text when the asker is gone) and the coordinator `followup_route` (`<id>: Follow-up → tell the owner in one line: talk to <asker> (<cwd>). Do not answer or
 relay it yourself.`, the window from the asker's board line `cwd`); when the starter took it, a
 second `followup_route` names the starter. Without a starter the `followup_route` waits
 for the asker's delivery: an asker not reached leaves only the routing line. A question without the
@@ -477,10 +476,11 @@ and carries only what the deliverer could not deliver. The call is
 own name as `set` finds it. `--text-file <path>` (or `-` with a quoted heredoc on stdin) takes the
 question in place of `--ask`: inside double quotes the shell runs a `code span` and leaves an empty
 gap, and a refusal whose text shows such a gap names `--text-file`. A missing or blank field, a key outside the
-crew's `naming.key` or a cause outside the six is refused, one line each, before anything runs.
+crew's `naming.key` or a cause outside `board.py`'s `CAUSES` is refused, one line each, before anything runs.
 A `merge-go` question also needs `--pr <ref>` (a URL, `<owner>/<repo>#<n>` or a number) on a PR
 `gh pr view` reads as `OPEN`; a merged or closed one is refused before the reader, so no question
-asks about a merge that already happened. `--one-way <class>` (merge-go only) marks a one-way PR:
+asks about a merge that already happened. A text that asks to merge a PR without `--cause merge-go
+--pr` is refused with the complete command: only a merge-go question posts the go. `--one-way <class>` (merge-go only) marks a one-way PR:
 the card offers the link and **Go**: an Accept is the owner's go, and the asking session arms the
 PR with `arm_pr.sh <PR>` (no approve on GitHub is the go). The helper reads no board: it names the
 one-way class on its output and on the PR, and refuses the class only to a worker. The item keeps the
@@ -758,8 +758,8 @@ answers (tell the starter which keys stay unmoved, never report the move as done
 <the acceptance comment>}` after its transition. The row is written before the line, so an
 unexecuted `carry:` shows in `check`.
 
-**Check.** `board.py check --jira FILE` compares a snapshot the session reads with its ticketing
-tool (a JSON object key → status name; the caller picks the scope, e.g. Selected, In Progress,
+**Check.** `board.py check --tickets FILE` (alias `--jira`) compares a ticket export the session fetches with
+its ticketing tool in one query (JSON: a list of `{key, status}`, a search result's `issues`, or an object key → status name; the caller picks the scope, e.g. Selected, In Progress,
 In Review and Done of the running epics; without Done an uncarried `done` move shows no drift) with the log and the board. It reads no ticketing system. Lines,
 sorted by key:
 

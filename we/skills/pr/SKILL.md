@@ -26,8 +26,8 @@ For a branch built outside `/we:master`; master § Push, PR, CI does the same in
    A fast-lane story (no plan file): the block carries its ACs, each with its oracle class, and the
    `**Not proven:**` line; acceptance reads them from the PR body.
    No ticket, no plan or no block: write it yourself, `**Oracle:**` cli | ui | substitute with what you
-   drove and saw, or `not-observed — <reason>` when nothing beyond tests was observed. A hook refusal for
-   a wrong flag or an unreadable file is fixed once; a second refusal is reported verbatim.
+   drove and saw, or `not-observed — <reason>` when nothing beyond tests was observed. The hook hint
+   `Verification receipt missing` blocks nothing: when the PR was created, add the block to its body as the hint says; do not open it again.
    A process worker (`$WE_WORKER_NAME` set) ends the body with its `Model:` line and its signature line
    (`references/worker-dispatch.md` § Dev-only worker contract).
 4. `gh pr create --title "<KEY>: <summary>" --body-file <file>`. The user merges whatever is open and not

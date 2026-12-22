@@ -13,9 +13,8 @@ case without precedent.
 - Where the crew's `t2_panel` names a `security` lens, keep its question file
   current and sample every 5th verdict post hoc.
 - A card hit (`trust-loosening`, `brake-review`, every one-way PR) is reviewed
-  by a fresh worker its master starts with this card (brief: the diff, the
-  relevant ADRs, precedent PRs with their verdicts): it names what loosens, why
-  it still holds and the card version (`worker-dispatch.md` § Card worker); a
+  with this card per `worker-dispatch.md` § Card worker: the review names what
+  loosens, why it still holds and the card version; a
   BLOCKING becomes a board item for {human}. A case without precedent it
   escalates to you undecided; you decide it and record the precedent.
 - Write to or exec in prod only on {human}'s word.

@@ -16,7 +16,7 @@ You write the plan file, for `receipt` ACs the repo's staging-check file next to
 line in the plan (step 5), nothing else: no commit, no push, no ticket write. Shell reads (`rg`, the code graph,
 `git log`) are fine. Your final message is the report the dispatcher reads (step 6).
 **A brief that makes the plan a PR chunk** (it names the commit or plan-PR command) overrides the no-commit
-line: you commit and open the PR by that command, and the chunk ends at its merge (L0 § Workers): you watch it
+line: you commit and open the PR by that command, and the chunk ends at its merge (L0 § Sessions): you watch it
 until green, answer its review and Ready-panel rounds on the same branch, then report. **A brief that says `carry to
 Selected`** runs § Carry to Selected after step 5 and ends with its report. Without such a line the
 report ends you.
@@ -50,8 +50,8 @@ report ends you.
   step 2 could not show it.
 - **No presumed sign-off.** A pending owner question stands in the plan as `open, recommendation <session>`
   until the owner answers; only an explicit owner message becomes `<owner> <date>` in `## Design Decisions`.
-- **The dispatcher verifies.** You proofread your file (step 4); running the DoR or claiming it passed is the
-  dispatcher's job.
+- **You gate, the dispatcher accepts.** Running `ready_gate.py` on your file is yours (step 4); landing, the Ready panel
+  and selecting are yours only under § Carry to Selected. Report the gate's result as printed.
 
 ## Workflow
 
@@ -91,7 +91,7 @@ report ends you.
      from the schema itself, never from a sample file.
    - A new table names its row-access form per the repo's auth doc (an ownership-join policy, or no
      policy plus the bypass call at each call site) and, for rows that expire, the job and batch that
-     delete them (an allow-all policy and no purge passed three panels, two review rounds later).
+     delete them.
 3. **Write the file.**
    - Sections, phases (`**Files:**`, `**Repo:**`, `**Risk:**`), AC form and oracle-class marker:
      `${CLAUDE_PLUGIN_ROOT}/references/story-plan.md`. A defect at one place takes its § Short form; the gate
@@ -138,7 +138,7 @@ this section, never between. A fork or a `scope change:` line still ends you wit
 2. **Land** per `${CLAUDE_PLUGIN_ROOT}/references/plan-commit.md` steps 4–5 from your own tree (a worktree off
    the default branch, so no scratch tree): its `check-plan-identifiers.py` is the check of your code claims,
    no other pass follows. By push, `plan_push.py` exits 0. The PR way: open the docs PR, send its URL to your
-   starter in one line (a worker never arms; the starter does), and wait in the background with
+   starter in one line (who arms: that step), and wait in the background with
    `watch-pr-checks.sh <PR> --until-merged` for `merged`.
 3. **Panel, only for a risk plan.** Try step 5 first: `board.py select` takes a plan whose computed tier is
    `T0` without a panel. Refused in group `lenses`: Skill tool, skill `we:lens`, args `ready <KEY>`; you run its steps.

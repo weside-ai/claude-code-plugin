@@ -28,11 +28,9 @@ Usage:
                                                  after its line (the exit stays 0)
   lens_verdict.py write ID LENS --failed REASON  record the lens red without findings
   lens_verdict.py decide ID LENS --by ROLE TEXT  the lens holder's one-sentence decision on a
-                                                 panel above the round cap (see Round cap); the
-                                                 checkout does not matter: it decides on this
-                                                 checkout's plan or the one on origin/main,
-                                                 whichever is the panel's subject, else refuses
-                                                 naming the bound blob and each blob compared
+                                                 panel above the round cap (see Round cap);
+                                                 refuses, naming both blobs, when today's plan
+                                                 is not the panel's subject
   lens_verdict.py check ID                       one line per lens and the panel; exit 0 only green
                                                  (a Ready plan neither here nor on origin/main
                                                  is read on every branch and worktree holding
@@ -81,6 +79,10 @@ or PR head; a missing lens, a red lens and a stale binding each print a line and
 verdict and the status are computed here from the findings, never taken from the caller, and
 ``check`` recomputes them from the stored findings.
 
+Which plan (Ready): ``plan ready``, ``decide`` and ``check`` fetch once and read the plan on
+``origin/main``, as ``board.py select`` does, so holders in different checkouts judge one blob; only
+a plan main does not carry yet is read from this checkout (``current_binding``).
+
 Subject (Ready): a panel judges the plan without the sections ``## Updates Log``, ``## Documentation
 Impact`` and ``## Code Guidance`` (a level-2 heading outside a code fence, up to the next one) and
 the frontmatter keys ``status``, ``created`` and ``comments_read_through`` (with their indented
@@ -104,7 +106,7 @@ on, kept by every later capped round), prints the standing findings and the line
 lens holder decides`` (or, when every lens was green, ``round cap: changed after the last round;
 one holder confirms``) and exits 1. ``decide ID LENS --by ROLE "<one sentence>"`` records the
 holder's decision on that lens for today's subject hash: ``ROLE`` is a role key, the lens's own
-when the lens key is one (a crew member's name stands for the one role it holds); refused within the cap, on a panel whose subject neither this checkout nor origin/main holds (``decide_binding``), on a lens without a verdict
+when the lens key is one (a crew member's name stands for the one role it holds); refused within the cap, on a panel whose subject is not today's plan (``decide_binding``), on a lens without a verdict
 (record it with ``write --failed``), and on a green lens while another is red. A decided lens
 prints ``lens <lens>: green (decided by <role>: <sentence>)`` (``confirmed`` on a green one); a
 lens green from the earlier round prints ``green (judged round N @ <blob>, round cap)``. A capped
@@ -335,8 +337,7 @@ PLAN_FALLBACK_REF = "origin/main"
 
 
 def _origin_blob(root: Path, rel: str) -> str | None:
-    """The blob of ``rel`` on ``PLAN_FALLBACK_REF``, or None: a checkout behind main (the plan PR
-    just merged) still binds the plan main carries."""
+    """The blob of ``rel`` on ``PLAN_FALLBACK_REF``, or None."""
     out = subprocess.run(
         ["git", "-C", str(root), "rev-parse", "--verify", "-q", f"{PLAN_FALLBACK_REF}:{rel}"],
         capture_output=True,
@@ -347,11 +348,23 @@ def _origin_blob(root: Path, rel: str) -> str | None:
     return blob if out.returncode == 0 and re.fullmatch(r"[0-9a-f]{40,64}", blob) else None
 
 
+def fetch_main(root: Path) -> None:
+    """Fetch the default branch before a Ready verb reads the plan there; a repo without a remote
+    or a failed fetch keeps the ref it has."""
+    if not risk_runner.fetch_rules(str(root), PLAN_FALLBACK_REF, risk_runner.plain_git) and (
+        _git_ok(root, "remote", "get-url", "origin")
+    ):
+        print(
+            f"lens_verdict: {PLAN_FALLBACK_REF} could not be fetched, read as it is here",
+            file=sys.stderr,
+        )
+
+
 def plan_source(root: Path, subject: str, rel: str | None, blob: str) -> tuple[Path, str]:
-    """(the file a lens reads, the ref it came from): the plan in this checkout, else the bound
-    blob written beside the verdict files (``<we-lens>/plans/<blob>.md``) from ``origin/main``."""
+    """(the file a lens reads, the ref it came from): the plan in this checkout when it is the
+    bound blob, else that blob written beside the verdict files (``<we-lens>/plans/<blob>.md``) from ``origin/main``."""
     path = plan_path(root, subject, rel)
-    if path.is_file():
+    if path.is_file() and _git(root, "hash-object", str(path)) == blob:
         return path, "worktree"
     copy = verdict_dir(root) / "plans" / f"{blob}.md"
     if not copy.is_file():
@@ -438,21 +451,24 @@ def same_subject(root: Path, kind: str, a: dict[str, str], b: dict[str, str]) ->
 def current_binding(
     root: Path, kind: str, subject: str, plan: str | None = None
 ) -> dict[str, str]:
+    """What a panel is bound to today. Ready: the plan on ``PLAN_FALLBACK_REF``, as ``board.py
+    select`` reads it, so two sessions on different checkouts name the same subject; a plan main
+    does not carry yet is this checkout's. T2: the PR's head."""
     if kind == "ready":
         path = plan_path(root, subject, plan)
+        blob = _origin_blob(root, path.relative_to(root).as_posix())
+        text = _blob_text(root, blob) if blob else None
+        if blob is not None and text is not None:
+            return {"plan_blob": blob, "plan_subject": subject_hash(text)}
         if path.is_file():
             text = path.read_text(encoding="utf-8")
             return {
                 "plan_blob": _git(root, "hash-object", str(path)),
                 "plan_subject": subject_hash(text),
             }
-        blob = _origin_blob(root, path.relative_to(root).as_posix())
-        text = _blob_text(root, blob) if blob else None
-        if blob is None or text is None:
-            raise PlanMissingError(
-                f"plan {path.relative_to(root)}: missing (here and on {PLAN_FALLBACK_REF})"
-            )
-        return {"plan_blob": blob, "plan_subject": subject_hash(text)}
+        raise PlanMissingError(
+            f"plan {path.relative_to(root)}: missing (here and on {PLAN_FALLBACK_REF})"
+        )
     gh = shutil.which("gh")
     out = (
         subprocess.run(
@@ -830,6 +846,13 @@ def plan(root: Path, kind: str, subject: str, plan_arg: str | None = None) -> di
         if text is None:
             text = plan_path(root, subject, rel).read_text(encoding="utf-8")
         chosen, t2 = ready_lenses_for(root, crew_path, crew, text)
+        here = plan_path(root, subject, rel)
+        if here.is_file() and subject_hash(here.read_text(encoding="utf-8")) != subject_hash(text):
+            print(
+                f"lens_verdict: the panel judges the plan on {PLAN_FALLBACK_REF}; this checkout's "
+                "differs (behind main, or an edit that has to land first)",
+                file=sys.stderr,
+            )
         _no_restart_mid_round(root, path, vid, bound)
         _ready_gate_first(root, subject, rel, bound["plan_blob"])
         _depends_on_main(root, subject, rel, bound["plan_blob"])
@@ -946,22 +969,8 @@ def _ready_gate_first(root: Path, subject: str, rel: str | None, blob: str) -> N
     """The Ready gate's checks (``ready_gate.story_failures``) before any lens runs: a plan the
     gate refuses would only send the lenses after the same gaps. RefusedError names them."""
     source, _ref = plan_source(root, subject, rel, blob)
-    plan = plan_path(root, subject, rel)
-    if source != plan:  # the gate finds the crew from the plan's own folder
-        made = [d for d in reversed(plan.parents) if not d.exists()]
-        plan.parent.mkdir(parents=True, exist_ok=True)
-        plan.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
-        try:
-            failures, _warnings = ready_gate.story_failures(plan)
-        finally:
-            plan.unlink()
-            for d in reversed(made):  # the folders it made go too, deepest first, when still empty
-                try:
-                    d.rmdir()
-                except OSError:
-                    break
-    else:
-        failures, _warnings = ready_gate.story_failures(plan)
+    plan = plan_path(root, subject, rel)  # the gate finds the crew from the plan's own folder
+    failures, _warnings = ready_gate.story_failures(plan, source.read_text(encoding="utf-8"))
     if failures:
         lines = "\n".join(f"  {f}" for f in failures)
         raise RefusedError(
@@ -1235,31 +1244,21 @@ def _role_key(root: Path, by: str) -> str:
 
 
 def decide_binding(root: Path, vid: str, subject: str, doc: dict[str, Any]) -> dict[str, str]:
-    """The plan state a decision is recorded on: the first of this checkout's plan and the plan
-    on ``PLAN_FALLBACK_REF`` whose subject is the panel's, so a holder in a lagging checkout or a
-    scratch tree decides on the subject the panel judged. Neither → refused, naming the blob the
-    panel is bound to and each blob compared."""
+    """The plan state a decision is recorded on: today's plan (``current_binding``) when its
+    subject is the panel's. Else refused, naming the blob the panel is bound to and the one compared."""
     bound = doc["bound_to"]
-    rel = plan_path(root, subject, doc.get("plan")).relative_to(root).as_posix()
-    seen: list[str] = []
     try:
-        here = current_binding(root, "ready", subject, doc.get("plan"))
+        now = current_binding(root, "ready", subject, doc.get("plan"))
     except PlanMissingError:
-        here = None
-    if here is not None:
-        if same_subject(root, "ready", here, bound):
-            return here
-        seen.append(f"this checkout has {here['plan_blob'][:8]}")
-    blob = _origin_blob(root, rel)
-    text = _blob_text(root, blob) if blob else None
-    if blob and text is not None:
-        there = {"plan_blob": blob, "plan_subject": subject_hash(text)}
-        if same_subject(root, "ready", there, bound):
-            return there
-        seen.append(f"{PLAN_FALLBACK_REF} has {blob[:8]}")
+        now = None
+    if now is not None and same_subject(root, "ready", now, bound):
+        return now
+    rel = plan_path(root, subject, doc.get("plan")).relative_to(root).as_posix()
+    where = PLAN_FALLBACK_REF if now and _origin_blob(root, rel) else "this checkout"
+    seen = f"{where} has {now['plan_blob'][:8]}" if now else None
     raise RefusedError(
         f"decide: panel {vid} is stale: bound to blob {bound['plan_blob'][:8]}, "
-        + (", ".join(seen) or f"no plan here nor on {PLAN_FALLBACK_REF}")
+        + (seen or f"no plan here nor on {PLAN_FALLBACK_REF}")
         + f"; run plan ready {subject} first"
     )
 
@@ -1785,6 +1784,10 @@ def _main(argv: list[str], stdin: Any) -> int:
         unknown = ["--plan (only for plan ready)"]
     if unknown:
         raise UnusableError(f"{verb or '(no verb)'}: unknown option {unknown[0]}\n{_usage()}")
+    if (verb == "plan" and args[:1] == ["ready"]) or (
+        verb in ("check", "decide") and args and args[0].startswith("ready-")
+    ):
+        fetch_main(root)
     if verb == "plan" and len(args) == 2 and args[0] in ("ready", "t2"):
         print(json.dumps(plan(root, args[0], args[1], _opt(rest, "--plan")), indent=2))
         return 0

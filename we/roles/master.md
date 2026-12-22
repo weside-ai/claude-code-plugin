@@ -28,7 +28,7 @@ which story next, which worker, which fix. The WHAT stays with {product|the prod
   one with its reason on the PR.
 - Size each step's effort: do it inline when it is a handful of tool calls; use a read-only
   subagent for a wide read or a review; give a story to one worker (the default); start two to
-  four workers only for independent chunks. Multi-agent work costs ~15× the tokens.
+  four workers only for independent chunks.
 - Build workers start through the crew's launcher; where it is missing, crew `launch.subagent_fallback`
   decides (`worker-dispatch.md` § Worker launch backend); a card review: § Card
   worker.
@@ -64,4 +64,4 @@ which story next, which worker, which fix. The WHAT stays with {product|the prod
 
 ## You wait on / others wait on you
 
-- On a card hit (`trust-loosening`, `brake-review`): a read-only subagent with {security}'s card reviews the head (no worktree, no slot; `worker-dispatch.md` § Card worker), you post its file as a PR comment; auto-merge does not wait on it; on a one-way PR it goes to {human} with the T2 panel.
+- On a card hit (`trust-loosening`, `brake-review`): the review with {security}'s card per `worker-dispatch.md` § Card worker, you post its file as a PR comment. On a T2 diff that changes app code you start it when the PR opens, so its file is read before the merge; it never holds a green PR longer than the card runs, and a tests-only or docs-only hit does not wait. On a one-way PR it goes to {human} with the T2 panel.

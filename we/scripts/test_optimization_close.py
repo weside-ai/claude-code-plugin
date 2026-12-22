@@ -35,7 +35,7 @@ def store(tmp_path):
     )
     (s / "LEDGER.md").write_text(
         "# Ledger\n\n| date | key | target | decision | evidence | metric | before → after | review_by | change |\n"
-        "|---|---|---|---|---|---|---|---|---|\n| 2026-10-01 | k | t | rejected | e | — | — | — | — |\n"
+        "|---|---|---|---|---|---|---|---|---|\n| 2026-11-01 | k | t | rejected | e | — | — | — | — |\n"
     )
     prs = [
         {
@@ -120,7 +120,7 @@ def test_one_applied_by_a_merged_pr_one_expired_the_rest_open(tmp_path):
         "| 2026-11-17 | gap--agents-md | AGENTS.md | applied | merged PR https://x/pull/41 | recurrence"
         " | 2 → pending | 2026-12-17 | https://x/pull/41 |"
     )
-    assert rows[6].startswith("| 2026-10-01 | k |")
+    assert rows[6].startswith("| 2026-11-01 | k |")
 
 
 def test_expire_days_comes_from_the_config(tmp_path):
@@ -166,7 +166,7 @@ def upstream_store(tmp_path):
         "| 2026-11-10 | gap--skill-c | plugin | upstream | e | recurrence | 1 → pending | — | — |\n"
         "| 2026-11-12 | gap--skill-d | plugin | upstream | e | recurrence | 1 → pending | — | — |\n"
         "| 2026-10-10 | gap--skill-e | plugin | upstream | e \\| x | recurrence | 1 → pending | — | — |\n"
-        "| 2026-10-01 | k | t | rejected | e | — | — | — | — |\n"
+        "| 2026-11-01 | k | t | rejected | e | — | — | — | — |\n"
     )
     plugin_prs = [
         {
@@ -215,7 +215,7 @@ def test_upstream_closes(tmp_path):
         "| 2026-10-10 | gap--skill-e | plugin | expired | e \\| x; no plugin PR in 38 days"
         " | recurrence | 1 → pending | — | — |"
     )
-    assert rows[9] == "| 2026-10-01 | k | t | rejected | e | — | — | — | — |"
+    assert rows[9] == "| 2026-11-01 | k | t | rejected | e | — | — | — | — |"
 
 
 def fake_gh(tmp_path, payload):
@@ -277,3 +277,32 @@ def test_upstream_cache_and_no_call(tmp_path):
     assert len(log.read_text().splitlines()) == 1
     cache = next((tmp_path / "home" / ".cache" / "we" / "plugin-prs").glob("*.json"))
     assert json.loads(cache.read_text())["fetched"] == "2026-11-17"
+
+
+def test_settled_rows_move_to_the_archive_after_30_days(tmp_path):
+    """The ledger was read whole every run at 954 rows; open rows stay whatever their age."""
+    s = store(tmp_path)
+    row = "| {} | {} | t | {} | e | m | {} | {} | c |\n"
+    head = (s / "LEDGER.md").read_text().split("| 2026-11-01 | k")[0]
+    stay = [
+        row.format("2026-11-10", "fresh", "rejected", "—", "—"),
+        row.format("2026-09-01", "pending", "applied", "2 → pending", "2026-10-01"),
+        row.format("2026-09-01", "due-later", "applied", "2 → 0", "2026-12-15"),
+        row.format("2026-10-25", "handed", "upstream", "—", "—"),
+    ]
+    go = [
+        row.format("2026-10-02", "no", "rejected", "—", "—"),
+        row.format("2026-09-01", "paid", "applied", "2 → 0", "2026-10-01"),
+        row.format("2026-09-01", "gone", "removed", "—", "—"),
+    ]
+    (s / "LEDGER.md").write_text(head + "".join(stay + go))
+    prs = tmp_path / "plugin.json"
+    prs.write_text("[]")
+    out = run(tmp_path, s, "--plugin-prs-json", str(prs)).stdout
+    assert "archived 3" in out
+    left, moved = (s / "LEDGER.md").read_text(), (s / "LEDGER-archive.md").read_text()
+    assert all(r in left and r not in moved for r in stay)
+    assert moved.startswith("| date | key |") and moved.endswith("".join(go))
+    assert not any(r in left for r in go)
+    again = run(tmp_path, s, "--plugin-prs-json", str(prs)).stdout
+    assert "archived" not in again and (s / "LEDGER-archive.md").read_text() == moved

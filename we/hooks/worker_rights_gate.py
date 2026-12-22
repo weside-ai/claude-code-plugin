@@ -15,7 +15,8 @@ For a worker it
   2. refuses an arm or a `gh pr edit` (under `build.pr_owner: worker`) that does not stand as a command of its own:
      behind a wrapper or an assignment, in `bash -c`, `eval`, `$( … )` or backticks
      (`worker_rights.hidden_right`): `not a worker right (<right> behind env: a right only as a
-     command of its own, without env/eval/bash -c): ask …`;
+     command of its own, without env/eval/bash -c; rerun it that way): ask … only if that is
+     refused too`;
   3. on each part of a chain (`worker_rights.segments`: `&&`, `||`, `;`, `|`, `&`, parentheses,
      newlines outside quotes), judges a `gh pr merge` by the merge line for every owner, and under
      `build.pr_owner: worker` an arm and a `gh pr edit`; it denies one whose conditions fail:
@@ -27,7 +28,7 @@ defect, not a brake: an exception while judging fails open (`crashed`: one stder
 `crash` line in the brake log naming the exception's class, never its message; the call goes to
 the normal permissions), except that a worker's call is still denied on a `worker_rights.HARD`
 item (secrets, deletion, a push to main or of a tag, a merge past the checks), judged on the text. Every denial is one `deny` line in
-`<state dir>/brakes.jsonl` (`worker_rights.brake_log`), so the false alarms can be counted; a failed
+`<state dir>/brakes.jsonl` (`worker_rights.brake_log`) with its `danger`, so the false alarms can be counted; a failed
 write never changes the decision. A PreToolUse deny holds under
 `bypassPermissions`.
 """
@@ -81,7 +82,7 @@ def decide(payload: dict, env: dict) -> tuple[str, str] | None:  # noqa: PLR0911
     if hidden:
         return "deny", (
             f"not a worker right ({hidden}: a right only as a command of its own, "
-            f"without env/eval/bash -c): {ask}"
+            f"without env/eval/bash -c; rerun it that way): {ask} only if that is refused too"
         )
     deadline = time.monotonic() + wr.MERGE_LINE_BUDGET_S  # one budget across every part
     argv = wr.simple_argv(command)
@@ -93,9 +94,10 @@ def decide(payload: dict, env: dict) -> tuple[str, str] | None:  # noqa: PLR0911
         right = wr.right_of(part, owner)
         if right is None:
             continue
-        reason = wr.right_refusal(part, right, cwd, deadline)
-        if reason:
-            return "deny", f"not a worker right ({reason}): {ask}"
+        for place in wr.part_places(command, part, cwd):
+            reason = wr.right_refusal(part, right, place, deadline)
+            if reason:
+                return "deny", f"not a worker right ({reason}): {ask}"
         held = right
     if held is None or argv is None:
         return None
@@ -113,13 +115,15 @@ def record(payload: dict, env: dict, reason: str, error: str | None = None) -> N
         with contextlib.suppress(Exception):
             marker = _marker(payload) or {}
         command = str((payload.get("tool_input") or {}).get("command", ""))
+        item = reason.rsplit(": ask ", 1)[0]
         head = (
             {"type": "crash", "gate": "worker_rights_gate", "error": error}
             if error
             else {
                 "type": "deny",
                 "gate": "worker_rights_gate",
-                "item": reason.rsplit(": ask ", 1)[0],
+                "item": item,
+                "danger": wr.danger(item),
             }
         )
         wr.brake_log(

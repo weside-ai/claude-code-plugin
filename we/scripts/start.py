@@ -15,7 +15,8 @@ Usage:
                                          running, startable here with its command, or elsewhere
   start.py check [--from DIR]            in the session (``/we:start``): one line per check of the
                                          human, WESIDE_COMPANION, WE_ROLE and the pin against the
-                                         crew, exit 1 on a mismatch
+                                         crew, and whether the board's deliverer can send (not as a
+                                         background job); exit 1 on a mismatch
   start.py restore [--from DIR]          the crew's ``launch.restore`` command, exit 1 when unset
   start.py launch <role|member> [--brief FILE] [--fresh] [--consult] [--from DIR]
                                          starts that member's session in the background
@@ -359,7 +360,28 @@ def roster(start: str | Path | None, env: Any = None, sessions: Any = None) -> l
     return out
 
 
-def check(start: str | Path | None, env: Any = None) -> tuple[list[str], bool]:
+def _can_send(t: Target, env: Any, sessions: Any) -> tuple[bool, str] | None:
+    """Whether this session can carry the board's answers; None for one that carries none. A
+    background job has no `$.session.send`: every answer it owes fails (20.12., 9 h unnoticed)."""
+    if t.name != crewlib.deliverer(t.crew, env):
+        return None
+    try:
+        rows = (sessions or worker_launch.sessions)()
+    except worker_launch.LaunchError as exc:
+        return True, f"delivery not checked ({exc})"
+    sid = env.get("CLAUDE_CODE_SESSION_ID")
+    row = next((r for r in rows if sid and r.get("sessionId") == sid), {})
+    if row.get("kind") != "background":
+        return True, "delivers the board's answers"
+    return False, (
+        "a background job cannot deliver the board's answers — start the coordinator as an "
+        "interactive tmux session: wclaude --start"
+    )
+
+
+def check(
+    start: str | Path | None, env: Any = None, sessions: Any = None
+) -> tuple[list[str], bool]:
     env = os.environ if env is None else env
     try:
         t = target(start, str(env.get("WE_ROLE_ID") or "").strip() or None, env)
@@ -387,6 +409,9 @@ def check(start: str | Path | None, env: Any = None) -> tuple[list[str], bool]:
             + ("" if pinned == want_pin else f" — /we:pin {'on' if want_pin else 'off'}"),
         ),
     ]
+    send = _can_send(t, env, sessions)
+    if send:
+        rows.append(send)
     return [("ok    " if ok else "FAIL  ") + text for ok, text in rows], all(ok for ok, _ in rows)
 
 

@@ -43,6 +43,13 @@ in place, its evidence gains the PR or the age. Prints one line per closed row (
 <key> · <url>`, `upstream rejected <key> · <url>`, `upstream expired <key> · <n> days`) after the
 `closed …` line, then `upstream: <a> applied, <r> rejected, <e> expired, <o> open`. A failed search
 or an unreadable `plugin.json` prints `upstream: not checked (<reason>)` and keeps exit 0.
+
+Between the two, the settled rows older than `ARCHIVE_DAYS` move from `LEDGER.md` to `LEDGER-archive.md` (same
+table, newest on top), so a run reads only what is open: `rejected`, `removed` and `expired` rows by
+their date, an `applied` row whose `after` is no longer pending by its `review_by` (its date where it
+has none), which leaves the run that is due after `review_by` time to judge it. An `upstream` row and
+a pending `after` stay whatever their age. Prints `archived <n>` when it moved any. A row this
+run settles stays until the next run.
 """
 
 from __future__ import annotations
@@ -61,6 +68,8 @@ HEADER = (
 )
 EXPIRE_DAYS = 14
 REVIEW_DAYS = 30
+ARCHIVE = "LEDGER-archive.md"
+ARCHIVE_DAYS = 30
 EXPIRED = "expired"  # the inbox subfolder of expired entries; retro_write.py revives from it
 _NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})-(.+)\.md$")
 _CELL_SPLIT = re.compile(r"(?<!\\)\|")
@@ -402,6 +411,34 @@ def close_upstream(
     return out
 
 
+def _settled(cells: list[str]) -> datetime.date | None:
+    """The day a ledger row was settled, or None for one that stays open."""
+    if cells[3] in ("rejected", "removed", "expired"):
+        return _date(cells[0])
+    if cells[3] == "applied" and cells[6] and "pending" not in cells[6]:
+        return _date(cells[7]) or _date(cells[0])
+    return None
+
+
+def archive(store: Path, today: datetime.date) -> list[str]:
+    """Move the rows settled more than `ARCHIVE_DAYS` ago into `ARCHIVE`; written there first, so an
+    interruption leaves a row twice and never nowhere."""
+    ledger = store / "LEDGER.md"
+    if not ledger.exists():
+        return []
+    keep, moved = [], []
+    for line in ledger.read_text().splitlines(keepends=True):
+        cells = _cells(line)
+        day = _settled(cells) if cells else None
+        old = day is not None and (today - day).days > ARCHIVE_DAYS
+        (moved if old else keep).append(line)
+    if not moved:
+        return []
+    add_rows(store / ARCHIVE, [line if line.endswith("\n") else line + "\n" for line in moved])
+    ledger.write_text("".join(keep))
+    return [f"archived {len(moved)}"]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--store", type=Path, default=Path(".weside/optimization"))
@@ -426,6 +463,8 @@ def main(argv: list[str] | None = None) -> int:
             datetime.date.fromisoformat(args.expire_all_before) if args.expire_all_before else None
         )
         for line in close(args.store, prs, today, expire_days, review_days, before):
+            print(line)
+        for line in archive(args.store, today):
             print(line)
         for line in close_upstream(
             args.store / "LEDGER.md", today, review_days, args.plugin_prs_json

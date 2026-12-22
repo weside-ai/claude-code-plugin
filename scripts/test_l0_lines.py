@@ -125,7 +125,7 @@ CASES = [
     (
         "F23",
         MASTER,
-        r"AskUserQuestion|one question line to the coordinator",
+        r"one question line to the coordinator",
         r"posted with `board.py ask`",
     ),
     ("F24", EPIC, r"<saga>-saga\.md|saga: null", r"`serves: null`"),

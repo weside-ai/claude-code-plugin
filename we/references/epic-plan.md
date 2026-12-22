@@ -45,8 +45,10 @@ The human approves an epic together with its finish line (L0 §Units); the line 
   replaces it. A crew that sets `select.refiner: false` (`scripts/crew.py` § Schema) leaves every
   story to the product role, whatever its epic says: the crew-wide form of `select: owner`.
 - **Free inside the line:** a sharper AC, a fix of a defect against an existing AC, small work at the
-  place the story already touches. None of it needs a new key.
-- **Beyond the line:** a new story, new visible behaviour or a new place (one more instance of what a
+  place the story already touches. None of it needs a new key. The product owner alone also puts a new story on `line:` without a
+  question, when it serves the epic's outcome, stays inside the scope fence and its Updates Log line quotes the human's
+  words on the priority.
+- **Beyond the line:** any other new story, new visible behaviour or a new place (one more instance of what a
   story corrects) is not built. It becomes one entry under `## Extensions`:
 
   ```markdown

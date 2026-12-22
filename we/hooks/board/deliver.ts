@@ -17,7 +17,7 @@
 //                the asker or the session that wrote the line.
 //   starter      on a question stamped `answer_to: asker`: the asker's starter, `$.session.send`, once the
 //                asker refused or was not reached; the routing prompt follows only when the starter
-//                refuses too. On such a question the coordinator's prompt is one copy line (`copyText`);
+//                refuses too. On such a question the coordinator gets nothing while the asker is reached;
 //                on Follow-up the asker gets `followup` (complete the question, offer to talk) and the
 //                coordinator `followup_route` (tell the owner whom to talk to), and when the starter took
 //                it, a second `followup_route` naming the starter (role `route`). Without a starter that
@@ -155,8 +155,7 @@ const after = (ts: string, epoch: string) => Date.parse(ts) > Date.parse(epoch)
 export type AcceptAs = { as: BoardAcceptVariant; pr?: string }
 
 // One recipient of one line; a routing line carries the asker row it reports (`about`), an Accept the
-// variant of its question (`accept`); `copy` marks the coordinator's one-line copy of an answer that
-// went to its asker directly (`answer_to: asker`), `asker` names that asker; `hasStarter` on an asker
+// variant of its question (`accept`); `asker` names the asker of a Follow-up that went to it directly; `hasStarter` on an asker
 // delivery: a refusal goes to the starter next, not to the routing line.
 // `window` is where
 // the owner finds the session a Follow-up names (its board line's `cwd`).
@@ -164,14 +163,13 @@ export type Delivery = Recipient & {
   line: AnswerLine
   about?: BoardDelivery
   accept?: AcceptAs
-  copy?: boolean
   asker?: string
   hasStarter?: boolean
   window?: string
 }
 
-// How a question's answer travels (`board.py ask` stamps both): `asker` straight to the asker, the
-// coordinator a copy line; the starter when the asker is gone. Absent: the coordinator carries it.
+// How a question's answer travels (`board.py ask` stamps both): `asker` straight to the asker; the
+// starter when the asker is gone, the coordinator only when neither is reached. Absent: the coordinator carries it.
 // The windows are the asker's and the starter's board lines (`cwd`), named by a Follow-up.
 export type AnswerRoute = { answerTo?: 'asker'; starter?: string; askerWindow?: string; starterWindow?: string }
 
@@ -206,14 +204,15 @@ export const pendingLines = (
       const starter = direct && how?.starter && how.starter !== coordinator && how.starter !== asker ? how.starter : undefined
       const refused = ledger.rows[keyOf(line.id, line.ts, 'asker')]
       // A Follow-up without a starter names the asker's window only once the asker took it.
-      const holdCopy = line.answer === 'followup' && direct && !starter && !refused?.delivered
+      // Any other answer that goes to its asker directly owes the coordinator nothing.
+      const spare = direct && (line.answer !== 'followup' || (!starter && !refused?.delivered))
       const own: Delivery[] = recipientsOf(line, coordinator, asker, ownerOf(line.id))
-        .filter(r => !(holdCopy && r.role === 'coordinator'))
+        .filter(r => !(spare && r.role === 'coordinator'))
         .map(r => ({
         ...r,
         line,
         ...(accept ? { accept } : {}),
-        ...(direct && r.role === 'coordinator' ? { copy: true, asker, ...(how?.askerWindow ? { window: how.askerWindow } : {}) } : {}),
+        ...(direct && r.role === 'coordinator' ? { asker, ...(how?.askerWindow ? { window: how.askerWindow } : {}) } : {}),
         ...(starter && r.role === 'asker' ? { hasStarter: true } : {}),
         }))
       const overdue: BoardDelivery | undefined =
@@ -286,10 +285,6 @@ export const starterText = (line: AnswerLine, asker: string, prompts: Prompts, a
 export const followupRouteText = (line: AnswerLine, who: string, prompts: Prompts, window?: string) =>
   `${answerPrompt('followup_route', line.id, prompts, undefined, window ? `${who} (${window})` : who)}${writerNote(line)}`
 
-// The coordinator's one line when the answer went to its asker directly (`answer_to: asker`).
-export const copyText = (line: AnswerLine, asker: string) =>
-  `${line.id}: ${line.answer} — copy for the queue; the answer goes to ${asker} directly, do not relay it${writerNote(line)}`
-
 // The peer message to the subject's owner: the answer as the coordinator gets it, marked as a copy.
 export const ownerText = (line: AnswerLine, prompts: Prompts, accept?: AcceptAs) =>
   `${coordinatorText(line, prompts, accept)}\n(copy for the owner of this subject)`
@@ -306,10 +301,8 @@ export const promptTextOf = (d: Delivery, prompts: Prompts) =>
     ? d.about?.delivered
       ? followupRouteText(d.line, d.about.to, prompts, d.window)
       : routeText(d.line, d.about?.to ?? '?', d.about?.reason ?? 'not delivered')
-    : d.copy && d.asker
-      ? d.line.answer === 'followup'
-        ? followupRouteText(d.line, d.asker, prompts, d.window)
-        : copyText(d.line, d.asker)
+    : d.asker
+      ? followupRouteText(d.line, d.asker, prompts, d.window)
       : coordinatorText(d.line, prompts, d.accept)
 
 export const NOTICE = '[Cross-session delivery notice]'
@@ -372,6 +365,21 @@ export const stuckAnswers = (
     .filter(a => now - Date.parse(a.ts) >= STUCK_MS && (!epoch || after(a.ts, epoch)))
     .filter(a => !ROLES.some(role => isFinal(rows[keyOf(a.id, a.ts, role)])))
     .map(a => a.id)
+
+// Deliveries failing one after the other: since when and why, from the second in a row on; a delivered
+// row ends it. An owner's copy and a resubmit say nothing about the way. `command_center/
+// event_sources.py` `broken_delivery` reads the same rule for the poller's push.
+export const brokenDelivery = (rows: Record<string, BoardDelivery>): { since: string; reason: string } | undefined => {
+  const run: BoardDelivery[] = []
+  const newest = Object.values(rows)
+    .filter(r => r.role !== 'owner' && r.reason !== RESUBMITTED)
+    .sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))
+  for (const r of newest) {
+    if (r.delivered) break
+    run.push(r)
+  }
+  return run.length < 2 ? undefined : { since: run[run.length - 1]!.ts, reason: shortReason(run[0]!.reason) }
+}
 
 // `2.1.312` ≥ `2.1.302`: numeric per part; a version that is no release counts as below.
 export const versionAtLeast = (version: string | undefined, floor: string) => {

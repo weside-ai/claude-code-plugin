@@ -8,7 +8,7 @@ description: "Start check of the crew's main companion: human, companion, role a
 The session half of the main companion's start; the shell half is `wclaude --start`, and the whole
 flow is owned by `${CLAUDE_PLUGIN_ROOT}/references/companion-session.md` § Launch and pin.
 
-1. Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/start.py check` and relay its four lines.
+1. Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/start.py check` and relay its lines.
    - A `FAIL human`, `FAIL companion` or `FAIL WE_ROLE` means a wrong start: tell the user to `/exit` and run
      `wclaude --start` from a shell; do nothing else in this session.
    - A `FAIL pin` names the fix (`/we:pin on|off`); offer it, never unasked: it ends this session.

@@ -264,7 +264,7 @@ word list maps onto the other.
 | Answers | who/what accepts the AC after merge | how the builder observed the change before the PR |
 | Checked by | `ready_gate.py` (Ready) | `hooks/verification_gate.py` (PR body) |
 
-An AC class on the `**Oracle:**` line (`**Oracle:** ci`) is refused by the PR hook; a `ci` AC is
+An AC class on the `**Oracle:**` line (`**Oracle:** ci`) draws the PR hook's hint; a `ci` AC is
 still observed via `cli` or `not-observed`. The Ready gate warns on it early (§ What the Ready
 gate reads, check 9).
 
@@ -295,7 +295,7 @@ Story checks, each failure one line, the run never stops at the first:
    `not-boundary: <why>`; boundary ACs need `acceptance.mock_persona`.
 8. Fence, goal file and `serves:` (below), through the story's epic plan.
 9. The `## Verification` block's `**Oracle:**` line, read by the PR hook's parser: a line the hook
-   would refuse at `gh pr create` (an AC class such as `ci` there, a decline without reason) is one
+   would flag at `gh pr create` (an AC class such as `ci` there, a decline without reason) is one
    warning, never a failure.
 
 **Files.** In the short form the bullets of `## Files`; in the full form under each `### Phase <n>:`, the bullets after `**Files:**` up to the next

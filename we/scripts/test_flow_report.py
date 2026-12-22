@@ -166,6 +166,8 @@ ANSWERS = [
 BRAKES = [
     {"ts": "2026-11-09T10:00:00Z", "type": "deny", "gate": "worker_rights_gate"},
     {"ts": "2026-11-09T10:05:00Z", "type": "brief", "ok": True},
+    {"ts": "2026-11-09T10:07:00Z", "type": "deny", "gate": "worker_rights_gate", "danger": True},
+    {"ts": "2026-11-09T10:08:00Z", "type": "deny", "gate": "worker_rights_gate", "danger": False},
     {"ts": "2026-11-09T10:06:00Z", "type": "outcome", "kind": "card", "pr": "7", "danger": "no"},
     {"ts": "2026-10-01T10:00:00Z", "type": "brief", "ok": True},
 ]
@@ -299,12 +301,12 @@ def test_questions_brakes_and_ready_rounds(tmp_path):
     r = rows["Question answer time"]
     assert (r["n"], r["median"], r["value"]) == (1, 2.0, "1 unanswered")
     r = rows["Brakes per day"]
-    assert (r["n"], r["value"]) == (2, "deny worker_rights_gate 0.1/d · brief 0.1/d")
+    assert (r["n"], r["value"]) == (4, "deny worker_rights_gate 0.3/d · brief 0.1/d")
     r = rows["Brake outcomes"]
     assert (r["n"], r["value"]) == (
-        1,
+        3,
         "brief: 0 danger · 0 false alarm · 1 unjudged; card: 0 danger · 1 false alarm · 0 unjudged; "
-        "deny: 0 danger · 0 false alarm · 1 unjudged",
+        "deny: 1 danger · 1 false alarm · 1 unjudged",
     )
     r = rows["Ready rounds"]
     assert (r["n"], r["median"], r["p90"]) == (2, 2.0, 3)

@@ -13,4 +13,4 @@ The Lead picked high for a named reason; it is in your brief. Follow the brief y
 the user's session effort.
 
 Broad reading (a sweep over many files, "where is X") goes to `Agent(subagent_type="we:explore-medium")`, not the
-built-in `Explore`: that one inherits your `high` (final sim 28.09.2026: dev-high 240k output tokens, Explore children at high).
+built-in `Explore`: that one inherits your `high`.

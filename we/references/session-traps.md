@@ -40,8 +40,9 @@ cards point here instead of repeating them.
 
 - **Where the poller delivers PR state to a master, it waits on its lines, not on a watcher.** A master is
   *event-routed* when three things hold: `.weside/config.json` `events.routes` sends the `pr_*` kinds to
-  `epic_master` (`event_poller.py status` lists the routes), its session start printed
-  `events: tail … for master` (a master without a companion), and its board line carries its
+  `epic_master` (`event_poller.py status` lists the routes), the same `status` output lists its tail
+  as `tail <key> · master` with `<key>` = `basename "$CLAUDE_CODE_MESSAGING_SOCKET"` (a master without a
+  companion; the session start prints nothing about it), and its board line carries its
   `session_id` and epic and is not parked. Lacking one, its lines go to the coordinator instead and it
   keeps the watcher steps. An event-routed master starts no `watch-pr-checks.sh`,
   `watch-pr-conflicts.sh` or `gh pr checks` for its PRs: one poller reads every open PR in one query
@@ -76,8 +77,8 @@ cards point here instead of repeating them.
 
 ## Commands and processes
 
-- **Long commands write to a file, not a pipe.** The harness backgrounds a command that runs longer
-  than a few seconds, so a `| tail` or `| grep` loses the output: redirect (`cmd > out.txt 2>&1`) and
+- **Long commands write to a file, not a pipe.** A foreground Bash call moves to the
+  background at its timeout, 120 s by default (measured 22.12. on Claude Code 2.1.354), so a `| tail` or `| grep` loses the output: redirect (`cmd > out.txt 2>&1`) and
   read the file.
 
 ## Gates and checks you build

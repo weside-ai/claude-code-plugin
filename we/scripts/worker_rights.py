@@ -15,15 +15,15 @@ data that only names an item (a heredoc quoting `git push --delete`) is denied t
 `--settings` deny rules already deny it. The list: secrets (`gh secret`, `gh variable`, a `gh api`
 write on a `/secrets`, `/variables` or `/environments` path, the crew's `deny_commands`); delete
 (`gh <noun> delete…`, `--delete-branch`, `gh pr close -d`, `gh api` with method DELETE, `git push
---delete|-d` and a `:<ref>` refspec unless the branches are merged: one plain `git push origin
---delete <branch>…` whose branches are not protected, have their head on origin in
+--delete|-d` and a `:<ref>` refspec unless the branches are merged: a plain `git push origin
+--delete <branch>…`, alone or in a chain, whose branches are not protected, have their head on origin in
 `origin/<default>` and head no open PR, `merged_delete_refusal`); main (a `git push` naming the default branch, `main` or `master`,
 a ref pattern, `--all`, `--mirror`, `--branches`, any `git push` from a checkout on one of them,
 judged where git runs it: `git -C`, `--git-dir`, `--work-tree` and any `cd` count, and the session's
-cwd stays in unless the whole command is one simple `git [-C|--git-dir|--work-tree <p>]… push`, written
-so or as `cd <p> && git push …`, either with a trailing `2>&1` and `| tail -N`
-(`push_form`, `simple_push`, `_push_dirs`), so an environment prefix (`GIT_DIR=…`), a second segment, `eval` or
-a path `git` keeps it); guard bypass on a commit (`--no-verify`, `-n`, `core.hooksPath` or a `SKIP=`
+cwd stays in unless the command shows where each push runs: one simple
+`git [-C|--git-dir|--work-tree <p>]… push` (`push_form`, `simple_push`) or a chain of plain commands
+(`read_chain`, `chain_pushes`), so an environment prefix (`GIT_DIR=…`), `cd <p>;`, `eval` or a path
+`git` keeps it); guard bypass on a commit (`--no-verify`, `-n`, `core.hooksPath` or a `SKIP=`
 list naming the secret scan `gitleaks`, each with a `git … commit` in the same span), a `git config`
 write of `core.hooksPath` on its own (any scope; it persists in the `.git/config` every worktree
 shares; reads and `--unset` pass) and a `git push` of a tag; merge (`gh pr merge --admin` or `--auto`; a `gh pr merge` the text holds but no chain part
@@ -31,7 +31,8 @@ shows as `gh pr merge`: in a nested shell, `eval`, a substitution or behind a wr
 `deny_text` anywhere in the command.
 
 Rights: the merge path alone. Every `gh pr merge` part, for every `build.pr_owner`, is judged on its
-own (`right_refusal`): its own PR, either `--disable-auto` alone or `--match-head-commit <its
+own (`right_refusal`), in the tree the command names for it (`part_places`: `cd <tree> &&`, or a
+`git -C <tree>` of the repo `-R` names), so a PR in a second repo counts too: its own PR, either `--disable-auto` alone or `--match-head-commit <its
 checkout's HEAD>`, the line `arm_pr.sh` prints as `ready`, and only when `arm_pr.sh --check` answers
 `ready` on that HEAD, the one owner of those facts (hold labels, one-way class, every required name
 green with absent as pending, merge state, review decision); the whole merge-line check (own-PR
@@ -578,8 +579,143 @@ def simple_push(text: str) -> list[str] | None:
     return argv if i < len(argv) else None
 
 
+# first words after which a chain's text no longer shows where a later `git` runs, or what it runs
+_OPAQUE_HEADS = {
+    *SHELLS, *WRAPPERS, *KEYWORDS, "for", "case", "select", "function", "eval", "source", ".",
+    "trap", "export", "declare", "typeset", "local", "readonly", "set", "unset", "shopt", "alias",
+    "pushd", "popd",
+}  # fmt: skip
+# git subcommands that leave the branch a tree is on, its tags, its remotes and its config as the
+# gate reads them before the chain runs; any other one (`_moves_refs`) leaves the chain unread
+_STILL_VERBS = {
+    "add", "blame", "cat-file", "check-ignore", "cherry", "cherry-pick", "clean", "commit",
+    "describe", "diff", "fetch", "for-each-ref", "grep", "log", "ls-files", "ls-remote",
+    "ls-tree", "merge", "merge-base", "mv", "pull", "push", "reset", "restore", "rev-list",
+    "rev-parse", "revert", "rm", "shortlog", "show", "status",
+}  # fmt: skip
+_BRANCH_READS = {"--show-current", "-v", "-vv", "-a", "-r", "--all", "--remotes", "--list"}
+_BRANCH_DELETES = {"-d", "-D", "--delete"}
+# redirects that move output only; any other `<` or `>` leaves the chain unread
+_OUTPUT_REDIRECT = re.compile(r"(?<=\s)(?:\d?>&\d|(?:&|\d)?>>?[ \t]*/dev/null)(?=[\s;|&]|$)")
+_QUOTED_OPERATOR = re.compile(r"""(['"])[;&|\n]+\1""")
+
+
+def _moves_refs(argv: list[str]) -> bool:
+    """Whether the `git` or `gh` command `argv` may change what a later push in the chain is judged
+    by: the branch a tree is on, a tag, a remote, or the tree itself. In doubt yes. `rebase` stays
+    only as `git rebase <upstream>`: a second word names a branch to switch to, and `--continue`
+    or `--abort` returns to one."""
+    if os.path.basename(argv[0]) == "gh":
+        words = _gh_split(argv)[0][:2]
+        return words[:1] == ["co"] or words == ["pr", "checkout"] or words[:1] == ["repo"]
+    verb, *args = _git_globals(argv)[0] or [""]
+    if verb == "branch":
+        return not (set(args[:1]) & _BRANCH_DELETES or set(args) <= _BRANCH_READS)
+    if verb == "tag":
+        return bool(args) and args[0] not in ("-l", "--list")
+    if verb == "rebase":
+        return len(args) > 1 or any(a.startswith("-") for a in args)
+    if verb in ("fetch", "pull"):  # a refspec writes any ref, `fetch . HEAD:refs/tags/v2`
+        return any(":" in a for a in args)
+    return verb not in _STILL_VERBS
+
+
+def read_chain(text: str, cwd: str | None) -> list[tuple[list[str], list[str]]] | None:  # noqa: PLR0911
+    """Each simple command of a chain as (argv, the directories it may run in), or None when the
+    text does not show that plainly. A `cd <dir>` holds alone for what `&&` ties to it; after `;`,
+    `||` or a newline it may have failed, so the directory before it counts too, as it does for a `cd` behind `||`, which may not
+    run. None for a substitution, a group, a heredoc, a backslash, a background `&`, a redirect other than
+    `_OUTPUT_REDIRECT`, a word of `_OPAQUE_HEADS`, an assignment, a variable as the command, a path
+    to `git`, a command that may move a branch or a tag (`_moves_refs`), or a `cd` whose place the
+    shell decides."""
+    text = _OUTPUT_REDIRECT.sub(" ", text.strip())
+    if re.search(r"\$\(|`|\\|GIT_", text) or _QUOTED_OPERATOR.search(text):
+        return None
+    lexer = shlex.shlex(text, posix=True, punctuation_chars="();<>|&\n")
+    lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return None
+    here: list[str] = [str(cwd or ".")]
+    fallback: list[str] = []  # where a failed `cd` leaves the shell
+    out: list[tuple[list[str], list[str]]] = []
+    argv: list[str] = []
+    piped = alternative = False  # behind a `|`; behind a `||`, which may skip the command
+    for token in [*tokens, ";"]:
+        if not token or not all(c in "();<>|&\n" for c in token):
+            argv.append(token)
+            continue
+        op = token.strip("\n") or ";"
+        if op not in (";", "&&", "||", "|"):
+            return None
+        if argv:
+            head = argv[0]
+            name = os.path.basename(head)
+            if name in _OPAQUE_HEADS or ASSIGNMENT.fullmatch(head) or _SHELL_PLACE.search(head):
+                return None
+            if (name == "git" and head != "git") or (name in ("git", "gh") and _moves_refs(argv)):
+                return None
+            if name == "cd":
+                target = argv[1] if len(argv) == 2 else "-"
+                target = os.path.expanduser(target) if target.startswith("~/") else target
+                if (
+                    piped
+                    or op == "|"
+                    or target[:1] in ("-", "~", "")
+                    or _SHELL_PLACE.search(target)
+                ):
+                    return None
+                fallback += here
+                moved = [os.path.join(d, target) for d in here]
+                here = [*moved, *here] if alternative else moved
+            else:
+                out.append((argv, list(here)))
+            argv = []
+        piped, alternative = op == "|", op == "||"
+        if op in (";", "||"):
+            here, fallback = list(dict.fromkeys([*here, *fallback])), []
+    return out
+
+
+def chain_pushes(text: str, cwd: str | None) -> list[tuple[list[str], list[Where]]] | None:
+    """Every push of a chain as (argv, the places git may run it in), or None when `read_chain`
+    does not read the chain, a push is not in the plain form of `simple_push`, or the text names
+    a push no part shows (inline code, a quoted text), or a push's place is no git tree yet (a
+    `clone` in the same chain makes it, on the default branch): the caller then keeps its
+    strict reading."""
+    chain = read_chain(text, cwd)
+    if chain is None:
+        return None
+    pushes: list[tuple[list[str], list[Where]]] = []
+    for argv, dirs in chain:
+        if argv[0] != "git" or _git_globals(argv)[0][0] != "push":
+            continue
+        if simple_push(shlex.join(argv)) is None:
+            return None
+        places = [git_target(argv, d) or d for d in dirs]
+        if any(_git(p, "rev-parse", "--git-dir") is None for p in places):
+            return None
+        pushes.append((argv, places))
+    named = {len(re.findall(_GIT_PUSH, t)) for t in (text, normalised(text))}
+    return pushes if named == {len(pushes)} else None
+
+
+def _plain_pushes(text: str, cwd: str | None) -> list[tuple[list[str], list[Where]]]:
+    """The pushes of a text whose places it shows: one simple push, else `chain_pushes`; [] when
+    the text does not show them."""
+    argv = simple_push(text)
+    if argv is None:
+        return chain_pushes(text, cwd) or []
+    base = cwd or "."
+    return [(argv, [git_target(argv, base) or base])]
+
+
 def _push_dirs(text: str, cwd: str | None) -> list[Where]:
-    """Every place a push in `text` may run. A text that is one simple push (`simple_push`) runs
+    """Every place a push in `text` may run. A chain `chain_pushes` reads gives each push's own
+    places. A text that is one simple push (`simple_push`) runs
     only where its path options point, `-C` joined onto the cwd in order and `--git-dir`,
     `--work-tree` with them (`git_target`): the cwd drops out, so a worker started in the main
     checkout pushes its own worktree with `git -C <tree> push`, and a target on the main checkout
@@ -587,10 +723,9 @@ def _push_dirs(text: str, cwd: str | None) -> list[Where]:
     names by `cd <dir>`, `pushd <dir>` or `git -C <dir>` and each push's own target: what the form
     does not match exactly is judged with the cwd, never let through."""
     base = cwd or "."
-    argv = simple_push(text)
-    if argv is not None:
-        target = git_target(argv, base)
-        return [base if target is None else target]
+    pushes = _plain_pushes(text, cwd)
+    if pushes:
+        return [place for _argv, places in pushes for place in places]
     moved = re.findall(r"\b(?:cd|pushd)\s+(['\"]?)([^\s'\";&|]+)\1", text)
     named = re.findall(r"\bgit\s+-C\s+(['\"]?)([^\s'\";&|]+)\1", text)
     dirs: list[Where] = [os.path.join(base, os.path.expanduser(d)) for _q, d in moved + named]
@@ -642,15 +777,16 @@ def never(command: str, cwd: str | None, rights: dict | None = None) -> str | No
     # committed there, unchecked by the app's bypass; a pushed release tag cuts a release. A
     # merged-branch deletion that held sends no ref, from any checkout
     pushes = re.search(_GIT_PUSH, text) or re.search(_GIT_PUSH, normalised(text))
-    if pushes and not deletion_held:
+    if pushes and not (deletion_held and all(_deletes(a) for a, _p in _plain_pushes(text, cwd))):
         places = _push_dirs(text, cwd)
         for where in places:
             branch = current_branch(where)
             if branch and branch in protected_branches(where):
+                read = _plain_pushes(text, cwd)
+                why = f"the tree it runs in is on {branch}" if read else UNREAD_PUSH
                 return (
-                    f"main (a git push from {branch}: from a {branch} checkout a push runs only as "
-                    "one `git -C <own worktree> push …` or `cd <own worktree> && git push …`, "
-                    "a trailing `2>&1 | tail -N` allowed, no second segment)"
+                    f"main (a git push from {branch}: {why}; name your tree with "
+                    "`git -C <own worktree> push …` or `cd <own worktree> && git push …`)"
                 )
         for where in [cwd, *places]:
             tag = _tags_pushed(text, where)
@@ -669,23 +805,29 @@ def never(command: str, cwd: str | None, rights: dict | None = None) -> str | No
     return None
 
 
+UNREAD_PUSH = "the gate cannot read which tree it runs in"
 # the two `NEVER` rows a merged branch passes: a branch whose head is in the default branch and
 # that no open PR has as head is no longer the only copy of any work
 BRANCH_DELETE_ITEMS = ("delete (git push --delete)", "delete (git push {0})")
 DELETE_FLAG = re.compile(r"--de(?:l(?:e(?:te?)?)?)?|-d")
 DELETE_ONLY = (
-    "a remote branch is deleted only as one `git push origin --delete <branch>…` of its own "
-    "(`git -C <tree>`, `cd <tree> &&` in front and a trailing `2>&1 | tail -N` allowed)"
+    "a remote branch is deleted only as a plain `git push origin --delete <branch>…` "
+    "(`git -C <tree>` or `cd <tree> &&` in front, other plain commands beside it)"
 )
 
 
-def _delete_targets(text: str, cwd: str | None) -> tuple[str | None, Where, list[str]]:
-    """(why `text` is not one plain deletion of branches on origin, else None; where git runs it;
-    the branch names). The form: one simple `git push` (`simple_push`) with `--delete`/`-d` and
-    branch names, or with only `:<branch>` refspecs, `-q`/`-v` beside them."""
-    argv = simple_push(text)
-    if argv is None:
-        return DELETE_ONLY, None, []
+def _deletes(argv: list[str]) -> bool:
+    """Whether the push `argv` carries a delete flag (a bundled `-qd` too) or a `:<ref>` refspec."""
+    return any(
+        DELETE_FLAG.fullmatch(w) or re.fullmatch(r"-[a-zA-Z]*d[a-zA-Z]*|\+?:.+", w)
+        for w in _git_globals(argv)[0][1:]
+    )
+
+
+def _delete_targets(argv: list[str]) -> tuple[str | None, list[str]]:
+    """(why the simple push `argv` is no plain deletion of branches on origin, else None; the
+    branch names). The form: `--delete`/`-d` and branch names, or only `:<branch>` refspecs,
+    `-q`/`-v` beside them."""
     args = _git_globals(argv)[0][1:]
     flagged, words = False, []
     for k, word in enumerate(args):
@@ -695,22 +837,21 @@ def _delete_targets(text: str, cwd: str | None) -> tuple[str | None, Where, list
         if DELETE_FLAG.fullmatch(word):
             flagged = True
         elif word.startswith("-") and word not in ("-q", "--quiet", "-v", "--verbose"):
-            return f"{DELETE_ONLY}, without {word}", None, []
+            return f"{DELETE_ONLY}, without {word}", []
         elif not word.startswith("-"):
             words.append(word)
     if len(words) < 2 or words[0] != "origin":
-        return f"{DELETE_ONLY} (remote origin, then the branches)", None, []
+        return f"{DELETE_ONLY} (remote origin, then the branches)", []
     branches = []
     for ref in words[1:]:
         if not flagged and not ref.startswith(":"):
-            return f"{ref} is no deletion: {DELETE_ONLY}", None, []
+            return f"{ref} is no deletion: {DELETE_ONLY}", []
         name = ref[0 if flagged else 1 :]
         name = name[len("refs/heads/") :] if name.startswith("refs/heads/") else name
         if not name or name.startswith("-") or re.search(r"[:+*?\[\s]", name):
-            return f"{ref} names no branch", None, []
+            return f"{ref} names no branch", []
         branches.append(name)
-    base = cwd or "."
-    return None, git_target(argv, base) or base, branches
+    return None, branches
 
 
 def _remote_heads(where: Where, branches: list[str], deadline: float) -> dict[str, str] | None:
@@ -757,13 +898,27 @@ def _open_pr_refusal(branch: str, slug: str | None, cwd: Where, deadline: float)
     return None
 
 
-def merged_delete_refusal(text: str, cwd: str | None) -> str | None:  # noqa: PLR0911
-    """Why the branch deletion `text` does not hold, else None. It holds only as one plain deletion
-    on origin (`_delete_targets`) where every branch (a) is no protected branch, (b) has a head on
+def merged_delete_refusal(text: str, cwd: str | None) -> str | None:
+    """Why a branch deletion in `text` does not hold, else None: each deleting push the text shows
+    (`_plain_pushes`) is judged alone, in every place it may run."""
+    deadline = time.monotonic() + MERGE_LINE_BUDGET_S
+    deletions = [(a, places) for a, places in _plain_pushes(text, cwd) if _deletes(a)]
+    if not deletions:
+        return DELETE_ONLY
+    for argv, places in deletions:
+        for where in places:
+            problem = _delete_refusal(argv, where, deadline)
+            if problem:
+                return problem
+    return None
+
+
+def _delete_refusal(argv: list[str], where: Where, deadline: float) -> str | None:  # noqa: PLR0911
+    """Why the deleting push `argv` does not hold in `where`, else None. It holds only as a plain
+    deletion on origin (`_delete_targets`) where every branch (a) is no protected branch, (b) has a head on
     origin (`git ls-remote`) that is an ancestor of `origin/<default>` (an unknown ref or object
     refuses) and (c) heads no open PR (`gh pr list --head`; gh failing refuses)."""
-    deadline = time.monotonic() + MERGE_LINE_BUDGET_S
-    problem, where, branches = _delete_targets(text, cwd)
+    problem, branches = _delete_targets(argv)
     if problem:
         return problem
     protected = protected_branches(where)
@@ -865,6 +1020,24 @@ def crew_rights(cwd: str | Path | None) -> dict:
             )
             return dict(defaults)
     return merged
+
+
+def part_places(command: str, argv: list[str], cwd: str | None) -> list[str | None]:
+    """The trees the `gh` or `arm_pr.sh` part `argv` of `command` is judged in: where the chain's
+    `cd` puts it (`read_chain`; the cwd where the chain is not read), or, when `-R` names another
+    repo than that tree's, the tree of that repo a `git -C <tree>` of the same command names."""
+    chain = read_chain(command.replace("\\\n", " "), cwd) or []
+    own = next((dirs for a, dirs in chain if a == argv), None)
+    places: list[str | None] = list(own) if own else [cwd]
+    named = os.path.basename(argv[0]) == "gh" and (_gh_split(argv)[1] or _repo_flag(argv))
+    slug = slug_of(named) if named else None
+    if slug and any(origin_slug(p) != slug for p in places):
+        for other, dirs in chain:
+            for d in dirs if other[0] == "git" else []:
+                target = git_target(other, d)
+                if isinstance(target, str) and origin_slug(target) == slug:
+                    return [target]
+    return places
 
 
 def right_of(argv: list[str], owner: str = "master") -> str | None:
@@ -1019,7 +1192,10 @@ def right_refusal(  # noqa: PLR0911
     slug = origin_slug(cwd)
     named = global_repo or _repo_flag(args)
     if named and slug_of(named) != slug:
-        return f"{named} is another repo than {slug}"
+        return (
+            f"{named} is another repo than {slug}; for your own PR there name its tree, "
+            "`cd <own worktree> && gh pr merge …`"
+        )
     problem = _merge_refusal(args, cwd)
     if problem:
         return problem
@@ -1163,14 +1339,37 @@ def forbidden_write(out: Path, line: dict) -> bool:
     return False
 
 
+# refusals of an allowed action in a form the gate cannot read, or over a fact it could not read:
+# no danger was there. Every other refusal names one of the classes the gate exists for
+NO_DANGER = (
+    UNREAD_PUSH,
+    DELETE_ONLY,
+    "is not on origin",
+    "is unknown here (fetch first)",
+    "could not be",
+    "are unknown",
+    "s deadline",
+    "a right only as a command of its own",
+    "only as a visible part of the command",
+)
+
+
+def danger(item: str) -> bool:
+    """Whether a denial's `item` names a danger the gate exists for (main, secrets, deletion of
+    unmerged work, guard bypass, a foreign or unready PR), so the 14-day reading of L0 § Flow first
+    is a count."""
+    return not any(text in item for text in NO_DANGER)
+
+
 def brake_log(cwd: str | Path | None, record: dict) -> Path | None:
     """Append one JSON line to `<state dir>/brakes.jsonl` (`crew.state_dir`: `WE_STATE_DIR`, else
     the crew's `state_dir`, else `~/.claude/we-state`); best effort, None when nothing was written.
 
     Line shape (this function owns it): `ts` (UTC ISO, stamped here), `type`, then per type
       `deny`  (the worker rights gate): `gate`, `item` (the never-list item or the failed right),
-              `name`, `key`, `session_id`, `argv0` (the first word of the command; never the
-              command itself, which may carry a secret value)
+              `danger` (`danger()`: `false` where only the form was refused or a fact was
+              unreadable), `name`, `key`, `session_id`, `argv0` (the first word of the command;
+              never the command itself, which may carry a secret value)
       `crash` (the worker rights gate failed open on an exception): `gate`, `error` (the
               exception's class only; its message may quote the command), `name`, `key`,
               `session_id`, `argv0`

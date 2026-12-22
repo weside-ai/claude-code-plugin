@@ -15,9 +15,6 @@ Longer than 150 lines because the thread query and the gate checks are load-bear
 4. One round means collect, fix, validate locally, commit once, resolve the threads, merge the base only on a conflict (§ 3), and push once. Wait with a background `scripts/watch-pr-checks.sh` (§ 4), never `gh run watch` (`references/session-traps.md` § CI and checks), never a sleep loop and never a `Monitor` for a CI job (30-min cap, shorter than a backend test job).
 5. The run stops only in a terminal state (green · cap · blocked) or before a protected action (a merge other than the one `arm_pr.sh` prints on `ready`, a force-push, a rebase). Every other status note goes in the same message as the next tool call.
 
-The built-in `/autofix-pr` covers the same job and is the benchmark this skill is measured against.
-It needs a real PR. This skill does not call it.
-
 `--ci-only` collects sources 1 and 4 only, skips the thread steps, and still fixes and pushes.
 
 ## Severity
@@ -200,7 +197,7 @@ Terminal states. Report exactly one:
    decided per finish-first and reported; none becomes a question to the product owner. If auto-merge is armed, the main session keeps `watch-pr-checks.sh $PR --until-merged` running
    (an event-routed master starts none and waits for the PR's `merged` line: `references/session-traps.md` § CI and checks)
    and on its `merged` or `merged-green` exit runs `/we:merged $PR` itself, on red, `merged-red` (exit 15) or a Codex exit the next round
-   (`/we:master` § Push, PR, CI step 5 and its bounds). On a green end the main session arms auto-merge as `/we:master` § Close the run says (method, exceptions, `user merge: <reason>`). This verb runs in the master or in a worker, never as a subagent (L0 §Sessions: a subagent reads and reviews, never builds); run in a worker, you report `merge-ready` and leave the arm to the master: a worker never arms, it may run the ready merge line `arm_pr.sh` prints (worker card). Any `gh pr merge` other than the one `arm_pr.sh` prints on `ready` still needs the user's word.
+   (`/we:master` § Push, PR, CI step 5 and its bounds). On a green end the main session arms auto-merge as `/we:master` § Close the run says (method, exceptions, `user merge: <reason>`). This verb runs in the master or in a worker, never as a subagent (L0 §Sessions: a subagent reads and reviews, never builds); run in a worker, you report `merge-ready` and leave the arm to the master: a worker arms only when its brief says `PR owner: worker`; it may run the ready merge line `arm_pr.sh` prints (worker card). Any `gh pr merge` other than the one `arm_pr.sh` prints on `ready` still needs the user's word.
 2. **Cap reached, still red.** Report what is open and what you tried.
 3. **Blocked.** Infrastructure is red after a re-run, a required BLOCKING was skipped as wrong, or there are two migration heads.
    The PR needs a human.

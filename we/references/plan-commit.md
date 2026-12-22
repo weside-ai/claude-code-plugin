@@ -83,7 +83,7 @@ Every verb that commits a planning document follows this section: `/we:epic`, `/
          <b>` with the key and the files in the body, and `${CLAUDE_PLUGIN_ROOT}/scripts/arm_pr.sh
          <number> --method <the repo's merge method>`; act on its final line as `/we:master` § Close
          the run says. Under the crew's `merge.armer: workflow` the repo's workflow arms the ready PR
-         and `refused: armed by workflow` is that step done, not a failure. A worker arms nothing: it reports the PR URL to its starter, who arms.
+         and `refused: armed by workflow` is that step done, not a failure. A worker arms only when its brief says `PR owner: worker`; else it reports the PR URL to its starter, who arms.
 
    A push straight to the default branch only by `plan_push.py` under `plans.land: push`, or where
    the instruction files grant it for docs. Any other rejected push (non-fast-forward included) is

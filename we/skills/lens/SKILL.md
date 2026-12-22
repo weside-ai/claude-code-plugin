@@ -24,7 +24,7 @@ files go to the session's scratchpad `$S`; a new round on a panel id first runs 
 ## 1. Start the panel
 
 Run `LV plan ready <KEY>` (`--plan <path>` for a plan outside `docs/plans/<KEY>-story.md`; the panel stays
-bound to that file) or `LV plan t2 <PR>`. It writes a fresh verdict file bound to today's plan subject
+bound to that file; the plan is read on `origin/main` after a fetch, from this checkout only while main has none) or `LV plan t2 <PR>`. It writes a fresh verdict file bound to today's plan subject
 (the plan without its updates log, documentation impact, code guidance, `status`, `created` and
 `comments_read_through`: an edit there keeps the panel) or PR head and prints the dispatch entries as JSON
 (`id`, `lens`, `agent`, `questions`, `registry`, and `plan` plus `plan_blob`, or `pr` plus `head`). Exit 1 (no plan file here nor on `origin/main`, the Ready gate refuses the plan, a Ready panel on the same subject still missing lenses: finish that round, head unknown) or 2 (crew file, verdict

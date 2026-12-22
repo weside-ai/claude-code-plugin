@@ -56,7 +56,7 @@ question:
 > <how often> · <hours lost, estimated> · <what you would cut>`, or `FRICTION · <name> · nothing`.
 > Finish your current step first.
 
-Track replies as `/we:retro` § Broadcast step 2 does; a member silent after its current step is
+Track replies as `${CLAUDE_PLUGIN_ROOT}/references/broadcast.md` step 3 does; a member silent after its current step is
 named, never waited on. Without a crew, ask the user the same question once.
 
 - [ ] one row per asked member: the reply, or `silent`

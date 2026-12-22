@@ -42,7 +42,7 @@ never commit yourself.
    same change) · `off`. It decides when tests are written, not what a good test is.
 5. **Verification**: must every PR declare how the change was observed, or why not? `yes`
    (recommended) · `advisory`. Green tests share the author's blind spots; with `yes` the plugin's
-   PreToolUse hook refuses `gh pr create` without a `## Verification` block whose `**Oracle:**` line
+   PreToolUse hook gives a hint, without blocking, on a `gh pr create` that lacks a `## Verification` block whose `**Oracle:**` line
    says how the change was observed, or `not-observed — <reason>`. On `yes`, offer to scaffold
    `.weside/verify.md` from what step 1 found: the repo's CLI, its dev bring-up command, whether a
    browser driver exists.

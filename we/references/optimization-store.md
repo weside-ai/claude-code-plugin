@@ -19,7 +19,8 @@ Plugin checkout and workspace.
 | Path | Holds | Written by |
 |---|---|---|
 | `CHARTER.md` | goal, decisions, current findings, next steps; frontmatter `last_optimize:` and `last_broadcast:` (`YYYY-MM-DD`; one field each, no log) | `/we:optimize`; `last_broadcast:` `/we:retro` § Broadcast 3 |
-| `LEDGER.md` | one row per decided candidate | `/we:optimize` |
+| `LEDGER.md` | one row per decided candidate, open or settled within 30 days | `/we:optimize` |
+| `LEDGER-archive.md` | the settled rows older than that, same table; searched by `rg <key>`, never read whole | `scripts/optimization_close.py` |
 | `inbox/<YYYY-MM-DD>-<key>.md` | one open finding per file | `/we:retro`, `/we:instruction-audit`, `/we:harness-review` |
 | `inbox/expired/<YYYY-MM-DD>-<key>.md` | an expired entry, readable until a new evidence line revives it | `scripts/optimization_close.py` |
 | `audits/<YYYY-MM-DD>-<repo>.md` | frozen audit report: gate output plus the `/doctor prompt-audit` report | `/we:instruction-audit` |
@@ -64,7 +65,7 @@ target: AGENTS.md           # repo-relative path; `plugin:<path>` for a plugin f
 target_repo: this           # this · plugin
 action: rewrite             # remove · rewrite · move · replace-with-API-feature · add · flag
 confidence: High            # High · Medium · Low
-source: audit               # audit · gate · retro · guideline · sunset · ablation · review
+source: audit               # audit · gate · retro · guideline · sunset · review
 ---
 
 The quoted line, why it no longer fits, and the proposed replacement text.
@@ -74,8 +75,8 @@ The quoted line, why it no longer fits, and the proposed replacement text.
 - 2026-10-02 audit `audits/2026-10-02-core.md` #4: "toolchain 1.26.x" vs `go.mod` 1.27.1
 ```
 
-- **Stable keys.** Before minting a new key, a writer reads the entries and `LEDGER.md` rows on
-  the same target file (inbox, staging, ledger); when one describes the same failure, the finding
+- **Stable keys.** Before minting a new key, a writer reads the entries and ledger rows on
+  the same target file (inbox, staging, `rg <target> LEDGER*.md`); when one describes the same failure, the finding
   is a repeat of that key, whatever pattern id it would have drawn.
 - **A target outside the repo** (an ancestor instruction file such as `~/AGENTS.md`) goes into the
   inbox of the repo where the finding was made, with `target: ~/<path>`; any other file outside the
@@ -87,12 +88,12 @@ The quoted line, why it no longer fits, and the proposed replacement text.
   of the existing file (`ls inbox/*-<key>.md`); it never creates a second file. The repeat count is
   the number of evidence lines across every file carrying the key; it is the entry's weight.
 - **Pattern ids** reuse the prompt-audit taxonomy that ships with Claude Code (`claude-api` skill,
-  `shared/prompt-audit.md`): `G1a`–`G1f`, the Group 2 rows as `G2-verbose`, `G2-freedom`,
+  `shared/prompt-audit.md`): `G1a`–`G1i`, the Group 2 rows as `G2-verbose`, `G2-freedom`,
   `G2-recency`, `G2-volatile`, `G2-conflict`, `G2-time`, `G2-history`, `G2-triggers`, then `G3`,
-  `G4`. Six ids sit outside it: `gate:<check>` for a gate violation, `guideline-changed` for a
-  changed source, `gap` for a missing instruction (action `add`), `remove` (below), `sunset` and `ablation` for a
-  `remove` or `flag` candidate `/we:optimize` step 4 writes against an applied ledger row; their key is
-  `sunset--<row key>` or `ablation--<row key>`. `/we:instruction-audit` § 3 also writes `sunset`
+  `G4`. Five ids sit outside it: `gate:<check>` for a gate violation, `guideline-changed` for a
+  changed source, `gap` for a missing instruction (action `add`), `remove` (below), `sunset` for a
+  `remove` or `flag` candidate `/we:optimize` step 4 writes against an applied ledger row; its key is
+  `sunset--<row key>`. `/we:instruction-audit` § 3 also writes `sunset`
   (source `audit`, no ledger row) for a rule or skill with no recorded use; its key is `sunset--<target-slug>`.
 - **A `remove` entry** (a retro finding: text loaded or followed that did not help): `pattern: remove`,
   `action: remove`, `source: retro`, key `remove--<target-slug>`, a second line of one file
@@ -120,7 +121,7 @@ The quoted line, why it no longer fits, and the proposed replacement text.
 `| date | key | target | decision | evidence | metric | before → after | review_by | change |`
 
 - `decision`: `applied` · `rejected` · `upstream` (reported to the plugin's
-  maintainers; `optimization_close.py` closes it) · `removed` (a later sunset or ablation removal took the change out) · `expired`
+  maintainers; `optimization_close.py` closes it) · `removed` (a later sunset removal took the change out) · `expired`
   (closed unconfirmed by `optimization_close.py`; a new evidence line under its key reopens it, the row stays).
 - `metric`: what shows the effect (the adapter command, or the re-check of a repo fact); every
   applied row that adds or rewords text has one. An applied removal has `—` here and in `review_by`.
@@ -128,9 +129,12 @@ The quoted line, why it no longer fits, and the proposed replacement text.
   measures it.
 - `review_by`: applied rows that add or reword text, the date plus `optimization.review_days`;
   after it, `/we:optimize` step 4 proposes the removal of a change that did not pay off.
-- An applied `sunset--`/`ablation--` row sets the row it names to `removed` with `review_by` `—`,
+- An applied `sunset--` row sets the row it names to `removed` with `review_by` `—`,
   in the same commit. A rejected one moves that row's `review_by` forward by `review_days`.
 - `change`: the commit SHA or PR that carries it.
+- **Archive.** `optimization_close.py` moves a settled row to `LEDGER-archive.md` once it is 30 days old:
+  `rejected`, `removed`, `expired`, and an `applied` one whose `after` is measured, counted from its
+  `review_by`. An `upstream` row, a pending `after` and a row before its `review_by` stay.
 - A ledger without the `metric` and `review_by` columns keeps its rows; `/we:optimize` fills
   `review_by` for applied rows and writes `—` where a column does not apply.
 
@@ -151,8 +155,7 @@ diff a changed source against the copy it last hashed.
 ## Measurement adapter
 
 `measure/README.md` names the commands that put a number on a candidate before and after a change
-(a KPI script, a bench arm, a transcript query) and what each number means, plus optionally an
-ablation command: the probes run in a bench copy with one change reverted.
+(a KPI script, a bench arm, a transcript query) and what each number means.
 
 **Without an adapter the metric is recurrence**, for a candidate with at least one `retro` evidence
 line: `before` is its count of `retro` evidence lines at apply (the ledger row keeps the number),

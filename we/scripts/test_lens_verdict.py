@@ -51,7 +51,7 @@ REAL_GATE = lv.ready_gate.story_failures
 @pytest.fixture(autouse=True)
 def _gate_passes(monkeypatch):
     """The Ready gate has its own suite; here every plan passes it unless a test says otherwise."""
-    monkeypatch.setattr(lv.ready_gate, "story_failures", lambda _plan: ([], []))
+    monkeypatch.setattr(lv.ready_gate, "story_failures", lambda _plan, _text=None: ([], []))
 
 
 @pytest.fixture
@@ -1139,7 +1139,7 @@ def test_plan_ready_runs_the_ready_gate_first_and_starts_no_panel_on_a_failure(r
     monkeypatch.setattr(
         lv.ready_gate,
         "story_failures",
-        lambda plan: ([f"{plan}: ## Context: section missing"], []),
+        lambda plan, _text=None: ([f"{plan}: ## Context: section missing"], []),
     )
     code, out, err = run("plan", "ready", KEY)
     assert code == 1 and out == ""
@@ -1173,7 +1173,7 @@ def test_plan_ready_reads_the_plan_from_origin_main_when_this_checkout_lacks_it(
 
 
 def test_the_ready_gate_leaves_no_folder_it_made_for_main_s_plan(repo):
-    """The gate reads main's plan from its own path for a moment; the folders that took go too."""
+    """The gate judges main's plan by its text; it leaves nothing in the checkout."""
     plan = repo / "docs" / "plans" / f"{KEY}-story.md"
     plan.write_text("# Plan on main\n")
     _git(repo, "add", "-A")
@@ -1511,8 +1511,34 @@ def test_decide_from_a_lagging_checkout_records_on_the_plan_main_carries(repo):
     _git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "v9")
     _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     code, _, err = run("decide", vid, "product", "--by", "product", "again")
-    assert code == 1 and f"bound to blob {bound}, this checkout has " in err
-    assert ", origin/main has " in err
+    assert code == 1 and f"bound to blob {bound}, origin/main has " in err
+
+
+def test_two_checkouts_bind_one_plan_and_keep_its_decision(repo, tmp_path):
+    """17.12.: each checkout's `plan ready` bound its own tree, so a session on an older state made
+    the panel stale and the holder's decision was given three times. The remote moves on after the
+    last fetch here too, so the verbs fetch."""
+    commit = ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "v3"]
+    vid = capped_panel(repo)
+    red_round(repo, "v3")
+    want = lv.subject_hash(PLAN.replace("**Then** c", "**Then** c v3"))
+    _git(repo, "add", "-A")
+    _git(repo, *commit)
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    _git(repo, "remote", "add", "origin", str(remote))
+    _git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
+    _git(repo, "update-ref", "-d", "refs/remotes/origin/main")  # not fetched yet
+    assert run("decide", vid, "product", "--by", "product", "Accepted.")[0] == 0
+    write_plan(repo, PLAN)  # another checkout, behind main
+    code, _, err = run("plan", "ready", KEY)
+    assert code == 1 and "this checkout's differs" in err
+    doc = json.loads(verdict_file(repo, vid).read_text())
+    assert doc["bound_to"]["plan_subject"] == want
+    assert doc["verdicts"]["product"]["decision"]["subject"] == want
+    code, out, _ = run("check", vid)
+    assert "lens product: green (decided by product: Accepted.)" in out and "stale" not in out
+    assert (repo / "docs" / "plans" / f"{KEY}-story.md").read_text() == PLAN  # left alone
 
 
 def test_a_change_after_an_all_green_round_needs_one_confirmation(repo):

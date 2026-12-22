@@ -249,6 +249,17 @@ class TestRunDone:
         assert out.strip() == "skip: PROJ-1 already done"
         assert rows(accepting) == before
 
+    def test_a_story_the_board_never_moved_goes_done_and_its_comment_says_so(
+        self, accepting, capsys
+    ):
+        with_jira(accepting)
+        assert accept_run(accepting, FakeGh(verdict=only("PROJ-1"))) == 0
+        out = capsys.readouterr().out
+        [row] = rows(accepting)
+        assert (row["key"], row["to"], row["via"]) == ("PROJ-1", "done", "receipt")
+        text = carry_of(out)[1]["text"]
+        assert text.startswith(board.NO_MOVE) and "\nNot proven: " in text
+
     def test_a_key_not_in_review_is_refused_and_the_run_goes_on(self, accepting, capsys):
         with_jira(accepting)
         board.StateDir(accepting / "board.json").append_transition(

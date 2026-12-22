@@ -393,11 +393,12 @@ def _receipt_problem(full: str) -> str | None:
     return None
 
 
-# "the command ran": the hint follows a call that went through, so the session edits the body
-# instead of retrying the PR step.
+# The hint is written before the call runs and blocks nothing, so it cannot say that the call
+# succeeded; it tells the session to edit the body instead of retrying a PR step that went through.
 _HINT = (
-    "Verification receipt missing: the command ran; add the block to the PR body now "
-    "(`gh pr edit <PR> --body-file <file>`).\n\n"
+    "Verification receipt missing; this hint did not block the command. If it succeeded, do not "
+    "repeat it: add the block to the PR body now (`gh pr edit <PR> --body-file <file>`). If it "
+    "failed, add the block to the body file before the retry.\n\n"
 )
 
 
