@@ -89,7 +89,8 @@ we/                               plugin root
                                   list of secret patterns: conversation hook and web view)
     PR and plan                   pr-body-receipt.py, plan_push.py (plans land by push), arm_pr.sh (arms
                                   auto-merge, never merges), required_checks.sh (a branch's required checks,
-                                  read by arm_pr.sh and flow_report.py), test-delta.py,
+                                  read by arm_pr.sh and flow_report.py), review_unread.sh (hint: a quota left
+                                  the head unread by Claude Review; arm_pr.sh, the watcher), test-delta.py,
                                   session_tokens.py, retro_claim.sh, retro_write.py, optimization_close.py,
                                   pr_ready.sh (draft to ready and back with its `**Draft:**` line)
     statusline                    statusline.js, install_statusline.py

@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 import pytest
+from test_arm_pr import PASS, T5, status, unread_answer
 
 HERE = Path(__file__).parent
 SCRIPT = HERE / "watch-pr-checks.sh"
@@ -73,7 +74,7 @@ def run(
     log = tmp_path / "calls.log"
     gh.write_text(
         "#!/usr/bin/env bash\n"
-        f'a="$*"; echo "$(pwd) | ${{a%%--json*}}" >> "{log}"\n'
+        f'a="${{*//$\'\\n\'/ }}"; echo "$(pwd) | ${{a%%--json*}}" >> "{log}"\n'
         '[ -n "$GH_NOTICE" ] && printf "%s\\n" "$GH_NOTICE" >&2\n'
         'if [ "$1 $2" = "repo view" ]; then [ -n "$GH_REPO_VIEW_FAIL" ] && exit 1; echo o/r; exit 0; fi\n'
         'if [ "$1 $2" = "pr merge" ]; then [ -n "$GH_MERGE_FAIL" ] && { echo "$GH_MERGE_FAIL" >&2; exit 1; }; exit 0; fi\n'
@@ -83,6 +84,7 @@ def run(
         'if [ "$1 $2" = "run rerun" ]; then exit 0; fi\n'
         'if [ "$1 $2" = "pr view" ] && [[ " $* " == *" files "* ]]; then [ -n "$GH_FILES_FAIL" ] && exit 1; printf "%s\\n" ${GH_PR_FILES:-we/x.py}; exit 0; fi\n'
         'if [ "$1" = api ]; then f=$(mktemp); case "$2" in rate_limit) n=$(cat "$GH_RATE_DIR/count" 2>/dev/null || echo 0); echo $((n+1)) > "$GH_RATE_DIR/count"; r="$GH_RATE_DIR/$n.json"; [ -f "$r" ] || r="$GH_RATE_DIR/last.json"; cp "$r" "$f" 2>/dev/null || echo "{}" > "$f" ;; *annotations*) printf "%s" "${GH_ANNOTATIONS:-[]}" > "$f" ;; *compare*) printf "%s" "${GH_COMPARE:-{\\"ahead_by\\":0,\\"commits\\":[]\\}}" > "$f" ;; '
+        'graphql) [ -n "$GH_UNREAD" ] || exit 1; printf "%s" "$GH_UNREAD" > "$f" ;; '
         '*rules/branches/*) [ -n "$GH_RULES_FAIL" ] && { echo "HTTP 403" >&2; exit 1; }; printf "%s" "${GH_RULES:-[]}" > "$f" ;; '
         '*/branches/*) echo "{}" > "$f" ;; *) echo \'{"default_branch":"main"}\' > "$f" ;; esac; '
         'while [ $# -gt 0 ]; do [ "$1" = --jq ] && q=$2; shift; done; jq -r "$q" "$f"; exit 0; fi\n'
@@ -447,7 +449,11 @@ def test_outside_a_repo_every_gh_call_names_the_repo_and_runs_from_the_callers_d
     rest = calls[1:]
     # The quota read is the account's, not the repo's: it carries no -R, but stays in the same dir.
     assert all(c.startswith(f"{tmp_path} | ") for c in rest), rest
-    rest = [c for c in rest if " api rate_limit " not in c and " api repos/" not in c]
+    rest = [
+        c
+        for c in rest
+        if " api rate_limit " not in c and " api repos/" not in c and " api graphql " not in c
+    ]
     assert rest and all(" -R o/r " in c for c in rest), rest
 
 
@@ -475,7 +481,7 @@ def test_from_a_worktree_gh_runs_in_the_main_checkout(tmp_path):
     assert all(
         " -R o/r " in c
         for c in calls[1:]
-        if " api rate_limit " not in c and " api repos/" not in c
+        if " api rate_limit " not in c and " api repos/" not in c and " api graphql " not in c
     ), calls
 
 
@@ -506,7 +512,7 @@ def test_a_failing_repo_view_falls_back_to_a_github_origin(tmp_path, remote):
     assert all(
         " -R acme/app " in c
         for c in calls[1:]
-        if " api rate_limit " not in c and " api repos/" not in c
+        if " api rate_limit " not in c and " api repos/" not in c and " api graphql " not in c
     ), calls
 
 
@@ -1474,3 +1480,28 @@ def test_failed_log_once_per_run(tmp_path):
     assert code == 1, out
     reads = [c for c in (tmp_path / "calls.log").read_text().splitlines() if "--log-failed" in c]
     assert len(reads) == 1, reads
+
+
+@pytest.mark.parametrize("end", ["green", "merged"])
+@pytest.mark.parametrize("case", ["quota", "pass", "old-head", "unreadable"])
+def test_a_green_end_says_when_the_quota_left_the_head_unread(tmp_path, end, case):
+    """One line before the final one, the exit unchanged, one call per end and none per tick."""
+    comment = {"quota": status("quota", 42), "pass": PASS, "old-head": status("quota", 9)}.get(
+        case
+    )
+    env = {"GH_UNREAD": json.dumps(unread_answer((comment, T5)))} if comment else {}
+    armed = {**_green(), "autoMergeRequest": {"enabledAt": "x"}, "mergeStateStatus": "CLEAN"}
+    if end == "green":
+        final, args = f"final {SHA}: green · {MERGE}", ()
+        answers = [_pending(_green()), _pending(_green()), _green()]
+    else:
+        final, args = f"final {SHA}: merged", ("--until-merged",)
+        answers = [_pending(armed), armed, armed, armed, {**armed, "state": "MERGED"}]
+    code, out = run(tmp_path, answers, *args, env_extra=env)
+    hint = (
+        f"WARNING: Claude Review did not read {SHA[:8]} (quota); "
+        "rerun it after the reset: gh run rerun 42 -R o/r"
+    )
+    assert (code, out) == (0, [*([hint] if case == "quota" else []), final])
+    calls = (tmp_path / "calls.log").read_text()
+    assert calls.count("api graphql") == 1

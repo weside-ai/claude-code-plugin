@@ -65,6 +65,9 @@
 #       zero steps: the runner never ran it, billing or runner trouble; a rerun cannot fix that;
 #       never when the PR changes a file under .github/workflows/, or its files are unreadable:
 #       a broken `runs-on:` or `if:` fails a job before its first step too, so that stays red)
+#   WARNING: Claude Review did not read <sha8> (quota); rerun it after the reset: gh run rerun <run-id> -R <repo>
+#       (one more line before a green, merged or merged-green final line, the exit unchanged: a review
+#       whose quota ended can leave its check green, exit 11 covers only a red one; review_unread.sh)
 #   watcher already running on <repo>#<PR>: <holder> — this one exits      exit 14 (nothing judged:
 #       the holder's notification carries the result)
 #   no required check on <sha> after <n>s: <names>           exit 16 (a required check of the base
@@ -282,9 +285,13 @@ view() {
 }
 field() { sed -n 2p <<<"$OUT" | cut -f"$1"; }
 merge_commit() { local c; c=$(field 7); [ -n "$c" ] && echo " · merge commit ${c:0:12}"; return 0; }
+unread_note() {  # unread_note <sha>: the hint that a green Claude Review read nothing; one call per end
+  "$(dirname "${BASH_SOURCE[0]}")/review_unread.sh" "$REPO" "$PR" "$1"
+}
 closed_exit() {  # a merged or closed PR ends the watch with its own line, never "red"
   case "$(field 3)" in
-    MERGED) echo "final $1: merged$(merge_commit)${WAITING:+ (red: $WAITING)}"; [ -n "$WAITING" ] && exit 7; exit 0 ;;
+    MERGED) unread_note "$1"
+      echo "final $1: merged$(merge_commit)${WAITING:+ (red: $WAITING)}"; [ -n "$WAITING" ] && exit 7; exit 0 ;;
     CLOSED) echo "final $1: closed"; exit 8 ;;
   esac
 }
@@ -684,6 +691,7 @@ while :; do
       # Auto-merge off is said once and watched past: the caller arms it (or the human merges) and
       # still gets the `merged` exit; DIRTY, BEHIND and a long BLOCKED need the session, so they end.
       if [ -n "$MERGED_EARLY" ]; then
+        unread_note "$SHA"
         echo "final $SHA: merged-green$(merge_commit)"; exit 0
       elif [ -n "$UNTIL_MERGED" ] && [ -z "$HUMAN_MERGE" ] && [ "$(field 4)" = off ] \
         && [ "$(field 1)" != DIRTY ] && [ "$(field 1)" != BEHIND ] \
@@ -691,6 +699,7 @@ while :; do
         [ "$OFF_SAID" = "$SHA" ] || echo "waiting $SHA: green · $(merge_note) — watching to the merge"
         OFF_SAID=$SHA
       elif [ -z "$UNTIL_MERGED" ] || merge_stuck; then
+        unread_note "$SHA"
         echo "final $SHA: green · $(merge_note)"; exit 0
       fi
       backoff
