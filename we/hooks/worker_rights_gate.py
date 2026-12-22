@@ -26,7 +26,7 @@ For a worker it
 defect, not a brake: an exception while judging fails open (`crashed`: one stderr line, one
 `crash` line in the brake log naming the exception's class, never its message; the call goes to
 the normal permissions), except that a worker's call is still denied on a `worker_rights.HARD`
-item (secrets, deletion, a push to main, a merge past the checks), judged on the text alone. Every denial is one `deny` line in
+item (secrets, deletion, a push to main or of a tag, a merge past the checks), judged on the text. Every denial is one `deny` line in
 `<state dir>/brakes.jsonl` (`worker_rights.brake_log`), so the false alarms can be counted; a failed
 write never changes the decision. A PreToolUse deny holds under
 `bypassPermissions`.
@@ -154,7 +154,7 @@ def crashed(payload: dict, env: dict, exc: Exception) -> tuple[str, str] | None:
     try:
         import worker_rights as wr  # noqa: PLC0415
 
-        item = wr.hard_never(command)
+        item = wr.hard_never(command, payload.get("cwd"))
     except Exception:
         return "deny", "never for a worker (the hard check crashed too): ask your starter"
     return ("deny", f"never for a worker ({item}): ask your starter") if item else None

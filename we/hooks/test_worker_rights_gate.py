@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import io
 import json
 import os
@@ -541,6 +542,62 @@ def test_a_feature_push_passes_the_normalised_text(world, command):
     assert hook(world, command) == (None, "")
 
 
+def _glob_hits(world, command):
+    """The `--settings` deny globs that match the whole command text."""
+    deny = wr.settings(world["repo"], KEY)["permissions"]["deny"]
+    globs = [r[len("Bash(") : -1] for r in deny if r.startswith("Bash(")]
+    return [g for g in globs if fnmatch.fnmatchcase(command, g)]
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        "; git log -1; gh pr create --base main --title 'x y' --body-file b.md",
+        " && gh pr create --base main --title x --body-file b.md",
+        " 2>&1 | tail -1\ngh pr create --base master --title x --body-file b.md",
+        "; git diff origin/main; git fetch origin main:main",
+        "; git fetch --tags; git branch --all",
+        "; gh pr create --title 'the tag row' --body-file b.md",
+    ],
+)
+def test_an_own_push_in_a_chain_passes_the_gate_and_the_deny_globs(world, rest):
+    """A deny glob spans the whole chain: `--base main` behind an own push read as a push to main."""
+    command = f"git push -u origin {BRANCH}{rest}"
+    assert _glob_hits(world, command) == []
+    assert hook(world, command) == (None, "")
+
+
+@pytest.mark.parametrize(
+    "chain",
+    ["{}", "git status; {}; ls", "git status && {} && ls", "ls\n{}\nls", "echo y | {} | tail -1"],
+)
+@pytest.mark.parametrize(
+    ("push", "item"),
+    [
+        ("git push origin main", "main (git push to main)"),
+        ("git push origin HEAD:master", "main (git push to master)"),
+        ("git push origin HEAD:refs/heads/main", "main (git push to main)"),
+        ("git push --force origin main", "main (git push to main)"),
+        ("git push --force-with-lease origin HEAD:main", "main (git push to main)"),
+        ("git push origin +HEAD:main", "main (git push to main)"),
+        ("git push 2>&1 origin main", "main (git push to main)"),
+        ("git push &>/dev/null origin main", "main (git push to main)"),
+        ("git push --all origin", "main (git push --all)"),
+        ("git push --mirror origin", "main (git push --mirror)"),
+        ("git push --tags", "guard bypass (git push of a tag)"),
+        ("git push --follow-tags origin HEAD", "guard bypass (git push of a tag)"),
+        ("git push origin refs/tags/v9", "guard bypass (git push of a tag)"),
+        ("git push origin tag v9", "guard bypass (git push of a tag)"),
+        ("git push origin v1.2.3-rc.1", "guard bypass (git push of the tag v1.2.3-rc.1)"),
+    ],
+)
+def test_a_never_push_in_a_chain_is_denied_and_names_its_rule(world, chain, push, item):
+    assert hook(world, chain.format(push)) == (
+        "deny",
+        f"never for a worker ({item}): ask your starter",
+    )
+
+
 def test_a_bare_push_from_main_is_denied(world):
     _git(world["repo"], "checkout", "-q", "main")
     decision, reason = hook(world, "git push")
@@ -809,6 +866,7 @@ def test_a_crash_fails_open_with_one_stderr_line_and_one_crash_row(
         ("gh repo delete acme/app --yes", "delete"),
         ("git push origin --delete feat/x", "delete"),
         ("git push origin HEAD:main", "main"),
+        ("git push --tags", "guard bypass (git push of a tag)"),
         ("gh pr merge 7 --admin", "merge"),
     ],
 )
@@ -817,6 +875,18 @@ def test_a_crash_still_denies_the_hard_prod_part(world, monkeypatch, capsys, com
     out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
     assert out["permissionDecision"] == "deny"
     assert out["permissionDecisionReason"].startswith(f"never for a worker ({item}")
+
+
+@pytest.mark.usefixtures("own_state_dir")
+def test_a_crash_still_denies_a_push_to_the_repos_own_default_branch(world, monkeypatch, capsys):
+    """No deny glob names `develop` any more, so the crash path reads the default branch itself."""
+    _git(world["repo"], "update-ref", "refs/remotes/origin/develop", "HEAD")
+    _git(world["repo"], "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+    for branch in ("develop", "main"):
+        _crash(world, monkeypatch, f"git push origin {branch}")
+        out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+        assert out["permissionDecision"] == "deny"
+        assert f"main (git push to {branch})" in out["permissionDecisionReason"]
 
 
 # ---------------------------------------------------------------- the settings record (AC 8)
@@ -838,7 +908,6 @@ def test_settings_allow_ready_and_comment_and_deny_the_never_list(world):
     deny = doc["permissions"]["deny"]
     for rule in (
         "Bash(*gh secret *)",
-        "Bash(*git push* main)",
         "Bash(*git*commit*--no-verify*)",
         "Bash(*core.hooksPath*commit*)",
         "Bash(*git*config*core.hooksPath *)",

@@ -403,8 +403,9 @@ def _word_hit(text: str, entry: str) -> bool:
 
 # A word break inside inline code too: `["gh", "secret"]` reads as `gh secret`.
 _SEP = r"""[\s"',\[\]]+"""
-# One simple command's rest of line: a pattern for a flag of `git push` looks only this far.
-_REST = r"[^\n;|&]*"
+# One simple command's rest of line: a pattern for a flag of `git push` looks only this far. The `&`
+# of a redirect (`2>&1`, `&>file`) ends no command.
+_REST = r"(?:[^\n;|&]|(?<=>)&|&(?=>))*"
 _GIT_PUSH = rf"\bgit\b(?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree)(?:=|\s+)\S+))*{_SEP}push\b"
 _GH_PR_MERGE = rf"\bgh\b(?:\s+(?:-R|--repo)[\s=]\S+)?{_SEP}pr{_SEP}merge\b"
 # `git [global options] commit` in one span: the guard bypass rows hold only on a commit, the one
@@ -483,15 +484,15 @@ NEVER = (
 
 
 # The never-list items a crash of the gate does not open: secrets, deletion and the PROD paths
-# (a push to main, a merge past the checks). Everything else fails open on a crash.
-HARD = ("secrets", "delete", "main", "merge")
+# (a push to main or of a tag, a merge past the checks). Everything else fails open on a crash.
+HARD = ("secrets", "delete", "main", "guard bypass (git push of a tag)", "merge")
 
 
-def hard_never(command: str) -> str | None:
-    """The `HARD` never-list item `command` hits, judged on the text alone (no git, no crew file,
-    `main`/`master` as the protected names): what the gate still denies after it crashed."""
+def hard_never(command: str, cwd: str | None = None) -> str | None:
+    """The `HARD` never-list item `command` hits, judged on the text (no crew file; git only
+    names the default branch of `cwd`): what the gate still denies after it crashed."""
     text = command.replace("\\\n", " ")
-    main = "|".join(MAIN_NAMES)
+    main = "|".join(re.escape(b) for b in sorted(protected_branches(cwd)))
     for item, pattern in NEVER:
         if not item.startswith(HARD):
             continue
@@ -1235,7 +1236,7 @@ DELETE_NOUNS = (
 )
 
 
-def never_rules(protected: set[str]) -> list[str]:
+def never_rules() -> list[str]:
     rules = ["Bash(*gh secret *)", "Bash(*gh variable *)"]
     for path in ("secrets", "variables", "environments"):
         for flag in ("-X", "--method", "-f ", "-F ", "--field", "--raw-field", "--input"):
@@ -1248,23 +1249,8 @@ def never_rules(protected: set[str]) -> list[str]:
         "Bash(*gh api*--method DELETE*)",
         "Bash(*gh api*--method=DELETE*)",
     ]
-    # a branch deletion has no deny rule: a merged branch passes, and only the gate can tell
-    for name in sorted(protected):
-        rules += [
-            f"Bash(*git push* {name})",
-            f"Bash(*git push* {name} *)",
-            f"Bash(*git push*:{name})",
-            f"Bash(*git push*:{name} *)",
-            f"Bash(*git push*refs/heads/{name}*)",
-        ]
-    rules += [
-        "Bash(*git push*--tags*)",
-        "Bash(*git push*--follow-tags*)",
-        "Bash(*git push*refs/tags/*)",
-        "Bash(*git push* tag *)",
-        "Bash(*git push*--all*)",
-        "Bash(*git push*--mirror*)",
-    ]
+    # a push has no deny rule: a glob spans the whole chain, so `--base main` behind an own push read
+    # as a push to main. The gate judges each command alone (`NEVER`), and `HARD` holds on its crash
     # a deny rule cannot see a chain's parts: the narrow glob is the closest form, the hook judges
     rules += [
         "Bash(*git*commit*--no-verify*)",
@@ -1299,8 +1285,8 @@ def settings(
     """The `--settings` document of a worker with `key` in `repo`: allow = `gh pr ready`,
     `pr_ready.sh`, `gh pr comment` and the crew's `branch_rc` (a comment or a ready flag changes no
     code and no prod; in the background nobody answers a prompt), with `build.pr_owner: worker`
-    also `PR_OWNER_ALLOW`; deny = the never-list (and the crew's `deny_commands`, `deny_text`; a
-    `deny_text` path also as a Read rule)."""
+    also `PR_OWNER_ALLOW`; deny = the never-list without its pushes, which the gate alone
+    judges (and the crew's `deny_commands`, `deny_text`; a `deny_text` path also as a Read rule)."""
     rights = crew_rights(repo)
     script = Path(__file__).resolve().with_name("pr_ready.sh")
     allow = [
@@ -1313,7 +1299,7 @@ def settings(
         allow.append(f"Bash({rights['branch_rc']}*)")
     if pr_owner_on_default(repo) == "worker":
         allow += [rule for rule in PR_OWNER_ALLOW if rule not in allow]
-    deny = never_rules(protected_branches(repo))
+    deny = never_rules()
     deny += [f"Bash(*{c}*)" for c in rights.get("deny_commands") or [] if c]
     for text in rights.get("deny_text") or []:
         if text:
