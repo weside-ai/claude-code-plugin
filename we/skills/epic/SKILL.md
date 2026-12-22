@@ -53,7 +53,7 @@ at most the crew's story limit) and `line_goal:` (one measurable goal), plus an 
 (format: `epic-plan.md` § Finish line). Before the tickets exist, a draft's `line:` holds one
 short kebab name per story; the ticket step replaces each with its new key before the commit. The human
 approves the epic together with its line; `ready_gate.py epic <plan>` exits 0 on the committed plan. A Refine of a running epic
-never moves a key onto the line by itself: an addition is an Extensions entry the human decides.
+never moves a key onto the line by itself: an addition is an Extensions entry the human decides, or the product owner's own (`epic-plan.md` § Finish line, Free inside).
 
 | Line | Verdict |
 |---|---|
