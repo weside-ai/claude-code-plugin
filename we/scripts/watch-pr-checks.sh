@@ -247,7 +247,8 @@ can_merge() {  # armed and GitHub would merge it past a red non-required check
   [ "$(field 4)" = on ] && case "$(field 1)" in CLEAN|UNSTABLE|HAS_HOOKS) true ;; *) false ;; esac
 }
 
-. "$(dirname "${BASH_SOURCE[0]}")/gh_anchor.sh"
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)  # absolute: gh_anchor leaves the start directory
+. "$HERE/gh_anchor.sh"
 gh_anchor
 until [ -n "$REPO" ] || gh_try REPO repo view --json nameWithOwner --jq .nameWithOwner; do
   [ -n "$ORIGIN_REPO" ] && { REPO=$ORIGIN_REPO; break; }
@@ -286,7 +287,7 @@ view() {
 field() { sed -n 2p <<<"$OUT" | cut -f"$1"; }
 merge_commit() { local c; c=$(field 7); [ -n "$c" ] && echo " · merge commit ${c:0:12}"; return 0; }
 unread_note() {  # unread_note <sha>: the hint that a green Claude Review read nothing; one call per end
-  "$(dirname "${BASH_SOURCE[0]}")/review_unread.sh" "$REPO" "$PR" "$1"
+  "$HERE/review_unread.sh" "$REPO" "$PR" "$1"
 }
 closed_exit() {  # a merged or closed PR ends the watch with its own line, never "red"
   case "$(field 3)" in

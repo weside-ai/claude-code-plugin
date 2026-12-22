@@ -1505,3 +1505,15 @@ def test_a_green_end_says_when_the_quota_left_the_head_unread(tmp_path, end, cas
     assert (code, out) == (0, [*([hint] if case == "quota" else []), final])
     calls = (tmp_path / "calls.log").read_text()
     assert calls.count("api graphql") == 1
+
+
+def test_the_unread_hint_survives_a_relative_start_path(tmp_path, monkeypatch):
+    """Red arm: started as `we/scripts/watch-pr-checks.sh` from a worktree, the watch had moved to the
+    main checkout before it called review_unread.sh by that relative path."""
+    _main, wt = make_worktree(tmp_path, "git@github.com:acme/app.git")
+    start = wt / "a" / "b"
+    start.mkdir(parents=True)
+    monkeypatch.setitem(globals(), "SCRIPT", os.path.relpath(SCRIPT, start.resolve()))
+    env = {"GH_UNREAD": json.dumps(unread_answer((status("quota", 42), T5)))}
+    code, out = run(tmp_path, [_green()], cwd=start, env_extra=env)
+    assert code == 0 and out[0].startswith(f"WARNING: Claude Review did not read {SHA[:8]}"), out
