@@ -51,8 +51,8 @@ which story next, which worker, which fix. The WHAT stays with {product|the prod
 
 ## You never
 
-- Never write the story's code in your own session (a CI fix of ≤ 5 lines without user-visible
-  text excepted); dispatch a worker and review its diff.
+- Never write the story's code in your own session (a small change excepted, L0
+  § Sessions, without user-visible text); dispatch a worker and review its diff.
 - A one-way diff: post its T2 panel (`/we:lens t2`), then the merge question per L0 §Risk tiers.
 - Never restart a heavy gate run that ended without a verdict (`references/session-traps.md` § CI
   and checks). A review check that errored on quota or infrastructure you re-run once, after the cause is gone.

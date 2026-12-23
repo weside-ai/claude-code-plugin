@@ -1021,7 +1021,7 @@ def test_is_role_accepts_security_for_its_holder(tmp_path):
 
 def test_launch_subagent_fallback_is_a_known_bool_default_off(tmp_path):
     """A crew may let its master fall back to build subagents where its launcher is missing; the
-    default keeps L0's "build only in workers"."""
+    default keeps L0's "larger work only in workers"."""
     assert crew.DEFAULTS["launch"]["subagent_fallback"] is False
     core, _ = workspace(
         tmp_path, {**CREW, "launch": {"worker": "w {name} {brief}", "subagent_fallback": True}}
