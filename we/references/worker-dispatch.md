@@ -72,8 +72,8 @@ stay subagents. Who may start workers, how many and how they are named: L0 §Ses
 master role card. `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/worker_launch.py backend` prints the
 template in force; the master's boot check and `/we:accept` read it there.
 
-- A repo with a crew: a command template (below), never `"subagent"` (L0 §Sessions: build only in
-  workers; a subagent reads and reviews, never builds). The launcher does not refuse the `subagent`
+- A repo with a crew: a command template (below), never `"subagent"` (L0 §Sessions: beyond a small
+  T0 change build only in workers; a subagent reads and reviews, never builds). The launcher does not refuse the `subagent`
   backend itself: the master checks the setting before the first dispatch and asks the coordinator
   for a template when it is unset. One opt-in exception, checked at boot: when the first word of the
   template `worker_launch.py backend` prints is not on the host's `PATH` (`command -v`; a

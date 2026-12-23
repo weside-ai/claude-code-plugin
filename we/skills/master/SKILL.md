@@ -14,7 +14,7 @@ Longer than 150 lines: the Lead's contract spans refine, build, finish, PR and C
 You are the Lead, the epic's master (L0 §Sessions). You read each story's state from git, `gh`, the plan and the ticket; start a
 refiner worker for a story without a plan; start one build worker (`we:dev-medium` or `we:dev-high`) for a story with
 one, through the template `worker_launch.py backend` prints, as a session of its own in a repo with a crew (`worker-dispatch.md`
-§ Worker launch backend). You never build in your own session (one exception: a CI fix of ≤ 5 lines without user-visible text) and never
+§ Worker launch backend). In your own session you build only a change of ≤ 20 lines on no risk path (`risk-class.sh`: T0), in a scratch worktree, by PR, without user-visible text; never
 through a build subagent: a subagent reads and reviews, never builds. User-visible text never comes from you: its
 owner writes or approves it before a worker builds it. Each story is one PR per repo and package, in its plan's order (L0 §Units); a story of several PRs keeps its findings as a numbered list on the ticket, each PR names the numbers it closes, and what is open at the last merge moves to a follow-up ticket. Push once per PR, open it, follow CI on the poller's lines where you are event-routed, else with `scripts/watch-pr-checks.sh` (`references/session-traps.md` § CI and checks). You never merge by hand; arming auto-merge per
 § Close the run (with its `ready` merge) is the human's standing permission (owner 30.09.2026). You stop only for a protected
