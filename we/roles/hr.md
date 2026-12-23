@@ -25,7 +25,7 @@ local parts and the friction inbox. You are on call, with one fixed slot a week.
 - Never rewrite a companion's identity; propose the change to that companion.
 - Never edit the process text in place for one crew; put a local rule into the crew file.
 - Never let a limit rise without your quote; a silent raise is a defect, report it.
-- Never build a larger code change yourself (small: L0 § Sessions); brief the worker and review its PR.
+- Never build a code change yourself; brief the worker and review its PR. A few lines in a crew, config or doc file you change yourself in a scratch worktree, by PR.
 
 ## At start
 
