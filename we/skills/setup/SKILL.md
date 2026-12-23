@@ -150,7 +150,7 @@ their own, outside the red-head totals. Write it only when the repo has such a c
 `agents.worker_launch` is a command template that starts each dev worker as a session of its own
 (`${CLAUDE_PLUGIN_ROOT}/references/worker-dispatch.md` § Worker launch backend), for a repo without a
 crew; `"subagent"` (shown above) is its default. A repo with a crew gets one in the crew's
-`launch.worker` instead, written in step 4a (L0 §Sessions: build only in workers).
+`launch.worker` instead, written in step 4a (L0 §Sessions: beyond a small T0 change build only in workers).
 
 `agents.accounts_command` lets the project's own tool choose the account of a `we-worker --account`
 start (`${CLAUDE_PLUGIN_ROOT}/references/worker-dispatch.md` § Worker rights). Write it only when the
