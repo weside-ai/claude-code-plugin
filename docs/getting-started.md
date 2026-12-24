@@ -13,8 +13,9 @@ Requirements: Claude Code (2.1.302 or later for the `/flow` pane), Git, Python 3
 
 Run `/we:setup` in the repo. It detects the stack from marker files (`pyproject.toml`,
 `package.json`, `Cargo.toml`, `go.mod`) and the ticketing tool (Jira through an MCP server, GitHub
-Issues through `gh`, or none), then asks up to six skippable questions: goals, test discipline,
-verification, review gates, worker cap, council. The answers go to `.weside/config.json`. A re-run shows the
+Issues through `gh`, or none), then asks up to eight skippable questions: goals, ticketing, stack,
+test discipline, verification, worker cap, how plans reach the default branch, time zone. The answers go
+to `.weside/config.json`. A re-run shows the
 current value and asks before replacing it. When a crew works in the repo, setup also writes
 `.weside/crew.json` (who is Product Owner, coordinator, HR, Tester, who owns which component) and a
 stub role skill per member without one ([workflow.md](workflow.md#crew)). It asks once whether
@@ -30,17 +31,25 @@ The statusline can also feed claude-swap usage: [Statusline usage feed for claud
 ## First story
 
 1. `/we:epic` — describe the outcome. The skill writes the epic plan with its stories in
-   `## Sequencing`.
+   `## Sequencing`. You approve the epic once; its stories need no further sign-off.
 2. `/we:master <epic>` — the epic's master starts a refiner worker (`/we:plan-story`) that writes the
    story plan at `docs/plans/<KEY>-story.md`, then one `we:dev-medium` worker in its own worktree,
    checks the report against the acceptance criteria and the plan's verification, pushes once, opens the story's PR
-   and runs `/we:ci-review` when CI concludes.
+   and runs `/we:ci-review` when CI concludes. A small story off every risk path takes the fast lane:
+   no plan file, the criteria stand in the PR body.
 3. `/flow <KEY>` — watch it: a pane with one light per step (plan, approval, build, PR, CI,
    review, merge), refreshed from git and GitHub. Its **Standup** button runs `/we:standup`.
-4. Once CI is green and the review checks have their verdict, auto-merge is armed (unless the diff
-   falls in the computed one-way class, such as a money path: [who merges what](../we/skills/master/SKILL.md#close-the-run)). Review the PR before it lands if you want to.
+4. Auto-merge is armed right after the PR opens, and GitHub merges once the branch's required checks
+   are green. A diff in the computed one-way class, such as a money path, waits for your yes first
+   ([who merges what](../we/skills/master/SKILL.md#close-the-run)). What holds a
+   merge is the branch's required checks, so set them up before the first story.
 5. `/we:merged` — removes the worktrees and branches and moves the ticket to In Review once the PR
-   is linked; Done follows acceptance.
+   is linked. Done follows with the first release candidate that carries the story and passes; in a
+   repo without release candidates `/we:merged` sets Done itself.
+
+Which paths are risky is yours to say: `.weside/risk-paths`; `/we:setup` copies a template with the crew.
+Without that file on the default branch a PR gets no class, and nothing is armed.
+The whole loop with its reasons: [workflow.md](workflow.md).
 
 ## Plugin settings
 

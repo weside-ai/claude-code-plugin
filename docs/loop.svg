@@ -1,0 +1,246 @@
+<svg xmlns="http://www.w3.org/2000/svg" id="loop-svg" viewBox="0 0 1460 1005" role="img" aria-label="Three levels, one loop. Direction: the goal file, the epic, your approval and the board. Coordination: companions advise, a master runs the epic, the finish line asks whether it is good as is. Operation: backlog, plan, build, pull request with its risk class, release candidate, acceptance, prod and retro, with a fast lane for small work past the plan.">
+  <style>
+#loop-svg {
+  --bg: #fdf6e7; --band: #f6ead2; --card: #fffdf8; --line: #e4d5bb; --line-strong: #cdb78f;
+  --fg: #291e14; --muted: #5c4d3d; --dim: #7a6955;
+  --gold: #d98a06; --accent: #8f4d00; --spark: #f59e0b;
+  --violet: #6b46b8; --teal: #1d7672; --blue: #1c66a0; --green: #2f7336; --red: #b3352a;
+  --shadow: 0 18px 50px -24px rgb(80 50 10 / 0.35);
+}
+@media (prefers-color-scheme: dark) {
+  #loop-svg {
+    --bg: #1b1613; --band: #15110f; --card: #26201d; --line: #3a322d; --line-strong: #57493e;
+    --fg: #faf7f2; --muted: #d2cac0; --dim: #a99c8d;
+    --gold: #f59e0b; --accent: #fbbf24; --spark: #ffe9b0;
+    --violet: #c3a8ff; --teal: #63cfc8; --blue: #7cc0f5; --green: #86d58c; --red: #ff8a7a;
+    --shadow: 0 18px 50px -20px rgb(0 0 0 / 0.7);
+  }
+}
+#loop-svg text { fill: var(--fg); font: 16px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+#loop-svg .t-title { font-size: 17.5px; font-weight: 650; }
+#loop-svg .t-name { font-size: 16.5px; font-weight: 650; }
+#loop-svg .t-sub { font-size: 13.5px; fill: var(--muted); }
+#loop-svg .t-skill, #loop-svg .t-skill2, #loop-svg .t-level, #loop-svg .t-cadence, #loop-svg .t-edge, #loop-svg .t-edge-hi, #loop-svg .t-role { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+#loop-svg .t-skill { font-size: 13px; fill: var(--accent); }
+#loop-svg .t-skill2 { font-size: 12.5px; fill: var(--muted); }
+#loop-svg .t-level { font-size: 12px; letter-spacing: 0.14em; fill: var(--dim); }
+#loop-svg .t-cadence { font-size: 11.5px; fill: var(--dim); }
+#loop-svg .t-edge { font-size: 12px; fill: var(--muted); }
+#loop-svg .t-edge-hi { font-size: 12px; fill: var(--accent); }
+#loop-svg .t-role { font-size: 10.5px; letter-spacing: 0.06em; }
+#loop-svg .c-gold { fill: var(--accent); } #loop-svg .c-violet { fill: var(--violet); }
+#loop-svg .c-teal { fill: var(--teal); } #loop-svg .c-blue { fill: var(--blue); } #loop-svg .c-green { fill: var(--green); }
+#loop-svg .node { fill: var(--card); stroke: var(--line-strong); stroke-width: 1.2; }
+#loop-svg .node-human { stroke: var(--gold); stroke-width: 2; }
+#loop-svg .rule { stroke: var(--line); }
+#loop-svg .lane { stroke: var(--line); }
+#loop-svg .lane-3 { fill: color-mix(in srgb, var(--violet) 5%, transparent); }
+#loop-svg .lane-2 { fill: color-mix(in srgb, var(--teal) 5%, transparent); }
+#loop-svg .lane-1 { fill: color-mix(in srgb, var(--blue) 5%, transparent); }
+#loop-svg .edge-3 { stroke: var(--violet); opacity: 0.5; } #loop-svg .edge-2 { stroke: var(--teal); opacity: 0.5; } #loop-svg .edge-1 { stroke: var(--blue); opacity: 0.5; }
+#loop-svg .flow, #loop-svg .flow-feedback, #loop-svg .flow-fast { fill: none; stroke-width: 1.8; }
+#loop-svg .flow { stroke: var(--dim); marker-end: url(#arr); }
+#loop-svg .flow-hi { stroke: var(--gold); marker-end: url(#arr-gold); }
+#loop-svg .flow-feedback { stroke: var(--violet); stroke-dasharray: 6 7; marker-end: url(#arr-fb); }
+#loop-svg .flow-fast { stroke: var(--blue); stroke-width: 2.2; stroke-dasharray: 9 6; marker-end: url(#arr-fast); }
+#loop-svg .mk { fill: var(--dim); } #loop-svg .mk-gold { fill: var(--gold); } #loop-svg .mk-fb { fill: var(--violet); } #loop-svg .mk-fast { fill: var(--blue); }
+#loop-svg .loop-ring { fill: var(--card); stroke: var(--gold); stroke-width: 2.6; stroke-dasharray: 10 8; }
+#loop-svg .story-card { fill: var(--bg); stroke: var(--line-strong); }
+#loop-svg .story-card.ready { stroke: var(--green); } #loop-svg .story-card.fast { stroke: var(--blue); }
+#loop-svg .chip-po { fill: color-mix(in srgb, var(--gold) 18%, transparent); stroke: var(--gold); }
+#loop-svg .chip-dev { fill: color-mix(in srgb, var(--blue) 14%, transparent); stroke: var(--blue); }
+#loop-svg .chip-qa { fill: color-mix(in srgb, var(--green) 14%, transparent); stroke: var(--green); }
+#loop-svg .chip-ops { fill: color-mix(in srgb, var(--violet) 14%, transparent); stroke: var(--violet); }
+#loop-svg .chip-you { fill: var(--gold); stroke: var(--gold); }
+#loop-svg .tr-po { fill: var(--accent); } #loop-svg .tr-dev { fill: var(--blue); } #loop-svg .tr-qa { fill: var(--green); }
+#loop-svg .tr-ops { fill: var(--violet); } #loop-svg .tr-you { fill: #1f160c; font-weight: 700; }
+#loop-svg .fl-spark { fill: none; stroke: var(--spark); stroke-width: 4.5; stroke-linecap: round; stroke-dasharray: 15 100; stroke-dashoffset: 15; opacity: 0; pointer-events: none; }
+  </style>
+  <rect width="100%" height="100%" rx="16" style="fill: var(--bg)"/>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="arr-gold" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-gold" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="arr-fb" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-fb" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="arr-fast" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-fast" d="M0,0 L10,5 L0,10 z"/></marker>
+  </defs>
+
+  <!-- lanes -->
+  <rect class="lane lane-3" x="20" y="20" width="1420" height="185" rx="14"/>
+  <rect class="lane lane-2" x="20" y="225" width="1420" height="190" rx="14"/>
+  <rect class="lane lane-1" x="20" y="435" width="1420" height="500" rx="14"/>
+  <line class="edge-3" x1="178" y1="20" x2="178" y2="205"/>
+  <line class="edge-2" x1="178" y1="225" x2="178" y2="415"/>
+  <line class="edge-1" x1="178" y1="435" x2="178" y2="935"/>
+  <text class="t-level" x="40" y="58">LEVEL 3</text>
+  <text class="t-name c-violet" x="40" y="84">Direction</text>
+  <text class="t-sub" x="40" y="106">what and why</text>
+  <text class="t-cadence" x="40" y="187">weeks to months</text>
+  <text class="t-level" x="40" y="263">LEVEL 2</text>
+  <text class="t-name c-teal" x="40" y="289">Coordination</text>
+  <text class="t-sub" x="40" y="311">who does what</text>
+  <text class="t-cadence" x="40" y="397">one epic</text>
+  <text class="t-level" x="40" y="473">LEVEL 1</text>
+  <text class="t-name c-blue" x="40" y="499">Operation</text>
+  <text class="t-sub" x="40" y="521">story to prod</text>
+  <text class="t-cadence" x="40" y="917">a day per story</text>
+
+  <!-- LEVEL 3 -->
+  <g id="fl-goal" class="hover-glow">
+    <rect class="node" x="205" y="60" width="225" height="115" rx="12"/>
+    <text class="t-title" x="225" y="93">Goal file</text>
+    <text class="t-sub" x="225" y="115">goals with metrics, no epics</text>
+    <rect class="chip chip-you" x="225" y="136" width="42" height="20" rx="10"/><text class="t-role tr-you" x="234" y="150">YOU</text>
+  </g>
+  <g id="fl-e-ge"><path class="flow" d="M 430 117 H 499"/><text class="t-edge" x="464" y="105" text-anchor="middle">serves</text></g>
+  <g id="fl-epic" class="hover-glow">
+    <rect class="node" x="505" y="60" width="285" height="115" rx="12"/>
+    <text class="t-title" x="525" y="93">Epic</text>
+    <text class="t-sub" x="525" y="115">one outcome, a few stories</text>
+    <text class="t-skill" x="525" y="140">/we:epic</text>
+    <text class="t-skill2" x="525" y="160">/we:council · /we:grill</text>
+  </g>
+  <path id="fl-e-ea" class="flow" d="M 790 117 H 854"/>
+  <g id="fl-approve" class="hover-glow">
+    <rect class="node node-human" x="860" y="60" width="205" height="115" rx="12"/>
+    <text class="t-title c-gold" x="880" y="93">You approve</text>
+    <text class="t-sub" x="880" y="115">the epic, not every story</text>
+    <rect class="chip chip-you" x="880" y="136" width="42" height="20" rx="10"/><text class="t-role tr-you" x="889" y="150">YOU</text>
+  </g>
+  <g id="fl-board" class="hover-glow">
+    <rect class="node node-human" x="1140" y="60" width="275" height="115" rx="12"/>
+    <text class="t-title c-gold" x="1160" y="93">The board: your inbox</text>
+    <text class="t-sub" x="1160" y="115">every question, ready to answer</text>
+    <text class="t-skill" x="1160" y="150">/board</text>
+    <rect class="chip chip-you" x="1222" y="136" width="42" height="20" rx="10"/><text class="t-role tr-you" x="1231" y="150">YOU</text>
+  </g>
+
+  <!-- LEVEL 2 -->
+  <g id="fl-crew" class="hover-glow">
+    <rect class="node" x="205" y="265" width="285" height="118" rx="12"/>
+    <text class="t-title" x="225" y="298">Companions advise</text>
+    <text class="t-sub" x="225" y="320">each guards one cornerstone</text>
+    <rect class="chip chip-po" x="225" y="345" width="62" height="20" rx="10"/><text class="t-role tr-po" x="256" y="359" text-anchor="middle">WHAT</text>
+    <rect class="chip chip-dev" x="294" y="345" width="50" height="20" rx="10"/><text class="t-role tr-dev" x="319" y="359" text-anchor="middle">HOW</text>
+    <rect class="chip chip-qa" x="351" y="345" width="50" height="20" rx="10"/><text class="t-role tr-qa" x="376" y="359" text-anchor="middle">TEST</text>
+    <rect class="chip chip-ops" x="408" y="345" width="62" height="20" rx="10"/><text class="t-role tr-ops" x="439" y="359" text-anchor="middle">CI, OPS</text>
+  </g>
+  <g id="fl-e-cm"><path class="flow" d="M 490 324 H 589"/><text class="t-edge" x="538" y="312" text-anchor="middle">answers</text></g>
+  <g id="fl-master" class="hover-glow">
+    <rect class="node" x="595" y="265" width="265" height="118" rx="12"/>
+    <text class="t-title" x="615" y="298">Epic master</text>
+    <text class="t-sub" x="615" y="320">starts workers, merges, cleans up</text>
+    <text class="t-skill" x="615" y="349">/we:master</text>
+    <text class="t-skill2" x="615" y="369">one per epic</text>
+  </g>
+  <g id="fl-e-am"><path class="flow flow-hi" d="M 925 175 C 905 222, 830 232, 775 259"/><text class="t-edge-hi" x="822" y="221" text-anchor="end">your go</text></g>
+  <path id="fl-e-mb" class="flow flow-hi" d="M 860 290 C 960 240, 1060 228, 1135 162"/>
+  <g id="fl-finish" class="hover-glow">
+    <rect class="node" x="975" y="280" width="215" height="103" rx="12"/>
+    <text class="t-title" x="995" y="313">Finish line</text>
+    <text class="t-sub" x="995" y="335">the last story is done:</text>
+    <text class="t-skill2" x="995" y="362">“good as is?”</text>
+  </g>
+  <path id="fl-e-fb" class="flow flow-hi" d="M 1190 325 C 1232 305, 1245 245, 1250 181"/>
+  <g id="fl-e-mk"><path class="flow" d="M 640 383 C 560 440, 420 430, 330 494"/><text class="t-edge" x="325" y="406">pulls the next story</text></g>
+
+  <!-- LEVEL 1, first row: left to right -->
+  <g id="fl-backlog" class="hover-glow">
+    <rect class="node" x="205" y="500" width="195" height="226" rx="12"/>
+    <text class="t-title" x="225" y="532">Backlog</text>
+    <text class="t-sub" x="225" y="553">stories of the epic</text>
+    <rect class="story-card ready" x="225" y="570" width="155" height="32" rx="6"/><text class="t-skill2 c-green" x="236" y="591">PROJ-11 · plan ✓</text>
+    <rect class="story-card ready" x="225" y="608" width="155" height="32" rx="6"/><text class="t-skill2 c-green" x="236" y="629">PROJ-12 · plan ✓</text>
+    <rect class="story-card" x="225" y="646" width="155" height="32" rx="6"/><text class="t-skill2" x="236" y="667">PROJ-13 · idea</text>
+    <rect class="story-card fast" x="225" y="684" width="155" height="32" rx="6"/><text class="t-skill2 c-blue" x="236" y="705">PROJ-14 · small</text>
+  </g>
+  <path id="fl-e-bp" class="flow" d="M 400 628 H 464"/>
+  <g id="fl-plan" class="hover-glow">
+    <rect class="node" x="470" y="556" width="215" height="144" rx="12"/>
+    <text class="t-title" x="490" y="589">Plan first</text>
+    <text class="t-sub" x="490" y="611">a worker writes it, a gate</text>
+    <text class="t-sub" x="490" y="628">checks it, lenses if risky</text>
+    <text class="t-skill" x="490" y="656">/we:plan-story</text>
+    <text class="t-skill2" x="490" y="677">/we:lens → Selected</text>
+  </g>
+  <g id="fl-e-pb"><path class="flow" d="M 685 628 H 768"/><text class="t-edge" x="725" y="616" text-anchor="middle">start</text></g>
+  <g id="fl-fast"><path class="flow-fast" d="M 400 522 C 500 462, 700 452, 830 518"/><text class="t-edge c-blue" x="482" y="512">fast lane: small work, no plan file</text></g>
+  <g id="fl-build" class="hover-glow">
+    <circle class="loop-ring" cx="895" cy="628" r="120"/>
+    <text class="t-title" x="895" y="582" text-anchor="middle">Build</text>
+    <text class="t-skill" x="895" y="606" text-anchor="middle">/we:develop</text>
+    <text class="t-sub" x="895" y="636" text-anchor="middle">one worker, its own worktree</text>
+    <text class="t-sub" x="895" y="656" text-anchor="middle">code · tests · local gates</text>
+    <rect class="chip chip-dev" x="859" y="674" width="72" height="20" rx="10"/><text class="t-role tr-dev" x="895" y="688" text-anchor="middle">WORKER</text>
+  </g>
+  <path id="fl-e-br" class="flow" d="M 1017 628 H 1089"/>
+  <g id="fl-pr" class="hover-glow">
+    <rect class="node" x="1095" y="505" width="320" height="240" rx="12"/>
+    <text class="t-title" x="1115" y="537">Pull request</text>
+    <text class="t-sub" x="1115" y="559">CI and review run, findings get fixed</text>
+    <text class="t-skill" x="1115" y="584">/we:pr · /we:ci-review</text>
+    <line class="rule" x1="1115" y1="600" x2="1395" y2="600"/>
+    <text class="t-level" x="1115" y="622">COMPUTED RISK CLASS</text>
+    <rect class="chip chip-qa" x="1115" y="635" width="36" height="22" rx="11"/><text class="t-role tr-qa" x="1133" y="650" text-anchor="middle">T0</text>
+    <rect class="chip chip-dev" x="1157" y="635" width="36" height="22" rx="11"/><text class="t-role tr-dev" x="1175" y="650" text-anchor="middle">T2</text>
+    <text class="t-sub" x="1204" y="651">merges on green checks</text>
+    <rect class="chip chip-po" x="1115" y="669" width="78" height="22" rx="11"/><text class="t-role tr-po" x="1154" y="684" text-anchor="middle">ONE-WAY</text>
+    <text class="t-sub" x="1204" y="685">waits for your yes</text>
+    <text class="t-cadence" x="1115" y="713">money · destructive migration</text>
+    <text class="t-cadence" x="1115" y="730">infrastructure, secrets · the brakes</text>
+  </g>
+  <g id="fl-e-rb"><path class="flow flow-hi" d="M 1335 505 V 181"/><text class="t-edge-hi" x="1323" y="400" text-anchor="end">one-way asks you</text></g>
+  <g id="fl-e-rc"><path class="flow" d="M 1255 745 V 794"/><text class="t-edge" x="1267" y="775">merged</text></g>
+
+  <!-- LEVEL 1, second row: right to left -->
+  <g id="fl-rc" class="hover-glow">
+    <rect class="node" x="1125" y="800" width="290" height="112" rx="12"/>
+    <text class="t-title" x="1145" y="832">Release candidate</text>
+    <text class="t-sub" x="1145" y="854">scripted checks run on staging</text>
+    <text class="t-skill" x="1145" y="880">/we:merged</text>
+    <text class="t-skill2" x="1232" y="880">In Review</text>
+  </g>
+  <path id="fl-e-ra" class="flow" d="M 1125 856 H 1066"/>
+  <g id="fl-done" class="hover-glow">
+    <rect class="node" x="845" y="800" width="215" height="112" rx="12"/>
+    <text class="t-title" x="865" y="832">Accepted</text>
+    <text class="t-sub" x="865" y="854">green check → Done</text>
+    <text class="t-skill" x="865" y="880">/we:accept</text>
+    <text class="t-skill2" x="865" y="899">names what is not proven</text>
+  </g>
+  <path id="fl-e-df" class="flow-feedback" d="M 1030 800 C 1062 700, 1066 500, 1070 389"/>
+  <path id="fl-e-dp" class="flow" d="M 845 856 H 786"/>
+  <g id="fl-prod" class="hover-glow">
+    <rect class="node node-human" x="555" y="800" width="225" height="112" rx="12"/>
+    <text class="t-title c-gold" x="575" y="832">Prod</text>
+    <text class="t-sub" x="575" y="854">the accepted commit ships</text>
+    <text class="t-sub" x="575" y="871">on your word</text>
+    <rect class="chip chip-you" x="575" y="882" width="42" height="20" rx="10"/><text class="t-role tr-you" x="584" y="896">YOU</text>
+  </g>
+  <path id="fl-e-pr" class="flow-feedback" d="M 555 856 H 491"/>
+  <g id="fl-retro" class="hover-glow">
+    <rect class="node" x="205" y="800" width="280" height="112" rx="12"/>
+    <text class="t-title" x="225" y="832">Retro</text>
+    <text class="t-sub" x="225" y="854">a friction becomes a proposal</text>
+    <text class="t-skill" x="225" y="880">/we:retro → /we:optimize</text>
+  </g>
+  <g id="fl-e-rn"><path class="flow-feedback" d="M 300 800 V 732"/><text class="t-edge c-violet" x="314" y="770">the next story starts smarter</text></g>
+
+  <g id="fl-sparks" aria-hidden="true">
+    <path class="fl-spark" style="--i:0" pathLength="100" d="M 430 117 H 499"/>
+    <path class="fl-spark" style="--i:1" pathLength="100" d="M 790 117 H 854"/>
+    <path class="fl-spark" style="--i:2" pathLength="100" d="M 925 175 C 905 222, 830 232, 775 259"/>
+    <path class="fl-spark" style="--i:3" pathLength="100" d="M 640 383 C 560 440, 420 430, 330 494"/>
+    <path class="fl-spark" style="--i:4" pathLength="100" d="M 400 628 H 464"/>
+    <path class="fl-spark" style="--i:5" pathLength="100" d="M 685 628 H 768"/>
+    <path class="fl-spark" style="--i:6" pathLength="100" d="M 1017 628 H 1089"/>
+    <path class="fl-spark" style="--i:7" pathLength="100" d="M 1255 745 V 794"/>
+    <path class="fl-spark" style="--i:8" pathLength="100" d="M 1125 856 H 1066"/>
+    <path class="fl-spark" style="--i:9" pathLength="100" d="M 845 856 H 786"/>
+  </g>
+  <!-- the brand travels into every screenshot -->
+  <g aria-hidden="true">
+    <text class="t-name c-gold" x="40" y="967">weside</text>
+    <text class="t-cadence" x="40" y="985">Agentic Product Ownership · the “we” plugin for Claude Code</text>
+    <text class="t-cadence" x="1420" y="985" text-anchor="end">plugin.weside.ai/tour</text>
+  </g>
+</svg>

@@ -4,186 +4,765 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>we plugin tour</title>
-<meta name="description" content="The we plugin for Claude Code in one page: a crew of sessions that plans epics, builds one PR per repo and package, merges by risk class and accepts by oracle; and the same pipeline alone.">
+<meta name="description" content="A walk through Agentic Product Ownership for Claude Code: you decide what gets built and why, a crew of sessions plans, builds, checks and merges it, and asks you only what needs a person.">
+<meta name="color-scheme" content="light dark">
 <style>
+/* Colours: weside's two skins, cream by day and fireside by night; they follow the system. */
+:root {
+  --bg: #fdf6e7; --band: #f6ead2; --card: #fffdf8; --line: #e4d5bb; --line-strong: #cdb78f;
+  --fg: #291e14; --muted: #5c4d3d; --dim: #7a6955;
+  --gold: #d98a06; --accent: #8f4d00; --spark: #f59e0b;
+  --violet: #6b46b8; --teal: #1d7672; --blue: #1c66a0; --green: #2f7336; --red: #b3352a;
+  --shadow: 0 18px 50px -24px rgb(80 50 10 / 0.35);
+}
+@media (prefers-color-scheme: dark) {
   :root {
-    --bg: #07070c; --card: #14141e; --line: #2a2a3a;
-    --fg: #ececf2; --muted: #9a9aae; --gold: #d4af37;
-    --ok: #4cc38a; --warn: #e5b83f; --bad: #ef6461; --off: #4a4a5c; --merged: #a78bfa;
+    --bg: #1b1613; --band: #15110f; --card: #26201d; --line: #3a322d; --line-strong: #57493e;
+    --fg: #faf7f2; --muted: #d2cac0; --dim: #a99c8d;
+    --gold: #f59e0b; --accent: #fbbf24; --spark: #ffe9b0;
+    --violet: #c3a8ff; --teal: #63cfc8; --blue: #7cc0f5; --green: #86d58c; --red: #ff8a7a;
+    --shadow: 0 18px 50px -20px rgb(0 0 0 / 0.7);
   }
-  @media (prefers-color-scheme: light) {
-    :root {
-      --bg: #fafaf7; --card: #ffffff; --line: #e2e2dc; --fg: #16161d; --muted: #5c5c6a; --gold: #8a6d12;
-      --ok: #1f8a57; --warn: #a57a00; --bad: #c7362f; --off: #b9b9c4; --merged: #6d4fd1;
-    }
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--fg);
-    font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 900px; margin: 0 auto; padding: 48px 16px 64px; }
-  h1 { font-size: 2rem; line-height: 1.25; margin: 0 0 8px; }
-  h2 { font-size: 1.25rem; margin: 44px 0 12px; color: var(--gold); }
-  p { margin: 0 0 12px; }
-  .lede { color: var(--muted); font-size: 1.1rem; }
-  code { font: 0.9em ui-monospace, SFMono-Regular, Menlo, monospace; }
-  pre { background: var(--card); border: 1px solid var(--line); border-radius: 8px;
-    padding: 12px 16px; overflow-x: auto; }
-  .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
-  .step { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
-  .step b { display: block; margin-bottom: 4px; }
-  .step span { color: var(--muted); font-size: 0.95rem; }
-  .flowline { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 14px; }
-  .flowline span { background: var(--card); border: 1px solid var(--line); border-radius: 999px;
-    padding: 2px 12px; font-size: 0.9rem; }
-  .flowline i { color: var(--muted); font-style: normal; }
-  ul { padding-left: 20px; }
-  li { margin-bottom: 6px; }
-  a { color: var(--gold); }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+section { padding: 88px 24px; }
+section:nth-of-type(even) { background: var(--band); }
+.in { max-width: 1160px; margin: 0 auto; }
+.kicker { color: var(--accent); font-size: 0.8rem; font-weight: 650; letter-spacing: 0.12em; text-transform: uppercase; margin: 0 0 10px; }
+h1 { font-size: clamp(2.3rem, 6.4vw, 4.6rem); line-height: 1.06; letter-spacing: -0.03em; font-weight: 700; margin: 0 0 22px; text-wrap: balance; }
+h1 em { font-style: normal; color: var(--accent); }
+h2 { font-size: clamp(1.75rem, 4vw, 2.75rem); line-height: 1.14; letter-spacing: -0.02em; font-weight: 700; margin: 0 0 14px; max-width: 22ch; text-wrap: balance; }
+h3 { font-size: 1.1rem; margin: 0 0 6px; line-height: 1.3; }
+p { margin: 0 0 14px; }
+.lede { color: var(--muted); font-size: 1.14rem; max-width: 62ch; }
+a { color: var(--accent); }
+code { font: 0.88em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+.btn { display: inline-block; border: 1.5px solid var(--line-strong); background: var(--card); border-radius: 10px; padding: 10px 18px; text-decoration: none; color: var(--fg); font-weight: 600; }
+.btn.primary { background: #f59e0b; border-color: #f59e0b; color: #1f160c; }
+.btn:hover { border-color: var(--gold); }
+.note { color: var(--muted); font-size: 0.95rem; max-width: 76ch; }
 
-  /* The /flow pane, drawn as the terminal draws it. */
-  .pane { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px;
-    font: 0.85rem/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-x: auto; }
-  .pane .head { font-weight: 700; }
-  .bar { letter-spacing: -1px; }
-  .bar .f { color: var(--ok); } .bar .e { color: var(--off); }
-  .card { border: 1px solid var(--bad); border-radius: 10px; padding: 8px 12px; margin: 10px 0; min-width: 520px; }
-  .card.warn { border-color: var(--warn); }
-  .lamps { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 2px 0 6px; }
-  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
-  .off { color: var(--off); } .dim { color: var(--muted); } .merged { color: var(--merged); }
-  .btn { display: inline-block; border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; margin-right: 6px; }
-  .legend { margin-top: 8px; }
-  table { border-collapse: collapse; width: 100%; font-size: 0.95rem; }
-  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { color: var(--muted); font-weight: 600; }
-  .scroll { overflow-x: auto; }
-  .lc { display: flex; flex-wrap: wrap; gap: 6px; align-items: stretch; }
-  .lc div { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; flex: 1 1 140px; }
-  .lc b { display: block; } .lc span { color: var(--muted); font-size: 0.9rem; }
-  .note { color: var(--muted); font-size: 0.95rem; }
+/* Stations on the right edge */
+nav.dots { position: fixed; right: 22px; top: 50%; transform: translateY(-50%); display: none; flex-direction: column; gap: 14px; z-index: 5; }
+nav.dots a { width: 11px; height: 11px; border-radius: 50%; background: var(--line-strong); }
+nav.dots a.on { background: var(--gold); box-shadow: 0 0 0 4px color-mix(in srgb, var(--gold) 25%, transparent); }
+@media (min-width: 1300px) { nav.dots { display: flex; } }
+
+/* Hero */
+#start { text-align: center; padding: 96px 24px 84px; }
+#start img { width: 96px; height: 96px; filter: drop-shadow(0 6px 22px color-mix(in srgb, var(--gold) 45%, transparent)); margin-bottom: 14px; }
+#start .in { max-width: 940px; }
+#start .lede { margin: 0 auto 28px; max-width: 56ch; }
+.cta-row { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+.meta { color: var(--dim); font-size: 0.92rem; margin: 30px 0 0; }
+
+/* The drawing */
+#loop .in { max-width: 1360px; }
+.stage { margin-top: 26px; }
+.canvas { position: relative; background: var(--bg); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); }
+.scroller { overflow-x: auto; padding: 16px; border-radius: 16px; }
+.scroller svg { display: block; width: 100%; height: auto; }
+@media (max-width: 1100px) { .scroller svg { width: 1240px; } }
+.fs-btn { position: absolute; top: -48px; right: 0; border: 1px solid var(--line-strong); background: var(--card); border-radius: 8px; padding: 6px 12px; font-size: 0.85rem; color: var(--muted); }
+.fs-btn:hover { border-color: var(--gold); color: var(--fg); }
+@media (max-width: 1100px) { .fs-btn { display: none; } }
+.swipe { display: none; color: var(--dim); font-size: 0.88rem; margin: 10px 0 0; }
+@media (max-width: 1100px) { .swipe { display: block; } }
+.walk { display: flex; align-items: center; gap: 18px; margin-top: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 18px; min-height: 116px; }
+.walk.stuck { position: sticky; bottom: 12px; z-index: 4; box-shadow: var(--shadow); }
+.walk-ctl { display: flex; gap: 8px; flex: none; }
+.walk-ctl button { border: 1.5px solid var(--line-strong); background: var(--bg); border-radius: 9px; min-width: 44px; height: 44px; font-size: 1rem; }
+.walk-ctl button:hover { border-color: var(--gold); }
+.walk-ctl .play { background: #f59e0b; border-color: #f59e0b; color: #1f160c; font-weight: 700; width: 118px; }
+.walk-text { flex: 1; }
+.walk-title { font-weight: 700; font-size: 1.06rem; }
+.walk-title .no { color: var(--accent); font: 0.85rem ui-monospace, Menlo, monospace; margin-right: 10px; }
+.walk-desc { color: var(--muted); font-size: 0.98rem; line-height: 1.5; }
+.walk-dots { display: flex; gap: 6px; flex: none; }
+.walk-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); }
+.walk-dots i.on { background: var(--gold); }
+@media (max-width: 800px) { .walk { flex-direction: column; align-items: stretch; gap: 12px; } .walk-dots { justify-content: center; } .walk-text { min-height: 10em; } }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 24px; justify-content: center; margin-top: 14px; font-size: 0.86rem; color: var(--muted); }
+.legend i { display: inline-block; width: 24px; border-top: 3px solid var(--dim); margin-right: 8px; vertical-align: middle; }
+.legend .g { border-color: var(--gold); } .legend .f { border-color: var(--blue); border-top-style: dashed; } .legend .v { border-color: var(--violet); border-top-style: dashed; }
+.stage:fullscreen { background: var(--bg); margin: 0; padding: 18px 28px; display: flex; flex-direction: column; }
+.stage:fullscreen .canvas { flex: 1; min-height: 0; box-shadow: none; }
+.stage:fullscreen .scroller { height: 100%; }
+.stage:fullscreen .scroller svg { width: 100%; height: 100%; }
+.stage:fullscreen .fs-btn { top: 12px; right: 12px; }
+
+/* loop-svg:begin (scripts/export_loop_svg.py copies these rules and the drawing into docs/loop.svg) */
+#loop-svg text { fill: var(--fg); font: 16px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+#loop-svg .t-title { font-size: 17.5px; font-weight: 650; }
+#loop-svg .t-name { font-size: 16.5px; font-weight: 650; }
+#loop-svg .t-sub { font-size: 13.5px; fill: var(--muted); }
+#loop-svg .t-skill, #loop-svg .t-skill2, #loop-svg .t-level, #loop-svg .t-cadence, #loop-svg .t-edge, #loop-svg .t-edge-hi, #loop-svg .t-role { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+#loop-svg .t-skill { font-size: 13px; fill: var(--accent); }
+#loop-svg .t-skill2 { font-size: 12.5px; fill: var(--muted); }
+#loop-svg .t-level { font-size: 12px; letter-spacing: 0.14em; fill: var(--dim); }
+#loop-svg .t-cadence { font-size: 11.5px; fill: var(--dim); }
+#loop-svg .t-edge { font-size: 12px; fill: var(--muted); }
+#loop-svg .t-edge-hi { font-size: 12px; fill: var(--accent); }
+#loop-svg .t-role { font-size: 10.5px; letter-spacing: 0.06em; }
+#loop-svg .c-gold { fill: var(--accent); } #loop-svg .c-violet { fill: var(--violet); }
+#loop-svg .c-teal { fill: var(--teal); } #loop-svg .c-blue { fill: var(--blue); } #loop-svg .c-green { fill: var(--green); }
+#loop-svg .node { fill: var(--card); stroke: var(--line-strong); stroke-width: 1.2; }
+#loop-svg .node-human { stroke: var(--gold); stroke-width: 2; }
+#loop-svg .rule { stroke: var(--line); }
+#loop-svg .lane { stroke: var(--line); }
+#loop-svg .lane-3 { fill: color-mix(in srgb, var(--violet) 5%, transparent); }
+#loop-svg .lane-2 { fill: color-mix(in srgb, var(--teal) 5%, transparent); }
+#loop-svg .lane-1 { fill: color-mix(in srgb, var(--blue) 5%, transparent); }
+#loop-svg .edge-3 { stroke: var(--violet); opacity: 0.5; } #loop-svg .edge-2 { stroke: var(--teal); opacity: 0.5; } #loop-svg .edge-1 { stroke: var(--blue); opacity: 0.5; }
+#loop-svg .flow, #loop-svg .flow-feedback, #loop-svg .flow-fast { fill: none; stroke-width: 1.8; }
+#loop-svg .flow { stroke: var(--dim); marker-end: url(#arr); }
+#loop-svg .flow-hi { stroke: var(--gold); marker-end: url(#arr-gold); }
+#loop-svg .flow-feedback { stroke: var(--violet); stroke-dasharray: 6 7; marker-end: url(#arr-fb); }
+#loop-svg .flow-fast { stroke: var(--blue); stroke-width: 2.2; stroke-dasharray: 9 6; marker-end: url(#arr-fast); }
+#loop-svg .mk { fill: var(--dim); } #loop-svg .mk-gold { fill: var(--gold); } #loop-svg .mk-fb { fill: var(--violet); } #loop-svg .mk-fast { fill: var(--blue); }
+#loop-svg .loop-ring { fill: var(--card); stroke: var(--gold); stroke-width: 2.6; stroke-dasharray: 10 8; }
+#loop-svg .story-card { fill: var(--bg); stroke: var(--line-strong); }
+#loop-svg .story-card.ready { stroke: var(--green); } #loop-svg .story-card.fast { stroke: var(--blue); }
+#loop-svg .chip-po { fill: color-mix(in srgb, var(--gold) 18%, transparent); stroke: var(--gold); }
+#loop-svg .chip-dev { fill: color-mix(in srgb, var(--blue) 14%, transparent); stroke: var(--blue); }
+#loop-svg .chip-qa { fill: color-mix(in srgb, var(--green) 14%, transparent); stroke: var(--green); }
+#loop-svg .chip-ops { fill: color-mix(in srgb, var(--violet) 14%, transparent); stroke: var(--violet); }
+#loop-svg .chip-you { fill: var(--gold); stroke: var(--gold); }
+#loop-svg .tr-po { fill: var(--accent); } #loop-svg .tr-dev { fill: var(--blue); } #loop-svg .tr-qa { fill: var(--green); }
+#loop-svg .tr-ops { fill: var(--violet); } #loop-svg .tr-you { fill: #1f160c; font-weight: 700; }
+#loop-svg .fl-spark { fill: none; stroke: var(--spark); stroke-width: 4.5; stroke-linecap: round; stroke-dasharray: 15 100; stroke-dashoffset: 15; opacity: 0; pointer-events: none; }
+/* loop-svg:end */
+@keyframes dash { to { stroke-dashoffset: -30; } }
+@keyframes ring { to { stroke-dashoffset: -36; } }
+@keyframes spark { 0% { stroke-dashoffset: 15; opacity: 0; } 12%, 88% { opacity: 1; } 100% { stroke-dashoffset: -100; opacity: 0; } }
+#loop-svg [data-fl] { transition: opacity 0.35s; }
+#loop-svg .hover-glow:hover .node { stroke: var(--gold); }
+#loop-svg.walking [data-fl] { opacity: 0.14; }
+#loop-svg.walking [data-fl].hot { opacity: 1; }
+#loop-svg.walking .hot .node { stroke: var(--gold); stroke-width: 2.4; }
+@media (prefers-reduced-motion: no-preference) {
+  #loop-svg:not(.walking) .flow-feedback, #loop-svg:not(.walking) .flow-fast { animation: dash 2.2s linear infinite; }
+  #loop-svg .flow-feedback { stroke-dasharray: 7 8; }
+  #loop-svg:not(.walking) .loop-ring, #loop-svg.walking .hot .loop-ring { animation: ring 3s linear infinite; }
+  #loop-svg.walking .hot .flow, #loop-svg.walking path.flow.hot { stroke-dasharray: 9 6; animation: dash 0.9s linear infinite; }
+  #loop-svg.walking path.hot, #loop-svg.walking .hot .flow-fast { animation: dash 0.9s linear infinite; }
+  #loop-svg.spark:not(.walking) .fl-spark { animation: spark 1.5s ease-in-out both; animation-delay: calc(var(--i) * 0.95s); }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+/* Cards */
+.grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); margin-top: 28px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+.card p { color: var(--muted); font-size: 0.98rem; margin: 0; }
+.card .verbs { margin-top: 12px; font-size: 0.92rem; color: var(--accent); }
+.two { display: grid; gap: 28px; grid-template-columns: 1fr 1fr; margin-top: 28px; align-items: start; }
+@media (max-width: 860px) { .two { grid-template-columns: 1fr; } section { padding: 64px 20px; } }
+
+/* Three changes */
+.tabs { display: flex; flex-wrap: wrap; gap: 10px; margin: 26px 0 18px; }
+.tabs button { border: 1.5px solid var(--line-strong); background: var(--card); border-radius: 12px; padding: 12px 18px; text-align: left; font-weight: 600; }
+.tabs button[aria-selected="true"] { border-color: var(--gold); box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 28%, transparent); }
+.path { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(158px, 1fr)); }
+.path li { background: var(--card); border: 1px solid var(--line); border-top: 4px solid var(--line-strong); border-radius: 12px; padding: 14px; font-size: 0.94rem; line-height: 1.45; color: var(--muted); }
+.path li b { display: block; color: var(--fg); font-size: 1rem; }
+.path li.you { border-color: var(--gold); }
+.path li.fast { border-top-color: var(--blue); }
+.path li.ok { border-top-color: var(--green); }
+.asks { margin: 18px 0 0; font-size: 1.05rem; }
+.asks b { color: var(--accent); }
+.panel[hidden] { display: none; }
+
+/* The board, playable */
+.board { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; box-shadow: var(--shadow); }
+.board .hd { font: 0.92rem ui-monospace, Menlo, monospace; color: var(--muted); display: flex; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.q { border: 1px solid var(--line-strong); border-radius: 12px; padding: 14px 16px; margin-top: 12px; }
+.q .top { font: 0.84rem ui-monospace, Menlo, monospace; color: var(--dim); }
+.q .ask { font-weight: 650; margin: 4px 0 2px; }
+.q .rec { color: var(--muted); font-size: 0.96rem; }
+.q .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.q .acts button { border: 1.5px solid var(--line-strong); background: var(--bg); border-radius: 8px; padding: 7px 14px; font-weight: 600; font-size: 0.94rem; }
+.q .acts button:hover, .q .acts button.on { border-color: var(--gold); }
+.q .acts button.on { background: color-mix(in srgb, var(--gold) 22%, transparent); }
+.q .out { margin: 10px 0 0; font-size: 0.95rem; color: var(--green); min-height: 3em; }
+
+/* The council, played */
+.voices { display: grid; gap: 16px; grid-template-columns: repeat(3, 1fr); margin-top: 22px; }
+@media (max-width: 860px) { .voices { grid-template-columns: 1fr; } }
+.voice { background: var(--card); border: 1px solid var(--line); border-top: 4px solid var(--c); border-radius: 14px; padding: 18px; }
+.voice .who { font-weight: 700; color: var(--c); } .voice .what { color: var(--dim); font-size: 0.86rem; margin-bottom: 8px; }
+.voice p, .synth p { margin: 0; font-size: 0.98rem; }
+.synth { margin-top: 16px; border: 1.5px solid var(--gold); background: var(--card); border-radius: 14px; padding: 18px; }
+.say { opacity: 0.12; transition: opacity 0.6s; } .say.in { opacity: 1; }
+
+/* A friction on its way */
+.trail { list-style: none; margin: 0; padding: 0 0 0 26px; border-left: 3px dashed var(--violet); }
+.trail li { position: relative; padding: 0 0 20px; color: var(--muted); } .trail li:last-child { padding-bottom: 0; }
+.trail li::before { content: ""; position: absolute; left: -35px; top: 7px; width: 13px; height: 13px; border-radius: 50%; background: var(--violet); }
+.trail b { display: block; color: var(--fg); }
+
+/* /flow as the terminal draws it */
+.pane { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; font: 0.86rem/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; box-shadow: var(--shadow); }
+.pane .bar { letter-spacing: -1px; overflow: hidden; white-space: nowrap; }
+.pane .box { border: 1px solid var(--red); border-radius: 10px; padding: 10px 14px; margin: 12px 0; }
+.pane .lamps { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 4px 0; }
+.pane .b { display: inline-block; border: 1px solid var(--line-strong); border-radius: 5px; padding: 0 9px; margin: 6px 6px 0 0; }
+.ok { color: var(--green); } .cur { color: var(--accent); } .bad { color: var(--red); } .off { color: var(--dim); }
+
+.yours { list-style: none; margin: 0; padding: 0; }
+.yours li { padding: 12px 0 12px 34px; border-top: 1px solid var(--line); position: relative; }
+.yours li::before { content: "●"; position: absolute; left: 8px; color: var(--gold); }
+.yours.crew li::before { content: "✓"; color: var(--green); }
+.yours span { display: block; color: var(--muted); font-size: 0.96rem; }
+pre { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; overflow-x: auto; margin: 0; text-align: left; line-height: 1.7; }
+#install { text-align: center; } #install h2, #install .lede { margin-left: auto; margin-right: auto; } #install pre { max-width: 620px; margin: 26px auto; }
+footer { text-align: center; padding: 28px 20px 40px; color: var(--dim); font-size: 0.9rem; }
 </style>
 </head>
 <body>
+<nav class="dots" aria-label="Stations"></nav>
 <main>
-  <h1>we — Agentic Product Ownership for Claude Code</h1>
-  <p class="lede">A Claude Code plugin that turns an outcome into merged, accepted pull requests. A crew of sessions plans the work as epics and stories, workers build one PR per repo and package, and each PR merges by its computed risk class. You decide what only a person can decide, from one inbox.</p>
+<section id="start" data-name="Start"><div class="in">
+  <img src="data:image/png;base64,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" alt="weside" width="96" height="96">
+  <p class="kicker">Agentic Product Ownership for Claude Code</p>
+  <h1>You decide what gets built. <em>Your crew ships it.</em></h1>
+  <p class="lede">The <code>we</code> plugin turns an outcome into merged, accepted pull requests. Sessions plan the work, build it and check it, and they ask you only what needs a person.</p>
+  <div class="cta-row"><a class="btn primary" href="#loop">Walk the loop</a><a class="btn" href="#install">Install it</a></div>
+  <p class="meta">Open source, MIT · works with Jira, GitHub Issues or no tracker · no account needed</p>
+</div></section>
 
-  <h2>1 · Who runs</h2>
-  <div class="steps">
-    <div class="step"><b>You, the human</b><span>vision, money and prod, and whatever else you choose; one inbox: the board</span></div>
-    <div class="step"><b>Companions (owners)</b><span>product, architecture, acceptance, machinery, coordinator, escalation, HR, and security where the crew binds it; each guards one cornerstone and advises. They judge, they do not build</span></div>
-    <div class="step"><b>A master per epic</b><span><code>/we:master</code>: pulls the epic's stories, starts workers, opens and merges the PRs, cleans up; no product decision</span></div>
-    <div class="step"><b>Workers</b><span>one chunk each in its own worktree (<code>we-worker</code>), report once and end. A subagent reads and reviews, never builds</span></div>
-  </div>
-  <p class="note" style="margin-top:12px">Who holds which role lives in <code>.weside/crew.json</code>; <code>/we:setup</code> writes it. Every session then starts with the crew process and its role card. Several people can share one crew, each on their own machine: <a href="humans/">Several humans, one crew</a>.</p>
+<section id="loop" data-name="The loop"><div class="in">
+  <p class="kicker">The big picture</p>
+  <h2>Three levels. One loop that ships.</h2>
+  <p class="lede">Direction says what and why. Coordination keeps one epic moving. Operation takes a story to prod. Gold is where you come in.</p>
+  <div class="stage" id="stage">
+    <div class="canvas">
+      <button class="fs-btn" id="fs" type="button">Full screen</button>
+      <div class="scroller" id="scroller" tabindex="0" aria-label="The loop as a drawing, scrolls sideways on a small screen">
+<svg id="loop-svg" viewBox="0 0 1460 1005" role="img" aria-label="Three levels, one loop. Direction: the goal file, the epic, your approval and the board. Coordination: companions advise, a master runs the epic, the finish line asks whether it is good as is. Operation: backlog, plan, build, pull request with its risk class, release candidate, acceptance, prod and retro, with a fast lane for small work past the plan.">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="arr-gold" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-gold" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="arr-fb" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-fb" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="arr-fast" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-fast" d="M0,0 L10,5 L0,10 z"/></marker>
+  </defs>
 
-  <h2>2 · What is built</h2>
-  <div class="flowline"><span>Goal file</span><i>→</i><span>Epic + scope fence</span><i>→</i><span>Story = one PR</span><i>→</i><span>Plan first</span></div>
-  <ul>
-    <li><b>Goal file:</b> goals with metrics, no epics. An epic says which metric it <code>serves</code>.</li>
-    <li><b>Epic</b> (<code>/we:epic</code>): one outcome, a user, a metric, exit criteria and a <b>scope fence</b>. You approve the epic; a story inside its fence needs no further approval.</li>
-    <li><b>Story:</b> one PR per repo, acceptance criteria as Given/When/Then, each with an oracle class. Its plan <code>docs/plans/PROJ-12-story.md</code> lands on the default branch before code; a refiner worker writes it (<code>/we:plan-story</code>).</li>
-  </ul>
+  <!-- lanes -->
+  <rect class="lane lane-3" x="20" y="20" width="1420" height="185" rx="14"/>
+  <rect class="lane lane-2" x="20" y="225" width="1420" height="190" rx="14"/>
+  <rect class="lane lane-1" x="20" y="435" width="1420" height="500" rx="14"/>
+  <line class="edge-3" x1="178" y1="20" x2="178" y2="205"/>
+  <line class="edge-2" x1="178" y1="225" x2="178" y2="415"/>
+  <line class="edge-1" x1="178" y1="435" x2="178" y2="935"/>
+  <text class="t-level" x="40" y="58">LEVEL 3</text>
+  <text class="t-name c-violet" x="40" y="84">Direction</text>
+  <text class="t-sub" x="40" y="106">what and why</text>
+  <text class="t-cadence" x="40" y="187">weeks to months</text>
+  <text class="t-level" x="40" y="263">LEVEL 2</text>
+  <text class="t-name c-teal" x="40" y="289">Coordination</text>
+  <text class="t-sub" x="40" y="311">who does what</text>
+  <text class="t-cadence" x="40" y="397">one epic</text>
+  <text class="t-level" x="40" y="473">LEVEL 1</text>
+  <text class="t-name c-blue" x="40" y="499">Operation</text>
+  <text class="t-sub" x="40" y="521">story to prod</text>
+  <text class="t-cadence" x="40" y="917">a day per story</text>
 
-  <h2>3 · A story's life</h2>
-  <div class="lc">
-    <div><b>ON_HOLD</b><span>filed, reopen trigger named</span></div>
-    <div><b>Backlog</b><span>its epic is approved</span></div>
-    <div><b>Selected</b><span>plan on the default branch, Ready gate green, tier computed, the lens panel green (<code>/we:lens ready</code>)</span></div>
-    <div><b>In Progress</b><span>a master pulled it</span></div>
-    <div><b>In Review</b><span>PR merged and linked (<code>/we:merged</code>)</span></div>
-    <div><b>In Test</b><span>optional: only where the crew maps the status</span></div>
-    <div><b>Done</b><span>receipt report green, or an acceptance comment with <code>Not proven:</code></span></div>
-  </div>
-  <p class="note" style="margin-top:12px"><code>board.py</code> makes every move and refuses one whose entry rule fails; with several humans, also one by a human who does not own the state the story leaves.</p>
+  <!-- LEVEL 3 -->
+  <g id="fl-goal" data-fl class="hover-glow">
+    <rect class="node" x="205" y="60" width="225" height="115" rx="12"/>
+    <text class="t-title" x="225" y="93">Goal file</text>
+    <text class="t-sub" x="225" y="115">goals with metrics, no epics</text>
+    <rect class="chip chip-you" x="225" y="136" width="42" height="20" rx="10"/><text class="t-role tr-you" x="234" y="150">YOU</text>
+  </g>
+  <g id="fl-e-ge" data-fl><path class="flow" d="M 430 117 H 499"/><text class="t-edge" x="464" y="105" text-anchor="middle">serves</text></g>
+  <g id="fl-epic" data-fl class="hover-glow">
+    <rect class="node" x="505" y="60" width="285" height="115" rx="12"/>
+    <text class="t-title" x="525" y="93">Epic</text>
+    <text class="t-sub" x="525" y="115">one outcome, a few stories</text>
+    <text class="t-skill" x="525" y="140">/we:epic</text>
+    <text class="t-skill2" x="525" y="160">/we:council · /we:grill</text>
+  </g>
+  <path id="fl-e-ea" data-fl class="flow" d="M 790 117 H 854"/>
+  <g id="fl-approve" data-fl class="hover-glow">
+    <rect class="node node-human" x="860" y="60" width="205" height="115" rx="12"/>
+    <text class="t-title c-gold" x="880" y="93">You approve</text>
+    <text class="t-sub" x="880" y="115">the epic, not every story</text>
+    <rect class="chip chip-you" x="880" y="136" width="42" height="20" rx="10"/><text class="t-role tr-you" x="889" y="150">YOU</text>
+  </g>
+  <g id="fl-board" data-fl class="hover-glow">
+    <rect class="node node-human" x="1140" y="60" width="275" height="115" rx="12"/>
+    <text class="t-title c-gold" x="1160" y="93">The board: your inbox</text>
+    <text class="t-sub" x="1160" y="115">every question, ready to answer</text>
+    <text class="t-skill" x="1160" y="150">/board</text>
+    <rect class="chip chip-you" x="1222" y="136" width="42" height="20" rx="10"/><text class="t-role tr-you" x="1231" y="150">YOU</text>
+  </g>
 
-  <h2>4 · Who waits on whom: the risk class</h2>
-  <p>A classifier over <code>.weside/risk-paths</code> computes each PR's class. The master arms auto-merge right after it opens the PR, except a one-way PR; the repo's required checks hold the merge. No hook judges a merge: the table is an instruction, backed by your permission prompts and the repo's ruleset.</p>
-  <div class="scroll">
-    <table>
-      <tr><th>Class</th><th>Who arms or merges</th><th>Waits for</th></tr>
-      <tr><td><code>T0</code></td><td>the master arms auto-merge</td><td>the repo's required checks</td></tr>
-      <tr><td><code>T2</code></td><td>the master</td><td>as T0, plus a green T2 lens panel on the PR head (<code>/we:lens t2</code>)</td></tr>
-      <tr><td><code>T2</code> with a card hit (trust loosening, money path, brake review)</td><td>the master</td><td>as T2; a security card worker's verdict lands on the PR for you to read</td></tr>
-      <tr><td><code>T2 one-way</code> (money, destructive migration, Terraform or secrets)</td><td>the master, on your go</td><td>your answer to its merge question (your board card offers <b>Go</b>), then <code>arm_pr.sh &lt;PR&gt;</code> (it names the class on the PR) and the required checks</td></tr>
-    </table>
-  </div>
+  <!-- LEVEL 2 -->
+  <g id="fl-crew" data-fl class="hover-glow">
+    <rect class="node" x="205" y="265" width="285" height="118" rx="12"/>
+    <text class="t-title" x="225" y="298">Companions advise</text>
+    <text class="t-sub" x="225" y="320">each guards one cornerstone</text>
+    <rect class="chip chip-po" x="225" y="345" width="62" height="20" rx="10"/><text class="t-role tr-po" x="256" y="359" text-anchor="middle">WHAT</text>
+    <rect class="chip chip-dev" x="294" y="345" width="50" height="20" rx="10"/><text class="t-role tr-dev" x="319" y="359" text-anchor="middle">HOW</text>
+    <rect class="chip chip-qa" x="351" y="345" width="50" height="20" rx="10"/><text class="t-role tr-qa" x="376" y="359" text-anchor="middle">TEST</text>
+    <rect class="chip chip-ops" x="408" y="345" width="62" height="20" rx="10"/><text class="t-role tr-ops" x="439" y="359" text-anchor="middle">CI, OPS</text>
+  </g>
+  <g id="fl-e-cm" data-fl><path class="flow" d="M 490 324 H 589"/><text class="t-edge" x="538" y="312" text-anchor="middle">answers</text></g>
+  <g id="fl-master" data-fl class="hover-glow">
+    <rect class="node" x="595" y="265" width="265" height="118" rx="12"/>
+    <text class="t-title" x="615" y="298">Epic master</text>
+    <text class="t-sub" x="615" y="320">starts workers, merges, cleans up</text>
+    <text class="t-skill" x="615" y="349">/we:master</text>
+    <text class="t-skill2" x="615" y="369">one per epic</text>
+  </g>
+  <g id="fl-e-am" data-fl><path class="flow flow-hi" d="M 925 175 C 905 222, 830 232, 775 259"/><text class="t-edge-hi" x="822" y="221" text-anchor="end">your go</text></g>
+  <path id="fl-e-mb" data-fl class="flow flow-hi" d="M 860 290 C 960 240, 1060 228, 1135 162"/>
+  <g id="fl-finish" data-fl class="hover-glow">
+    <rect class="node" x="975" y="280" width="215" height="103" rx="12"/>
+    <text class="t-title" x="995" y="313">Finish line</text>
+    <text class="t-sub" x="995" y="335">the last story is done:</text>
+    <text class="t-skill2" x="995" y="362">“good as is?”</text>
+  </g>
+  <path id="fl-e-fb" data-fl class="flow flow-hi" d="M 1190 325 C 1232 305, 1245 245, 1250 181"/>
+  <g id="fl-e-mk" data-fl><path class="flow" d="M 640 383 C 560 440, 420 430, 330 494"/><text class="t-edge" x="325" y="406">pulls the next story</text></g>
 
-  <h2>5 · Your one inbox: the board</h2>
-  <p>A session that needs you puts its question on the board itself with <code>board.py ask</code>, its recommendation included (a worker asks its starter, which posts it); a cold reader first checks that it stands on its own. The <code>/board</code> pane shows what waits for you, which sessions run and on what. You answer with a button and the answer goes straight to the session that asked; on <b>Follow-up</b> the asker completes its question and offers to talk, and the coordinator only tells you whose window to go to, and it bundles what is not urgent on the crew's cadence. The session that asked withdraws or supersedes its own question when it is settled otherwise.</p>
-  <pre><code>QUESTION · PROJ-12 Export as CSV · Should the export include archived rows? · Recommendation: no, add a filter later</code></pre>
+  <!-- LEVEL 1, first row: left to right -->
+  <g id="fl-backlog" data-fl class="hover-glow">
+    <rect class="node" x="205" y="500" width="195" height="226" rx="12"/>
+    <text class="t-title" x="225" y="532">Backlog</text>
+    <text class="t-sub" x="225" y="553">stories of the epic</text>
+    <rect class="story-card ready" x="225" y="570" width="155" height="32" rx="6"/><text class="t-skill2 c-green" x="236" y="591">PROJ-11 · plan ✓</text>
+    <rect class="story-card ready" x="225" y="608" width="155" height="32" rx="6"/><text class="t-skill2 c-green" x="236" y="629">PROJ-12 · plan ✓</text>
+    <rect class="story-card" x="225" y="646" width="155" height="32" rx="6"/><text class="t-skill2" x="236" y="667">PROJ-13 · idea</text>
+    <rect class="story-card fast" x="225" y="684" width="155" height="32" rx="6"/><text class="t-skill2 c-blue" x="236" y="705">PROJ-14 · small</text>
+  </g>
+  <path id="fl-e-bp" data-fl class="flow" d="M 400 628 H 464"/>
+  <g id="fl-plan" data-fl class="hover-glow">
+    <rect class="node" x="470" y="556" width="215" height="144" rx="12"/>
+    <text class="t-title" x="490" y="589">Plan first</text>
+    <text class="t-sub" x="490" y="611">a worker writes it, a gate</text>
+    <text class="t-sub" x="490" y="628">checks it, lenses if risky</text>
+    <text class="t-skill" x="490" y="656">/we:plan-story</text>
+    <text class="t-skill2" x="490" y="677">/we:lens → Selected</text>
+  </g>
+  <g id="fl-e-pb" data-fl><path class="flow" d="M 685 628 H 768"/><text class="t-edge" x="725" y="616" text-anchor="middle">start</text></g>
+  <g id="fl-fast" data-fl><path class="flow-fast" d="M 400 522 C 500 462, 700 452, 830 518"/><text class="t-edge c-blue" x="482" y="512">fast lane: small work, no plan file</text></g>
+  <g id="fl-build" data-fl class="hover-glow">
+    <circle class="loop-ring" cx="895" cy="628" r="120"/>
+    <text class="t-title" x="895" y="582" text-anchor="middle">Build</text>
+    <text class="t-skill" x="895" y="606" text-anchor="middle">/we:develop</text>
+    <text class="t-sub" x="895" y="636" text-anchor="middle">one worker, its own worktree</text>
+    <text class="t-sub" x="895" y="656" text-anchor="middle">code · tests · local gates</text>
+    <rect class="chip chip-dev" x="859" y="674" width="72" height="20" rx="10"/><text class="t-role tr-dev" x="895" y="688" text-anchor="middle">WORKER</text>
+  </g>
+  <path id="fl-e-br" data-fl class="flow" d="M 1017 628 H 1089"/>
+  <g id="fl-pr" data-fl class="hover-glow">
+    <rect class="node" x="1095" y="505" width="320" height="240" rx="12"/>
+    <text class="t-title" x="1115" y="537">Pull request</text>
+    <text class="t-sub" x="1115" y="559">CI and review run, findings get fixed</text>
+    <text class="t-skill" x="1115" y="584">/we:pr · /we:ci-review</text>
+    <line class="rule" x1="1115" y1="600" x2="1395" y2="600"/>
+    <text class="t-level" x="1115" y="622">COMPUTED RISK CLASS</text>
+    <rect class="chip chip-qa" x="1115" y="635" width="36" height="22" rx="11"/><text class="t-role tr-qa" x="1133" y="650" text-anchor="middle">T0</text>
+    <rect class="chip chip-dev" x="1157" y="635" width="36" height="22" rx="11"/><text class="t-role tr-dev" x="1175" y="650" text-anchor="middle">T2</text>
+    <text class="t-sub" x="1204" y="651">merges on green checks</text>
+    <rect class="chip chip-po" x="1115" y="669" width="78" height="22" rx="11"/><text class="t-role tr-po" x="1154" y="684" text-anchor="middle">ONE-WAY</text>
+    <text class="t-sub" x="1204" y="685">waits for your yes</text>
+    <text class="t-cadence" x="1115" y="713">money · destructive migration</text>
+    <text class="t-cadence" x="1115" y="730">infrastructure, secrets · the brakes</text>
+  </g>
+  <g id="fl-e-rb" data-fl><path class="flow flow-hi" d="M 1335 505 V 181"/><text class="t-edge-hi" x="1323" y="400" text-anchor="end">one-way asks you</text></g>
+  <g id="fl-e-rc" data-fl><path class="flow" d="M 1255 745 V 794"/><text class="t-edge" x="1267" y="775">merged</text></g>
 
-  <h2>6 · Acceptance</h2>
-  <ul>
-    <li><b><code>receipt</code></b>: a scripted check runs on the first release candidate that carries the story; <code>/we:accept</code> moves green stories to Done.</li>
-    <li><b><code>ci</code></b>: a test in CI, with the reason staging cannot see it.</li>
-    <li><b><code>walk</code></b>: a person or an acceptance worker walks a screen, only where no script sees it.</li>
-  </ul>
+  <!-- LEVEL 1, second row: right to left -->
+  <g id="fl-rc" data-fl class="hover-glow">
+    <rect class="node" x="1125" y="800" width="290" height="112" rx="12"/>
+    <text class="t-title" x="1145" y="832">Release candidate</text>
+    <text class="t-sub" x="1145" y="854">scripted checks run on staging</text>
+    <text class="t-skill" x="1145" y="880">/we:merged</text>
+    <text class="t-skill2" x="1232" y="880">In Review</text>
+  </g>
+  <path id="fl-e-ra" data-fl class="flow" d="M 1125 856 H 1066"/>
+  <g id="fl-done" data-fl class="hover-glow">
+    <rect class="node" x="845" y="800" width="215" height="112" rx="12"/>
+    <text class="t-title" x="865" y="832">Accepted</text>
+    <text class="t-sub" x="865" y="854">green check → Done</text>
+    <text class="t-skill" x="865" y="880">/we:accept</text>
+    <text class="t-skill2" x="865" y="899">names what is not proven</text>
+  </g>
+  <path id="fl-e-df" data-fl class="flow-feedback" d="M 1030 800 C 1062 700, 1066 500, 1070 389"/>
+  <path id="fl-e-dp" data-fl class="flow" d="M 845 856 H 786"/>
+  <g id="fl-prod" data-fl class="hover-glow">
+    <rect class="node node-human" x="555" y="800" width="225" height="112" rx="12"/>
+    <text class="t-title c-gold" x="575" y="832">Prod</text>
+    <text class="t-sub" x="575" y="854">the accepted commit ships</text>
+    <text class="t-sub" x="575" y="871">on your word</text>
+    <rect class="chip chip-you" x="575" y="882" width="42" height="20" rx="10"/><text class="t-role tr-you" x="584" y="896">YOU</text>
+  </g>
+  <path id="fl-e-pr" data-fl class="flow-feedback" d="M 555 856 H 491"/>
+  <g id="fl-retro" data-fl class="hover-glow">
+    <rect class="node" x="205" y="800" width="280" height="112" rx="12"/>
+    <text class="t-title" x="225" y="832">Retro</text>
+    <text class="t-sub" x="225" y="854">a friction becomes a proposal</text>
+    <text class="t-skill" x="225" y="880">/we:retro → /we:optimize</text>
+  </g>
+  <g id="fl-e-rn" data-fl><path class="flow-feedback" d="M 300 800 V 732"/><text class="t-edge c-violet" x="314" y="770">the next story starts smarter</text></g>
 
-  <h2>7 · Watch it: <code>/flow</code> and <code>/board</code></h2>
-  <p><code>/flow</code> is a pane with one traffic light per step, for a story, every story of an epic, or this session's work. It reads git and GitHub on its own; buttons run the next verb.</p>
-  <div class="pane" role="img" aria-label="The flow pane: an epic with one story red in CI and its traffic lights">
-    <div class="head">◆ PROJ-10</div>
-    <div><span class="bar"><span class="f">██████████████████████</span><span class="e">░░░░</span></span> <b>13/15 merged · 1 open · 1 red</b></div>
-    <div style="margin-top:8px"><b class="merged">Epic PROJ-10</b> <span class="dim">Channels everywhere</span></div>
-    <div><span class="btn">Epic status</span><span class="btn">Master</span></div>
-    <div class="card">
-      <div><b>PROJ-14</b> <b class="bad">CI red</b> <span class="dim">#5090</span></div>
-      <div>One bot identity per guild</div>
-      <div class="lamps">
-        <span><b class="ok">●</b> Plan</span><span><b class="ok">●</b> Approval</span><span><b class="ok">●</b> Build</span>
-        <span><b class="ok">●</b> PR</span><span><b class="bad">◉</b> CI</span><span><b class="warn">◉</b> Review</span><span class="off">○ Merge</span>
+  <g id="fl-sparks" aria-hidden="true">
+    <path class="fl-spark" style="--i:0" pathLength="100" d="M 430 117 H 499"/>
+    <path class="fl-spark" style="--i:1" pathLength="100" d="M 790 117 H 854"/>
+    <path class="fl-spark" style="--i:2" pathLength="100" d="M 925 175 C 905 222, 830 232, 775 259"/>
+    <path class="fl-spark" style="--i:3" pathLength="100" d="M 640 383 C 560 440, 420 430, 330 494"/>
+    <path class="fl-spark" style="--i:4" pathLength="100" d="M 400 628 H 464"/>
+    <path class="fl-spark" style="--i:5" pathLength="100" d="M 685 628 H 768"/>
+    <path class="fl-spark" style="--i:6" pathLength="100" d="M 1017 628 H 1089"/>
+    <path class="fl-spark" style="--i:7" pathLength="100" d="M 1255 745 V 794"/>
+    <path class="fl-spark" style="--i:8" pathLength="100" d="M 1125 856 H 1066"/>
+    <path class="fl-spark" style="--i:9" pathLength="100" d="M 845 856 H 786"/>
+  </g>
+  <!-- the brand travels into every screenshot -->
+  <g aria-hidden="true">
+    <image href="data:image/png;base64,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" x="38" y="952" width="32" height="32"/>
+    <text class="t-name c-gold" x="80" y="967">weside</text>
+    <text class="t-cadence" x="80" y="985">Agentic Product Ownership · the “we” plugin for Claude Code</text>
+    <text class="t-cadence" x="1420" y="985" text-anchor="end">plugin.weside.ai/tour</text>
+  </g>
+</svg>
       </div>
-      <div><span class="ok">● Build&nbsp;&nbsp;&nbsp;&nbsp;</span><span class="dim">14 commits</span></div>
-      <div><span class="bad">◉ CI&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</span>✗ CI Summary · 2 running · 11/14 ✓</div>
-      <div><span class="warn">◉ Review&nbsp;&nbsp;&nbsp;</span>Claude running · Codex ✓</div>
-      <div style="margin-top:6px"><span class="btn">Standup</span><span class="btn">Fix CI</span></div>
     </div>
-    <div><span class="ok">✓</span> <span class="dim">PROJ-12 Discord groups like Telegram #5072</span></div>
-    <div><span class="ok">✓</span> <span class="dim">PROJ-11 Thin channel adapters #5045</span></div>
-    <div class="legend dim"><span class="ok">●</span> done &nbsp;<span class="warn">◉</span> current &nbsp;<span class="bad">◉</span> stuck &nbsp;<span class="off">○</span> open &nbsp;– skipped</div>
+    <p class="swipe">Swipe the drawing sideways, or press “Walk it” and it moves with you.</p>
+    <div class="walk">
+      <div class="walk-ctl">
+        <button class="play" id="play" type="button">▶ Walk it</button>
+        <button id="prev" type="button" aria-label="Previous stop">‹</button>
+        <button id="next" type="button" aria-label="Next stop">›</button>
+      </div>
+      <div class="walk-text" aria-live="polite">
+        <div class="walk-title" id="w-title">From a goal to prod, and back</div>
+        <div class="walk-desc" id="w-desc">Twelve stops, about a minute and a half. Every <code>/we:…</code> in the drawing is a command you can type.</div>
+      </div>
+      <div class="walk-dots" id="w-dots" aria-hidden="true"></div>
+    </div>
+    <div class="legend"><span><i></i>hand-off</span><span><i class="g"></i>comes to you, or from you</span><span><i class="f"></i>fast lane</span><span><i class="v"></i>feedback</span></div>
   </div>
-  <div class="scroll" style="margin-top:12px">
-    <table>
-      <tr><th>Lamp</th><th>Green when</th><th>Its button</th></tr>
-      <tr><td>Plan · Approval</td><td>the story plan is on the default branch and says <code>status: approved</code></td><td>Refine → <code>/we:master</code></td></tr>
-      <tr><td>Build · PR</td><td>a worker's commits are on a branch and a PR is open</td><td>Build → <code>/we:master</code></td></tr>
-      <tr><td>CI · Review</td><td>the required checks and the Claude Review passed; Codex is shown beside it and never turns the lamp red</td><td>Fix CI → <code>/we:ci-review</code></td></tr>
-      <tr><td>Merge</td><td>merged; yellow while auto-merge is armed, red on a conflict</td><td>Standup → <code>/we:standup</code></td></tr>
-    </table>
+</div></section>
+
+<section id="changes" data-name="Three changes"><div class="in">
+  <p class="kicker">Follow a change</p>
+  <h2>Small work stays small. Risky work asks.</h2>
+  <p class="lede">How much process a change gets depends on what it touches. A classifier reads the diff and names the risk class; nobody argues about it. Pick a change:</p>
+  <div class="tabs" role="tablist" aria-label="Pick a change">
+    <button role="tab" id="t1" aria-controls="p1" aria-selected="true" type="button">Fix a wrong label</button>
+    <button role="tab" id="t2" aria-controls="p2" aria-selected="false" tabindex="-1" type="button">Add a CSV export</button>
+    <button role="tab" id="t3" aria-controls="p3" aria-selected="false" tabindex="-1" type="button">Change how invoices round</button>
   </div>
-  <p style="margin-top:12px">Details: <a href="https://github.com/weside-ai/claude-code-plugin/blob/main/docs/flow.md">docs/flow.md</a> · <a href="https://github.com/weside-ai/claude-code-plugin/blob/main/we/docs/board.md">we/docs/board.md</a>.</p>
-
-  <h2>8 · Limits and restarts</h2>
-  <ul>
-    <li>A session that hits its usage limit resumes with <code>/we:resume</code> (or "weiter"): open items, workers, CI watches.</li>
-    <li><code>we-worker status</code> shows each worker, its last activity and a usage limit with its resume command; <code>we-worker stop</code> stops one before a replacement starts and ends what it left running; <code>we-worker checkpoint</code> pushes an idle worker's tracked changes to a <code>wip/</code> branch before a quota pause.</li>
-    <li>Parked work goes to a pushed <code>wip/</code> branch; after a compaction a session rebuilds its state from the plan, git, the PR and the ticket.</li>
-  </ul>
-
-  <h2>9 · Alone, without a crew</h2>
-  <p>Without <code>.weside/crew.json</code> the same pipeline runs in one session: <code>/we:epic</code>, then <code>/we:master &lt;epic&gt;</code> plans each story, builds it in a worktree subagent, opens one PR per repo and package, works CI and reviews with <code>/we:ci-review</code> and arms auto-merge; <code>/we:merged</code> cleans up. No board and no role cards; questions come to you at the end of the message, with a recommendation.</p>
-  <div class="steps">
-    <div class="step"><b><code>/we:standup</code></b><span>where you are and what you must do next</span></div>
-    <div class="step"><b><code>/we:council</code> · <code>/we:grill</code></b><span>role lenses on a question; one question at a time until a plan holds</span></div>
-    <div class="step"><b><code>/we:retro</code> · <code>/we:optimize</code></b><span>frictions become inbox candidates; you decide, the ledger keeps them</span></div>
+  <div class="panel" id="p1" role="tabpanel" aria-labelledby="t1">
+    <ol class="path">
+      <li class="fast"><b>Fast lane</b>No plan file, no panel. The master pulls the ticket.</li>
+      <li><b>Build</b>One worker fixes it and writes what it checked into the pull request.</li>
+      <li class="ok"><b>Class T0</b>Merges itself once the required checks are green.</li>
+      <li class="ok"><b>Done</b>With the first release candidate that carries it and passes its tests.</li>
+    </ol>
+    <p class="asks"><b>Asks you:</b> nothing.</p>
   </div>
+  <div class="panel" id="p2" role="tabpanel" aria-labelledby="t2" hidden>
+    <ol class="path">
+      <li><b>Plan</b>A worker writes the plan: criteria, phases, and how each one will be proven.</li>
+      <li><b>Ready gate</b>A script checks the plan before anyone writes code.</li>
+      <li><b>Build</b>One worker, one pull request. CI and review findings get fixed.</li>
+      <li class="ok"><b>Class T0</b>Merges itself once the required checks are green.</li>
+      <li class="ok"><b>Receipt</b>A scripted check exports a real file on staging. Green means Done.</li>
+    </ol>
+    <p class="asks"><b>Asks you:</b> nothing new. You approved the epic it belongs to.</p>
+  </div>
+  <div class="panel" id="p3" role="tabpanel" aria-labelledby="t3" hidden>
+    <ol class="path">
+      <li><b>Plan</b>Same plan, same gate.</li>
+      <li><b>Three lenses</b>Product, architecture and acceptance each read it with fresh eyes.</li>
+      <li><b>Build</b>One worker, one pull request. The lenses read the diff again.</li>
+      <li class="you"><b>One-way: money</b>The session puts the merge on your board, with the findings, and waits.</li>
+      <li class="ok"><b>Receipt</b>After your yes it merges, and the check runs on staging.</li>
+    </ol>
+    <p class="asks"><b>Asks you:</b> one question, one click.</p>
+  </div>
+  <p class="note" style="margin-top:20px">You draw the lines in <code>.weside/risk-paths</code>: which paths are money, destructive migrations, infrastructure and secrets, or the rules of the crew itself.</p>
+</div></section>
 
-  <h2>10 · Several humans, one crew</h2>
-  <p>Two or more people can run one crew, each on their own machine with their own companions. They share the crew file, the repo and the ticketing system; the ticket carries moves, claims and questions between the machines, and each state has its owners. <a href="humans/">The walk-through: two machines, one ticket, one day</a>.</p>
+<section id="board" data-name="The board"><div class="in">
+  <p class="kicker">Your one inbox</p>
+  <h2>Every question arrives ready to answer.</h2>
+  <div class="two">
+    <div>
+      <p class="lede">A question names the ticket, explains itself without context, and brings a recommendation. A second reader checks that before you see it. Your answer goes straight back to the session that asked.</p>
+      <p class="lede">Nobody waits idle: only the piece your answer blocks is parked, the rest goes on.</p>
+      <p class="note"><code>/board</code> opens it beside your chat. It also shows which sessions run and what each one works on. Try the buttons.</p>
+    </div>
+    <div class="board" id="demo">
+      <div class="hd"><span>◆ Board</span><span>2 waiting for you</span></div>
+      <div class="q">
+        <div class="top">Q7 · today · PROJ-12</div>
+        <div class="ask">Should the CSV export include archived rows?</div>
+        <div class="rec">→ No. Most people want the current list; a filter can come later.</div>
+        <div class="acts">
+          <button type="button" data-out="The worker goes on without archived rows. The question is closed.">Accept</button>
+          <button type="button" data-out="The answer is no to that recommendation. The session puts what is left open to you as a new question.">Deny</button>
+          <button type="button" data-out="The session asks again with what was missing (options, consequences) and offers to talk it through.">Follow-up</button>
+          <button type="button" data-out="Is this still current? The session checks, and rewords or withdraws its question.">Update</button>
+        </div>
+        <p class="out" aria-live="polite"></p>
+      </div>
+      <div class="q">
+        <div class="top">Q8 · today · PROJ-21 · one-way: money</div>
+        <div class="ask">Merge the new invoice rounding now?</div>
+        <div class="rec">→ Yes. All three lenses are green, old invoices stay as they are.</div>
+        <div class="acts">
+          <button type="button" data-out="The session arms the merge. GitHub still waits for every required check.">Go</button>
+          <button type="button" data-out="Nothing merges. The pull request stays open.">Deny</button>
+          <button type="button" data-out="The session asks again with what was missing and offers to talk it through.">Follow-up</button>
+        </div>
+        <p class="out" aria-live="polite"></p>
+      </div>
+    </div>
+  </div>
+</div></section>
 
-  <h2>The effort rule</h2>
-  <ul>
-    <li>The default worker is <code>we:dev-medium</code>: Opus at effort <code>medium</code>.</li>
-    <li><code>we:dev-high</code> for promises across several code paths, money, transactions or idempotency, fragile paths, a second attempt, and plan-writing.</li>
-    <li>Implementation never runs on Sonnet. One implementer per story; parallel only for disjoint files.</li>
-  </ul>
+<section id="council" data-name="The council"><div class="in">
+  <p class="kicker">Before you decide</p>
+  <h2>Hear the disagreement first.</h2>
+  <p class="lede">Some calls deserve more than one head. <code>/we:council</code> brings role lenses into one live conversation. They talk to each other, not only to you, and you get where they agree, where they pull apart, and one recommendation.</p>
+  <p><button class="btn primary" id="convene" type="button">Play a council</button></p>
+  <p class="note">“This story is bigger than we thought. Split it, or push through?”</p>
+  <div class="voices">
+    <div class="voice say in" style="--c: var(--accent)"><div class="who">Avery</div><div class="what">Product owner · value for users</div><p>Split. The first half is useful on its own, and we learn what we missed before we build the second.</p></div>
+    <div class="voice say in" style="--c: var(--teal)"><div class="who">Blair</div><div class="what">Architect · what can break</div><p>Only if the cut is clean. If part two reshapes the data of part one, we pay twice. Let me check the seam first.</p></div>
+    <div class="voice say in" style="--c: var(--violet)"><div class="who">Casey</div><div class="what">Scrum master · the flow</div><p>One big pull request blocks two stories behind it. Two small ones can be reviewed today.</p></div>
+  </div>
+  <div class="synth say in"><p><b>Recommendation:</b> split, after a short look at the seam. If the cut is not clean, we come back to you. <b>You decide.</b></p></div>
+  <p class="note" style="margin-top:18px">Alone with a plan? <code>/we:grill</code> asks you one question at a time until nothing is left open.</p>
+</div></section>
 
-  <h2>Install</h2>
+<section id="flow" data-name="Watch it"><div class="in">
+  <p class="kicker">Watch it</p>
+  <h2>Look instead of asking.</h2>
+  <div class="two">
+    <div>
+      <p class="lede"><code>/flow</code> shows one traffic light per step, for a story or a whole epic. It reads git and GitHub itself, so it is right even when nobody reports.</p>
+      <p class="lede"><code>/we:standup</code> picks you back up after a break: what you work on, where it stands, what you do next.</p>
+      <p class="note">Hit a usage limit? <code>/we:resume</code> picks the work up where it stopped.</p>
+    </div>
+    <div class="pane" role="img" aria-label="The flow pane: an epic with 5 of 7 stories merged and one story whose CI is red">
+      <div><b>◆ PROJ-10</b> <span class="off">Channels everywhere</span></div>
+      <div class="bar"><span class="ok">████████████████</span><span class="off">░░░░░░░</span></div>
+      <div>5/7 merged · 1 open · 1 red</div>
+      <div class="box">
+        <div><b>PROJ-14</b> <span class="bad">CI red</span></div>
+        <div>One bot identity per server</div>
+        <div class="lamps"><span class="ok">● Plan</span><span class="ok">● Approval</span><span class="ok">● Build</span><span class="ok">● PR</span><span class="bad">◉ CI</span><span class="cur">◉ Review</span><span class="off">○ Merge</span></div>
+        <div><span class="b">Standup</span><span class="b">Fix CI</span></div>
+      </div>
+      <div><span class="ok">✓</span> <span class="off">PROJ-12 Groups in every channel</span></div>
+      <div><span class="ok">✓</span> <span class="off">PROJ-11 Thin channel adapters</span></div>
+    </div>
+  </div>
+</div></section>
+
+<section id="yours" data-name="What stays yours"><div class="in">
+  <p class="kicker">What stays yours</p>
+  <h2>You keep the decisions. You lose the chasing.</h2>
+  <div class="two">
+    <div><h3>You decide</h3>
+      <ul class="yours">
+        <li>What matters<span>The goals, and the numbers that measure them.</span></li>
+        <li>Each epic and its finish line<span>Once. Stories inside it need no further approval.</span></li>
+        <li>What cannot be undone<span>Money, destructive migrations, infrastructure, secrets.</span></li>
+        <li>“Good as is?”<span>When the last story is done, you get a short list to try, and the epic waits for your answer.</span></li>
+        <li>Prod<span>Only an accepted commit ships, only on your word.</span></li>
+      </ul></div>
+    <div><h3>The crew carries</h3>
+      <ul class="yours crew">
+        <li>Plans<span>Written and checked before code.</span></li>
+        <li>Pull requests<span>One per repo and package, small enough to read.</span></li>
+        <li>Red builds and review findings<span>Collected, fixed and pushed in one round.</span></li>
+        <li>Proof<span>Every criterion says how it will be shown. What could not be shown is written down.</span></li>
+        <li>Clean-up<span>Branches, worktrees, tickets.</span></li>
+      </ul></div>
+  </div>
+  <p class="note" style="margin-top:24px">These rules guide the sessions; they are no security boundary. What holds against outsiders is your repository’s ruleset: required checks and code owners.</p>
+</div></section>
+
+<section id="grow" data-name="Alone or as a crew"><div class="in">
+  <p class="kicker">Alone, as a crew, as a team</p>
+  <h2>Start with one session. Grow when it pinches.</h2>
+  <div class="grid">
+    <div class="card"><h3>On your own</h3><p>Two commands: shape an epic, let its master build it. Questions come to you in the chat.</p><div class="verbs"><code>/we:epic</code> · <code>/we:master</code></div></div>
+    <div class="card"><h3>With a crew</h3><p>Roles get an owner: product, architecture, acceptance, CI and operations, coordination. A person or a companion can hold each one. Every epic gets its own master, and the board opens.</p><div class="verbs"><code>/we:setup</code> · <code>wclaude --start</code></div></div>
+    <div class="card"><h3>Several people, one crew</h3><p>Everyone runs their own sessions on their own machine. The ticket carries claims, questions and answers between them.</p><div class="verbs"><a href="humans/">Two machines, one ticket, one day</a></div></div>
+  </div>
+  <div class="grid">
+    <div class="card"><h3>One standard, in the repo</h3><p><code>.weside/</code> holds the crew, the risk paths and the checks. A new colleague gets it with <code>git clone</code>.</p></div>
+    <div class="card"><h3>Plans everyone can read</h3><p><code>docs/plans/</code> is plain Markdown, reviewed like code. The ticket points to it.</p></div>
+    <div class="card"><h3>The same bar for everyone</h3><p>The same checks and the same risk classes, whoever wrote the code.</p></div>
+  </div>
+  <p class="note" style="margin-top:22px">With a <a href="https://weside.ai">weside.ai</a> account a role can be one of your companions, with its own name, memory and voice. Every command works without one.</p>
+</div></section>
+
+<section id="learn" data-name="It learns"><div class="in">
+  <p class="kicker">It learns</p>
+  <h2>A friction becomes a proposal, not a habit.</h2>
+  <div class="two">
+    <div>
+      <p class="lede">After a rough cycle, <code>/we:retro</code> names what cost time and proposes a change. <code>/we:optimize</code> decides on evidence and writes down why.</p>
+      <p class="lede">Each change that goes in carries a review date. If it did not help, it goes again. So the rules stay few.</p>
+    </div>
+    <ol class="trail">
+      <li><b>Friction</b>Three pull requests waited for the same flaky test.</li>
+      <li><b>Proposal</b>Quarantine it, with a ticket to repair it.</li>
+      <li><b>Decision</b>Approved, with the three pull requests as evidence.</li>
+      <li><b>Review date</b>In two weeks: did the waiting stop? If not, take it out.</li>
+    </ol>
+  </div>
+</div></section>
+
+<section id="install" data-name="Install"><div class="in">
+  <p class="kicker">Your turn</p>
+  <h2>Three lines, then your first epic.</h2>
 <pre><code>/plugin marketplace add weside-ai/claude-code-plugin
 /plugin install we@weside-ai
 /we:setup</code></pre>
-  <p>Needs Claude Code (2.1.302 or later for <code>/flow</code>), Git, Python 3.9+ and the <code>gh</code> CLI. <a href="https://github.com/weside-ai/claude-code-plugin">Source and docs on GitHub</a></p>
+  <p class="note" style="margin:0 auto 24px">Setup finds your stack and your ticketing tool and asks a few questions you can skip. Then type <code>/we:epic</code>.</p>
+  <div class="cta-row"><a class="btn primary" href="https://github.com/weside-ai/claude-code-plugin/blob/main/docs/getting-started.md">Getting started</a><a class="btn" href="https://github.com/weside-ai/claude-code-plugin/blob/main/docs/workflow.md">How it works, in detail</a><a class="btn" href="https://github.com/weside-ai/claude-code-plugin">GitHub</a></div>
+  <p class="note" style="margin:26px auto 0">Needs Claude Code 2.1.302 or later for the panes, Git, Python 3.9+ and the <code>gh</code> CLI.</p>
+</div></section>
 </main>
+<footer>we · Agentic Product Ownership by <a href="https://weside.ai">weside.ai</a> · <a href="https://agenticproductownership.com">the concept</a></footer>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const calm = matchMedia("(prefers-reduced-motion: reduce)");
+
+  // Stations
+  const stations = [...document.querySelectorAll("section[data-name]")];
+  const nav = document.querySelector("nav.dots");
+  const dots = stations.map(s => {
+    const a = document.createElement("a");
+    a.href = "#" + s.id; a.title = s.dataset.name; a.setAttribute("aria-label", s.dataset.name);
+    nav.appendChild(a);
+    return a;
+  });
+  const mark = () => {
+    const y = innerHeight * 0.45;
+    let now = 0;
+    stations.forEach((s, i) => { if (s.getBoundingClientRect().top <= y) now = i; });
+    dots.forEach((d, i) => d.classList.toggle("on", i === now));
+  };
+  addEventListener("scroll", () => requestAnimationFrame(mark), { passive: true });
+  mark();
+
+  // The walk through the drawing: which parts light up, and what is said there
+  const steps = [
+    [["goal"], "Goals come first", "One file holds your goals and the metrics that measure them. It holds no epics, and it changes rarely."],
+    [["e-ge", "epic"], "An epic is one outcome", "<code>/we:epic</code> writes it with you: for whom, which metric it serves, what is in and what is out. Contested? Convene a council."],
+    [["e-ea", "approve"], "You approve it once", "You say yes to the epic and its finish line, the short list of stories that makes it done. No story inside it needs your sign-off again."],
+    [["master", "crew", "e-am", "e-cm"], "A master takes the epic", "One session per epic pulls stories, starts workers and merges. Companions answer it: what the user needs, how to build it, how it gets tested. A person can hold any of these roles too."],
+    [["plan", "backlog", "e-mk", "e-bp"], "Plan first, then code", "A worker writes the plan and a script checks that every criterion says how it will be proven. If the plan touches a risk path, three fresh lenses read it too."],
+    [["fast", "backlog", "build"], "Small work takes the fast lane", "A small fix off every risk path needs no plan file and no panel. A worker builds it, and the pull request says what was checked."],
+    [["e-pb", "build"], "One worker, one chunk", "It works in its own worktree, writes code and tests, runs the local gates, reports once and ends."],
+    [["e-br", "pr"], "The pull request gets a risk class", "CI and review run, and findings get fixed. A script reads which paths changed. Everyday changes merge themselves once the required checks are green."],
+    [["pr", "e-rb", "board", "e-mb"], "What cannot be undone asks you", "Money, destructive migrations, infrastructure and secrets, the crew’s own brakes: the question lands on your board with a recommendation, and nothing merges before your yes."],
+    [["e-rc", "rc", "e-ra", "done"], "Merged is not done", "A release candidate goes to staging and scripted checks run against it. Green moves the story to Done, and what nobody could prove stands in its comment."],
+    [["e-dp", "prod"], "Prod waits for your word", "Only the commit that was accepted ships, and only when you say so."],
+    [["finish", "e-df", "e-fb", "board", "e-pr", "retro", "e-rn"], "Good as is?", "When the last story is done, you get a few points to try and one question. Meanwhile the frictions of the cycle become proposals, so the next story starts smarter."]
+  ];
+  const svg = $("loop-svg"), scroller = $("scroller"), bar = document.querySelector(".walk"), play = $("play");
+  const idle = [$("w-title").innerHTML, $("w-desc").innerHTML];
+  const pips = steps.map(() => $("w-dots").appendChild(document.createElement("i")));
+  let cur = -1, timer = null;
+
+  function show(i) {
+    cur = i;
+    svg.querySelectorAll(".hot").forEach(n => n.classList.remove("hot"));
+    pips.forEach((p, j) => p.classList.toggle("on", j === i));
+    svg.classList.toggle("walking", i >= 0);
+    bar.classList.toggle("stuck", i >= 0);
+    if (i < 0) { [$("w-title").innerHTML, $("w-desc").innerHTML] = idle; return; }
+    svg.classList.remove("spark");
+    const [ids, title, text] = steps[i];
+    const hot = ids.map(id => $("fl-" + id));
+    hot.forEach(n => n.classList.add("hot"));
+    $("w-title").innerHTML = `<span class="no">${i + 1}/${steps.length}</span>${title}`;
+    $("w-desc").innerHTML = text;
+    follow(hot.find(n => n.classList.contains("hover-glow") || n.id === "fl-fast"));
+  }
+  // The drawing is larger than most screens: bring the stop's first box into the space above the text bar.
+  function follow(node) {
+    const behavior = calm.matches ? "auto" : "smooth";
+    const b = node.getBoundingClientRect(), box = scroller.getBoundingClientRect();
+    scroller.scrollBy({ left: b.left + b.width / 2 - box.left - box.width / 2, behavior });
+    if (document.fullscreenElement) return;
+    const room = innerHeight - bar.offsetHeight - 12;
+    if (b.top < 16 || b.bottom > room - 16) scrollBy({ top: b.top + b.height / 2 - room / 2, behavior });
+  }
+  const stop = () => { clearTimeout(timer); timer = null; play.textContent = "▶ Walk it"; };
+  // Reading time per stop, by the length of its text.
+  const tick = () => {
+    timer = setTimeout(() => {
+      if (cur >= steps.length - 1) { stop(); show(-1); return; }
+      show(cur + 1); tick();
+    }, 2200 + steps[cur][2].length * 34);
+  };
+  play.onclick = () => {
+    if (timer) { stop(); return; }
+    show(cur < 0 || cur >= steps.length - 1 ? 0 : cur + 1);
+    if (!calm.matches) { play.textContent = "❚❚ Pause"; tick(); }
+  };
+  $("next").onclick = () => { stop(); show(cur >= steps.length - 1 ? -1 : cur + 1); };
+  $("prev").onclick = () => { stop(); show(cur < 0 ? steps.length - 1 : cur - 1); };
+  setInterval(() => { if (!svg.classList.contains("walking")) svg.classList.toggle("spark"); }, 11000);
+  svg.classList.add("spark");
+
+  const stage = $("stage"), fs = $("fs");
+  if (!stage.requestFullscreen) fs.remove();
+  fs.onclick = () => document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen();
+  document.addEventListener("fullscreenchange", () => { fs.textContent = document.fullscreenElement ? "Close" : "Full screen"; });
+
+  // Follow a change
+  const tabs = [...document.querySelectorAll("[role=tab]")];
+  const pick = t => tabs.forEach(x => {
+    const on = x === t;
+    x.setAttribute("aria-selected", on); x.tabIndex = on ? 0 : -1;
+    $(x.getAttribute("aria-controls")).hidden = !on;
+  });
+  tabs.forEach((t, i) => {
+    t.onclick = () => pick(t);
+    t.onkeydown = e => {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (step) { const n = tabs[(i + step + tabs.length) % tabs.length]; pick(n); n.focus(); }
+    };
+  });
+
+  // The board
+  $("demo").addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    const q = b.closest(".q");
+    q.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+    q.querySelector(".out").textContent = b.dataset.out;
+  });
+
+  // The council: text stands there from the start, the button plays it voice by voice
+  $("convene").onclick = async () => {
+    const says = [...document.querySelectorAll(".say")], btn = $("convene");
+    if (calm.matches || btn.disabled) return;
+    btn.disabled = true;
+    says.forEach(s => s.classList.remove("in"));
+    for (const s of says) { await new Promise(r => setTimeout(r, 1500)); s.classList.add("in"); }
+    btn.disabled = false;
+  };
+})();
+</script>
 </body>
 </html>

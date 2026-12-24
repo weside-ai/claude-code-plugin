@@ -104,7 +104,8 @@ tour/humans/index.html            tour page "Several humans, one crew", served a
 scripts/                          repo checks: validate-frontmatter.py, validate-plugin-structure.sh,
                                   validate-consistency.py (also checks this layout names every file), full_test_run.py,
                                   check-version-bump.sh, check_compat_line.py, claude_review_gate.py,
-                                  eval_summary.py (the committed table of an eval run)
+                                  eval_summary.py (the committed table of an eval run),
+                                  export_loop_svg.py (docs/loop.svg from the tour's drawing; run it after a change there)
 evals/                            repeat cases for `claude plugin eval` (README.md), _scaffold/, results/<date>.md
 ```
 
@@ -125,6 +126,7 @@ pre-commit run --all-files
 python3 scripts/validate-frontmatter.py we/skills/*/SKILL.md we/agents/*.md
 bash scripts/validate-plugin-structure.sh
 python3 scripts/validate-consistency.py
+python3 scripts/export_loop_svg.py --check   # docs/loop.svg against the tour's drawing
 python3 scripts/full_test_run.py   # pytest we scripts under the host's test slot, prints its peak
 python3 we/scripts/check-instruction-budget.py
 claude plugin validate we && claude plugin test we   # the /flow and /board hooks module
