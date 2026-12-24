@@ -40,7 +40,7 @@ from the Xcode Command Line Tools is enough) and the `gh` CLI for PRs and GitHub
 |---|---|
 | goals and their metrics | story plans, checked by a script before code |
 | each epic and its finish line | building, tests, pull requests |
-| merges of the one-way class: money, destructive migrations, Terraform and secrets, the brake's own code | every other merge, once the repo's required checks are green |
+| merges of the one-way class: money, destructive migrations, Terraform and secrets, the crew's own safety rules | every other merge, once the repo's required checks are green |
 | "good as is?" when the last story is done | red builds, review findings, clean-up |
 | prod | the proof on a release candidate, and the note of what is not proven |
 

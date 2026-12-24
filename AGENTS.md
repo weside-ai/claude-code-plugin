@@ -126,6 +126,7 @@ pre-commit run --all-files
 python3 scripts/validate-frontmatter.py we/skills/*/SKILL.md we/agents/*.md
 bash scripts/validate-plugin-structure.sh
 python3 scripts/validate-consistency.py
+python3 scripts/export_loop_svg.py --check   # docs/loop.svg against the tour's drawing
 python3 scripts/full_test_run.py   # pytest we scripts under the host's test slot, prints its peak
 python3 we/scripts/check-instruction-budget.py
 claude plugin validate we && claude plugin test we   # the /flow and /board hooks module
