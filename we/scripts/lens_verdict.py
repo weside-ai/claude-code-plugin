@@ -119,12 +119,14 @@ and ``check_ready`` returns the decisions for the board's Selected row (``decide
 
 Rebound lens (Ready only): the plan moved after the panel ran. Each lens agent's verdict is stale as
 before, but the holder who read the new plan need not wait for a new panel: ``decide`` rebinds that
-one lens, within the round cap too, a green lens included. ``bound_to`` stays the old subject (the
+one lens, within the round cap too, green or red (hr, crew retro 24.12.2026): the fix of a red
+finding is the usual reason the plan moved, and the holder's sentence, logged with both blobs, says
+why it is settled; on an unmoved plan a red lens within the cap stays the agents'. ``bound_to`` stays the old subject (the
 other lenses were given on it), the decision's ``subject`` is the new one, and its log line carries
 both blobs (``rebound_from``, ``bound``). ``check`` prints the plan's headings that changed since the
 bound subject (``changed_headings``) and the lenses still stale; the panel is green once every
 expected lens is decided on today's subject. A lens without a verdict was never judged and needs
-``plan ready``; so does a plan ``decide`` cannot read (``decide_binding``).
+``plan ready``; a plan neither here nor on main is refused (``decide_binding``).
 
 Carried warnings (Ready only, crew ``ready_panel.warning_ok_after_rounds`` = N; an N above
 ``ready_panel.max_rounds`` never carries, since no lens runs there and the holder decides, see
