@@ -300,7 +300,9 @@ A worker briefed `PR owner: worker` runs steps 2–3 and its fix rounds; you act
     (`--codex-finding <link> --codex-reason <why>`): the yes posts the skip on the PR
     (`docs/board.md` § Answers given in a chat). `arm_pr.sh` checks no board line: it names the class on its output and in a PR comment, and refuses it
     only to a worker, so the yes is yours to wait for.
-  - Drafts: `/we:pr` step 4; a draft is no merge brake. The order of migration PRs is the repo's git rule's. A fix round on an armed PR starts with
+  - Drafts: `/we:pr` step 4; a draft is no merge brake. The repo's git rule owns the order of migration PRs
+    (owner 24.12.2026); a repo without one lands them one after the other, the second checked for one migration head
+    on the new `origin/<default>` before it arms. A fix round on an armed PR starts with
     `gh pr merge <PR> --disable-auto` and its worker with `launch --utility`
     (`references/worker-dispatch.md` § Worker launch backend).
 - **Auto retro** when `/we:merged` § 3 says so, dispatched per
