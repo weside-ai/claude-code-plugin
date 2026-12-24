@@ -1,7 +1,7 @@
 # Documentation
 
 - [Getting started](getting-started.md) — install, `/we:setup`, the first story from plan to PR.
-- [Workflow](workflow.md) — epics and stories, the build pipeline, the crew, the effort rule.
+- [Workflow](workflow.md) — the whole loop: epics and stories, risk classes, the build, the crew, acceptance and prod.
 - [The flow pane](flow.md) — `/flow`: traffic lights per pipeline step, buttons, data sources.
 - [The board pane](../we/docs/board.md) — `/board`: the workspace board the crew's coordinator keeps, its file schema, live and start-mode lamps.
 - [Council](council.md) — role lenses, the roster, the members from the repo's crew (`.weside/crew.json`).

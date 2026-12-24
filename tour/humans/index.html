@@ -3,19 +3,20 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Several humans, one crew</title>
 <meta name="description" content="How several people run one we crew, each on their own machine with their own companions: one crew file, owners per state, questions and claims on the ticket, one board per machine.">
 <style>
   :root {
-    --bg: #07070c; --card: #14141e; --line: #2a2a3a;
-    --fg: #ececf2; --muted: #9a9aae; --gold: #d4af37;
-    --ok: #4cc38a; --warn: #e5b83f; --bad: #ef6461; --off: #4a4a5c; --merged: #a78bfa;
+    --bg: #1b1613; --card: #26201d; --line: #3a322d;
+    --fg: #faf7f2; --muted: #d2cac0; --gold: #fbbf24;
+    --ok: #4cc38a; --warn: #e5b83f; --bad: #ef6461; --off: #6b5d50; --merged: #a78bfa;
     --a: #5fa8f5; --b: #e48ac0;
   }
   @media (prefers-color-scheme: light) {
     :root {
-      --bg: #fafaf7; --card: #ffffff; --line: #e2e2dc; --fg: #16161d; --muted: #5c5c6a; --gold: #8a6d12;
-      --ok: #1f8a57; --warn: #a57a00; --bad: #c7362f; --off: #b9b9c4; --merged: #6d4fd1;
+      --bg: #fdf6e7; --card: #fffdf8; --line: #e4d5bb; --fg: #291e14; --muted: #5c4d3d; --gold: #8f4d00;
+      --ok: #1f8a57; --warn: #a57a00; --bad: #c7362f; --off: #cdb78f; --merged: #6d4fd1;
       --a: #1f5fa8; --b: #a8306f;
     }
   }
@@ -179,7 +180,7 @@
     <div class="a"><b>Done</b><span>Alice</span></div>
   </div>
   <ul style="margin-top:14px">
-    <li><b>Into Selected</b> only the product role moves a story, with <code>board.py select</code>: the plan is on the default branch, the Ready gate and the lens panel are green, and the session's human runs <code>product</code>. The move writes <code>selected by product@bob, plan &lt;blob&gt;, panel ready-SHOP-12</code> on the ticket, and that is the coordinator's start signal.</li>
+    <li><b>Into Selected</b> only the product role moves a story, with <code>board.py select</code>: the plan is on the default branch, the Ready gate is green (for a plan on a risk path the lens panel too), and the session's human runs <code>product</code>. The move writes <code>selected by product@bob, plan &lt;blob&gt;, panel ready-SHOP-12</code> on the ticket, and that is the coordinator's start signal.</li>
     <li><b>Running work</b> (In Progress and later) belongs to its owner. When Bob tries to move such a story, the move is refused and names the question to ask instead: <code>board.py ask --to alice</code>.</li>
     <li><b>A status no state maps</b> (a "Blocked" in the ticketing system) has no known owner; the move is refused rather than decided on one machine's guess.</li>
     <li><b>In Test</b> exists only where <code>board.states.in_test</code> names the status. With an owner of In Test, Done comes only from In Test.</li>

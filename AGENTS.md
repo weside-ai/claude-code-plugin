@@ -104,7 +104,8 @@ tour/humans/index.html            tour page "Several humans, one crew", served a
 scripts/                          repo checks: validate-frontmatter.py, validate-plugin-structure.sh,
                                   validate-consistency.py (also checks this layout names every file), full_test_run.py,
                                   check-version-bump.sh, check_compat_line.py, claude_review_gate.py,
-                                  eval_summary.py (the committed table of an eval run)
+                                  eval_summary.py (the committed table of an eval run),
+                                  export_loop_svg.py (docs/loop.svg from the tour's drawing; run it after a change there)
 evals/                            repeat cases for `claude plugin eval` (README.md), _scaffold/, results/<date>.md
 ```
 

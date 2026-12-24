@@ -2,77 +2,31 @@
 
 ## The whole loop
 
-From an epic's first story to `/we:merged`. Rounded boxes are skills, `[[…]]` agents, hexagons
-human decisions, cylinders the records the loop writes. Every loop back is a dotted edge.
+[![The loop on three levels: direction, coordination, operation](loop.svg)](https://plugin.weside.ai/tour/#loop)
+
+The [tour](https://plugin.weside.ai/tour/#loop) walks through this drawing stop by stop. The path of
+one story, with its loops back:
 
 ```mermaid
 flowchart TD
-    %% ---------- Plan ----------
-    subgraph PLAN["Plan — the master's refine lane"]
-        S1("Backlog story of an approved epic<br/>ticket, ADRs, rules, code")
-        S2{{"epic owner answers<br/>an ## Open Fork"}}
-        S3[["we:dev-high refiner worker<br/>runs /we:plan-story"]]
-        S4("Ready gate (ready_gate.py)<br/>+ we:explore-medium checks code claims")
-        S6[("plan on main<br/>story → Selected")]
-        S1 --> S3 --> S4
-        S4 -. "scan fails / wrong claim" .-> S3
-        S3 -. "## Open Fork" .-> S2
-        S2 --> S3
-        S4 --> S6
-    end
-
-    %% ---------- Build ----------
-    subgraph LEAD["Build — /we:master (the epic's master)"]
-        O1("pull the next Selected story<br/>git · gh · plan · ticket")
-        O2{{"question line to its owner<br/>or one decision story"}}
-        O3[["dev worker per chunk<br/>we:dev-medium | we:dev-high<br/>own worktree, runs /we:develop"]]
-        O4("phases: tests + code + commit<br/>local deterministic gates")
-        O5("finish: code-review only on<br/>money · auth · tenant · migration<br/>verification · plan deviations")
-        O6{"report gate (Stop for a process worker,<br/>SubagentStop for a subagent):<br/>report present?"}
-        O7("Lead checks report<br/>runs named tests · AC → evidence · verification")
-        O8("integration worktree<br/>merge each lane + after-merge checks")
-        O9("merge origin/main + after-merge check<br/>push once · one PR per repo and package, ready, linked")
-        O1 --> O2
-        O2 --> O3 --> O4 --> O5 --> O6
-        O6 -. "no → back to work" .-> O5
-        O6 -- "yes" --> O7
-        O7 -. "missing AC / red gate<br/>SendMessage" .-> O3
-        O7 --> O8 --> O9
-    end
-
-    %% ---------- GitHub ----------
-    subgraph GH["GitHub — /we:ci-review, one watcher per PR, max 3 rounds"]
-        G1("CI: required checks<br/>+ Claude Review (gate)<br/>+ Codex Review where the repo runs it<br/>(holds the merge where required)")
-        G2("collect: red checks, review<br/>findings, bot threads")
-        G3("fix · validate locally<br/>commit once · resolve threads")
-        G4("merge origin/main<br/>after-merge checks · push once")
-        G5{"terminal?"}
-        G1 --> G2 --> G3 --> G4
-        G4 -. "next round" .-> G1
-        G2 --> G5
-    end
-
-    %% ---------- Close ----------
-    subgraph CLOSE["Close"]
-        C1("auto-merge armed per class<br/>(one-way: on the owner's go)")
-        C2{{"owner merges"}}
-        C3("/we:merged<br/>verify · tear down worktrees, branches, ports<br/>tickets → In Review")
-        C4[["auto retro<br/>we:dev-medium runs /we:retro --auto"]]
-        C5[("optimization inbox")]
-        C6("/we:optimize<br/>HR decides · ledger · review_by")
-        C1 --> C3
-        C2 --> C3
-        C3 --> C4 --> C5 --> C6
-    end
-
-    S6 --> O1
-    O1 -. "idea / draft:<br/>refine lane" .-> S3
-    O9 --> G1
-    G5 -- "green" --> C1
-    G5 -- "green, user merge" --> C2
-    G5 -. "cap / blocked" .-> O2
-    O7 -. "run not smooth" .-> C4
-    C6 -. "rules, skills, hooks" .-> NEXT(("next run<br/>starts at the next story"))
+    A("Backlog<br/>story of an approved epic") --> K{"small and off<br/>every risk path?"}
+    K -- "yes: fast lane" --> B
+    K -- "no" --> P["refiner worker<br/>/we:plan-story"]
+    P --> R{"Ready gate<br/>on T2 also three lenses"}
+    R -. "red" .-> P
+    R -- "green: Selected" --> B["build worker, own worktree<br/>/we:develop"]
+    B --> L["master checks the report,<br/>pushes once, opens the PR"]
+    L -. "criterion without evidence" .-> B
+    L --> C{"risk class<br/>of the diff"}
+    C -- "T0, T2: auto-merge armed" --> G["GitHub: required checks<br/>findings: /we:ci-review"]
+    C -- "one-way: your yes<br/>on the board" --> G
+    G --> M["merged<br/>/we:merged: In Review"]
+    M --> RC["release candidate<br/>receipts on staging"]
+    RC -- "green: /we:accept" --> D("Done")
+    RC -. "red: fix story in the same epic" .-> A
+    D --> X{{"prod, on your word"}}
+    D -. "last story of the line" .-> F{{"good as is?"}}
+    M -. "friction" .-> O["/we:retro → inbox → /we:optimize"]
 ```
 
 ## Plan: epics and stories
@@ -88,6 +42,26 @@ becomes linked epics. Approval is per epic: a story plan that passes the Ready g
 without a per-story sign-off. `/we:council` convenes role lenses on any question; `/we:grill`
 stress-tests any plan one question at a time. Epic frontmatter, finish line and upkeep:
 [we/references/epic-plan.md](../we/references/epic-plan.md).
+
+**Fast lane.** Small work off every risk path needs no plan file, no refiner and no panel: the master
+pulls the ticket, a worker builds it, and the acceptance criteria stand in the PR body. The full
+path is for work on a risk path and for stories that need a design first.
+
+**Ready gate.** A story is Selected once its plan is on the default branch and `ready_gate.py` is green. Every
+acceptance criterion names how it will be proven: a `receipt` (a script that runs on staging), `ci` (a
+running test) or a `walk` (a person's path through the screen).
+
+## Risk: what a change may do on its own
+
+A script (`risk_paths.py`) compares the paths of a diff with `.weside/risk-paths`; nobody grades a change by hand.
+
+| Class | What it is | Before the build | Merge |
+|---|---|---|---|
+| T0 | everyday work | Ready gate (fast lane: none) | by itself, once the required checks are green |
+| T2 | a path your repo lists as risky | Ready gate and three lenses on the plan; the lenses read the diff again | the same |
+| T2 one-way | computed amounts, a destructive migration, Terraform or secrets, the brake's own code (classifier, gates, review workflows, crew file) | as T2 | on your yes: the session asks on the board, then arms |
+
+Lens verdicts are input for the owner. What holds a merge is the repo's required checks.
 
 ## Build: one master per epic, one PR per repo and package
 
@@ -110,7 +84,8 @@ builds. Without a crew a worker may run as a subagent, which bills the Lead's ac
 With a crew (`/we:setup` § Crew writes `.weside/crew.json`), the build above runs inside the crew
 process: you approve epics; a Product Owner orders them; a coordinator starts one master per epic in
 progress (a session that runs `/we:master`) and carries what goes to you through the board
-(`/board`); component owners judge the HOW; a Tester accepts on staging and moves the story to Done.
+(`/board`); component owners judge the HOW; a Tester owns acceptance and prod, and `/we:accept` sets Done from the
+receipts of a release candidate.
 Every session loads the crew process at start (`we/process/L0.md`) and its role card
 (`we/roles/`). The crew file: [we/references/companion-session.md](../we/references/companion-session.md) § Crew.
 
@@ -144,7 +119,7 @@ names them under `humans` (schema: `we/scripts/crew.py` § Humans; `/we:setup` �
   non-owner asks the owner instead (`board.py ask --to <owner>`). Every move reads the ticket's
   status first: each machine keeps its own log, the ticket is the one state all share.
 - The product role moves a story to Selected only with `board.py select`, once the plan is on the
-  default branch and the Ready lenses are green; that move is the coordinator's start signal, which
+  default branch and the Ready gate is green (on a T2 plan the three lenses too); that move is the coordinator's start signal, which
   `board.py signals` puts on its board.
 - Across machines, a question is a ticket comment plus a label (`board.py ask --to <human>`). The
   asked human sees it with `board.py inbox` and answers with `board.py reply`; only that human's
@@ -160,23 +135,44 @@ names them under `humans` (schema: `we/scripts/crew.py` § Humans; `/we:setup` �
 
 - The default worker is `we:dev-medium` (Opus, effort `medium`).
 - `we:dev-high` for a promise that must hold across several code paths, for transactions, money or
-  idempotency, for a fix routing around a fragile path, for a second attempt after a failed worker,
+  idempotency, for auth or tenant isolation, for a fix routing around a fragile path, for a second attempt after a failed worker,
   and for plan-writing. The Lead names the reason in the dispatch.
-- Implementation never runs on Sonnet. Haiku or Sonnet only for chunks the Lead names mechanical.
+- A master may start a normal chunk on Sonnet and keeps Opus for a demanding one, the reasons above.
+  Haiku only for chunks it names mechanical. Masters, companions and lens agents run on Opus.
 - One implementer per story. Parallel workers only for disjoint files with a contract that already
   exists on the base branch.
 
 The measurements behind these rules: [we/AUTHORING.md](../we/AUTHORING.md), section *Measured facts
 a skill must respect*.
 
-## Watch: `/flow`
+## Watch: `/flow` and `/board`
 
-`/flow <KEY>` opens a pane that maps each story onto the loop above: Plan and Approval are the
-*Plan* box, Build the dev worker, PR, CI and Review the *GitHub* box, Merge the *Close* box. It
+`/flow <KEY>` maps each story onto seven lights: Plan, Approval, Build, PR, CI, Review, Merge. It
 reads git and `gh` on its own every two minutes, so it shows the same state whether the Lead, a
-worker or you moved the story. Its buttons start the verb the state calls for (`/we:standup`,
-`/we:master`, `/we:ci-review`, `/we:epic`). Details: [flow.md](flow.md).
+worker or you moved the story. Its buttons start the verb the state calls for. Details:
+[flow.md](flow.md).
 
-## Deliver
+`/board` is the inbox of the person at this machine. Each question comes with a recommendation and
+**Accept** (**Go** on a one-way merge), **Deny**, **Follow-up** and **Update**; the answer goes to
+the session that asked. Its **Zentrale** button opens the command centre: what waits for you, what
+is red, what waits, who works, CI and accounts. Details: [we/docs/board.md](../we/docs/board.md).
 
-Claude arms auto-merge right after it opens the PR; the repo's required checks hold the merge. The computed one-way class merges on your go: the session posts the question on the board itself and arms with `arm_pr.sh <PR>` once your yes comes back; the helper names the class on its output and on the PR (`/we:master` § Close the run). Plan first: a code PR of a story whose plan `docs/plans/<KEY>-story.md` is not on `origin/main` yet waits for it; no hook enforces that. `/we:merged` closes out: worktrees, branches, processes, each landed story to In Review once its PR is linked; Done follows acceptance.
+## Deliver: from merge to prod
+
+1. **Merge.** Auto-merge is armed with `arm_pr.sh <PR>` right after the PR opens, for the one-way class after
+   your yes; the repo's required checks hold it. `/we:merged` removes worktrees, branches and
+   processes and moves each landed story to In Review: merged, release candidate pending. A red default
+   branch stops no merge; one fix PR answers it, and only prod waits.
+2. **Release candidate.** A scheduled job of your repo cuts it from the default branch and puts it on staging. The
+   receipts of the stories it carries run there.
+3. **Done.** `/we:accept` reads the verdict: green stories go to Done with a generated comment that
+   names what is not proven, red findings go to their owner. Walks through the screens follow per
+   release candidate. A repo without release candidates sets Done at `/we:merged`.
+4. **Prod.** An accepted candidate's commit ships, only on your word.
+5. **Finish line.** When the last story of the epic's line is Done, the master asks "good as is?" with
+   three to five things to try. Nothing more is built on the epic until you answer.
+
+## Learn
+
+`/we:retro` turns the frictions of a cycle into inbox entries. `/we:optimize` decides them on
+evidence, applies the approved ones and gives each a review date; what did not help is taken out again.
