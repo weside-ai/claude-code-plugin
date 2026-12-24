@@ -16,8 +16,8 @@ data that only names an item (a heredoc quoting `git push --delete`) is denied t
 write on a `/secrets`, `/variables` or `/environments` path, the crew's `deny_commands`); delete
 (`gh <noun> delete…`, `--delete-branch`, `gh pr close -d`, `gh api` with method DELETE, `git push
 --delete|-d` and a `:<ref>` refspec unless the branches are merged: a plain `git push origin
---delete <branch>…`, alone or in a chain, whose branches are not protected, have their head on origin in
-`origin/<default>` and head no open PR, `merged_delete_refusal`); main (a `git push` naming the default branch, `main` or `master`,
+--delete <branch>…`, alone or in a chain, whose branches are not protected and are gone from origin, or have
+their head there in `origin/<default>` and head no open PR, `merged_delete_refusal`); main (a `git push` naming the default branch, `main` or `master`,
 a ref pattern, `--all`, `--mirror`, `--branches`, any `git push` from a checkout on one of them,
 judged where git runs it: `git -C`, `--git-dir`, `--work-tree` and any `cd` count, and the session's
 cwd stays in unless the command shows where each push runs: one simple
@@ -769,6 +769,7 @@ def _never_row(text: str, cwd: str | None) -> tuple[str | None, bool]:
 def never(command: str, cwd: str | None, rights: dict | None = None) -> str | None:  # noqa: PLR0911
     """The never-list item `command` hits for a worker in `cwd`, else None."""
     rights = rights or {}
+    NOTES.clear()
     text = command.replace("\\\n", " ")
     hit, deletion_held = _never_row(text, cwd)
     if hit:
@@ -805,6 +806,8 @@ def never(command: str, cwd: str | None, rights: dict | None = None) -> str | No
     return None
 
 
+# what the last `never` call says beside its verdict; the hook adds it to the call it lets pass
+NOTES: list[str] = []
 UNREAD_PUSH = "the gate cannot read which tree it runs in"
 # the two `NEVER` rows a merged branch passes: a branch whose head is in the default branch and
 # that no open PR has as head is no longer the only copy of any work
@@ -874,6 +877,13 @@ def _remote_heads(where: Where, branches: list[str], deadline: float) -> dict[st
     return heads
 
 
+def _fetched(where: Where, branches: list[str], deadline: float) -> bool:
+    """Whether `branches` were fetched into their remote-tracking refs."""
+    refs = (f"+refs/heads/{b}:refs/remotes/origin/{b}" for b in branches)
+    left = max(min(GH_TIMEOUT_S, _left(deadline)), 0.1)
+    return _git(where, "fetch", "-q", "--no-tags", "origin", *refs, timeout=left) is not None
+
+
 def _open_pr_refusal(branch: str, slug: str | None, cwd: Where, deadline: float) -> str | None:
     """Why `branch` may be the head of an open PR (one is, or `gh pr list` failed), else None."""
     argv = ["gh", "pr", "list", "--head", branch, "--state", "open", "--json", "number"]
@@ -916,8 +926,9 @@ def merged_delete_refusal(text: str, cwd: str | None) -> str | None:
 def _delete_refusal(argv: list[str], where: Where, deadline: float) -> str | None:  # noqa: PLR0911
     """Why the deleting push `argv` does not hold in `where`, else None. It holds only as a plain
     deletion on origin (`_delete_targets`) where every branch (a) is no protected branch, (b) has a head on
-    origin (`git ls-remote`) that is an ancestor of `origin/<default>` (an unknown ref or object
-    refuses) and (c) heads no open PR (`gh pr list --head`; gh failing refuses)."""
+    origin (`git ls-remote`) that is an ancestor of `origin/<default>` and (c) heads no open PR
+    (`gh pr list --head`; gh failing refuses). A branch that is gone from origin holds, with a line
+    in `NOTES`: nothing is left to lose. One that is there but unknown here is fetched first."""
     problem, branches = _delete_targets(argv)
     if problem:
         return problem
@@ -925,16 +936,26 @@ def _delete_refusal(argv: list[str], where: Where, deadline: float) -> str | Non
     for branch in branches:
         if branch in protected:
             return f"{branch} is a protected branch"
-        if not _git(where, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}"):
-            return f"{branch}: origin/{branch} is unknown here (fetch first)"
     heads = _remote_heads(where, branches, deadline)
     if heads is None:
         return "git ls-remote origin failed: the branch heads on origin are unknown"
-    default = f"origin/{default_branch(where)}"
+    gone = [b for b in branches if b not in heads]
+    if gone:
+        note = f"already deleted on origin: {', '.join(gone)}"
+        if note not in NOTES:
+            NOTES.append(note)
+    there = [b for b in branches if b in heads]
+    main = default_branch(where)
+    unknown = [
+        b
+        for b in there
+        if not _git(where, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{b}")
+    ]
+    if unknown and not _fetched(where, [main, *unknown], deadline):
+        return f"{', '.join(unknown)}: unknown here and git fetch origin failed"
+    default = f"origin/{main}"
     slug = origin_slug(where)
-    for branch in branches:
-        if branch not in heads:
-            return f"{branch} is not on origin"
+    for branch in there:
         if (
             _git(where, "merge-base", "--is-ancestor", heads[branch], f"refs/remotes/{default}")
             is None

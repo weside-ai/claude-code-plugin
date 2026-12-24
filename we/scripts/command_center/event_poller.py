@@ -33,7 +33,11 @@ An open prompt (``permission_prompt``, ``event_sources.Round.session_waiting``)
     the coordinator's and the ``machinery`` member's running tails and as one board item. A route with
     ``push: true`` posts the line once through ``events.push`` (``push_notify.py`` under the
     project's wrapper, no model step) before the row is written; the row's ``push`` is ``sent`` or
-    the reason there was none, and a missing push also makes the board item. Nothing here answers,
+    the reason there was none, and a missing push also makes the board item. A repeat (the prompt is
+    still open after 30 min, then every 2 h) goes only to the running tails of the session that
+    started the waiting worker (``as: starter``) and of the coordinator (``repeat_receivers``): no
+    push, no board item, no delta row, since a line read later may name an answered prompt. No route for the
+    kind: no repeat. Nothing here answers,
     approves or writes to the waiting session.
 
 Latency bound (``LATENCY_BOUND_S``, 300 s): from the prompt's first sample (the row's
@@ -232,6 +236,8 @@ def route(
     if kind in SELF_SKIP_KINDS:
         waiting = (row.get("fields") or {}).get("sid")
         live = [p for p in live if not waiting or p.get("session_id") != waiting]
+    if routes_mod.is_repeat(row):
+        return repeat_receivers(row, block, crew, live), [], False
     to: list[dict] = []
     missing: list[str] = []
     for target in routes_mod.targets(block, kind, row.get("fields") or {}):
@@ -278,6 +284,24 @@ def route(
             ]
         escalate = True
     return to, missing, escalate
+
+
+def repeat_receivers(row: dict, block: dict, crew: dict, live: list[dict]) -> list[dict]:
+    """Who hears that a prompt is still open: its worker's starter and the coordinator."""
+    if not routes_mod.targets(block, row["kind"], row["fields"]):
+        return []
+    starter, slug = row["fields"].get("starter_sid"), routes_mod.member_of(crew, "coordinator")
+    awake = [p for p in live if row["damage"] or not p.get("parked")]
+    to = [
+        {"session": p["name"], "as": "starter"}
+        for p in awake
+        if starter and p.get("session_id") == starter
+    ]
+    return to + [
+        {"session": p["name"], "as": "coordinator"}
+        for p in awake
+        if slug and p.get("member") == slug
+    ]
 
 
 class Poller:
@@ -440,13 +464,14 @@ class Poller:
                 row, block, self.crew, live, resolver.owners if resolver else None
             )
             row["to"] = to
-            if routes_mod.push(block, ev.kind):
+            repeat = routes_mod.is_repeat(row)
+            if routes_mod.push(block, ev.kind) and not repeat:
                 row["push"] = self.push(row["id"], routes_mod.line(row), block, now)
                 if row["push"] != "sent":
                     escalate = True  # no push: the human learns of it on the board
             line = routes_mod.render(row)
             delta += [self._missing(row, target, line, now) for target in missing]
-            if to:
+            if to and not repeat:  # an undelivered repeat is dropped, the next one is current
                 pending[row["id"]] = {
                     "at": now,
                     "to": [[a["session"], a["as"]] for a in to],

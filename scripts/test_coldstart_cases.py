@@ -183,7 +183,8 @@ GENERIC_FIXTURE = "we/scripts/fixtures/crew-v2-generic.json"
 ORDER_LINE = (
     "- On a card hit (`trust-loosening`, `brake-review`): the review with Bo's card per "
     "`worker-dispatch.md` § Card worker, you post its file as a PR comment. On a T2 diff that changes "
-    "app code you start it when the PR opens, so its file is read before the merge; it never holds a "
+    "app code you start it on the worker's local head once the worker reports, and post its file "
+    "when the PR is open; a push that waits for nothing else does not wait for it. It never holds a "
     "green PR longer than the card runs, and a tests-only or docs-only hit does not wait. On a one-way "
     "PR it goes to Hal with the T2 panel."
 )

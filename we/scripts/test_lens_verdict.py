@@ -1484,8 +1484,6 @@ def test_decide_turns_the_panel_green_and_a_later_change_makes_it_stale(repo):
     write_plan(repo, PLAN.replace("**Then** c", "**Then** c v4"))
     code, out, _ = run("check", vid)
     assert code == 1 and f"panel {vid}: stale" in out
-    code, _, err = run("decide", vid, "product", "--by", "product", "again")
-    assert code == 1 and "stale" in err
     assert red_round(repo)[0] == 1  # round 4: still capped, the old decision does not hold
     code, out, _ = run("check", vid)
     assert code == 1 and "lens product: red (BLOCKING a.py:1)" in out
@@ -1505,13 +1503,17 @@ def test_decide_from_a_lagging_checkout_records_on_the_plan_main_carries(repo):
     doc = json.loads(verdict_file(repo, vid).read_text())
     want = lv.subject_hash(PLAN.replace("**Then** c", "**Then** c v3"))
     assert doc["verdicts"]["product"]["decision"]["subject"] == want
-    bound = doc["bound_to"]["plan_blob"][:8]
-    write_plan(repo, PLAN.replace("**Then** c", "**Then** c v9"))
+    bound = doc["bound_to"]["plan_blob"]
+    v9 = PLAN.replace("**Then** c", "**Then** c v9")
+    write_plan(repo, v9)
     _git(repo, "add", "-A")
     _git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "v9")
     _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     code, _, err = run("decide", vid, "product", "--by", "product", "again")
-    assert code == 1 and f"bound to blob {bound}, origin/main has " in err
+    assert code == 0, err  # main moved on: the holder's lens is rebound, the panel is not
+    doc = json.loads(verdict_file(repo, vid).read_text())
+    assert doc["bound_to"]["plan_blob"] == bound
+    assert doc["verdicts"]["product"]["decision"]["subject"] == lv.subject_hash(v9)
 
 
 def test_two_checkouts_bind_one_plan_and_keep_its_decision(repo, tmp_path):
@@ -1572,6 +1574,66 @@ def test_decide_is_refused_within_the_cap_on_a_missing_lens_and_on_green_beside_
     code, _, err = run("decide", vid, "product", "--by", "nobody", "x")
     assert code == 1 and "no role key" in err
     assert run("decide", "t2-pr7", "product", "--by", "product", "x")[0] == 2
+
+
+def test_a_holder_rebinds_one_lens_of_a_stale_panel_within_the_cap(repo):
+    """The plan moved after a round-1 panel. Red arm: `decide` was refused ("within the round cap",
+    then "stale"), so a holder's finished reading waited for a whole new panel."""
+    write_plan(repo, PLAN)
+    vid = green_panel(repo)
+    was = json.loads(verdict_file(repo, vid).read_text())["bound_to"]
+    moved = PLAN.replace("**Then** c", "**Then** d").replace(
+        "## Out of scope", "## Fence\n\n- x\n\n## Out of scope"
+    )
+    write_plan(repo, moved)
+    code, out, _ = run("check", vid)
+    assert code == 1 and f"panel {vid}: stale" in out  # the agents' verdicts go stale
+    changed = f"panel {vid}: changed since {was['plan_blob'][:8]}: "
+    assert f"{changed}## Acceptance Criteria; ## Fence (added)" in out.splitlines()
+    code, out, err = run("decide", vid, "architecture", "--by", "architecture", "Still sound.")
+    assert code == 0, err
+    assert "lens architecture: green (confirmed by architecture: Still sound.)" in out
+    assert f"panel {vid}: still stale: product, acceptance" in out
+    assert out.splitlines()[-1] == f"panel {vid}: red"
+    assert run("check", vid)[0] == 1
+    doc = json.loads(verdict_file(repo, vid).read_text())
+    assert doc["bound_to"] == was  # the other lenses keep the subject they judged
+    assert "decision" not in doc["verdicts"]["product"]
+    line = json.loads(
+        (verdict_file(repo, vid).parent / "samples.jsonl").read_text().splitlines()[-1]
+    )
+    assert line["rebound_from"] == was["plan_blob"] != line["bound"]
+    assert line["subject"] == lv.subject_hash(moved)
+
+    for lens in ("product", "acceptance"):
+        assert run("decide", vid, lens, "--by", lens, "Read again.")[0] == 0
+    code, out, _ = run("check", vid)
+    assert code == 0 and out.splitlines()[-1] == f"panel {vid}: green (decided)", out
+    assert "stale" not in out
+    write_plan(repo, moved.replace("**Then** d", "**Then** e"))  # no decision outlives its subject
+    code, out, _ = run("check", vid)
+    assert code == 1 and f"panel {vid}: stale" in out
+
+
+def test_a_red_or_missing_lens_of_a_stale_panel(repo):
+    """A red lens is its holder's to decide; one nobody judged needs a panel."""
+    write_plan(repo, PLAN)
+    vid = f"ready-{KEY}"
+    assert run("plan", "ready", KEY)[0] == 0
+    assert run("write", vid, "product", stdin=answer(blocking()))[0] == 0
+    write_plan(repo, PLAN.replace("**Then** c", "**Then** d"))
+    code, out, err = run("decide", vid, "product", "--by", "product", "Fixed by this edit.")
+    assert code == 0, err
+    assert "lens product: green (decided by product: Fixed by this edit.)" in out
+    code, _, err = run("decide", vid, "acceptance", "--by", "acceptance", "x")
+    assert code == 1 and f"has no verdict and panel {vid} is stale: plan ready {KEY}" in err
+
+
+def test_changed_headings_name_repeats_removals_and_skip_fences_and_unjudged_parts():
+    old = "# P\n\n### AC\na\n### AC\nb\n## Gone\n```\n# no heading\n```\n## Updates Log\n- 1\n"
+    new = "# P\n\n### AC\na\n### AC\nc\n## Updates Log\n- 2\n"
+    assert lv.changed_headings(old, new) == ["### AC (2)", "## Gone (removed)"]
+    assert lv.changed_headings("---\na: 1\n---\n# P\n", "---\na: 2\n---\n# P\n") == ["(top)"]
 
 
 def test_a_decision_without_a_role_key_in_the_file_is_refused(repo):

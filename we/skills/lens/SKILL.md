@@ -42,6 +42,10 @@ On `… one holder confirms` (no red lens), the holder of the lens whose area th
 AC or scope change → the product lens, a schema, seam or endpoint change → architecture, an oracle-only change
 → acceptance. The runner names that holder and hands them the `decide` line; it never decides itself.
 
+**Plan moved after the panel** (`stale`), in any round: `LV check <id>` names the headings that changed. A holder
+who has read them runs the same `LV decide` and rebinds that one lens; the panel is green once every lens is
+decided on today's plan. Else start a fresh panel.
+
 An entry whose `agent` is not one this plugin ships (`we:lens-product`, `we:lens-architecture`,
 `we:lens-acceptance`, `we:lens-security`) is not dispatched: record it with `LV write <id> <lens> --failed "no agent <agent>"`.
 

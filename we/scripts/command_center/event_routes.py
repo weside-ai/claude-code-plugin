@@ -544,7 +544,18 @@ def prompt_line(row: dict[str, Any]) -> str:
         f"{what} · session {session_label(f.get('session'), f.get('sid'))}"
         + (f" · window {window}" if window else "")
         + f" · tool {tool_label(f.get('tool'))} · open since {hhmm}Z"
+        + (f" · waiting {waited(f['waited_min'])}" if is_repeat(row) else "")
     )
+
+
+def is_repeat(row: dict[str, Any]) -> bool:
+    """Whether the row reports an open prompt again (``event_sources.Round.repeat_due``)."""
+    return row.get("kind") == "permission_prompt" and "waited_min" in (row.get("fields") or {})
+
+
+def waited(minutes: Any) -> str:
+    hours, mins = divmod(_int(minutes), 60)
+    return f"{hours} h {mins} min" if hours else f"{mins} min"
 
 
 def push_suffix(row: dict[str, Any]) -> str:
