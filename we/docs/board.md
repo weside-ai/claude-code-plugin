@@ -705,7 +705,7 @@ adds. Every rule runs before any write; a refusal writes no row, calls no adapte
 
 | Verb | Rule as the script checks it | Refusal |
 |---|---|---|
-| `select <KEY> [--plan PATH] [--refiner]` | `ENTRY_RULES["selected"]`, in order: the plan on `risk.rules_from` after one fetch (default path `docs/plans/<KEY>-story.md` under `git rev-parse --show-toplevel`); with `--refiner` (a refiner selecting its own story) the story's epic plan on that ref, which must be approved (`status:` starting `approved`, the backlog rule's reading), hold the key on its `line:` and carry no `select: owner`, and the crew must not set `select.refiner: false`, else the product role selects (group `refiner`); the Ready gate's story checks on that blob, the plan-only tier, and, unless that tier is `T0` (no panel; the row and comment say `panel none (T0)`), a green `ready-<KEY>` lens verdict whose subject hash is that blob's (an edit of the excluded parts, such as the updates log or `status:`, keeps it, `lens_verdict.py` § Subject; green with carried warnings counts, § Carried warnings; above the round cap green through a holder's decision, § Round cap); the checkout's copy of the plan is never read, so a stale or missing one selects what main carries | `board.py select <KEY>: refused (plan on main\|refiner\|ready gate\|tier\|lenses)`, then the group's lines; a later group does not run |
+| `select <KEY> [--plan PATH] [--refiner]` | `ENTRY_RULES["selected"]`, in order: the plan on `risk.rules_from` after one fetch (default path `docs/plans/<KEY>-story.md` under `git rev-parse --show-toplevel`); with `--refiner` (a refiner selecting its own story) the story's epic plan on that ref, which must be approved (`status:` starting `approved`, the backlog rule's reading), hold the key on its `line:` and carry no `select: owner`, and the crew must not set `select.refiner: false`, else the product role selects (group `refiner`); without `--refiner` an epic plan that is not approved only prints `warning: epic <EPIC> is not approved (<file> status: <status>); selecting anyway`; the Ready gate's story checks on that blob, the plan-only tier, and, unless that tier is `T0` (no panel; the row and comment say `panel none (T0)`), a green `ready-<KEY>` lens verdict whose subject hash is that blob's (an edit of the excluded parts, such as the updates log or `status:`, keeps it, `lens_verdict.py` § Subject; green with carried warnings counts, § Carried warnings; above the round cap green through a holder's decision, § Round cap); the checkout's copy of the plan is never read, so a stale or missing one selects what main carries | `board.py select <KEY>: refused (plan on main\|refiner\|ready gate\|tier\|lenses)`, then the group's lines; a later group does not run |
 | `move <KEY> on_hold --reopen T` | a non-blank reopen trigger, kept in the row as `reopen` | `board.py move <KEY> <state>: refused: <reason>`, one line per failure |
 | `move <KEY> backlog --epic EPIC` | exactly one `*-epic.md` under `docs/plans/` names `EPIC` (`ticket:`, `epic:` or `linked_epics:`), and its `status:` starts `approved` | as above |
 | `move <KEY> selected` | always refused: `use board.py select` | as above |
@@ -858,7 +858,10 @@ per session and tool call, its line `permission prompt · session <name> · wind
 webhook of `events.push` (the poller itself, through the project's secret wrapper); the line then
 ends `· push`, or `· no push: <reason>` and the board gets one `gate` item. A prompt in the
 receiver's own session, or no running receiver, goes to the `machinery` member's tail, the
-coordinator's delta and the board. Nothing answers or approves the prompt; the human does, in that
+coordinator's delta and the board. A prompt still open 30 min after its line is reported again, then
+every 2 h, its line ending `· waiting <h> h <min> min`: only to the running session that started the waiting
+worker and to the coordinator's, never as a push, a board item or a delta row; once answered it is never
+reported again. Nothing answers or approves the prompt; the human does, in that
 session's window.
 
 ## Staging

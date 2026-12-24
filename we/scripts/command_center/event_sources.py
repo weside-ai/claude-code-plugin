@@ -117,6 +117,11 @@ wait_min}``)
     in one (``tmux list-panes``, read only), the tool's name and the waiting state, each a plain
     token or left out; a tool's input never. A sample without the wait closes the episode silently:
     an answered prompt, a prompt seen once (shorter than one interval) give no event.
+    While the episode stays open it is one more event ``REPEAT_FIRST_S`` (30 min) after that, then
+    every ``REPEAT_EVERY_S`` (2 h): same object, fields ``waited_min`` and ``starter_sid`` (the live
+    session that started the waiting worker, from the launcher's state file). A repeat goes to the
+    starter and the coordinator only (``event_poller.route``). A closed episode never repeats, also
+    when the same call waits again.
 ``poll_error``
     A ``gh``, ``git`` or ``kubectl`` failure, at most one per hour (the poller routes it to
     ``machinery`` unless ``routes`` says otherwise).
@@ -198,6 +203,8 @@ _REPO = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 PROD_TAG = r"^v\d+\.\d+\.\d+$"
 WAITING = ("permission prompt", "sandbox request", "dialog open", "input needed")
 SESSIONS_INTERVAL_S = 60
+REPEAT_FIRST_S = 30 * 60
+REPEAT_EVERY_S = 2 * 3600
 _SESSION_ID = re.compile(r"^[A-Za-z0-9-]{8,80}$")
 _SESSION_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _TOOL = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
@@ -1483,9 +1490,12 @@ class Round:
                 }
                 continue
             seen_key = f"prompt:{key}"
-            if seen_key in self.seen:
+            repeat = seen_key in self.seen
+            if repeat and not self.repeat_due(open_ep):
                 continue
             self.new(seen_key)
+            open_ep["told"] = self.now
+            open_ep["repeats"] = open_ep.get("repeats", -1) + 1
             if windows is None:
                 windows = self.tmux_windows()
             fields = {
@@ -1497,16 +1507,51 @@ class Round:
             window = window_label(self.window_of(row.get("pid"), windows))
             if window:
                 fields["window"] = window
+            if repeat:
+                fields["waited_min"] = int((self.now - open_ep["first"]) // 60)
+                starter = self.starter_of(str(row.get("name") or ""), sid, rows)
+                if starter:
+                    fields["starter_sid"] = starter
             # the fold object is the prompt: a new prompt of the same session is a new line
             self.emit(
                 "permission_prompt",
-                seen_key,
+                f"{seen_key}:r{open_ep['repeats']}" if repeat else seen_key,
                 f"prompt:{event_id(seen_key)}",
                 iso(open_ep["first"]),
                 **fields,
             )
         for sid in [s for s in episodes if s not in present]:
             del episodes[sid]
+
+    def repeat_due(self, open_ep: dict) -> bool:
+        """Whether a reported prompt that is still open is reported again now. An episode without
+        ``told`` was opened by a call that had been answered before: never."""
+        told = open_ep.get("told")
+        if told is None:
+            return False
+        wait = REPEAT_EVERY_S if open_ep.get("repeats") else REPEAT_FIRST_S
+        return self.now - told >= wait
+
+    def starter_of(self, name: str, sid: str, rows: list[dict]) -> str | None:
+        """The session id of the live session that started worker ``name`` (the launcher's
+        ``<name>.json``, ``worker_supervisor.py``): by its recorded id, else by its name, since a
+        restarted starter has a new id. None for a session no launcher started."""
+        if not _SESSION_NAME.match(name):
+            return None
+        home = Path(self.env.get("HOME") or Path.home())
+        folder = self.env.get("WE_WORKER_STATE_DIR") or home / ".claude" / "we-state" / "workers"
+        try:
+            doc = json.loads((Path(folder) / f"{name}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(doc, dict) or doc.get("session_id") not in (None, "", sid):
+            return None  # an older worker's file under the same name
+        live = [r for r in rows if _SESSION_ID.match(str(r.get("sessionId") or ""))]
+        for field_, want in (("sessionId", "starter_session"), ("name", "starter")):
+            for r in live:
+                if doc.get(want) and r.get(field_) == doc[want]:
+                    return str(r["sessionId"])
+        return None
 
     def prompt_key(self, sid: str, what: str, hit: tuple | None, open_ep: dict | None) -> str:
         """``<sessionId>:<tool_use id>``; without a readable transcript the open episode's

@@ -2463,6 +2463,23 @@ class TestSelectRefiner:
         land(root)
         assert act(moving, "select", KEY, adapter=fake()) == 0, capsys.readouterr().err
 
+    def test_a_plain_select_under_a_draft_epic_prints_one_line_and_goes_on(self, moving, capsys):
+        root = moving / "work"
+        line = (
+            "warning: epic PROJ-1 is not approved (PROJ-1-epic.md status: draft); selecting anyway"
+        )
+        green_lenses(moving)
+        self.epic(root, "status: approved", "status: draft")
+        land(root)
+        assert act(moving, "select", KEY, adapter=fake()) == 0
+        assert capsys.readouterr().err.splitlines().count(line) == 1
+        assert transitions(moving)[-1]["to"] == "selected"
+
+    def test_a_plain_select_under_an_approved_epic_prints_no_epic_line(self, moving, capsys):
+        green_lenses(moving)
+        assert act(moving, "select", KEY, adapter=fake()) == 0
+        assert "is not approved" not in capsys.readouterr().err
+
 
 class TestSelectLenses:
     @pytest.fixture(autouse=True)

@@ -400,6 +400,43 @@ def test_permission_prompt_line(short_tmp, monkeypatch):
         inbox.close()
 
 
+def test_a_repeat_reaches_the_starter_while_open_and_nobody_once_answered(short_tmp, monkeypatch):
+    """The master that started the waiting worker (no member, no role) gets the repeat as a line,
+    also under a digest route; one answered before the tail read it, or read late, goes nowhere."""
+    route = {**ter.PROMPT_ROUTE, "mode": "digest"}
+    root = ter.project(short_tmp, {"permission_prompt": route})
+    folder = short_tmp / "events"
+    clock = Clock()
+    inbox = FakeInbox(short_tmp / "m.sock")
+    try:
+        tail = et.Tail(root, folder, inbox.path, TOKEN, None, [], session_id="m", clock=clock)
+        tail.write_presence()
+
+        def repeat(seq: int, call: str) -> dict:
+            fields = {"session": "w", "sid": "s-worker", "tool": "Bash"}
+            fields.update(waiting="permission prompt", waited_min=31)
+            obj = f"prompt:{es.event_id(f'prompt:{call}')}"
+            out = row(seq, "permission_prompt", obj, tail.key, "starter", **fields)
+            return {**out, "observed_at": es.iso(clock.t), "source_at": "2026-11-20T12:00:00Z"}
+
+        ep.write_json(folder / "state.json", {"prompts": {"s-worker": {"key": "open"}}})
+        address(folder, [repeat(1, "open"), repeat(2, "answered")])
+        assert tail.cycle() == 1
+        clock.t += 3600
+        late = {**repeat(3, "open"), "observed_at": es.iso(clock.t - 600)}
+        address(folder, [late])
+        ep.write_json(folder / "state.json", {"prompts": {}})
+        address(folder, [repeat(4, "open")])
+        assert tail.cycle() == 0
+        assert user_lines(inbox) == [
+            "permission prompt · session w · tool Bash · open since 12:00Z · waiting 31 min"
+        ]
+        reasons = [r["reason"] for r in ep.read_rows(folder / "ledger.jsonl")]
+        assert reasons == ["delivered", "answered", "answered", "answered"]
+    finally:
+        inbox.close()
+
+
 def test_a_master_tail_without_a_member_receives_rows_addressed_to_its_session(
     short_tmp, monkeypatch
 ):

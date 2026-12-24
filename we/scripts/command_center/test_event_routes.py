@@ -437,6 +437,49 @@ def test_permission_prompt_render(tmp_path):
     )
 
 
+def repeat_event(tmp: Path, starter: str | None = "sid-lead") -> es.Event:
+    ev = prompt_event(tmp=tmp)
+    more = {"waited_min": 31, **({"starter_sid": starter} if starter else {})}
+    return es.Event(ev.kind, ev.key + ":r1", ev.object, ev.source_at, {**ev.fields, **more})
+
+
+def test_a_repeat_goes_to_the_starter_and_the_coordinator_only(tmp_path, monkeypatch):
+    """Never the phone, the board, the delta or the route's other targets."""
+    ev = repeat_event(tmp_path / "home")
+    route = {**PROMPT_ROUTE, "to": ["coordinator", "machinery"]}
+    root = project(tmp_path, {"permission_prompt": route})
+    folder = tmp_path / "events"
+    presence_of(folder, "kiska-1", "kiska")
+    presence_of(folder, "samu-1", "samu", SAMU_SID)
+    presence_of(folder, "lead-1", None, "sid-lead")
+    posts: list = []
+    monkeypatch.setattr(ep.Poller, "push", lambda *a: posts.append(a) or "sent")
+    now = [NOW]
+    p = poller(tmp_path, root, [ev], monkeypatch, clock=lambda: now[0])
+    p.round()
+    [row] = rows(folder, "events.jsonl")
+    assert row["to"] == [
+        {"session": "lead-1", "as": "starter"},
+        {"session": "samu-1", "as": "coordinator"},
+    ]
+    assert event_routes.render(row).endswith("open since 11:59Z · waiting 31 min")
+    now[0] += 3600  # nobody took it: a repeat is dropped, never kept for a later reader
+    p.round()
+    assert (posts, news_calls(p), rows(folder, "delta.jsonl")) == ([], [], [])
+
+
+@pytest.mark.parametrize("routed", [True, False])
+def test_a_repeat_without_a_receiver_or_a_route_is_silent(tmp_path, monkeypatch, routed):
+    root = project(tmp_path, {"permission_prompt": PROMPT_ROUTE} if routed else {})
+    folder = tmp_path / "events"
+    presence_of(folder, "samu-1", "smoke" if routed else "samu")
+    monkeypatch.setattr(ep.Poller, "push", lambda *_a: pytest.fail("a repeat was pushed"))
+    p = poller(tmp_path, root, [repeat_event(tmp_path / "home", None)], monkeypatch)
+    p.round()
+    [row] = rows(folder, "events.jsonl")
+    assert (row["to"], rows(folder, "delta.jsonl"), news_calls(p)) == ([], [], [])
+
+
 class Hook(http.server.BaseHTTPRequestHandler):
     status = 200
     bodies: ClassVar[list] = []

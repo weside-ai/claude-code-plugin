@@ -28,9 +28,9 @@ Usage:
                                                  after its line (the exit stays 0)
   lens_verdict.py write ID LENS --failed REASON  record the lens red without findings
   lens_verdict.py decide ID LENS --by ROLE TEXT  the lens holder's one-sentence decision on a
-                                                 panel above the round cap (see Round cap);
-                                                 refuses, naming both blobs, when today's plan
-                                                 is not the panel's subject
+                                                 panel above the round cap (see Round cap), or on
+                                                 a stale Ready panel in any round: it rebinds that
+                                                 one lens to today's plan (see Rebound lens)
   lens_verdict.py check ID                       one line per lens and the panel; exit 0 only green
                                                  (a Ready plan neither here nor on origin/main
                                                  is read on every branch and worktree holding
@@ -106,15 +106,25 @@ on, kept by every later capped round), prints the standing findings and the line
 lens holder decides`` (or, when every lens was green, ``round cap: changed after the last round;
 one holder confirms``) and exits 1. ``decide ID LENS --by ROLE "<one sentence>"`` records the
 holder's decision on that lens for today's subject hash: ``ROLE`` is a role key, the lens's own
-when the lens key is one (a crew member's name stands for the one role it holds); refused within the cap, on a panel whose subject is not today's plan (``decide_binding``), on a lens without a verdict
-(record it with ``write --failed``), and on a green lens while another is red. A decided lens
+when the lens key is one (a crew member's name stands for the one role it holds); refused within the cap, on a lens without a verdict
+(record it with ``write --failed``), and on a green lens while another is red; a stale panel: see Rebound lens. A decided lens
 prints ``lens <lens>: green (decided by <role>: <sentence>)`` (``confirmed`` on a green one); a
 lens green from the earlier round prints ``green (judged round N @ <blob>, round cap)``. A capped
-panel is green only when at least one decision names today's subject hash; a decision never holds
+panel on today's subject is green only when at least one decision names today's subject hash; a decision never holds
 for a later subject, so the next plan change makes the panel stale and, after ``plan ready``, red
 until a holder decides again. ``decide`` appends ``kind: "decision"`` to ``samples.jsonl`` (``id``,
-``lens``, ``bound``, ``subject``, ``round``, ``by``, ``sentence``, ``at``); ``rounds`` lists it,
+``lens``, ``bound``, ``subject``, ``round``, ``by``, ``sentence``, ``at``, and ``rebound_from`` on a
+stale panel); ``rounds`` lists it,
 and ``check_ready`` returns the decisions for the board's Selected row (``decided``).
+
+Rebound lens (Ready only): the plan moved after the panel ran. Each lens agent's verdict is stale as
+before, but the holder who read the new plan need not wait for a new panel: ``decide`` rebinds that
+one lens, within the round cap too, a green lens included. ``bound_to`` stays the old subject (the
+other lenses were given on it), the decision's ``subject`` is the new one, and its log line carries
+both blobs (``rebound_from``, ``bound``). ``check`` prints the plan's headings that changed since the
+bound subject (``changed_headings``) and the lenses still stale; the panel is green once every
+expected lens is decided on today's subject. A lens without a verdict was never judged and needs
+``plan ready``; so does a plan ``decide`` cannot read (``decide_binding``).
 
 Carried warnings (Ready only, crew ``ready_panel.warning_ok_after_rounds`` = N; an N above
 ``ready_panel.max_rounds`` never carries, since no lens runs there and the holder decides, see
@@ -159,8 +169,8 @@ computed on every ``check``; nothing is written.
 
 No skip, no override: no field can skip, confirm, waive or lift anything; ``skip``, ``override``,
 ``one_way``, ``go`` and every other unknown key are refused. A red panel turns green only through a
-fresh panel on a new subject or head, or above the round cap through a holder's recorded
-decision bound to the subject hash; a green T2 panel is carried only as above. Any session
+fresh panel on a new subject or head, or above the round cap or on a stale panel through a
+holder's recorded decision bound to the subject hash; a green T2 panel is carried only as above. Any session
 can write this file, so it gates only the move to Selected; no merge reads it.
 
 Panel comment (T2): ``post`` puts the panel's state on GitHub as the owner's input on a one-way PR,
@@ -409,6 +419,35 @@ def subject_hash(text: str) -> str:
     return hashlib.sha256(subject_text(text).encode("utf-8")).hexdigest()
 
 
+def _sections(text: str) -> dict[str, str]:
+    """The judged part of a plan by heading: the lines under each heading outside a code fence, up
+    to the next one of any level; ``(top)`` holds what comes before the first (the frontmatter
+    included). A heading that repeats counts on (``### Phase (2)``)."""
+    out: dict[str, str] = {}
+    name, body, fenced = "(top)", [], False
+    for line in [*subject_text(text).split("\n"), None]:
+        if line is not None and line.startswith("```"):
+            fenced = not fenced
+        if line is not None and (fenced or not re.match(r"#{1,6} ", line)):
+            body.append(line.rstrip())
+            continue
+        out[name] = "\n".join(body).strip()
+        if line is not None:
+            title = _CONTROL.sub("", line).strip()[:120]
+            name, n, body = title, 2, []
+            while name in out:
+                name, n = f"{title} ({n})", n + 1
+    return out
+
+
+def changed_headings(old: str, new: str) -> list[str]:
+    """The headings whose own lines differ between two plan texts, in the new plan's order, then
+    the removed ones; an added or removed heading says so."""
+    was, is_ = _sections(old), _sections(new)
+    out = [h if h in was else f"{h} (added)" for h in is_ if was.get(h) != is_[h]]
+    return out + [f"{h} (removed)" for h in was if h not in is_]
+
+
 def _blob_text(root: Path, blob: str) -> str | None:
     """A plan blob's text: the copy beside the verdict files (``<we-lens>/plans/<blob>.md``),
     else the object store; None when neither holds it."""
@@ -425,6 +464,18 @@ def _blob_text(root: Path, blob: str) -> str | None:
         check=False,
     )
     return out.stdout if out.returncode == 0 else None
+
+
+def _judged_text(root: Path, subject: str, rel: str | None, blob: str) -> str:
+    """The plan text a new panel judges. An uncommitted plan is in no object store, so its text is
+    kept beside the verdict files: `check` names later what changed since."""
+    text = _blob_text(root, blob)
+    if text is None:
+        text = plan_path(root, subject, rel).read_text(encoding="utf-8")
+        copy = verdict_dir(root) / "plans" / f"{blob}.md"
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_text(text, encoding="utf-8")
+    return text
 
 
 def bound_subject(root: Path, bound: dict[str, str]) -> str | None:
@@ -842,9 +893,7 @@ def plan(root: Path, kind: str, subject: str, plan_arg: str | None = None) -> di
     path = verdict_dir(root) / f"{vid}.json"
     t2 = None
     if kind == "ready":
-        text = _blob_text(root, bound["plan_blob"])
-        if text is None:
-            text = plan_path(root, subject, rel).read_text(encoding="utf-8")
+        text = _judged_text(root, subject, rel, bound["plan_blob"])
         chosen, t2 = ready_lenses_for(root, crew_path, crew, text)
         here = plan_path(root, subject, rel)
         if here.is_file() and subject_hash(here.read_text(encoding="utf-8")) != subject_hash(text):
@@ -1244,29 +1293,22 @@ def _role_key(root: Path, by: str) -> str:
 
 
 def decide_binding(root: Path, vid: str, subject: str, doc: dict[str, Any]) -> dict[str, str]:
-    """The plan state a decision is recorded on: today's plan (``current_binding``) when its
-    subject is the panel's. Else refused, naming the blob the panel is bound to and the one compared."""
-    bound = doc["bound_to"]
+    """The plan state a decision is recorded on: today's plan (``current_binding``), whether or
+    not the panel is bound to it. Refused where no plan can be read."""
     try:
-        now = current_binding(root, "ready", subject, doc.get("plan"))
+        return current_binding(root, "ready", subject, doc.get("plan"))
     except PlanMissingError:
-        now = None
-    if now is not None and same_subject(root, "ready", now, bound):
-        return now
-    rel = plan_path(root, subject, doc.get("plan")).relative_to(root).as_posix()
-    where = PLAN_FALLBACK_REF if now and _origin_blob(root, rel) else "this checkout"
-    seen = f"{where} has {now['plan_blob'][:8]}" if now else None
-    raise RefusedError(
-        f"decide: panel {vid} is stale: bound to blob {bound['plan_blob'][:8]}, "
-        + (seen or f"no plan here nor on {PLAN_FALLBACK_REF}")
-        + f"; run plan ready {subject} first"
-    )
+        raise RefusedError(
+            f"decide: panel {vid} is bound to blob {doc['bound_to']['plan_blob'][:8]}, no plan here "
+            f"nor on {PLAN_FALLBACK_REF}: decide from the checkout that holds it"
+        ) from None
 
 
 def decide(
     root: Path, vid: str, lens: str, by: str, sentence: str, now: str | None = None
 ) -> dict[str, Any]:
-    """Record the lens holder's decision on a panel above the round cap (see Round cap)."""
+    """Record the lens holder's decision on a panel above the round cap (see Round cap) or on a
+    stale one, where it rebinds that lens alone (see Rebound lens)."""
     kind, subject = parse_id(vid)
     if kind != "ready":
         raise UnusableError(f"decide: {vid} is no Ready panel (ready-<KEY>)")
@@ -1282,25 +1324,32 @@ def decide(
         doc = read_file(path)
         if lens not in doc["expected"]:
             raise RefusedError(f"lens {lens}: not expected in panel {vid}")
-        if "capped_from" not in doc:
+        now_bound = decide_binding(root, vid, subject, doc)
+        was = doc["bound_to"]
+        stale = not same_subject(root, kind, now_bound, was)
+        if "capped_from" not in doc and not stale:
             round_ = panel_round(vdir, doc)[0]
             raise RefusedError(
                 f"decide: panel {vid} is in round {round_}, within the round cap: the lenses judge"
             )
-        now_bound = decide_binding(root, vid, subject, doc)
         v = doc["verdicts"].get(lens)
+        if v is None and stale:
+            raise RefusedError(
+                f"decide: lens {lens} has no verdict and panel {vid} is stale: plan ready {subject}"
+            )
         if v is None:
             raise RefusedError(
                 f"decide: lens {lens} has no verdict: record it first"
                 f' (lens_verdict.py write {vid} {lens} --failed "<why>")'
             )
         red = [k for k in doc["expected"] if doc["verdicts"].get(k, {}).get("verdict") != "green"]
-        if v["verdict"] == "green" and red:
+        if v["verdict"] == "green" and red and not stale:
             raise RefusedError(
                 f"decide: lens {lens} is green; the red lenses decide: {', '.join(red)}"
             )
         _upgrade(root, kind, doc)
-        doc["bound_to"] = now_bound
+        if not stale:
+            doc["bound_to"] = now_bound
         subject_now = now_bound["plan_subject"]
         at = now or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         v["decision"] = {"by": by, "sentence": text, "subject": subject_now, "at": at}
@@ -1317,6 +1366,7 @@ def decide(
                 "by": by,
                 "sentence": text,
                 "at": at,
+                **({"rebound_from": was["plan_blob"]} if stale else {}),
             },
         )
     return v["decision"]
@@ -1554,10 +1604,12 @@ def _check(  # noqa: PLR0912, PLR0915
         green = False  # a capped subject stands on at least one holder's decision for it
         lines.append(f"panel {vid}: {CAP_LINE if red_lenses else CONFIRM_LINE}")
     carried_from = None
-    if stale:
-        rows, carried_from = _stale_rows(
-            root, vid, doc["bound_to"], now, kind == "t2" and green, git, timeout
-        )
+    if stale and kind == "ready":
+        held = {d["lens"] for d in decided}
+        lines[stale_at:stale_at] = _rebound_rows(root, vid, doc, now, held)
+        green = held == set(doc["expected"])
+    elif stale:
+        rows, carried_from = _stale_rows(root, vid, doc["bound_to"], now, green, git, timeout)
         green = green and carried_from is not None
         lines[stale_at:stale_at] = rows
     if not green:
@@ -1571,6 +1623,35 @@ def _check(  # noqa: PLR0912, PLR0915
 # --- the carried T2 panel --------------------------------------------------------------------
 
 
+def _rebound_rows(
+    root: Path, vid: str, doc: dict[str, Any], now: dict[str, str], held: set[str]
+) -> list[str]:
+    """The lines of a Ready panel whose plan moved (see Rebound lens): stale, unless a holder
+    decided every lens (``held``) on today's subject, and the headings that changed."""
+    was, is_ = doc["bound_to"]["plan_blob"], now["plan_blob"]
+    open_ = [lens for lens in doc["expected"] if lens not in held]
+    if open_:
+        rows = [f"panel {vid}: stale (bound to {was[:8]}, now {is_[:8]})"]
+    else:
+        rows = [f"panel {vid}: every lens rebound from {was[:8]} to {is_[:8]} by its holder"]
+    if held and open_:
+        rows.append(
+            f"panel {vid}: still stale: {', '.join(open_)} (each holder decides, or plan ready)"
+        )
+    old, new = _blob_text(root, was), _blob_text(root, is_)
+    if new is None:  # a plan main does not carry: its blob is in no object store yet
+        path = plan_path(root, doc["subject"], doc.get("plan"))
+        if path.is_file() and _git(root, "hash-object", str(path)) == is_:
+            new = path.read_text(encoding="utf-8")
+    if old is None or new is None:
+        rows.append(f"panel {vid}: changed headings unknown (a plan blob is not readable here)")
+    else:
+        rows.append(
+            f"panel {vid}: changed since {was[:8]}: {'; '.join(changed_headings(old, new))}"
+        )
+    return rows
+
+
 def _stale_rows(
     root: Path,
     vid: str,
@@ -1580,7 +1661,7 @@ def _stale_rows(
     git: risk_runner.Git | None = None,
     timeout: float | None = None,
 ) -> tuple[list[str], str | None]:
-    """The lines of a moved binding and the head a green T2 panel was carried from, else None."""
+    """The lines of a moved T2 head and the head a green panel was carried from, else None."""
     was, is_ = next(iter(bound.values())), next(iter(now.values()))
     stale = f"panel {vid}: stale (bound to {was[:8]}, now {is_[:8]})"
     if not may_carry:

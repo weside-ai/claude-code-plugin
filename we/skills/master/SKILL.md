@@ -181,7 +181,7 @@ Contract: ${CLAUDE_PLUGIN_ROOT}/references/worker-dispatch.md § Dev-only worker
 [Needs: ticketing]   (only when the ticket has comments newer than the plan's approval: without it the worker starts without the ticketing tools)
 Traps: ${CLAUDE_PLUGIN_ROOT}/references/session-traps.md (stash, HEAD after commit, watcher exit 0, gate lock).
 Tests: <test_discipline from .weside/config.json, spelled out; absent → tests after the code, same change>.
-Gates: the changed and affected test files, each by path, no -n/xdist; never a directory sweep (CI judges the rest); [critical chunk: run <integration suite> against <database>].
+Gates: the changed and affected test files: <the repo's test selector command, where its rules name one; else each file by path>, no -n/xdist; never a directory sweep; [critical chunk: run <integration suite> against <database>].
 [Code graph: graphify affected "<symbol>" …]   (only when tools.graphify is true and the chunk changes a symbol called from outside its file)
 Repo constraints: <generated artifacts to regenerate and commit; baselines you leave alone>.
 Tools: read with the Read tool, search with `rg <pattern> <abs path>` through Bash (a `we-worker` session has no Grep or Glob tool); never `cd <dir> && …` or `cat`.
@@ -287,9 +287,9 @@ A worker briefed `PR owner: worker` runs steps 2–3 and its fix rounds; you act
     `refused: head moved` → run it again on the new head; any other line → report it.
   - A code PR with a `plan: waits for <docs PR> and Selected` line (§ Build) is armed only once that
     docs PR merged and the story is Selected and pulled; no check holds it until then.
-  - **Card hit** (and every one-way PR): start the security card review on the head when the PR
-    opens, per `references/worker-dispatch.md` § Card worker; it writes its verdict to a file, you post it
-    unchanged. It is input for the people who read the PR, not a condition of the arm.
+  - **Card hit** (and every one-way PR): start the security card review on the worker's local head once
+    the worker reports, per `references/worker-dispatch.md` § Card worker, and push without waiting for it: a fix it
+    asks for then often rides in the first push. It writes its verdict to a file, you post it unchanged when the PR is open. It is input for the people who read the PR, not a condition of the arm.
   - **One-way:** post the T2 panel and the card verdict, then post the merge question yourself with
     the PR link, the class and both verdicts:
     `board.py ask --cause merge-go --pr <url> --one-way <class>`. On the yes it passes back with the
@@ -300,9 +300,7 @@ A worker briefed `PR owner: worker` runs steps 2–3 and its fix rounds; you act
     (`--codex-finding <link> --codex-reason <why>`): the yes posts the skip on the PR
     (`docs/board.md` § Answers given in a chat). `arm_pr.sh` checks no board line: it names the class on its output and in a PR comment, and refuses it
     only to a worker, so the yes is yours to wait for.
-  - Drafts: `/we:pr` step 4; a draft is no merge brake. Non-destructive migrations auto-merge serially
-    (owner 03.10.2026): the second PR arms only after the first landed, merging `origin/<default>`,
-    checking for one migration head, and pushing first. A fix round on an armed PR starts with
+  - Drafts: `/we:pr` step 4; a draft is no merge brake. The order of migration PRs is the repo's git rule's. A fix round on an armed PR starts with
     `gh pr merge <PR> --disable-auto` and its worker with `launch --utility`
     (`references/worker-dispatch.md` § Worker launch backend).
 - **Auto retro** when `/we:merged` § 3 says so, dispatched per

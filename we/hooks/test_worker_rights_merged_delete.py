@@ -3,6 +3,7 @@ against a local bare origin and a fake `gh pr list`."""
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -117,7 +118,7 @@ def test_a_merged_branch_passes_from_a_main_checkout(repo):
         (f"{PUSH} --delete feat/done", {"FAKE_GH_OPEN": '{"feat/done": [12]}'}, "open PR #12"),
         (f"{PUSH} --delete feat/done", {"FAKE_GH_FAIL": "1"}, "could not be read"),
         (f"{PUSH} --delete feat/done feat/open", {}, "feat/open ("),  # one of two unmerged
-        (f"{PUSH} --delete feat/gone", {}, "origin/feat/gone is unknown"),
+        (f"{PUSH} --delete feat/gone feat/open", {}, "feat/open ("),  # gone, and one unmerged
         (f"{PUSH} --delete --force feat/done", {}, "without --force"),
         (f"{PUSH} feat/mine :feat/done", {}, "feat/mine is no deletion"),
         ("git push upstream --delete feat/done", {}, "remote origin"),
@@ -152,3 +153,54 @@ def test_the_settings_carry_no_deletion_deny_rule():
     """A merged branch passes, so the permission layer must not deny what the gate allows."""
     rules = wr.never_rules()
     assert not [r for r in rules if "push" in r and ("--del" in r or " -d " in r or " :" in r)]
+
+
+def _forget(repo, *branches):
+    for b in branches:
+        _git(repo, "update-ref", "-d", f"refs/remotes/origin/{b}")
+
+
+def test_a_branch_gone_from_origin_passes_and_is_said(repo, tmp_path):
+    """90 of 215 denials hit a branch the merge had already deleted, known here or not."""
+    assert never(repo, f"{PUSH} --delete feat/gone") is None
+    assert wr.NOTES == ["already deleted on origin: feat/gone"]
+    _git(tmp_path / "origin.git", "branch", "-D", "feat/open")  # still tracked in this checkout
+    assert never(repo, f"{PUSH} --delete feat/open feat/done") is None
+    assert wr.NOTES == ["already deleted on origin: feat/open"]
+    assert never(repo, "git status") is None and wr.NOTES == []
+
+
+def test_the_hook_says_already_deleted_without_deciding(repo):
+    payload = {
+        "tool_name": "Bash",
+        "hook_event_name": "PreToolUse",
+        "cwd": str(repo),
+        "tool_input": {"command": f"{PUSH} --delete feat/gone"},
+    }
+    out = subprocess.run(
+        [sys.executable, str(Path(__file__).with_name("worker_rights_gate.py"))],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, "WE_ROLE": "worker"},
+    ).stdout
+    assert json.loads(out)["hookSpecificOutput"] == {
+        "hookEventName": "PreToolUse",
+        "additionalContext": "already deleted on origin: feat/gone",
+    }
+
+
+def test_a_branch_unknown_here_is_fetched_and_judged(repo, monkeypatch):
+    _forget(repo, "feat/done", "feat/open", "feat/stale")
+    assert never(repo, f"{PUSH} --delete feat/done") is None and wr.NOTES == []
+    for branch in ("feat/open", "feat/stale"):
+        assert "is not merged into origin/main" in never(repo, f"{PUSH} --delete {branch}")
+    _forget(repo, "feat/done")
+    monkeypatch.setenv("FAKE_GH_OPEN", '{"feat/done": [12]}')
+    assert "open PR #12" in never(repo, f"{PUSH} --delete feat/done")
+
+
+def test_an_unreadable_origin_still_refuses(repo, tmp_path):
+    (tmp_path / "origin.git").rename(tmp_path / "away.git")
+    assert "git ls-remote origin failed" in never(repo, f"{PUSH} --delete feat/gone")

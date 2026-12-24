@@ -900,6 +900,50 @@ def test_session_waiting_once(tmp_path):
     assert found == []
 
 
+def started_by(env: dict, name: str, **fields) -> None:
+    folder = Path(env["HOME"]) / ".claude" / "we-state" / "workers"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{name}.json").write_text(json.dumps({"name": name, **fields}))
+
+
+def test_an_open_prompt_is_reported_again_until_it_is_answered(tmp_path):
+    """Two standstills of 3 h 19 min and 11 h followed one single line: still open, it comes again
+    30 min after it, then every 2 h; answered, never, also when the same call waits again."""
+    env, state = prompt_home(tmp_path), {}
+    started_by(env, "rust", starter="Samu", starter_session="an-older-session-id", session_id=RUST)
+    found = []
+    for minute in range(5 * 60):
+        found += [(minute, e) for e in sample(env, state, "rust_waiting", T0 + 60 * minute)]
+    assert [m for m, _ in found] == [1, 31, 151, 271]
+    assert [e.fields.get("waited_min") for _, e in found] == [None, 31, 151, 271]
+    first, again = found[0][1], found[1][1]
+    assert again.object == first.object and again.source_at == first.source_at
+    assert len({e.key for _, e in found}) == 4
+    assert "starter_sid" not in first.fields
+    assert again.fields["starter_sid"] == "33333333-aaaa-4bbb-8ccc-000000000003"  # by its name
+    assert event_routes.render(found[2][1].row(es.iso(T0), True)).endswith(
+        "open since 12:00Z · waiting 2 h 31 min"
+    )
+    t = T0 + 5 * 3600
+    assert sample(env, state, "all_idle", t) == []  # answered
+    for minute in range(1, 200):
+        assert sample(env, state, "rust_waiting", t + 60 * minute) == []
+
+
+def test_the_starter_of_a_waiting_session(tmp_path):
+    env = prompt_home(tmp_path)
+    rows = SAMPLES["rust_waiting"]
+    rnd = es.Round({}, {}, T0, env=env)
+    assert rnd.starter_of("rust", RUST, rows) is None  # no launcher started it
+    started_by(env, "rust", starter="gone", starter_session=SMOKE, session_id=RUST)
+    assert rnd.starter_of("rust", RUST, rows) == SMOKE
+    started_by(env, "rust", starter="gone", starter_session="gone", session_id=RUST)
+    assert rnd.starter_of("rust", RUST, rows) is None
+    started_by(env, "rust", starter="Samu", session_id="an-older-worker")
+    assert rnd.starter_of("rust", RUST, rows) is None
+    assert rnd.starter_of("../rust", RUST, rows) is None
+
+
 def test_a_call_further_back_than_one_chunk_is_still_found(tmp_path):
     """The reader starts with the last 256 KiB and widens until it finds a call: a call followed
     by more than one chunk of plain text lines is the pending one."""

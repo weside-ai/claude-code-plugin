@@ -3648,9 +3648,11 @@ def _epics_on_ref(root, ref, epic):
 def rule_refiner(m):
     """`select --refiner`: a refiner selects its own story only when the story's epic plan on
     `risk.rules_from` is approved (`epic_approved`), its `line:` holds the key and it carries no
-    `select: owner`; every other case is the product role's select. The story's `epic:` comes from
+    `select: owner`; every other case is the product role's select, which only gets a printed line when
+    the epic plan is not approved (`_draft_epic`). The story's `epic:` comes from
     the plan blob `plan on main` fixed, never from the checkout."""
     if not getattr(m.args, "refiner", False):
+        m.warnings += _draft_epic(m)
         return []
     reason = _off_line(m)
     if reason is None:
@@ -3659,16 +3661,36 @@ def rule_refiner(m):
     return [f"{reason}; product ({owner}) selects" if owner else f"{reason}; product selects"]
 
 
-def _off_line(m):
-    """Why the product role selects this story instead of its refiner, None when the refiner may."""
-    if (m.crew.get("select") or {}).get("refiner") is False:
-        return "the crew sets `select.refiner: false`"
+def _epic_plans(m):
+    """(ref, epic, hits) of the story: its `epic:` in the plan blob on main ("" without one) and the
+    epic plans on `risk.rules_from` naming it (`_epics_on_ref`)."""
     ref = str((m.crew.get("risk") or {}).get("rules_from") or "origin/main")
     story = _show(m.root, str(m.selected.get("plan") or "")) or ""
     epic = ready_gate.frontmatter(story).get("epic", "").strip()
     if not epic or epic == "null":
+        return ref, "", []
+    return ref, epic, _epics_on_ref(m.root, ref, epic)
+
+
+def _draft_epic(m):
+    """The hint of a plain `select` whose epic plan is not approved, one line per plan; it only
+    prints, the product role selects ahead of an approval on purpose or sees that it forgot one."""
+    _ref, epic, hits = _epic_plans(m)
+    found = [(name, ready_gate.frontmatter(text).get("status", "")) for name, text in hits]
+    return [
+        f"warning: epic {epic} is not approved ({name} status: {status or 'none'}); selecting anyway"
+        for name, status in found
+        if not epic_approved(status)
+    ]
+
+
+def _off_line(m):
+    """Why the product role selects this story instead of its refiner, None when the refiner may."""
+    if (m.crew.get("select") or {}).get("refiner") is False:
+        return "the crew sets `select.refiner: false`"
+    ref, epic, hits = _epic_plans(m)
+    if not epic:
         return f"{m.key} names no `epic:`"
-    hits = _epics_on_ref(m.root, ref, epic)
     if len(hits) != 1:
         found = " and ".join(name for name, _ in hits) or "none"
         return f"no single epic plan on {ref} names {epic} ({found})"

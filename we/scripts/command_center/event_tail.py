@@ -26,6 +26,9 @@ Per cycle (15 s)
     - a kind the current ``events:`` block does not route to one of the member's roles (or to the
       member, or to ``epic_master``; a damage row also as ``coordinator``, an escalated open prompt
       also as ``machinery``) → ledger row ``not routed``, no line;
+    - a repeat of an open prompt that is answered by now (``answered``: the poller's episode is
+      gone, or the row is older than ``REPEAT_KEEP_S``) → ledger row ``answered``, no line; one still open
+      goes out as a line to the ``starter`` or the coordinator, never into a digest;
     - the same kind and object delivered within ``fold_s`` → ledger row ``folded``, no line;
     - a ``digest`` route → kept; once an hour all kept lines go as one line;
     - else one line (``event_routes.render``) into the socket, then the ledger row, then the
@@ -63,12 +66,13 @@ sys.path.insert(0, str(HERE.parent))
 import crew as crew_mod  # noqa: E402
 import event_poller as ep  # noqa: E402
 import event_routes as routes_mod  # noqa: E402
-from event_sources import iso  # noqa: E402
+from event_sources import epoch, event_id, iso  # noqa: E402
 from worker_supervisor import deliver  # noqa: E402
 
 CYCLE_S = 15
 DIGEST_S = 3600
 FOLD_KEEP = 200
+REPEAT_KEEP_S = 300
 
 
 def socket_key(socket_path: str) -> str:
@@ -182,9 +186,20 @@ class Tail:
         if row.get("escalated") and row.get("kind") in ep.SELF_SKIP_KINDS:
             allowed |= {"coordinator", "machinery"}  # an open prompt nobody else receives
         mine = set(self.roles) | {self.member} - {None}
+        if routes_mod.is_repeat(row):  # addressed by session id, whoever the starter is
+            return bool(allowed) and bool({"starter", "coordinator"} & set(as_roles))
         if self.member is None:  # epic_master reaches only a master's tail
             mine.add(routes_mod.EPIC_MASTER)
         return bool(allowed & mine & set(as_roles))
+
+    def answered(self, row: dict, now: float) -> bool:
+        """Whether the prompt a repeat names is no longer open, by the poller's last sample."""
+        at = epoch(row.get("observed_at"))
+        if at is None or now - at > REPEAT_KEEP_S:
+            return True
+        prompts = (ep.read_json(self.dir / "state.json", None) or {}).get("prompts") or {}
+        episode = prompts.get((row.get("fields") or {}).get("sid")) or {}
+        return row.get("object") != f"prompt:{event_id('prompt:' + str(episode.get('key')))}"
 
     def _send(self, text: str) -> None:
         try:
@@ -236,9 +251,13 @@ class Tail:
         fkey = f"{row.get('kind')}|{row.get('object')}"
         if not self.routed(row, as_roles):
             reason, delivered = "not routed", False
+        elif routes_mod.is_repeat(row) and self.answered(row, now):
+            reason, delivered = "answered", False
         elif now - float(fold.get(fkey) or 0) < fold_s:
             reason, delivered = "folded", False
-        elif routes_mod.mode(self.block, row.get("kind", ""), row.get("fields") or {}) == "digest":
+        elif not routes_mod.is_repeat(row) and (
+            routes_mod.mode(self.block, row.get("kind", ""), row.get("fields") or {}) == "digest"
+        ):
             kept.append(line)
             reason, delivered = "digest", False
         else:

@@ -184,6 +184,12 @@ def main() -> None:
         if verdict[0] == "deny":
             record(payload, env, verdict[1])
         _out(*verdict, raw_payload=raw_payload)
+        return
+    notes = getattr(sys.modules.get("worker_rights"), "NOTES", None)
+    if notes:  # no decision: the normal permissions judge the call
+        said = hook_compat.format_pre_tool_use(raw_payload, additional_context="; ".join(notes))
+        if said is not None:
+            print(json.dumps(said))
 
 
 if __name__ == "__main__":

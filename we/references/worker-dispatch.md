@@ -480,8 +480,9 @@ The card worker never posts it: `worker_rights_gate.py` denies a worker a commen
 its own branch's. It writes the verdict to the file its brief names under `## Ausgabe`/`## Output` (marker,
 heading with the head sha, `Overall:` last) and sends the path to its starter. **The starter posts the
 card verdict**, whichever session started the worker (a Lead, the coordinator, a platform session):
-it checks the marker, the sha against the PR's current head and the file's mtime against the
-worker's start, then posts the file unchanged with `gh pr comment <N> --body-file <file>`. The worker judged, the starter only passes the verdict on, so this does not go
+it checks the marker, the file's mtime against the worker's start and the sha: it names the head the card
+read, the build worker's local head when the card ran before the push, so a PR head that moved on since is no
+mismatch (the heading tells the reader what was read). Then it posts the file unchanged with `gh pr comment <N> --body-file <file>`. The worker judged, the starter only passes the verdict on, so this does not go
 around `worker_rights_gate.py`; never start a second worker only to post (owner decision, 13.11.2026).
 
 A one-way PR's merge question goes onto the board once the card verdict for its head is in, until then
