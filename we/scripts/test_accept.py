@@ -31,6 +31,7 @@ RUN = {
     "head_branch": TAG,
     "head_sha": SHA,
     "html_url": "https://example.org/acme/app/actions/runs/4242",
+    "repository": {"full_name": "acme/app"},
 }
 
 
@@ -38,8 +39,18 @@ class FakeGh:
     """The `gh` seam with fixed answers; `calls` records every read in order."""
 
     def __init__(
-        self, run=None, verdict=None, artifacts=None, tags=None, main=None, ancestors=None
+        self,
+        run=None,
+        verdict=None,
+        artifacts=None,
+        tags=None,
+        main=None,
+        ancestors=None,
+        merges=None,
+        in_rc=(),
     ):
+        self.merges = merges or {}  # {PR number: its merge commit, None while unmerged}
+        self.in_rc = set(in_rc)  # the merge commits the candidate contains
         self.run_meta = copy.deepcopy(RUN if run is None else run)
         self.verdict = copy.deepcopy(VERDICT if verdict is None else verdict)
         self.listed = (
@@ -64,9 +75,13 @@ class FakeGh:
         self.calls.append(("tag_commit", tag))
         return self.tags.get(tag)
 
-    def is_ancestor(self, sha):
-        self.calls.append(("is_ancestor", sha))
-        return sha in self.ancestors
+    def is_ancestor(self, sha, of="origin/main"):
+        self.calls.append(("is_ancestor", sha, of))
+        return sha in (self.ancestors if of == "origin/main" else self.in_rc)
+
+    def merge_commit(self, repo, number):
+        self.calls.append(("merge_commit", repo, number))
+        return self.merges[number]
 
     def artifacts(self, run_id):
         self.calls.append(("artifacts", run_id))
@@ -270,6 +285,109 @@ class TestRunDone:
         assert "board.py move PROJ-1 done: refused: last move is in_progress, not in_review" in err
         assert [r["to"] for r in rows(accepting)] == ["in_progress"]
         assert "carry:" not in out and "hold: PROJ-5" in out
+
+
+def reviewed(state_dir, key, *prs, to="in_review"):
+    board.StateDir(state_dir / "board.json").append_transition({"key": key, "to": to, "pr": prs})
+
+
+def app_pr(n, repo="acme/app"):
+    return f"https://github.com/{repo}/pull/{n}"
+
+
+class TestPrInCandidate:
+    """A commit with the key in the candidate is not the story's PR: `done` waits for the PRs of
+    the key's last In Review row."""
+
+    def test_a_pr_missing_in_the_candidate_holds_and_the_next_one_closes(self, accepting, capsys):
+        with_jira(accepting)
+        reviewed(accepting, "PROJ-1", app_pr(7))
+        gh = FakeGh(verdict=only("PROJ-1"), merges={7: "c" * 40})
+        assert accept_run(accepting, gh) == 0
+        out = capsys.readouterr().out
+        assert out.strip() == f"hold: PROJ-1 PR #7 not in {TAG}"
+        assert [r["to"] for r in rows(accepting)] == ["in_review"]
+        assert ("is_ancestor", "c" * 40, SHA) in gh.calls  # the candidate, not origin/main
+        later, sha = "v1.4.0-rc.3", "d" * 40
+        gh = FakeGh(
+            run={**RUN, "id": 4343, "head_branch": later, "head_sha": sha},
+            tags={later: sha},
+            ancestors={sha},
+            artifacts=[{"name": f"staging-receipts-{later}"}],
+            verdict={**only("PROJ-1"), "rc": later, "run_id": 4343},
+            merges={7: "c" * 40},
+            in_rc={"c" * 40},
+        )
+        argv = ["--board", str(accepting / "board.json"), "run", "--run-id", "4343"]
+        assert accept.main(argv, now=NOW, gh=gh) == 0
+        assert (rows(accepting)[-1]["to"], rows(accepting)[-1]["rc"]) == ("done", later)
+
+    def test_an_unmerged_pr_holds(self, accepting, capsys):
+        reviewed(accepting, "PROJ-1", app_pr(7))
+        gh = FakeGh(verdict=only("PROJ-1"), merges={7: None})
+        assert accept_run(accepting, gh, ticket_adapter.FakeAdapter()) == 0
+        assert f"hold: PROJ-1 PR #7 not in {TAG}" in capsys.readouterr().out
+
+    def test_every_missing_pr_is_named_and_one_in_the_candidate_is_not(self, accepting, capsys):
+        reviewed(accepting, "PROJ-1", app_pr(6), app_pr(7), app_pr(8))
+        gh = FakeGh(verdict=only("PROJ-1"), merges={6: "6", 7: "7", 8: "8"}, in_rc={"6"})
+        assert accept_run(accepting, gh, ticket_adapter.FakeAdapter()) == 0
+        assert f"hold: PROJ-1 PR #7, PR #8 not in {TAG}" in capsys.readouterr().out
+
+    def test_a_pr_of_another_repo_does_not_count(self, accepting):
+        reviewed(accepting, "PROJ-1", app_pr(9, "acme/lib"), app_pr(7, "Acme/App"))
+        gh = FakeGh(verdict=only("PROJ-1"), merges={7: "7"}, in_rc={"7"})
+        assert accept_run(accepting, gh, ticket_adapter.FakeAdapter()) == 0
+        assert rows(accepting)[-1]["to"] == "done"
+        assert [c[1:] for c in gh.calls if c[0] == "merge_commit"] == [("acme/app", 7)]
+
+    def test_only_the_last_in_review_row_counts(self, accepting):
+        """A reopened story: the first PR's row is history, the second one's decides."""
+        reviewed(accepting, "PROJ-1", app_pr(6))
+        reviewed(accepting, "PROJ-1", to="in_progress")
+        reviewed(accepting, "PROJ-1", app_pr(7))
+        gh = FakeGh(verdict=only("PROJ-1"), merges={7: "7"}, in_rc={"7"})
+        assert accept_run(accepting, gh, ticket_adapter.FakeAdapter()) == 0
+        assert rows(accepting)[-1]["to"] == "done"
+
+    def test_a_done_story_and_a_callers_hold_read_no_pr(self, accepting, capsys):
+        reviewed(accepting, "PROJ-1", app_pr(7))
+        reviewed(accepting, "PROJ-1", to="done")
+        reviewed(accepting, "PROJ-6", app_pr(8))
+        gh = FakeGh(verdict=only("PROJ-1", "PROJ-6"))
+        extra = ("--hold", "PROJ-6=operator step open")
+        assert accept_run(accepting, gh, ticket_adapter.FakeAdapter(), extra=extra) == 0
+        out = capsys.readouterr().out
+        assert "skip: PROJ-1 already done" in out and "hold: PROJ-6 operator step open" in out
+        assert not [c for c in gh.calls if c[0] == "merge_commit"]
+
+
+class TestMergeCommit:
+    """The real seam: an open PR's `merge_commit_sha` is GitHub's test merge, no merge commit."""
+
+    @pytest.mark.parametrize("merged, want", [(True, "c" * 40), (False, None)])
+    def test_only_a_merged_pr_has_one(self, monkeypatch, merged, want):
+        gh = accept.Gh()
+        answer = {"merged": merged, "merge_commit_sha": "c" * 40}
+        monkeypatch.setattr(
+            gh, "_api", lambda path, _what: {"repos/acme/app/pulls/7": answer}[path]
+        )
+        assert gh.merge_commit("acme/app", 7) == want
+
+    def test_is_ancestor_asks_the_named_commit(self, tmp_path):
+        def git(*a):
+            argv = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", *a]
+            done = subprocess.run(argv, capture_output=True, text=True, check=True)
+            return done.stdout.strip()
+
+        git("init", "-q")
+        git("commit", "-q", "--allow-empty", "-m", "a")
+        first = git("rev-parse", "HEAD")
+        git("commit", "-q", "--allow-empty", "-m", "b")
+        second = git("rev-parse", "HEAD")
+        gh = accept.Gh(cwd=tmp_path)
+        assert gh.is_ancestor(first, second) and not gh.is_ancestor(second, first)
+        assert not gh.is_ancestor("e" * 40, second)  # a commit this clone never fetched
 
 
 class TestWalkQueue:

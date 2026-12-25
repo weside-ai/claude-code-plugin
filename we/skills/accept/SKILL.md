@@ -48,7 +48,8 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/accept.py run --run-id <run-id> [--hold <K
   it; `board.py check` shows the gap later.
 - `route: <member> <KEY> <check> FAIL — <reason>`: send the line to that member (`SendMessage` to
   their session) as a finding on the story; it stays In Review.
-- `hold: <KEY> <reason>`: the job could not judge the story; send it to the story's master.
+- `hold: <KEY> <reason>`: the job could not judge the story; send it to the story's master. With
+  `PR #<n> not in <rc>` nobody acts: the next candidate closes it.
 - `sample: <KEY> → <keeper>`: the board holds a `sample` item; the keeper checks that story post hoc.
 
 ## 3 · Walk the queue
@@ -91,7 +92,7 @@ Carry the verdict into `brakes.jsonl` too: each `card` line (`worker_rights.py b
 
 - [ ] every `done` entry has its row in `board-transitions.jsonl` and its `carry:` ops executed
 - [ ] every story whose operator step lacks its mark for its environment went in as `--hold`
-- [ ] every `route:` and `hold:` line reached its member
+- [ ] every `route:` and `hold:` line reached its member (a `PR #<n> not in <rc>` needs none)
 - [ ] every epic whose line this run completed is reported to its master
 - [ ] every story whose `depends_on` names a key moved to Done is reported to its master
 - [ ] every RC with an open walk has its worker (a pure database check: you ran it), or is named in your report with why it waits

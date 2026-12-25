@@ -22,6 +22,10 @@ run      takes a run id, never a file. Before anything is downloaded it reads, t
          `origin/main`. A failure exits 1 with `refused: run <id> <reason>`. An artifact listed
          `expired` or not listed exits 1 with `verdict expired, rerun receipts on the RC`. After
          the download (4) the verdict must name exactly that `rc` and `run_id`.
+         Before anything moves, each `done` entry's PRs are read (`missing_prs`): a PR of this repo
+         on the key's last `in_review` row whose merge commit the candidate lacks makes the entry a
+         `hold` with the reason `PR #<n> not in <rc>`, since a commit with the key can lie in the
+         candidate without the story's own PR; the next candidate closes it.
          Then per entry: a key whose last transitions row is `done` prints `skip: <KEY> already
          done`; `done` runs `board.move_done` (the board re-checks the entry) and then queues
          its `walk` items as one line with `after_done: true` (also on a rerun of the RC whose
@@ -141,8 +145,15 @@ class Gh:
                 plain = sha
         return peeled or plain
 
-    def is_ancestor(self, sha):
-        argv = ["git", "merge-base", "--is-ancestor", sha, "origin/main"]
+    def merge_commit(self, repo, number):
+        """The PR's merge commit, or None while it is not merged (GitHub's `merge_commit_sha` is
+        then a test merge)."""
+        pr = self._api(f"repos/{repo}/pulls/{number}", f"PR {repo}#{number}")
+        return pr.get("merge_commit_sha") if pr.get("merged") else None
+
+    def is_ancestor(self, sha, of="origin/main"):
+        # A commit this clone lacks is no ancestor either: `of` is local with all its history.
+        argv = ["git", "merge-base", "--is-ancestor", sha, of]
         return self._out(argv, "git merge-base").returncode == 0
 
     def download(self, run_id, name, dest):
@@ -174,7 +185,8 @@ def acceptance_config(root):
 
 
 def provenance(gh, run_id, workflow, tag_glob):
-    """The run's tag after conditions (1) to (3), else AcceptError `refused: run <id> <reason>`."""
+    """The run's (tag, commit, `<owner>/<repo>`) after conditions (1) to (3), else AcceptError
+    `refused: run <id> <reason>`."""
 
     def refuse(reason):
         return AcceptError(f"refused: run {run_id} {reason}")
@@ -191,7 +203,10 @@ def provenance(gh, run_id, workflow, tag_glob):
         raise refuse(f"head_sha {sha or 'none'} is not the commit of {tag}")
     if not gh.is_ancestor(sha):
         raise refuse(f"head_sha {sha} of {tag} is not on origin/main")
-    return tag, run.get("html_url")
+    repo = (run.get("repository") or {}).get("full_name")
+    if not repo:
+        raise refuse("names no repository")
+    return tag, sha, repo
 
 
 def fetch_verdict(gh, run_id, tag):
@@ -251,6 +266,34 @@ class Log:
                 continue
             out.setdefault(key, x)
         return out
+
+
+def missing_prs(state, gh, verdict, sha, repo, skip=()):
+    """`{key: reason}` for each `done` entry whose own PR the candidate `sha` lacks: the PRs of
+    `repo` on the key's last `in_review` row. A key without such a row, Done already or in `skip`
+    is not read."""
+    reviewed = {}
+    for row in state.transitions():
+        if row.get("to") == "in_review" and isinstance(row.get("key"), str):
+            reviewed[row["key"]] = row.get("pr") or []
+    last, out = state.last_rows(), {}
+    for entry in verdict["stories"]:
+        if not isinstance(entry, dict) or entry.get("verdict") != "done":
+            continue
+        key = entry.get("key")
+        if not isinstance(key, str) or key in skip or (last.get(key) or {}).get("to") == "done":
+            continue
+        missing = []
+        for url in reviewed.get(key) or []:
+            found = board._PR_URL.match(str(url))
+            if not found or f"{found[1]}/{found[2]}".lower() != repo.lower():
+                continue
+            commit = gh.merge_commit(repo, int(found[3]))
+            if not commit or not gh.is_ancestor(commit, sha):
+                missing.append(f"PR #{found[3]}")
+        if missing:
+            out[key] = f"{', '.join(missing)} not in {verdict.get('rc')}"
+    return out
 
 
 def _route_to(crew, owner):
@@ -425,7 +468,7 @@ def cmd_run(state, args, now, adapter, gh):
         except ValueError as exc:
             raise AcceptError(f"crew: {exc}", 2) from None
     gh = gh or Gh()
-    tag, _url = provenance(gh, args.run_id, workflow, glob)
+    tag, sha, repo = provenance(gh, args.run_id, workflow, glob)
     verdict = fetch_verdict(gh, args.run_id, tag)
     keys = {e.get("key") for e in verdict["stories"] if isinstance(e, dict)}
     unknown = sorted(k for k in holds if k not in keys)
@@ -433,6 +476,7 @@ def cmd_run(state, args, now, adapter, gh):
         raise AcceptError(
             "\n".join(f"refused: --hold {k} names no entry of this RC" for k in unknown), 1
         )
+    holds.update(missing_prs(state, gh, verdict, sha, repo, skip=holds))
     ops, refused = carry_verdict(state, crew, adapter, verdict, now, holds)
     board._print_carry(ops)
     return 1 if refused else 0
