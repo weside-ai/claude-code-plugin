@@ -39,11 +39,9 @@ worker cannot rely on reading this file: the Lead's brief carries every rule the
   section Working (`crew_view.py`) and the PR body's `Model:` line (`/we:pr`). `haiku` only for a
   chunk the master names mechanical (a rename, a generated file, a gate run).
 - Codex is not a dispatch backend; it reviews advisory only (owner 30.09.2026).
-- One implementer per phase group by default. Measured over 18 runs (16.10.2026): an integrate merge
-  costs ~15–20 min; the real cost of parallel work is the loop after the push (main merges, a second
-  migration head, regenerated artifacts), and stacked branches netted about zero. Disjoint stories
-  on separate PRs paid off. Most run time is waiting on CI and the human, which more workers do not
-  shorten. Run chunks in parallel when the plan's
+- One implementer per phase group by default: parallel work costs in the loop after the push (main merges, a second
+  migration head, regenerated artifacts), stacked branches netted about zero, only disjoint stories on separate PRs paid
+  off (18 runs, 16.10.2026). Run chunks in parallel when the plan's
   `parallel_groups` say so, or when their `**Files:**` lists do not intersect and the contract
   between them exists on the base branch. Contract first, then fan out: the chunk that lays down
   schema, API and types merges into the integration branch, and the disjoint chunks start with
@@ -133,36 +131,13 @@ Every denial of the worker rights brake is one line in `<state dir>/brakes.jsonl
 brake: it fails open with one `crash` line (the exception's class, never its message), and denies only the hard items
 (`worker_rights.HARD`: secrets, deletion, a push to main or of a tag, a merge past the checks).
 `check` names a living session of the same key on stderr: a follow-up goes to it by `SendMessage`.
-After the check `we-worker` refuses a start (exit 3, nothing starts) while a queued start of any
-repo waits ahead of it, while the busy workers on the machine (background sessions and window
-workers; interactive companions and masters never count, nor a worker whose state is `done`: its
-report is in and it works no more) reach the lane's pool limit (§ Utility lane below), or while
-no account in the rotation (`cswap list --json`) has room: 7d under 95 % and 5h at or under
-`max_active_5h_percent`; one account with room lets the start through, the rotation
-switches to it. Without the list the active account's 5h decides; without `cswap` the check is
-skipped (`worker_launch.py capacity` owns the rule); there is no override flag. Both limits are
-the machine's, because the busy count is: `<state dir>/pool.json`
-`{"max_busy_sessions": N, "max_active_5h_percent": P}` (defaults 8 and 80), one file for every repo
-on the host; `worker_launch.py pool-path` prints where it lies (`$WE_WORKER_STATE_DIR` first). A
-repo's `workers` block may only lower either value; one above the machine's is not read. A queued
-start that only its repo's lower value holds back stays first in line and lets other starts pass
-while the machine has room.
-`we-worker <name> --bg --queue [--queue-timeout 2h]` queues a refused start instead: a detached
-waiter starts it once the check passes, first come first served across every repo, gives it its
-own worktree when it was queued from a main checkout, and tells the starter one line when it
-starts, fails or times out; `we-worker status` lists queued starts, `we-worker stop <name>` removes
-one (`scripts/worker_supervisor.py`, the comment above `queue_dir`). A queued start reads its brief
-only when it starts: `we-worker amend <name> --brief-file <f>` replaces it while it waits,
-`we-worker prio <name> --first|--after <other>` moves it in its lane, and `we-worker start-now
-<name> --reason "<the human's word>"` starts it at once past the cap and the room rule, never past the accounts' quota (one
-`override` line in `brakes.jsonl`). A `--queue` start runs as a background command
-(`run_in_background: true`), never behind a shell `&`; `we-worker status` comes before a second
-start of the same name. The launcher's own flags count in any position before the brief, and a
-refused start prints `we-worker: NOT STARTED: <name> …` on stdout as well: a launch whose output
-goes through a filter checks that line or the exit code (`we-worker … >log 2>&1; echo "rc=$?"`),
-never only a `grep` for the started line. A worker blocked on the
-host's test slot (`scripts/slot_lock.py`, the slot's one holder and reader) shows
-`waits: test-slot` in `we-worker status`: it counts as busy, holds its memory and does no work.
+After the check `we-worker` refuses a start (exit 3, nothing starts) while its lane is full, a queued start waits ahead or
+no account in the rotation has room; there is no override flag. `worker_launch.py`'s docstring (`capacity`, `pool-path`)
+owns the rule, the limits and the machine's `pool.json`; a repo's `workers` block may only lower them.
+`--queue` lets a refused start wait instead (`we-worker --help`: `amend`, `prio`, `start-now`). Run it with
+`run_in_background: true`, never behind a shell `&`; check the `NOT STARTED` line or the exit code, never only a `grep` for
+the started line; `we-worker status` comes before a second start of the same name. A worker that shows `waits: test-slot`
+counts as busy.
 
 **Utility lane.** `we-worker <name> --utility …` starts a worker that keeps work already underway
 moving: a fix round on an open PR's branch, a card, lens or review worker; a refiner, a read-only
@@ -176,19 +151,8 @@ it started in (`WE_WORKER_LANE` in its settings file, `lane` in its marker and `
 line). The master starts a utility worker with `worker_launch.py launch --utility` (the template's
 `{lane}`); a full build never.
 
-**Room on the machine.** A start of either lane that passes its cap also needs room, both or
-it waits (machinery owner, 22.11.: the host's memory guard killed workers six times at 94 % working set, four
-of them at 10 workers, each set off by one tsc or pytest peak of 2 to 2.5 GiB): the own cgroup's
-working set (`memory.current − memory.stat file + memory.stat shmem`) below
-`max_working_set_ratio` (0.84, a share: 0 < r ≤ 1) of `memory.max`, or of MemTotal in `/proc/meminfo` when the limit
-reads `max`; `memory.pressure` `full avg60` below `max_pressure_full_avg60` (1); each a `pool.json` key of the machine. A missed condition is no refusal: the
-start exits 4 and a `--bg` start waits in its lane's queue, `--queue` or not, naming the missed
-condition with its value and threshold; the queue's waiter checks the same rule before it tries
-(`worker_launch.resources`, `worker_supervisor.machine_room`). A window start cannot wait and exits
-4. A file it cannot read (no cgroup v2) counts as met and shows `n/a`; `we-worker status` ends with
-the room for both lanes. A queued start whose waiter died (a crash, a pod restart) starts nothing:
-`we-worker status` marks it `dead waiter`, and `we-worker status --restart-waiters` starts a new
-waiter; the entry keeps its place and deadline.
+**Room on the machine.** Both lanes also wait for memory room (exit 4; a `--bg` start queues itself, a window start cannot):
+`we-worker --help` § Room. A `dead waiter` in `we-worker status` starts nothing until `we-worker status --restart-waiters`.
 
 ### Worker rights
 
@@ -237,17 +201,8 @@ tree and mode, which `/board` shows on the worker's line.
 
 Every worker's settings carry `autoMemoryEnabled: false`: a worker reads and writes no auto memory,
 its lessons go into its report (`worker_launch.py write_settings`).
-`workers.context` in `.weside/config.json` makes the worker's settings lean; without the block the
-file stays rights, `env` and that line. Keys (`worker_launch.py apply_context` owns them):
-
-| Key | Settings |
-|---|---|
-| `disable_plugins: ["<plugin>@<marketplace>"]` | `enabledPlugins: {<id>: false}` |
-| `deny_mcp_servers: ["<server>"]` | `deniedMcpServers: [{"serverName": <server>}]` |
-| `auto_compact_window: <tokens>` | `autoCompactWindow` (100000–1000000) |
-| `advisor_model: "<model>"` | `advisorModel`: the workers' advisor apart from the one in the user settings; the model a worker works on stays `--model` |
-| `deny_tools: ["<tool>"]` | the bare names appended to `permissions.deny` after the never-list: the tool's schema leaves the context |
-| `skills_off: ["<skill>"]` | `skillOverrides: {<skill>: "off"}`: built-in, user and project skills; a plugin skill goes only with its plugin |
+`workers.context` in `.weside/config.json` turns plugins, MCP servers, tools and skills off for workers
+(`worker_launch.py apply_context` owns the keys).
 
 A brief that needs a tool says so in one line, `Needs: <plugin, MCP server, tool or skill>, …`; when
 `disable_plugins` (by id or bare name) or `deny_mcp_servers` turns one of them off, the start
@@ -259,11 +214,7 @@ frontmatter (`needs: [<plugin or MCP server>, …]`; `ticketing` is the project'
 `deny_tools` or `skills_off` is given back to that worker, never refused; a never-list rule stays
 (`worker_launch.py give_back`).
 
-A brief that names `/we:<skill>`s (directly or in the file of its `Read <path> and follow it.`
-line), none of which needs `ticketing`, starts without the ticketing plugin (`enabledPlugins`
-false, else `deniedMcpServers`; `worker_launch.py ticketing_unneeded`): its tools cost every cold
-start about 2.7k tokens, and most build and fix workers never touch a ticket; `Needs: ticketing`
-keeps it, a brief without a skill keeps every tool.
+A brief whose skills need no ticket starts without the ticketing plugin; `Needs: ticketing` keeps it.
 
 Every variable the launcher decides stands in the file's `env`, a cleared one as `""`
 (`worker_rights.worker_env`): a `--bg` session inherits the daemon's environment, never the
@@ -277,11 +228,10 @@ epic's log line; `scripts/worker_close.py`, whose docstring owns its holds: a li
 worker on the key, no story plan, an unbuilt phase). `we-worker gc` removes what dead sessions left
 (`scripts/worker_supervisor.py`'s docstring owns both and the end reason `we-worker status` prints).
 `we-worker stop` prints the worker's session id and resume command: `we-worker <name> --bg --resume
-<name>` (its kept `<name>.resume.json`, 7 days) or `--resume <id prefix>`. Copy a stopped tree's
-untracked files (`git -C <tree> status -s`) to the scratchpad before removing it; a reversed stop
-recreates the tree at its path, copies them back and resumes with a steer naming the new scope.
+<name>` (its kept `<name>.resume.json`, 7 days) or `--resume <id prefix>`.
 
-With a template, the Lead:
+Under `workers.tree: own` the Lead starts a worker with `we-worker <name> --bg …` from the main checkout and skips steps 1
+and 2. With another template, the Lead:
 
 1. Creates the worktree: `git fetch origin`, then `git worktree add <repo>-<KEY>[-p<N>] -b
    <type>/<KEY>-<slug> origin/<default>`; the branch carries its final name, no rename. A finisher
@@ -319,7 +269,7 @@ working in the worker's tree is never one.
 
 The worker reports by one `SendMessage` to its `Lead:`; its plain text never reaches the Lead. The
 Stop hook `worker_report_gate.py` blocks a turn without that message. A worker
-arms only when its brief says `PR owner: worker`; it may run the ready merge line `arm_pr.sh` prints (the worker card).
+arms only when its brief says `PR owner: worker`; it may run the ready merge line `arm_pr.sh` prints (`process/L0-worker.md`).
 
 ## Dev-only worker contract
 
@@ -334,9 +284,7 @@ arms only when its brief says `PR owner: worker`; it may run the ready merge lin
   says a quota end is near: then it commits its phase and pushes it to `wip/<KEY>-<slug>`. Every push
   is preceded by the conflict check of `/we:ci-review` § 3 (merge `origin/<default-branch>` only on a conflict,
   or when the repo's test selector refuses a branch behind it; then test again before the push).
-- No wait loops and no `sleep` in the foreground: the auto mode holds them as a permission prompt. Wait on
-  CI with `watch-pr-checks.sh` in the background (the one wait: quota, lock and interval floor), or for the notification;
-  never poll a task file with `tail`/`cat` (a process worker's card says the same: `roles/worker.md`).
+- No wait loops, no foreground `sleep`, no polling of a task file: wait on CI with `watch-pr-checks.sh` in the background.
 - The worker reads with the Read tool and searches with `rg` through Bash (`rg <pattern> <abs path>`,
   `rg --files <abs path>` for names), both on absolute paths, never `cd <dir> && …` or `cat`: a
   `we-worker` session has no Grep or Glob tool, and a compound `cd` asks for permission and leaves the
@@ -356,8 +304,7 @@ arms only when its brief says `PR owner: worker`; it may run the ready merge lin
   - Good: `Worker: AB-12-fix · 0f3c9a1e-… · started-by ab-master`.
   Above it the PR body carries `Model: <id>`, printed by
   `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/command_center/transcript.py model` from the worker's own transcript.
-- Tests: only the ones `references/test-economy.md` asks for (which defect does this test catch
-  that no existing test catches?); no test per endpoint, page or review round by default.
+- Tests: only the ones `references/test-economy.md` asks for.
 - Local gates: the repo's linter, formatter and type-checker on the changed files, plus only the
   tests the change affects (importers of the touched code, its callers' tests, the contract suites
   when a route or boundary changed). Never the whole suite; CI runs it. A test needing a database or
@@ -404,7 +351,7 @@ master costs a round trip per head and the master's context:
 4. The § Report, its last line exactly one of:
 
 ```
-armed: <PR> on <sha>       armed and green or waiting for checks; GitHub merges, the worker ends
+armed: <PR> on <sha>       armed and green; GitHub merges, the worker ends
 held: <PR> (<why>)         one-way, hold label, draft, a human decision, the round cap; the PR is the starter's
 parked: <branch> (<why>)   time limit, quota or a stop: checkpoint pushed to wip/<KEY>-<slug>, the resume command in <why>
 ```
@@ -515,9 +462,7 @@ before the edit. Everything else is `rg`; the brief needs no line for it.
 
 ### While a worker runs
 
-The worker's report, its idle notice (`notify_when_idle`) and the crew's event lines tell you
-when it ends; start no watcher on a worker. The report gates send a worker that stopped before its
-report back to work.
+Start no watcher on a worker (`/we:master` § Build): its report, its idle notice and the event lines tell you when it ends.
 
 A worker whose next step waits on another PR's merge pushes, reports what is left and ends; its
 starter resumes it on that merge. Waiting, it holds a slot and polls until its time limit.
@@ -526,8 +471,7 @@ A worker that ended without a report and that `we-worker status <name>` marks `a
 with the resume command it names (after `usage-limit`: at the reset), one line to the coordinator; a worker that died stays a row in
 `claude agents`, so only its living pid counts as alive. `we-worker status` lists window workers too.
 A count you pass on (jobs done of N) comes from `gh run view <id> --json jobs` as you send it, not
-from summed worker reports. A stall gets evidence (`git log -3`, `git status`, the agent's state)
-before any word about it.
+from summed worker reports.
 
 Before removing a stopped worker's tree, copy its untracked files (`git -C <tree> status -s`) to your scratchpad:
 `git worktree remove` refuses them and the natural next move deletes them, and a scope change reversed minutes later

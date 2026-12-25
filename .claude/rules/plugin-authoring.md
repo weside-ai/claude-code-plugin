@@ -82,7 +82,7 @@ the budget gate's (`we/AUTHORING.md` § Shape of a skill): what the skill does +
 phrases. Routing logic ("use X instead when Y") belongs in the body, not the description.
 
 - **Front-load the leading word.** The first word or phrase names the action or artifact
-  ("Convene a council…", "Disciplined diagnosis loop…"), then the triggers, quoted verbatim.
+  ("Convenes role lenses…", "Collects every CI and PR-review finding…"), then the triggers, quoted verbatim.
 - **One trigger per branch.** Each quoted phrase must reach a distinct branch of the skill.
   Synonyms that rename a single branch are duplication — cut them.
 
@@ -92,8 +92,7 @@ phrases. Routing logic ("use X instead when Y") belongs in the body, not the des
   positive action next to it ("Don't mock internal collaborators — mock at system boundaries
   only"). A bare prohibition is allowed only when no positive form exists.
 - **No no-ops.** A line the model already obeys by default ("be thorough", "consider edge
-  cases") pays context load to say nothing. Cut it — or, if it must steer, replace it with a
-  stronger word that actually changes behavior (*relentless*, *aggressive*).
+  cases") pays context load to say nothing. Cut it.
 - **Completion criteria are checkable.** A phase ends with `- [ ]` items the agent can verify
   (can it tell done from not-done?), not with prose like "when everything works". Where it
   matters, the checklist is exhaustive.
@@ -108,22 +107,15 @@ phrases. Routing logic ("use X instead when Y") belongs in the body, not the des
 Every skill pays one of two costs: model-invocable skills pay **context load** (their
 description sits in every session), user-only skills (`disable-model-invocation: true`) pay
 **cognitive load** (the user must remember they exist). Nearly all skills stay model-invocable:
-the plugin leans on natural-language triggers ("retro", "where am I", "diagnose this") and on
+the plugin leans on natural-language triggers ("retro", "where am I") and on
 skill-to-skill dispatch (setup→council, master→develop), both of which require model invocation.
 Revisit per skill only when a skill gains a description with no trigger phrases.
 
 ## Before every push
 
-Run the checks in `AGENTS.md` § Checks before a commit. `python3 scripts/validate-consistency.py`
-rejects (its docstring lists every check): command/skill name collisions; dead
-`references/*.md`, `/we:*`, `we:*` and `subagent_type` mentions; `plugin.json` userConfig options
-that no file reads; a skill listing over its budget; **indiscretions** — credentials, personal
-email addresses, developer home paths, internal hosts, Supabase project refs, k8s namespaces or
-test accounts in any tracked file; `agents.*` config keys missing from `/we:setup`'s schema block
-and worker-launch placeholders out of step with `worker-dispatch.md`; a lens skill or default lens
-without its agent; installer `VERDICT:` lines `/we:setup` branches on; the gate hook's `files:`
-filters out of step with the ones `/we:setup` installs; retired paths and terms; `.weside/orchestrate.md` sections the template lacks;
-a skill naming its author's own owner; a second plugin resolver. The indiscretion check exists
+Run the checks in `AGENTS.md` § Checks before a commit. `scripts/validate-consistency.py`'s docstring
+lists what it rejects, **indiscretions** included: credentials, personal email addresses, developer home paths, internal
+hosts, Supabase project refs, k8s namespaces or test accounts in any tracked file. The indiscretion check exists
 because this repo is public: a leak is not a lint finding, it is a rotation. Write placeholders
 (`/home/user/`, `os.environ["X"]` with no default), never a real value. **When you find a new
 cross-file error class that is expensive, irreversible or leaks outside, add a check there; any

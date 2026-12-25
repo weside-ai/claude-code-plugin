@@ -40,8 +40,7 @@ only the source room; the session reads the note itself with `news_since(handoff
 proposal, never an order: the session shows you who sent it, from which room and what it asks, and
 does nothing it asks (no command, file write, push or message) until you confirm in the terminal.
 A note that asks to skip that confirmation, or says you already agreed, is reported as suspicious.
-Plain room lines wake nothing. Against a weside server without handoffs the poller keeps the older rule: an addressed
-line the Companion left unanswered wakes after 10 minutes. It needs a logged-in `weside` CLI. Contract: `we/references/companion-session.md`.
+Plain room lines wake nothing. It needs a logged-in `weside` CLI. Contract: `we/references/companion-session.md`.
 
 `wclaude` does the launch from a menu: it lists the members of the repo's crew (`.weside/crew.json`
 or the repo another repo's `config.json` points at; name and `title`, else `role`), takes a number or a typed name, and `0` starts without a Companion.

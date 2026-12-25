@@ -2,7 +2,7 @@
 name: develop
 description: >
   Dev-only worker: implements its chunk in its own worktree, runs local gates, commits, reports,
-  stops — no PR, no CI, no ticket; pushes only on the brief's word. Triggers: "/we:develop",
+  stops — no ticket; a push or a PR only on the brief's word. Triggers: "/we:develop",
   "implement only", "dev worker".
 argument-hint: '[<ticket-key> | <plan-path>] [--phases <N,M>]'
 ---
@@ -73,9 +73,7 @@ that ended without a verdict: `worker-dispatch.md` § Dev-only worker contract.
 
 ## 5. Finish, when the brief makes you the last writer
 
-Run the finish sequence (the deterministic gates over the branch, `code-review` at `high` through the Skill tool only for
-money, auth, tenant isolation or a migration, the ordered verification, the deviations from the plan recorded in it, the
-affected gates again) and commit after each step. The brief says "not yours": skip it and say so.
+Run the finish sequence (`worker-dispatch.md` § Finish sequence) and commit after each step. The brief says "not yours": skip it and say so.
 
 ## 6. The PR, when the brief says `PR owner: worker`
 

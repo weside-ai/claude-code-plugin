@@ -57,10 +57,7 @@ hooks key on the role key, never on the name. On a machine whose human runs no c
 board's deliverer is the first role that human runs (`crew.py deliverer`); a companion name that is
 another member's slug is refused (`crew.py validate`), since a slug resolves first.
 
-A companion session is a normal Claude Code session bound by the pin header: start it through
-`wclaude` (a plain `claude` is unpinned and acts as the account's selected companion). Its role
-skill is a project skill and loads only from the start directory (the member's `workplace`); a copy
-under `~/.claude/skills/` shadows it, so a cross-repo role keeps its skill where its sessions start.
+A plain `claude` is unpinned and acts as the account's selected companion.
 
 `claude --bg` does not carry the launching shell's environment: the session comes from a pre-warmed
 `claude bg-spare` of the `claude daemon` and has the daemon's environment (`/proc/<pid>/environ` of
@@ -127,8 +124,9 @@ must know also goes to the shared room through `execute_tool(name="send_to_other
 
 ## Upkeep
 
-A companion's role skill (`<prefix>-<name>`, skeleton in `templates/companion-skill/SKILL.md`) holds only what that role needs in Claude Code and no
-always-loaded instruction file, rule or plugin reference already owns. It is edited the same day
+A companion's role notes (`.weside/roles/<slug>.md`, its role skill then only points there; without them the skill
+`<prefix>-<name>`, skeleton in `templates/companion-skill/SKILL.md`) hold only what that role needs in Claude Code and no
+always-loaded instruction file, rule or plugin reference already owns. They are edited the same day
 the practice changes; what concerns another role goes into that role's file. Its weside side keeps
 a pinned memory titled `Arbeitsumgebung · <Rolle>` (a literal title in the workspace's language; the role, not the name) that points at the
 skill, and the milestone worklogs per § Writeback. Before a session parks, its state goes into the

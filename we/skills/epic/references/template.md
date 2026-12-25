@@ -67,8 +67,8 @@ format and decisions: references/epic-plan.md § Finish line.>
 
 - **Rebuilding the context**, in this order: this file; git, PRs and tickets for the Epic's keys;
   the state table per `/we:master` § State per story; the next Story's plan only.
-- **Upkeep after each event**, committed before the next Story: PR merged → one Updates Log line
-  (`references/epic-plan.md` § Upkeep after a merge), learnings forward into the next plan; question
+- **Upkeep after each event** (the next Story does not wait for it): PR merged → `we-worker close` writes the one Updates Log
+  line (`references/epic-plan.md` § Upkeep after a merge), learnings forward into the next plan; question
   answered → answer where it applies, with who and when; Story re-cut → `## Sequencing`.
 - **Standing permissions:** <auto-merge per the table in `/we:master` § Close the run; delegations to other sessions, secrets>.
 - **Staging RCs:** per L0 §Release (the RC train job; by hand while the repo has none: <who cuts it, with

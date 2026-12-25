@@ -45,8 +45,8 @@ A skip is legitimate only when one of these holds:
   the finding. Where the repo reruns the gate on a cited skip (a workflow on the comment), wait for that run; else rerun
   the failed Codex job (`gh run rerun <id> --failed`). A Codex WARNING on lines unchanged since a head whose Codex
   check passed is skipped citing that head (`Codex #<n> skipped: <sha> unchanged since that head's PASS`), never on a
-  one-way PR (owner 12.11.2026). Otherwise the re-review posts the same verdict and
-  the gate stays red. In the report, say that the gate needs a human override.
+  one-way PR (owner 12.11.2026). Without the cited reply the re-review
+  posts the same verdict. A gate still red after it needs a human override: say so in the report.
 - **A small defect on the seam this PR touches is fixed here**, even when it is pre-existing. A finding that cannot ride along
   (a product decision, a money-path change, a foreign subsystem, a change that buries the diff) goes into the report with
   its reason and a recommendation, named and not ticketed (`references/worker-dispatch.md` § Dev-only worker contract).
@@ -129,14 +129,11 @@ Findings table: `| # | Source | Bot? | Severity | File:Line | Issue | Thread ID 
 - A summary comment splits into one row per `SEV:` marker, with Thread ID `—`.
 - A `—` row cannot be resolved. It clears when the next review posts PASS, or when your evidence comment for a skip is on the PR.
 
-**One push per head.** The fixer collects every finding of the head, all reviewers and the cheap checks concluded, and pushes once: a push into a running test job cancels it.
-
 **Green → stop** only when three things hold: every required check concluded non-red, 0 unresolved bot threads, and no open BLOCKING or WARNING row.
 
 ## 2 · Fix and validate
 
-- A fix round starts when all reviews and required checks of the head concluded or are red; a check still running holds the push (§ 4).
-- Collect every fix before the one commit.
+- A fix round starts when all reviews and required checks of the head concluded or are red; a check still running holds the push (§ 4): a push into a running test job cancels it.
 - The proof of a fix is an assertion in the existing test of that behaviour (`${CLAUDE_PLUGIN_ROOT}/references/test-economy.md`); a new test only when no test reaches the behaviour.
 - A finding about lost or stuck state (a draft, a lock, a selection) names one path, and its neighbours fail the same
   way: list every transition of that state (load, reload, save, add, edit, remove, move, cancel, conflict), fix all of
@@ -200,9 +197,9 @@ Terminal states. Report exactly one:
    decided per finish-first and reported; none becomes a question to the product owner. If auto-merge is armed, the main session keeps `watch-pr-checks.sh $PR --until-merged` running
    (an event-routed master starts none and waits for the PR's `merged` line: `references/session-traps.md` § CI and checks)
    and on its `merged` or `merged-green` exit runs `/we:merged $PR` itself, on red, `merged-red` (exit 15) or a Codex exit the next round
-   (`/we:master` § Push, PR, CI step 5 and its bounds). On a green end the main session arms auto-merge as `/we:master` § Close the run says (method, exceptions, `user merge: <reason>`). This verb runs in the master or in a worker, never as a subagent (L0 §Sessions: a subagent reads and reviews, never builds); run in a worker, you report `merge-ready` and leave the arm to the master: a worker arms only when its brief says `PR owner: worker`; it may run the ready merge line `arm_pr.sh` prints (worker card). Any `gh pr merge` other than the one `arm_pr.sh` prints on `ready` still needs the user's word.
+   (`/we:master` § Push, PR, CI step 5 and its bounds). On a green end the main session arms auto-merge as `/we:master` § Close the run says (method, exceptions, `user merge: <reason>`). This verb runs in the master or in a worker, never as a subagent (L0 §Sessions: a subagent reads and reviews, never builds); run in a worker, you report `merge-ready` and leave the arm to the master: a worker arms only when its brief says `PR owner: worker`; it may run the ready merge line `arm_pr.sh` prints (`process/L0-worker.md`). Any `gh pr merge` other than the one `arm_pr.sh` prints on `ready` still needs the user's word.
 2. **Cap reached, still red.** Report what is open and what you tried.
-3. **Blocked.** Infrastructure is red after a re-run, a required BLOCKING was skipped as wrong, or there are two migration heads.
+3. **Blocked.** Infrastructure is red after a re-run, a skipped BLOCKING stays red after the cited skip, or there are two migration heads.
    The PR needs a human.
 
 When the user is away, take the safest branch, record the open question in the report, and stop.
