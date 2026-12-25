@@ -142,8 +142,8 @@ def _denial(what: str, fix: str) -> str:
     return (
         f"{what} ran without a reason: put one line `**Draft:** <reason> — ready when <condition>` "
         f"at the top of the PR body now ({fix}). A draft is only for a PR that must not merge even when green (open product "
-        "decision, unmerged dependency, a follow-up still landing on the branch, money path "
-        "awaiting the owner). A fix round does not draft: a red required check already blocks "
+        "decision, unmerged dependency, a follow-up still landing on the branch). "
+        "A fix round does not draft: a red required check already blocks "
         "the merge; disable auto-merge instead."
     )
 

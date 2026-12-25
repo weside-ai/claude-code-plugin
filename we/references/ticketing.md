@@ -5,7 +5,7 @@ description: Reading a ticket with its comments and moving it safely. Shared by 
 
 # Ticketing
 
-- Tool, in this order: the weside MCP (`execute_tool` with `JIRA_*`), an Atlassian MCP, `gh issue`,
+- Tool, in this order: an Atlassian MCP, the weside MCP (`execute_tool` with `JIRA_*`), `gh issue`,
   else plan-only (no ticket, say so once). `.weside/config.json` `ticketing` names the project the
   skills read; the crew file's `board.ticketing` (`none` or `jira`) decides whether `board.py`
   prints `carry:`. Two keys, two readers: the skills read `ticketing`, `board.py` reads `board.ticketing`.
@@ -34,8 +34,7 @@ description: Reading a ticket with its comments and moving it safely. Shared by 
 - Every move follows the entry rule of its state (L0 §Lifecycle). With a crew file that sets
   `board.ticketing`, a move goes through `board.py select` or `board.py move` (`docs/board.md`
   § Moves), and the session carries its `carry:` line with its ticketing tool, then verifies by
-  re-reading. Some skills move by ticketing tool instead, and `board.py check` shows where board and
-  ticket differ: the master moves Selected → In Progress when it pulls a
+  re-reading. `board.py check` shows where board and ticket differ. Who moves: the master moves Selected → In Progress when it pulls a
   story, `we-worker close` (`scripts/worker_close.py`, called by `/we:merged`, which the master
   runs on its watcher's `merged`, and by the coordinator's sweep) is the one writer of In Review and prints the
   `carry:` line for a merged and linked story (`${CLAUDE_PLUGIN_ROOT}/skills/merged/SKILL.md` § 4–5), and Done comes as L0 § Lifecycle names it (`/we:accept` at the RC, `/we:merged` without an RC or for docs only).

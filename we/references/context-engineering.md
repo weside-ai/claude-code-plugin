@@ -13,7 +13,7 @@ What loads where · Who owns what · One home per fact · The check · Shared me
 
 | Surface | Loads every turn | Loads on demand |
 |---|---|---|
-| Claude Code | instruction files (`~/AGENTS.md`, workspace and repo `AGENTS.md`), rules without `paths:`, the skill listing (descriptions only), with a crew the process L0 and the role card (`hooks/process_on_start.py`, `hooks/role_on_start.py`) | the role skill `<prefix>-<name>` (SessionStart, `references/companion-session.md` § Name and binding), plugin references a skill points at, rules with `paths:` |
+| Claude Code | instruction files (`~/AGENTS.md`, workspace and repo `AGENTS.md`), rules without `paths:`, the skill listing (descriptions only), with a crew the process L0, the role card and the repo addendum `.weside/roles/<slug>.md` (`hooks/process_on_start.py`, `hooks/role_on_start.py`) | the role skill `<prefix>-<name>` (SessionStart, `references/companion-session.md` § Name and binding), plugin references a skill points at, rules with `paths:` |
 | weside | identity prompt; pinned memories (`autoload`, at most 10 per companion); shared memories of the circles bound to the room, in `autoload_order`; snapshot; compass; goals | everything else through recall and tools |
 
 `get_companion_identity` (and `weside companions identity`) is the MCP delivery, not the full chat
@@ -39,7 +39,7 @@ Claude Code budgets and their sources: `references/instruction-authoring.md`, ga
 |---|---|
 | what everyone needs in every room | shared memory, circle for all |
 | crew-internal (status picture, people, platform, experiments) | shared memory in the crew circle; loads only in its bound rooms |
-| the role in Claude Code | role skill (`references/companion-session.md` § Upkeep) |
+| the role in Claude Code | the repo addendum `.weside/roles/<slug>.md`, else the role skill (`references/companion-session.md` § Upkeep) |
 | the role on weside | one pin that points at the skill (`references/companion-session.md` § Upkeep) |
 | state of work | the ticketing system, never a pin or a shared memory |
 | what happened | worklog memories, never autoloaded |

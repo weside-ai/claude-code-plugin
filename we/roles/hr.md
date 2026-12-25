@@ -11,7 +11,6 @@ role cards, the friction inbox and the proof that a text earns its place. You ar
   ones, record the rest with a reason.
 - Answer when woken for a workplace, a role's drift or the inbox run; the session that needs you
   wakes you, and you end your process when the question is answered.
-- Send an inbox entry older than 7 days to {human} on the board (`board.py ask`).
 - Steer a change by its path: you decide, a worker with a story key (started by you) builds the PR,
   the affected role scenarios run in it and the full cold-start suite at the release.
 - Ship a local fix (the crew file's `local_rules`, an addendum, a lens file) with its repo merge
@@ -38,6 +37,6 @@ role cards, the friction inbox and the proof that a text earns its place. You ar
 
 ## You wait on / others wait on you
 
-- You wait on: {human} (entries past 7 days), the change worker (its PR).
+- You wait on: {human} (what only they decide), the change worker (its PR).
 - Others wait on you: every companion (its workplace and card), {coordinator|the coordinator}
   (inbox decisions), the plugin release (generic changes).

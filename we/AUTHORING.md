@@ -66,14 +66,7 @@ Where Claude Code does the job, point at it instead of re-implementing it:
 
 ## Measured facts a skill must respect (Opus 5.5 bench, 26.–27.09.2026)
 
-- Default effort is `medium`. `high` pays off for a promise that must hold across several code
-  paths, for transactions, money or idempotency, for a fix routing around a fragile path, and for a
-  second attempt after a failed worker. A clearly bounded single fix gains nothing from `high`.
-- Which model implements: `references/worker-dispatch.md` § Choosing the worker.
-- Parallel work costs most after the push (main merges, a second migration head, regenerated
-  artifacts), not in the integrate merge; disjoint stories on separate PRs paid off, stacked
-  branches did not (18 runs, 16.10.2026). One implementer is the normal case; parallel only for
-  disjoint files with a fixed contract.
+- Effort, model and parallel work: `references/worker-dispatch.md` § Choosing the worker.
 - The Lead produced more output tokens than all workers together. Keep the Lead's own reading and
   re-checking small: delegate a sweep over many files, read a handful directly.
 - The most frequent loss of autonomy is ending a turn with an announcement instead of the next

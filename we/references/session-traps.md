@@ -33,8 +33,8 @@ cards point here instead of repeating them.
 
 ## Workers and their trees
 
-- **A worker stopped by a usage limit comes back** when its account refreshes. Stop it first, then
-  start a replacement; two live workers on one branch race each other's commits.
+- **A worker stopped by a usage limit** is resumed at the reset with the command `we-worker status` names. Start a
+  replacement only after `we-worker stop`: two live workers on one branch race each other's commits.
 
 ## CI and checks
 

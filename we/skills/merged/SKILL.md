@@ -38,15 +38,12 @@ gh pr view <N> --json state,mergedAt,mergeCommit,headRefName,title,body,commits
   `merged-red` (exit 15; an event-routed master starts none: a red push run on the base
   reaches it as a `main red` line, `references/session-traps.md` § CI and checks); the review's verdict on that head counts the same. Red or a WARNING/BLOCKING
   verdict → the fix comes first, and its waiters hear of it at once; the report names it.
-- `OPEN`: the user is ahead of GitHub. `CLOSED`: the PR was closed without a merge. Say which and stop.
-  Deleting an unmerged branch destroys work that exists nowhere else.
 - No `gh` or no PR: fall back to `git branch --merged <default-branch>` and say once that the merge
   is inferred from git, not confirmed by GitHub.
 
 ## 2 · Find what this PR owns
 
-The PR gives the ticket keys: its `headRefName`, its body and its commit subjects. The story plan
-`docs/plans/{KEY}-story.md` names the chunk branches, when there were any. Then list the trees and branches:
+The PR gives the ticket keys: its `headRefName`, its body and its commit subjects. List the trees and branches:
 
 ```bash
 git worktree list
@@ -63,8 +60,8 @@ would prevent: a wrong assumption the instruction files should have held, a scri
 misled, a correction the user had to repeat. Review rounds alone are no reason (owner 28.10.2026).
 Otherwise skip it and write `retro: skipped (<reason>)` into the report, without asking.
 
-- covered, and dispatched when not: `${CLAUDE_PLUGIN_ROOT}/skills/retro/SKILL.md` § Auto mode, the
-  friction named in the brief. A retro `/we:master` dispatched for this PR has claimed it, even
+Dispatch per `${CLAUDE_PLUGIN_ROOT}/skills/retro/SKILL.md` § Auto mode (its claim script says whether one already covers this
+PR), the friction named in the brief. A retro `/we:master` dispatched for this PR has claimed it, even
   while it still runs.
 
 Its working directory is the main checkout, never a tree that step 4 removes.

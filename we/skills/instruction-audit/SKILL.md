@@ -89,7 +89,8 @@ Rows on ancestor instruction files outside this repo get `target: ~/<path>` and 
 
 ## 6 · Report
 
-One line per item: gate errors and warnings · audit findings per group and confidence · new /
+Name up to five always-loaded instructions a current model probably follows unprompted: candidates for
+`/we:optimize`'s deletion probe, no inbox entries. Then one line per item: gate errors and warnings · audit findings per group and confidence · new /
 persisting / resolved against the last audit · changed sources · inbox entries created and
 repeated, with the store path. Close with `/we:optimize` as the next step when the inbox holds a
 High finding.

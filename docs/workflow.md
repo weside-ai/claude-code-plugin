@@ -71,7 +71,7 @@ story. The worker implements the phases in its own worktree, runs the local gate
 and reports; it opens no PR and runs no CI. Local review is deterministic (hooks, the affected
 tests); the only local LLM review is one `code-review` at `high` for money, auth, tenant isolation
 or a migration, because CI runs the Claude and Codex reviews on the PR. The Lead checks the report,
-merges the base, pushes once, opens the story's PR (`/we:pr` does the same by hand) and runs
+merges the base only on a conflict, pushes once, opens the story's PR (`/we:pr` does the same by hand) and runs
 `/we:ci-review` after CI concludes, up to three rounds.
 
 The dispatch contract: [we/references/worker-dispatch.md](../we/references/worker-dispatch.md).
@@ -134,16 +134,14 @@ names them under `humans` (schema: `we/scripts/crew.py` ยง Humans; `/we:setup` ย
 ## The effort rule
 
 - The default worker is `we:dev-medium` (Opus, effort `medium`).
-- `we:dev-high` for a promise that must hold across several code paths, for transactions, money or
-  idempotency, for auth or tenant isolation, for a fix routing around a fragile path, for a second attempt after a failed worker,
-  and for plan-writing. The Lead names the reason in the dispatch.
+- `we:dev-high` where a mistake is expensive or spans several paths; the Lead names the reason in the dispatch.
 - A master may start a normal chunk on Sonnet and keeps Opus for a demanding one, the reasons above.
   Haiku only for chunks it names mechanical. Masters, companions and lens agents run on Opus.
 - One implementer per story. Parallel workers only for disjoint files with a contract that already
   exists on the base branch.
 
-The measurements behind these rules: [we/AUTHORING.md](../we/AUTHORING.md), section *Measured facts
-a skill must respect*.
+The full list and its measurements: [we/references/worker-dispatch.md](../we/references/worker-dispatch.md), section
+*Choosing the worker*.
 
 ## Watch: `/flow` and `/board`
 

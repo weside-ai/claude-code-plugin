@@ -31,8 +31,7 @@ The grill ends when the user says so or no branch is left; then summarise the de
   is the last paragraph of your message, your recommendation at its end; in a repo with a crew it goes on the
   board (`board.py ask`, L0 §Talking and the board).
 - **A decision on record is cited, not asked.** "ADR-0065 decided X — I build on that." Ask only when two records
-  disagree or the record predates the change under discussion. A wrong assumption about the environment or an
-  earlier decision is the most frequent correction in past sessions.
+  disagree or the record predates the change under discussion.
 - **Stress-test with concrete scenarios.** Invent the edge case that forces a precise boundary between two
   concepts.
 - **Cross-check what the user says against the code.** "The code does X, you said Y — which is right?"

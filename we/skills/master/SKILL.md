@@ -31,8 +31,8 @@ Plan readiness ("the DoR scan"): `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/ready_ga
 
 ## Invocation
 
-`<story-key>` (its phases, one implementer) · `<epic>` (its Selected stories, pulled one at a time,
-each its own PR) · `<key> <key> …` (ad-hoc roster; the first key names the run) · no argument (the
+`<story-key>` (its phases, one implementer) · `<epic>` (its Selected stories,
+each its own PR, slots per § Build) · `<key> <key> …` (ad-hoc roster; the first key names the run) · no argument (the
 most recently active epic). Free text after the keys is an instruction; when it contradicts a risk
 class or a human signal, that is one question line to its owner, never a silent override.
 
@@ -73,7 +73,7 @@ Before a story enters a lane, check: an open question in the ticket; the epic na
 more; a caveat in the epic's notes (`TBD`, `open`, `blocked on`); it freezes an interface others
 consume (then it runs first, and dependents get `depends_on: [KEY]`); comments contradict the
 plan (a refined story goes back to refine). Any signal → one question line to its owner with your
-recommendation; a product question mid-run becomes one decision story (L0 §Units).
+recommendation.
 
 Questions go to their owner directly (L0 §Talking and the board): signals, forks a worker reported, a
 risk-class call. The WHAT goes to the Product Owner, the HOW to the epic owner (label `owner-<slug>`,
@@ -195,9 +195,8 @@ Worker: <name> · started-by <master's name>
 **While a worker runs:** no watcher and no `Monitor` on worker progress (`worker-dispatch.md` § While a worker runs): the report arrives as a notification. Refine the next story or draft
 the PR body. The plugin's report gates
 send a worker that stopped before its report back to work; a result still without the Report fields
-(the hook let it pass, or hit its block cap) gets `SendMessage` to continue at the step it stopped. A steer is `SendMessage(to=<name>)`; it is read
-at the worker's next turn boundary (measured: not acted on after 140 s), so every steer names a file
-to write, and you check that file before assuming it landed. A liveness question gets evidence
+(the hook let it pass, or hit its block cap) gets `SendMessage` to continue at the step it stopped. A steer is `SendMessage(to=<name>)`, read
+at the worker's next turn boundary; pickup check: `worker-dispatch.md` § Tree, context and end step 3. A liveness question gets evidence
 (`git -C <worktree> log --oneline -3`, `git status`), never a status roll-up. Never spawn a
 replacement while the original may be alive: stop it, verify, then re-dispatch on `we:dev-high`.
 
@@ -232,8 +231,7 @@ A worker briefed `PR owner: worker` runs steps 2–3 and its fix rounds; you act
    line naming money, auth or tenant work when the diff has it. Link the PR to the ticket and move
    no status: In Review is "PR merged and linked" (L0 §Lifecycle) and `/we:merged` sets it.
 4. Event-routed master (`references/session-traps.md` § CI and checks): start no watcher and run no
-   `gh pr checks`; each `PR #<n>` line is handled as that section says (red → a worker runs `/we:ci-review`,
-   green → `arm_pr.sh`, conflict → the PR's worker, merged → `/we:merged`), and you keep working until it arrives. Otherwise run `${CLAUDE_PLUGIN_ROOT}/scripts/watch-pr-checks.sh <PR> --sha <pushed sha>` as a background command,
+   `gh pr checks`; each `PR #<n>` line is handled as that section says, and you keep working until it arrives. Otherwise run `${CLAUDE_PLUGIN_ROOT}/scripts/watch-pr-checks.sh <PR> --sha <pushed sha>` as a background command,
    with `--until-merged` once auto-merge is armed (`--human-merge` on a one-way PR waiting for the human's go). Its header lists
    the exit codes; start it from the main checkout (`references/session-traps.md` § CI and checks). One checks watcher per PR: a worker running `/we:ci-review` on it watches until green
    (L0 §Sessions), then you arm it `--until-merged`. Meanwhile refine or prepare the next story.
@@ -253,9 +251,7 @@ A worker briefed `PR owner: worker` runs steps 2–3 and its fix rounds; you act
      quota resets, then watch again.
    - `WARNING: Claude Review did not read <sha8> (quota)` before a green or merged line (`arm_pr.sh`: before
      `ready`) → no gate; run the printed `gh run rerun` after the reset and read its verdict.
-   - exit 13 (a failed job never started: zero steps, billing or runner) → no rerun; one line to the
-     coordinator with the watcher's annotation.
-   - exit 14 (another watcher holds this PR) → nothing to do; its notification carries the result.
+   - exit 13 or 14 → do what the watcher prints.
    - exit 16 (a required check of the base never appeared on the head) → not green: look at why the
      workflow did not run (path filter, disabled), then tell the coordinator.
    Bounds, no `/loop` or `/goal`: ci-review's three rounds; the watcher's 6-h lifetime (exit 9 →
@@ -322,16 +318,11 @@ A worker briefed `PR owner: worker` runs steps 2–3 and its fix rounds; you act
   the last commit before the arm, above `origin/<default>` and every armed open PR.
 - Stop leftover workers, except the auto retro. Keep the PR branch's worktree until the merge. Release
   single-owner ports per `worker-dispatch.md` § Finish sequence.
-- In a repo with a crew the Lead is an unnamed build master: product questions to the Product Owner,
-  the HOW to the epic owner (else the component owner), each milestone (plan on main, PR opened or merged, a blocker) as one line
-  to the coordinator, a question for the human with `board.py ask` (L0 §Talking and the board). A Lead bound to a companion also writes back at those milestones per
+- In a repo with a crew each milestone (plan on main, PR opened or merged, a blocker) goes as one line to the coordinator. A Lead bound to a companion also writes back at those milestones per
   `${CLAUDE_PLUGIN_ROOT}/references/companion-session.md` § Writeback.
 - An epic run: `/we:merged` writes the epic's Updates Log line (`we-worker close`); the next story
   does not wait on any further upkeep. Pull only keys on the epic's `line:`; work a worker finds beyond it becomes an `## Extensions` entry,
-  never a story or a phase. On `finish line reached`, post "good as is?" on the board per L0 § Units (`board.py ask`) and tell the coordinator in one line; from then on start no worker for this
-  epic until the human's answer comes back. An epic without `line:`: draw it first (a proposal through
+  never a story or a phase. On `finish line reached`: L0 § Units. An epic without `line:`: draw it first (a proposal through
   the coordinator, approved like a new epic). After a compact, rebuild state
   from the epic, git, the PRs and the tickets, never from the summary. The epic on the default
   branch is the backup; no extra documentation pass (owner 01.10.2026).
-- After the merge, you run `/we:merged <PR>` yourself (§ Push, PR, CI step 5): it finds the run's branches
-  and worktrees by `<KEY>` in git and the PR by number.

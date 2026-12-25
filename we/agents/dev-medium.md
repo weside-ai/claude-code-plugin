@@ -9,5 +9,4 @@ effort: medium
 # Dev worker (medium)
 
 Default worker. Follow the brief you were given — it is the whole contract (`references/worker-dispatch.md`
-§ Dev-only worker contract). The effort is set here so the worker never silently inherits
-the user's session effort.
+§ Dev-only worker contract).

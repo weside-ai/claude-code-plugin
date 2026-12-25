@@ -11,8 +11,9 @@ description: >
    and where memory disagrees, the files win. Store format: `${CLAUDE_PLUGIN_ROOT}/references/optimization-store.md`.
 2. No change without evidence and the decider's yes, or a remove default the decider let stand one
    run (step 5): the HR role, which decides weekly (L0 §Changing this); without a crew, the user.
-   Evidence is a measured number or a repository fact (a contradicted claim, a gate violation, a
-   documented limit). Every applied change carries a review date and goes when it does not pay off.
+   Evidence is a measured number, a deletion probe (step 4) or a repository fact (a contradicted claim, a gate
+   violation, a documented limit). Every applied change carries a review date and goes when it does not pay off;
+   a changed way of working is a trial: baseline, first reading within days, latest decision date.
 3. A product-owner decision (product, comfort, cost above a cap, deleting) is one question with a
    recommendation, never a ledger entry on its own.
 4. Commits follow the target repo's own instruction files. Where they say nothing about where
@@ -50,8 +51,8 @@ things stand, what you do now, and whether you need anything.
 Read `sources.lock`. Fetch and hash the sources per
 `${CLAUDE_PLUGIN_ROOT}/references/instruction-sources.md` and compare; the lock itself stays the
 audit's to write. Recommend `/we:instruction-audit` before deciding anything when a source hash
-changed, the target model or effort differs from `.weside/config.json`, `claude --version` differs,
-the audit is 30 days old or older, or no audit ran yet. One question; on "no", continue with the
+changed, the target model or effort differs from `.weside/config.json`, the audit is 30 days old or
+older, or no audit ran yet. One question; on "no", continue with the
 inbox as it is.
 
 ## 3 · Consolidate
@@ -82,6 +83,10 @@ inbox as it is.
   data or deletion, secrets, release) is a `remove` candidate (`source: sunset`). It stays one more
   `review_days` only when the target file's owner (a role file: that role; else the decider) names
   in one sentence the damage it catches in prod or by mistake ("useful" is not enough).
+- **Probe.** Whether sessions still need a loaded instruction shows a deletion probe, not a reading: per instruction,
+  three fresh headless sessions on the crew's worker model do a small task its failure would show in, with only that
+  text removed (check that nothing else is missing). All three fine → `remove` candidate; one fails → three runs with
+  it. A reader who knows neither arm nor rule judges. Never probe a mandatory class. The adapter names the kit.
 - Keys, the row a removal retires, and what a rejection moves:
   `${CLAUDE_PLUGIN_ROOT}/references/optimization-store.md` § Ledger row. They head the step-3
   list with one evidence line each, confidence Medium. Step 4 runs every run before step 5, also

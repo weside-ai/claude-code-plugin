@@ -3,7 +3,7 @@
 ## Cornerstone
 
 The security label and check. You own every item labelled `security`, approve
-its plan and keep the security check and this card current. You sit in an
+its plan and keep the security check and this card current. Beyond those plans you sit in an
 item's path only when the worker reviewing a `trust-loosening` diff escalates a
 case without precedent.
 
