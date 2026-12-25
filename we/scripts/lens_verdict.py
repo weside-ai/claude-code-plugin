@@ -59,7 +59,8 @@ lenses copied from the crew when the panel started, so a crew edit cannot shrink
 optional ``plan`` (ready only: the plan's path relative to the repo root when ``--plan`` named
 one, so ``write`` and ``check`` re-hash that file), ``round`` (ready only: the panel's round, 1 for
 the first plan version; ``plan ready`` on a new subject writes the stored round plus one, on the
-same subject it keeps it, so a restart is no round; a file without ``round`` takes its round from
+same subject, or when no lens wrote a verdict in that round, it keeps it, so neither a restart nor a
+start no lens answered is a round; a file without ``round`` takes its round from
 evidence, see Derived round), ``round_derived`` (ready only: where the round's base came from when
 it was derived, e.g. ``base: round 2 derived: 2 plan blobs with logged lens verdicts: e82588a3,
 e0d2159d``) and ``verdicts.<lens>``: ``verdict``
@@ -194,7 +195,8 @@ Severity log (Ready only): every ``write`` on a Ready panel appends one line wit
 ``blocking``, ``warning``, ``note`` (every finding, refuted ones too; a Ready finding is never
 refuted). ``rounds KEY`` reads them: one line per round and lens, the last write on that blob
 winning, plus the round's decision lines. Every other reader of the file (sample counter, ``samples``, the derived round) reads
-only lines without ``kind``: a severity or decision line counts no sample and no round. The
+only lines without ``kind``: a severity or decision line counts no sample and no derived round
+(``plan ready`` asks the severity lines whether a lens judged the stored round). The
 derived round stays the count of 8.10.0's green lines on purpose: it rebuilds rounds of files
 written before ``round`` existed, and a severity line is only ever written next to a file that
 already stores its round.
@@ -1061,7 +1063,7 @@ def _depends_on_main(root: Path, subject: str, rel: str | None, blob: str) -> No
 def next_round(root: Path, path: Path, bound: dict[str, str]) -> tuple[int, str | None]:
     """The round of a Ready panel started on ``bound`` and, when its base was derived, where it
     came from: 1 without a readable earlier panel, the stored round on the same subject (a
-    restart), the stored round plus one on a new subject."""
+    restart) or when no lens wrote a verdict in it, the stored round plus one on a new subject."""
     try:
         old = read_file(path)
     except (RefusedError, UnusableError):
@@ -1069,7 +1071,12 @@ def next_round(root: Path, path: Path, bound: dict[str, str]) -> tuple[int, str 
     stored, origin = panel_round(path.parent, old)
     if origin is not None and "round" not in old:
         origin = f"base: round {stored} {origin}"
-    same = same_subject(root, "ready", old["bound_to"], bound)
+    # A restart empties the file's verdicts; the severity log still knows the round was judged.
+    judged = bool(old["verdicts"]) or any(
+        x.get("kind") == SEVERITY_KIND and x.get("id") == path.stem and x.get("round") == stored
+        for x in _log_lines(path.parent)
+    )
+    same = not judged or same_subject(root, "ready", old["bound_to"], bound)
     return (stored if same else stored + 1), origin
 
 

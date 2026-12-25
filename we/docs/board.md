@@ -803,7 +803,9 @@ writes nothing. Without both config keys it exits 2.
 | `hold` | one line `{rc, key, outcome: hold, reason, ts}` | `hold: <KEY> <reason>` |
 
 A (key, rc) already in `board-accept.jsonl` prints `skip: <KEY> <verdict> already recorded for <rc>`:
-a rerun writes nothing twice. Every op of the run goes into one `carry:` last line.
+a rerun writes nothing twice. A `done` entry is carried as a `hold` with the reason `PR #<n> not in
+<rc>` while the candidate lacks the merge commit of a PR of its own repo on the key's last `in_review`
+row (other repos' PRs do not count, a key without such a row is not checked); the next candidate closes it. Every op of the run goes into one `carry:` last line.
 
 **Queue.** `accept.py queue` prints one `<KEY> AC<n> <persona> · <screen> (rc <rc>)` per open walk
 (a walk line not yet closed), else `queue: empty`. A walk stays open until `accept.py walked <KEY> --comment-file F` closes it (a new line `{outcome: walked}`); a walk line without `after_done` (a `walk` verdict) closes only on Done, `walked` refuses it; one with it closes only on `walked`. A finding is a fix ticket (L0 § Lifecycle).
