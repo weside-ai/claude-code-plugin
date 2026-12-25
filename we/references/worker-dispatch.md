@@ -269,7 +269,7 @@ working in the worker's tree is never one.
 
 The worker reports by one `SendMessage` to its `Lead:`; its plain text never reaches the Lead. The
 Stop hook `worker_report_gate.py` blocks a turn without that message. A worker
-arms only when its brief says `PR owner: worker`; it may run the ready merge line `arm_pr.sh` prints (the worker card).
+arms only when its brief says `PR owner: worker`; it may run the ready merge line `arm_pr.sh` prints (`process/L0-worker.md`).
 
 ## Dev-only worker contract
 
