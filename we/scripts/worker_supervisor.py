@@ -1175,6 +1175,8 @@ def _worktrees(repo: Path) -> list[dict]:
             cur["path"] = line[len("worktree ") :]
         elif line.startswith("branch refs/heads/"):
             cur["branch"] = line[len("branch refs/heads/") :]
+        elif line == "locked" or line.startswith("locked "):
+            cur["locked"] = line[len("locked ") :] or "no reason given"
     return trees[1:]  # the first is the main checkout
 
 

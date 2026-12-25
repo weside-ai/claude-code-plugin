@@ -14,6 +14,7 @@ import datetime as dt
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -146,6 +147,21 @@ class World:
 
     def remote_branches(self) -> str:
         return git(self.origin, "branch", "--list")
+
+
+@pytest.fixture
+def sleeper():
+    """Starts a sleeping child process with its cwd in a tree; ended after the test."""
+    procs = []
+
+    def start(tree: Path) -> subprocess.Popen:
+        procs.append(subprocess.Popen(["sleep", "60"], cwd=tree))
+        return procs[-1]
+
+    yield start
+    for proc in procs:
+        proc.kill()
+        proc.wait()
 
 
 @pytest.fixture
@@ -338,6 +354,23 @@ class TestRefusals:
         assert f"keep {tree}: {KEY}-w still runs there" in capsys.readouterr().out
         assert (world.workers / f"{KEY}-w.settings.json").exists()
 
+    def test_a_leftover_process_is_ended_with_its_tree(self, world, capsys, sleeper):
+        tree = world.worker()
+        proc = sleeper(tree)
+        assert close(KEY, "--pr", "7") == 0
+        assert f"removed {tree}; ended {proc.pid} sleep" in capsys.readouterr().out
+        assert proc.wait(timeout=10) == -signal.SIGTERM and not tree.exists()
+
+    @pytest.mark.parametrize("argv", [(KEY, "--pr", "7"), ("--sweep", "--apply")])
+    @pytest.mark.parametrize("reason", ["paid run until 18:00Z", None])
+    def test_a_locked_tree_stays_with_its_reason(self, world, capsys, sleeper, argv, reason):
+        tree = world.worker()
+        proc = sleeper(tree)
+        git(world.top, "worktree", "lock", *(["--reason", reason] if reason else []), str(tree))
+        assert close(*argv) == 1
+        assert f"keep {tree}: locked: {reason or 'no reason given'}\n" in capsys.readouterr().out
+        assert tree.exists() and proc.poll() is None
+
     def test_another_living_worker_on_the_key_holds_in_review_and_the_teardown_runs(
         self, world, capsys
     ):
@@ -479,6 +512,13 @@ class TestSweep:
         assert f"  held: {KEY}-api still work on {KEY}" in capsys.readouterr().out
         assert close("--sweep", "--apply") == 1
         assert world.transitions() == []
+
+    def test_a_running_process_keeps_its_tree_and_lives_on(self, world, capsys, sleeper):
+        tree = world.worker()
+        proc = sleeper(tree)
+        assert close("--sweep", "--apply") == 1
+        assert f"keep {tree}: {proc.pid} sleep still runs there" in capsys.readouterr().out
+        assert tree.exists() and proc.poll() is None
 
 
 def test_with_line_puts_a_newest_first_log_on_top():
