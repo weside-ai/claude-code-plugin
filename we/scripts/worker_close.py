@@ -35,7 +35,8 @@ One writer for "this story's build is over". In the order it runs:
    says `phase <n> of <m>` holds until every phase up to m has one.
 3. **Teardown** (`--keep-worktrees` skips it). A worktree is the story's when its launcher marker
    names the key, or its branch is the head branch of one of the story's PRs or carries the key
-   as a whole token. Each one stays, named, when it is the caller's own tree, a living session
+   as a whole token. Each one stays, named, when it is the caller's own tree, it is locked
+   (`git worktree lock`; the line carries the lock's reason), a living session
    works there (the marker's name in `claude agents --json`, or a session's process with its cwd
    inside), it is dirty (anything but an untracked `WORKER-REPORT.md`), or its branch is
    unmerged (its head neither the head of a merged PR of the story nor in `origin/<default>`);
@@ -57,7 +58,9 @@ was refused; 1: something was refused, each line names it; 2: usage error.
 `sweep [--apply]`: every worktree whose launcher marker names a key and no living session and
 whose branch has a merged PR (`gh pr list --head`); prints the close call per key (with the
 `held:` line when another worker still works on the key), and with `--apply` runs it, under the
-same two holds. The coordinator's sweep runs it when a starter is gone.
+same two holds. It ends no process: a tree with one running inside stays, named with pid and
+command, since nobody at the sweep knows whether it is a leftover or paid work; the close call per
+key ends it. The coordinator's sweep runs it when a starter is gone.
 """
 
 from __future__ import annotations
@@ -382,7 +385,8 @@ def trees_of(top: Path, key: str, branches: set) -> list[dict]:
         path, branch = tree.get("path"), tree.get("branch") or ""
         marker = wl.read_marker(path) or {}
         if marker.get("key") == key or branch in branches or _token(key, branch):
-            out.append({"path": path, "branch": branch, "marker": marker})
+            locked = tree.get("locked")
+            out.append({"path": path, "branch": branch, "marker": marker, "locked": locked})
     return out
 
 
@@ -445,7 +449,7 @@ def _remove_tree(
     return True
 
 
-def teardown(top: Path, key: str, prs: list, base: str, out: list) -> bool:
+def teardown(top: Path, key: str, prs: list, base: str, out: list, sweeping: bool = False) -> bool:
     """Remove the story's trees, branches and worker files; False when one stayed."""
     merged_oids = {p["oid"] for p in prs if p["state"] == "MERGED" and p["oid"]}
     own_branches = {p["branch"] for p in prs if p["repo"] == own_slug(top)}
@@ -468,7 +472,12 @@ def teardown(top: Path, key: str, prs: list, base: str, out: list) -> bool:
     ok = True
     for tree in trees:
         procs = procs_in(Path(tree["path"]))
-        why = _keep_reason(top, tree, living, session_pids, procs, base, merged_oids)
+        if tree["locked"]:
+            why = f"locked: {tree['locked']}"
+        else:
+            why = _keep_reason(top, tree, living, session_pids, procs, base, merged_oids)
+        if not why and sweeping and procs:
+            why = ", ".join(f"{pid} {comm}" for pid, comm in procs) + " still runs there"
         if why:
             out.append(f"keep {tree['path']}: {why}")
             ok = False
@@ -847,7 +856,7 @@ def _in_review(
     return res
 
 
-def close(key, pr_ref, keep, extra, today, learning="none") -> int:
+def close(key, pr_ref, keep, extra, today, learning="none", sweeping=False) -> int:
     try:
         ctx = _context(key)
         prs, unreadable = story_prs(key, ctx["repos"], ctx["top"], ctx["pattern"])
@@ -865,7 +874,7 @@ def close(key, pr_ref, keep, extra, today, learning="none") -> int:
     top, own = ctx["top"], ctx["own"]
     res = _in_review(key, ctx, prs, unreadable, extra, given)
     out = ["prs: " + ", ".join(f"{label(p, own)} {p['state'].lower()}" for p in prs), *res["out"]]
-    tidy = True if keep else teardown(top, key, prs, ctx["base"], out)
+    tidy = True if keep else teardown(top, key, prs, ctx["base"], out, sweeping)
     epic_ok = True
     if res["closed"]:
         states = {k: r.get("to") for k, r in res["last"].items()}
@@ -918,7 +927,7 @@ def sweep(apply: bool, today: dt.date) -> int:
         return 0
     code = 0
     for key, url in todo.items():
-        code = max(code, close(key, url, False, [], today))
+        code = max(code, close(key, url, False, [], today, sweeping=True))
     return code
 
 
