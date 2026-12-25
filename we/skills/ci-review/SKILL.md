@@ -11,7 +11,7 @@ Longer than 150 lines because the thread query and the gate checks are load-bear
 
 1. The gate is every required check (`gh pr checks $PR --required`, read live) concluded non-red, plus zero unresolved bot threads.
 2. A required reviewer's BLOCKING or WARNING is fixed. A skip needs cited evidence posted on the PR.
-3. Whether Codex reviews is the repo's setting: its check is the one `review.codex_check` in `.weside/config.json` names (default `Codex Review`), and a repo whose workflows run no such job has none. Where the repo requires it, its check holds the merge. A Codex BLOCKING or WARNING turns that check red until each finding is fixed or skipped with a cited reply (owner 28.10.2026). Read every Codex review and check each finding against the code: fix a real defect, skip the rest with a cited line, and never spend a round on it alone. The report carries `Codex: <n> findings · <x> real · <y> fixed · <z> skipped (<reason>)`; the owner decides the subscription on these numbers.
+3. Whether Codex reviews is the repo's setting: its check is the one `review.codex_check` in `.weside/config.json` names (default `Codex Review`), and a repo whose workflows run no such job has none. Where the repo requires it, its check holds the merge. A Codex BLOCKING or WARNING turns that check red until each finding is fixed or skipped with a cited reply (owner 28.10.2026). Read every Codex review and check each finding against the code: fix a real defect (from round 2 a small WARNING may stay, § Severity), skip the rest with a cited line, and never spend a round on it alone. The report carries `Codex: <n> findings · <x> real · <y> fixed · <z> skipped (<reason>)`; the owner decides the subscription on these numbers.
 4. One round means collect, fix, validate locally, commit once, resolve the threads, merge the base only on a conflict (§ 3), and push once. Wait with a background `scripts/watch-pr-checks.sh` (§ 4), never `gh run watch` (`references/session-traps.md` § CI and checks), never a sleep loop and never a `Monitor` for a CI job (30-min cap, shorter than a backend test job).
 5. The run stops only in a terminal state (green · cap · blocked) or before a protected action (a merge other than the one `arm_pr.sh` prints on `ready`, a force-push, a rebase). Every other status note goes in the same message as the next tool call.
 
@@ -31,7 +31,10 @@ A skip is legitimate only when one of these holds:
 - the finding is factually wrong, and you cite the line that falsifies it;
 - the fix would break existing behaviour;
 - the finding is a pre-existing pattern moved 1:1 and fixing it belongs to another story.
-- the finding asks for one more test of a behaviour an existing test already asserts, and you cite that test.
+- the finding asks for one more test of a behaviour an existing test already asserts, and you cite that test;
+- it is a real but small Codex WARNING, this is the second Codex round or later, and the diff is T0: the worker decides,
+  and a skip's reason starts `minor:` and names what stays (owner 25.12.2026). Never for a BLOCKING, a T2 diff or a
+  finding a user sees.
 
 "The framework handles this", with no citation, is not a skip.
 
