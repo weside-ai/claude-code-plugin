@@ -706,7 +706,8 @@ def panel_in_round(root: Path, rounds: int, *severities: str) -> str:
     lenses are green."""
     vid = f"ready-{KEY}"
     for i in range(rounds):
-        if i:
+        if i:  # only a judged version makes the next one a new round
+            assert run("write", vid, "product", stdin=GREEN)[0] == 0
             new_plan_version(root)
         assert run("plan", "ready", KEY)[0] == 0
     assert json.loads(verdict_file(root, vid).read_text())["round"] == rounds
@@ -722,8 +723,35 @@ def test_a_round_is_a_new_plan_version_never_a_restart(repo):
     run("plan", "ready", KEY)
     run("plan", "ready", KEY)
     assert json.loads(verdict_file(repo, vid).read_text())["round"] == 1
+    run("write", vid, "product", stdin=GREEN)
     new_plan_version(repo)
     run("plan", "ready", KEY)
+    assert json.loads(verdict_file(repo, vid).read_text())["round"] == 2
+
+
+def test_a_start_without_a_verdict_is_no_round_and_spends_no_cap(repo):
+    """Red arm: two starts whose plan moved before any lens wrote used up a cap of 2."""
+    set_rounds(repo, None, max_rounds=2)
+    vid = f"ready-{KEY}"
+    for _ in range(3):
+        code, _, err = run("plan", "ready", KEY)
+        assert code == 0, err
+        assert json.loads(verdict_file(repo, vid).read_text())["round"] == 1
+        new_plan_version(repo)
+    run("plan", "ready", KEY)
+    run("write", vid, "product", "--failed", "the agent stopped")  # a written verdict counts
+    new_plan_version(repo)
+    assert run("plan", "ready", KEY)[0] == 0
+    assert json.loads(verdict_file(repo, vid).read_text())["round"] == 2
+
+
+def test_a_restart_after_the_verdicts_keeps_the_round_judged(repo):
+    """Red arm: a restart empties the file, so an edit after it looked like a round nobody judged."""
+    vid = green_panel(repo)
+    assert run("plan", "ready", KEY)[0] == 0
+    assert json.loads(verdict_file(repo, vid).read_text())["verdicts"] == {}
+    new_plan_version(repo)
+    assert run("plan", "ready", KEY)[0] == 0
     assert json.loads(verdict_file(repo, vid).read_text())["round"] == 2
 
 
@@ -735,6 +763,7 @@ def test_a_file_without_round_counts_as_round_one(repo):
     del doc["round"]
     path.write_text(json.dumps(doc))
     assert "lens product: missing" in run("check", vid)[1]
+    run("write", vid, "product", stdin=GREEN)
     new_plan_version(repo)
     run("plan", "ready", KEY)
     assert json.loads(path.read_text())["round"] == 2
@@ -779,6 +808,7 @@ def test_the_write_that_completes_the_panel_prints_the_check(repo):
     set_rounds(repo, 2)
     vid = f"ready-{KEY}"
     run("plan", "ready", KEY)
+    run("write", vid, "product", stdin=GREEN)
     new_plan_version(repo)
     run("plan", "ready", KEY)
     code, out, _ = run("write", vid, "product", stdin=answer(blocking(severity="WARNING")))
@@ -936,6 +966,7 @@ def test_derived_round_carries_warnings_and_seeds_the_next_round(repo):
     assert doc["round"] == 3
     assert doc["round_derived"].startswith("base: round 2 derived: 2 plan blobs")
     assert lv.round_of(repo, vid) == (3, doc["round_derived"])
+    run("write", vid, "product", stdin=GREEN)
     new_plan_version(repo)
     run("plan", "ready", KEY)
     doc = json.loads(verdict_file(repo, vid).read_text())
