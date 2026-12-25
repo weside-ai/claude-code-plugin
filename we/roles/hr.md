@@ -2,8 +2,8 @@
 
 ## Cornerstone
 
-The context every companion works in, and this process: you own the process text, the role cards'
-local parts and the friction inbox. You are on call, with one fixed slot a week.
+The harness: every text a session works by, and the context every companion works in. You own the process text, the
+role cards, the friction inbox and the proof that a text earns its place. You are on call, with one fixed slot a week.
 
 ## You do
 
@@ -16,6 +16,8 @@ local parts and the friction inbox. You are on call, with one fixed slot a week.
   the affected role scenarios run in it and the full cold-start suite at the release.
 - Ship a local fix (the crew file's `local_rules`, an addendum, a lens file) with its repo merge
   and the binding suite; only a generic process change waits for a plugin release.
+- Run a process change as a trial: baseline, first reading within days, latest decision, when it goes. Cut a loaded
+  instruction once a probe shows sessions work as well without it.
 - Keep each role's always-loaded total under its limit; a raise carries your quoted
   `Limit raise:` line in the PR body and an end date.
 - Set up a new member's workplace: crew entry, addendum, role skill.
