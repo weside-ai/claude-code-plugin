@@ -2,7 +2,7 @@
 // Claude Code Statusline — shipped by the "we" plugin (weside.ai).
 // Installed by /we:setup via scripts/install_statusline.py, which copies this
 // file to ~/.claude/we-statusline.js and points settings.json at the copy.
-// Shows: companion | model | branch (+ PR) | dirname | context bar | bg sessions | RAM | cost | rate limits
+// Shows: companion | model | branch (+ PR) | dirname | context bar | bg sessions | RAM | CPU | cost | rate limits
 // With WE_CSWAP_FEED_ACCOUNTS set it also feeds rate limits to cswap (section "Rate limits per account").
 // Single line, width-aware: segments are built as {plain, colorize} pairs so
 // truncation always cuts the plain text (never mid-escape-sequence), and the
@@ -35,6 +35,33 @@ function truncateLeft(str, max) {
   if (str.length <= max) return str;
   if (max <= 1) return str.slice(-max);
   return '…' + str.slice(-(max - 1));
+}
+
+// CPU load is a difference between two readings of the kernel's counters, and each render is its
+// own short process: the last reading is kept in a file all sessions share.
+const CPU_CACHE = path.join(os.homedir(), '.claude', '.we-statusline-cpu-cache.json');
+const CPU_TTL_MS = 5_000;
+
+function cpuPercent() {
+  let last = null;
+  try {
+    last = JSON.parse(fs.readFileSync(CPU_CACHE, 'utf8'));
+  } catch {}
+  if (last && Date.now() - last.ts < CPU_TTL_MS) return last.pct;
+  let idle = 0;
+  let total = 0;
+  for (const { times } of os.cpus()) {
+    idle += times.idle;
+    total += times.user + times.nice + times.sys + times.idle + times.irq;
+  }
+  // total falls after a reboot: no percentage then, only a new first reading
+  const pct = last && total > last.total
+    ? Math.min(100, Math.max(0, Math.round(100 * (1 - (idle - last.idle) / (total - last.total)))))
+    : null;
+  const tmp = `${CPU_CACHE}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify({ ts: Date.now(), idle, total, pct }));
+  fs.renameSync(tmp, CPU_CACHE);
+  return pct;
 }
 
 // ── PR resolution ───────────────────────────────────────────────────────────
@@ -642,6 +669,14 @@ process.stdin.on('end', () => {
       ram = { plain: `RAM ${pct}%`, color: (s) => `\x1b[${color}m${s}\x1b[0m` };
     } catch (e) {}
 
+    // CPU — the whole machine like RAM; null until a second reading exists
+    let cpu = null;
+    try {
+      const pct = cpuPercent();
+      const color = pct < 70 ? '32' : pct < 85 ? '33' : '31';
+      if (pct != null) cpu = { plain: `CPU ${pct}%`, color: (s) => `\x1b[${color}m${s}\x1b[0m` };
+    } catch (e) {}
+
     // Cost — fixed width, optional
     let cost = null;
     const totalCost = data.cost?.total_cost_usd;
@@ -686,7 +721,7 @@ process.stdin.on('end', () => {
 
     // Optional fixed-width segments, dropped whole (in this order) if the
     // line still doesn't fit after shrinking the variable ones.
-    let opts = [ram, cost, rateLimits];
+    let opts = [ram, cpu, cost, rateLimits];
 
     function widthOf(list) {
       const visible = list.filter(Boolean);
