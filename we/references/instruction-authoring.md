@@ -47,6 +47,8 @@ A repo overrides a limit in `.weside/config.json` → `optimization.budget`.
 
 ## What earns a line
 
+As short as possible, as long as necessary (owner, 25.12.2026). No length target: what is needed stays.
+
 A line stays when a session would act worse without it: a fact the model cannot derive from the
 repo, a decision someone made, a measured trap stated as fact and fix, or a pointer to the gate
 or script that enforces it. Generic engineering advice and restated Claude Code behaviour go.
