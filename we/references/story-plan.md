@@ -12,6 +12,9 @@ The contract between the writer (`/we:plan-story`, run by a refiner worker the e
 `/we:develop`, `scripts/ready_gate.py`). This file owns the grammar the gate parses; change a field
 here only together with every reader.
 
+A new plan is as short as possible and as long as necessary (owner, 25.12.2026): nothing said twice, nothing the code
+already says; every decision of the owner and every acceptance criterion stays in, with the background they need. No length limit.
+
 The file is `docs/plans/{TICKET}-story.md`. `{TICKET}` is the Jira key, the bare GitHub issue
 number, or a kebab-case slug when there is no ticketing tool. The same token names the file, the
 `story:` field and the branch.
