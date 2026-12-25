@@ -2555,6 +2555,7 @@ class TestSelectLenses:
         vid = f"ready-{KEY}"
         plan = root / "docs" / "plans" / f"{KEY}-story.md"
         lens_verdict.plan(root, "ready", KEY)
+        lens_verdict.write(root, vid, "product", answer='{"findings": []}')  # round 1 is judged
         revise(plan, "<!-- round 2 -->")
         land(root)
         panel = lens_verdict.plan(root, "ready", KEY)
