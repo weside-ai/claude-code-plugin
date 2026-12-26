@@ -108,6 +108,7 @@ verb works without an account. [docs/companion.md](docs/companion.md)
 
 ## Links
 
-- [agenticproductownership.com](https://agenticproductownership.com) — the concept
+- [Agentic Product Ownership](https://www.leadingcompanions.ai/agentic-product-ownership): the concept
+- [Agentic Company](https://www.leadingcompanions.ai/agentic-company): how we work this way ourselves, with numbers
 - [Issues](https://github.com/weside-ai/claude-code-plugin/issues)
 - [AGENTS.md](AGENTS.md) — developer guide for this repo
