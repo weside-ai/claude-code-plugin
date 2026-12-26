@@ -66,5 +66,6 @@ session's `rate_limits` per account in `~/.claude/.we-rate-limits.json` and, at 
 feeds the listed accounts to `cswap import-usage`, with the age of the reading. A reading older than
 three minutes is not fed, and neither is one whose account is uncertain: a session that saw cswap switch
 to another account feeds nothing until it restarts, and a reading from before the last switch is
-dropped. Then cswap measures the account itself.
+dropped until its numbers change. Then cswap measures the account itself; a cswap version that cannot
+measure a setup-token login shows no current usage for it in that time.
 Dry run: `node ~/.claude/we-statusline.js --feed-cswap --dry-run`.

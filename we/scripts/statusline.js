@@ -351,9 +351,11 @@ function readingKey(rl) {
 // First render of a session in this Claude Code process: the account it runs under is the one
 // `oauthAccount` names now. A new process under the same session id (`--resume` after a switch)
 // binds anew; within one process a later render reads this small file, never `.claude.json`, and
-// writes it when the reading changed: `seenAt` (epoch s) is when `reading` first appeared. A reading
-// already there when its session is first seen has an unknown age: `seenAt` 0.
-function bindSession(sessionId, cfg, reading) {
+// writes it on a new response. Epoch seconds: `since` is when the numbers in `reading` first
+// appeared, `seenAt` when a response last confirmed them (`apiMs`, Claude Code's running total, moves
+// with every response, also one that leaves the numbers as they are). Numbers already there when the
+// session is first seen have an unknown source: both 0, and `since` stays 0 until they change.
+function bindSession(sessionId, cfg, reading, apiMs) {
   const proc = claudeProcess();
   let binding = readBinding(sessionId);
   if (!binding || binding.proc !== proc) {
@@ -361,8 +363,11 @@ function bindSession(sessionId, cfg, reading) {
     if (!identity) return null;
     binding = { ...identity, proc };
   }
-  if (binding.reading === undefined) binding = { ...binding, reading, seenAt: 0 };
-  else if (reading && binding.reading !== reading) binding = { ...binding, reading, seenAt: Date.now() / 1000 };
+  const now = Date.now() / 1000;
+  if (binding.reading === undefined) binding = { ...binding, reading, apiMs, since: 0, seenAt: 0 };
+  else if (!reading) return binding;
+  else if (binding.reading !== reading) binding = { ...binding, reading, apiMs, since: now, seenAt: now };
+  else if (binding.apiMs !== apiMs) binding = { ...binding, apiMs, seenAt: now };
   else return binding;
   return writeBinding(sessionId, binding) ? binding : null;
 }
@@ -375,7 +380,7 @@ function maybeRecordRateLimits(data) {
   const cfg = claudeConfigPath();
   const rl = data.rate_limits;
   const reading = readingKey(rl);
-  const binding = bindSession(sessionId, cfg, reading);
+  const binding = bindSession(sessionId, cfg, reading, data.cost?.total_api_duration_ms ?? null);
   if (!binding) return;
   // No reading (API-key session, or before the first response), one too old to feed, or a session
   // that saw another account active: leave the minute's slot to a render that has something to feed.
@@ -396,8 +401,9 @@ function sameAccount(a, b) {
     && (a.organizationUuid || '') === (b.organizationUuid || '');
 }
 
-// When cswap last changed its accounts, the active one included (epoch s; 0 without a cswap store).
-// Also moves on `cswap threshold` and the like, which costs one reading at most.
+// When cswap last changed its accounts, the active one included (epoch s). 0 without a
+// cswap store: nothing switches then. Infinity for a store that cannot be read: no reading passes.
+// Also moves on `cswap threshold` and the like, which costs the readings until their numbers change.
 function lastSwitchAt() {
   const xdg = (process.env.XDG_DATA_HOME || '').replace(/^~(?=$|\/)/, os.homedir());
   const root = process.platform === 'linux'
@@ -405,9 +411,9 @@ function lastSwitchAt() {
     : path.join(os.homedir(), '.claude-swap-backup');
   try {
     const at = Date.parse(JSON.parse(fs.readFileSync(path.join(root, 'sequence.json'), 'utf8')).lastUpdated);
-    return Number.isFinite(at) ? at / 1000 : 0;
+    return Number.isFinite(at) ? at / 1000 : Infinity;
   } catch (e) {
-    return 0;
+    return e.code === 'ENOENT' ? 0 : Infinity;
   }
 }
 
@@ -425,8 +431,9 @@ function readingTakenAt(cfg, sessionId, identity, reading) {
     } catch (e) {}
     return null;
   }
-  if (!binding.seenAt || binding.reading !== reading) return null;
-  return binding.seenAt >= lastSwitchAt() + SWITCH_SETTLE_S ? binding.seenAt : null;
+  if (!binding.since || binding.reading !== reading) return null;
+  // `since`, not `seenAt`: a long response begun before the switch confirms the old account's numbers.
+  return binding.since >= lastSwitchAt() + SWITCH_SETTLE_S ? binding.seenAt : null;
 }
 
 // Bindings of ended sessions: at most once a day, files older than RL_SESSIONS_MAX_AGE_MS go.
