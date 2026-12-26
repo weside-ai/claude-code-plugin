@@ -50,20 +50,48 @@ def stub_cswap(tmp_path):
     return stub_dir, log
 
 
-def write_rl(path, five=None, seven=None, email=EMAIL):
-    entry = {"email": email, "organizationUuid": "", "observedAt": time.time() - 20_000}
+def write_rl(path, five=None, seven=None, email=EMAIL, age=0.0):
+    entry = {"email": email, "organizationUuid": "", "observedAt": time.time() - age}
     entry["fiveHour"] = five
     entry["sevenDay"] = seven
     path.write_text(json.dumps({"schemaVersion": 1, "accounts": {"k": entry}}))
 
 
-def bind_session(home, session_id, email):
-    """The binding the first render of a session writes: the account it started under."""
+def reading_key(rate_limits):
+    windows = (rate_limits.get("five_hour"), rate_limits.get("seven_day"))
+    key = [w and [w["used_percentage"], w["resets_at"]] for w in windows]
+    return json.dumps(key, separators=(",", ":"))
+
+
+def bind_session(home, session_id, email, rate_limits=None, seen_at=None):
+    """The binding a session's renders leave: the account it started under, its last reading."""
     folder = home / ".claude" / "we-rl-sessions"
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"{session_id}.json").write_text(
-        json.dumps({"email": email, "organizationUuid": ""})
+    binding = {"email": email, "organizationUuid": "", "reading": "", "since": 0, "seenAt": 0}
+    if rate_limits:
+        at = seen_at or time.time()
+        binding |= {"reading": reading_key(rate_limits), "since": at, "seenAt": at}
+    (folder / f"{session_id}.json").write_text(json.dumps(binding))
+
+
+def record(home, session_id, rate_limits, stub_dir=None):
+    """The detached child a render starts."""
+    config = str(home / ".claude.json")
+    subprocess.run(
+        [NODE, str(SCRIPT), "--record-rate-limits", config, json.dumps(rate_limits), session_id],
+        env=env_for(home, accounts=f"{EMAIL},{OTHER}", stub_dir=stub_dir),
+        timeout=20,
+        check=True,
     )
+
+
+def switched_at(home, epoch_s):
+    """cswap's store, last changed (a switch) at `epoch_s`."""
+    linux, other = home / ".local" / "share" / "claude-swap", home / ".claude-swap-backup"
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch_s))
+    for store in (linux, other):
+        store.mkdir(parents=True, exist_ok=True)
+        (store / "sequence.json").write_text(json.dumps({"lastUpdated": stamp}))
 
 
 def set_active(home, email):
@@ -72,10 +100,16 @@ def set_active(home, email):
     )
 
 
-def render(home, session_id, rate_limits, stub_dir=None):
+def render(home, session_id, rate_limits, stub_dir=None, api_ms=0):
     subprocess.run(
         [NODE, str(SCRIPT)],
-        input=json.dumps({"session_id": session_id, "rate_limits": rate_limits}),
+        input=json.dumps(
+            {
+                "session_id": session_id,
+                "rate_limits": rate_limits,
+                "cost": {"total_api_duration_ms": api_ms},
+            }
+        ),
         env=env_for(home, accounts=f"{EMAIL},{OTHER}", stub_dir=stub_dir),
         text=True,
         timeout=20,
@@ -107,7 +141,7 @@ def test_reset_passed_reports_zero_without_reset_and_keeps_the_open_window(tmp_p
     assert doc["schemaVersion"] == 1
     assert (
         row["usageStatus"] == "ok"
-        and row["usageAgeSeconds"] == 0
+        and 0 <= row["usageAgeSeconds"] < 20
         and row["organizationUuid"] == ""
     )
     assert row["usage"]["fiveHour"] == {"pct": 0}
@@ -155,7 +189,7 @@ def test_record_merges_the_reading_and_feeds_cswap_once(tmp_path):
         "five_hour": {"used_percentage": 37.5, "resets_at": reset},
         "seven_day": {"used_percentage": 70, "resets_at": reset + 86_400},
     }
-    bind_session(tmp_path, "s1", EMAIL)
+    bind_session(tmp_path, "s1", EMAIL, rate_limits)
     run = [
         NODE,
         str(SCRIPT),
@@ -281,29 +315,127 @@ def binding_of(path):
         return {}
 
 
-def test_a_switch_after_session_start_records_nothing_for_the_new_account(tmp_path):
-    """Session starts under A, cswap activates B: its readings never land on B."""
+def test_a_session_that_saw_another_account_never_records_again(tmp_path):
+    """Starts under A, cswap activates B, then A again: its reading of B never lands on A."""
     stub_dir, log = stub_cswap(tmp_path)
     (tmp_path / ".claude").mkdir()
     rl_file = tmp_path / ".claude" / ".we-rate-limits.json"
     binding = tmp_path / ".claude" / "we-rl-sessions" / "sA.json"
     reset = int(time.time()) + 3_600
-    reading = {"five_hour": {"used_percentage": 88, "resets_at": reset}}
+    reading = {"five_hour": {"used_percentage": 89, "resets_at": reset}}
 
     set_active(tmp_path, EMAIL)
     render(tmp_path, "sA", {}, stub_dir)  # first render, no reading yet: binds A
 
     set_active(tmp_path, OTHER)
     render(tmp_path, "sA", reading, stub_dir)
-    assert wait_for(lambda: rl_file.exists() or "foreignUntil" in binding_of(binding))
+    assert wait_for(lambda: rl_file.exists() or binding_of(binding).get("foreign"))
     assert not rl_file.exists(), "a reading of the session under A landed on B"
+
+    set_active(tmp_path, EMAIL)
+    render(tmp_path, "sA", reading, stub_dir)
+    record(tmp_path, "sA", reading, stub_dir)
+    assert not rl_file.exists(), "a reading taken under B landed on A"
     assert not log.exists()
     # The slot went back: a session that runs under B records in the same minute.
+    set_active(tmp_path, OTHER)
     render(tmp_path, "sB", {}, stub_dir)
     render(tmp_path, "sB", {"five_hour": {"used_percentage": 3, "resets_at": reset}}, stub_dir)
     assert wait_for(rl_file.exists)
     (entry,) = json.loads(rl_file.read_text())["accounts"].values()
     assert entry["email"] == OTHER and entry["fiveHour"]["pct"] == 3
+
+
+def test_a_reading_from_before_the_last_switch_is_dropped(tmp_path):
+    """A -> B -> A between two checks: the session never saw B active, cswap's store tells."""
+    stub_dir, log = stub_cswap(tmp_path)
+    rl_file = tmp_path / ".claude" / ".we-rate-limits.json"
+    now = time.time()
+    reading = {"seven_day": {"used_percentage": 65, "resets_at": int(now) + 86_400}}
+    bind_session(tmp_path, "s1", EMAIL, reading, seen_at=now - 40)
+    set_active(tmp_path, EMAIL)
+
+    for switch in (now - 10, now - 60):  # before the switch; before it settled
+        switched_at(tmp_path, switch)
+        record(tmp_path, "s1", reading, stub_dir)
+        assert not rl_file.exists() and not log.exists()
+
+    switched_at(tmp_path, now - 600)
+    (tmp_path / ".claude" / ".we-cswap-feed.stamp").unlink()  # the next minute
+    record(tmp_path, "s1", reading, stub_dir)
+    (entry,) = json.loads(rl_file.read_text())["accounts"].values()
+    assert entry["observedAt"] == pytest.approx(now - 40)
+    assert 40 <= json.loads(log.read_text())["accounts"][0]["usageAgeSeconds"] < 70
+
+
+def test_an_unreadable_cswap_store_lets_no_reading_pass(tmp_path):
+    reading = {"seven_day": {"used_percentage": 65, "resets_at": int(time.time()) + 86_400}}
+    bind_session(tmp_path, "s1", EMAIL, reading)
+    set_active(tmp_path, EMAIL)
+    switched_at(tmp_path, 0)
+    for store in tmp_path.rglob("sequence.json"):
+        store.write_text("{")
+    record(tmp_path, "s1", reading, stub_cswap(tmp_path)[0])
+    assert not (tmp_path / ".claude" / ".we-rate-limits.json").exists()
+
+
+def test_a_response_with_the_same_numbers_renews_the_age_not_the_source(tmp_path):
+    stub_dir, _log = stub_cswap(tmp_path)
+    rl_file = tmp_path / ".claude" / ".we-rate-limits.json"
+    path = tmp_path / ".claude" / "we-rl-sessions" / "s1.json"
+    set_active(tmp_path, EMAIL)
+    now = time.time()
+    reading = {"seven_day": {"used_percentage": 65, "resets_at": int(now) + 86_400}}
+    render(tmp_path, "s1", {}, stub_dir)
+    first = now - 1_000
+    seen = {"reading": reading_key(reading), "apiMs": 5, "since": first, "seenAt": first}
+    path.write_text(json.dumps(binding_of(path) | seen))
+
+    render(tmp_path, "s1", reading, stub_dir, api_ms=5)  # a redraw, no response
+    assert binding_of(path)["seenAt"] == first and not rl_file.exists()
+
+    switched_at(tmp_path, now - 500)  # the numbers are from before this switch
+    render(tmp_path, "s1", reading, stub_dir, api_ms=9)
+    assert binding_of(path)["seenAt"] >= now and binding_of(path)["since"] == first
+    record(tmp_path, "s1", reading, stub_dir)
+    assert not rl_file.exists()
+
+    switched_at(tmp_path, now - 5_000)
+    record(tmp_path, "s1", reading, stub_dir)
+    (entry,) = json.loads(rl_file.read_text())["accounts"].values()
+    assert entry["observedAt"] >= now
+
+
+def test_an_old_reading_is_not_fed(tmp_path):
+    rl = tmp_path / "rl.json"
+    window = {"pct": 65, "resetsAt": time.time() + 86_400}
+    write_rl(rl, seven=window, age=60)
+    assert 60 <= dry_run(tmp_path, rl)["accounts"][0]["usageAgeSeconds"] < 80
+    write_rl(rl, seven=window, age=200_000)
+    assert dry_run(tmp_path, rl) is None
+
+
+def test_a_reading_already_there_at_the_first_render_has_no_known_age(tmp_path):
+    stub_dir, log = stub_cswap(tmp_path)
+    (tmp_path / ".claude").mkdir()
+    set_active(tmp_path, EMAIL)
+    reading = {"five_hour": {"used_percentage": 5, "resets_at": int(time.time()) + 600}}
+    render(tmp_path, "s1", reading, stub_dir)
+    record(tmp_path, "s1", reading, stub_dir)
+    assert not (tmp_path / ".claude" / ".we-rate-limits.json").exists() and not log.exists()
+
+
+def test_an_older_reading_never_replaces_a_newer_one(tmp_path):
+    stub_dir, _log = stub_cswap(tmp_path)
+    rl_file = tmp_path / ".claude" / ".we-rate-limits.json"
+    set_active(tmp_path, EMAIL)
+    now, reset = time.time(), int(time.time()) + 3_600
+    for session, pct, seen_at in (("new", 20, now - 5), ("old", 10, now - 90)):
+        reading = {"five_hour": {"used_percentage": pct, "resets_at": reset}}
+        bind_session(tmp_path, session, EMAIL, reading, seen_at)
+        record(tmp_path, session, reading, stub_dir)
+    (entry,) = json.loads(rl_file.read_text())["accounts"].values()
+    assert entry["fiveHour"]["pct"] == 20
 
 
 def test_record_without_a_bound_session_records_nothing(tmp_path):
@@ -339,6 +471,7 @@ def test_a_resumed_session_binds_the_account_its_new_process_runs_under(tmp_path
     )
     set_active(tmp_path, OTHER)
     reset = int(time.time()) + 3_600
+    render(tmp_path, "sR", {}, stub_dir)
     render(tmp_path, "sR", {"five_hour": {"used_percentage": 9, "resets_at": reset}}, stub_dir)
     assert wait_for(rl_file.exists)
     (entry,) = json.loads(rl_file.read_text())["accounts"].values()

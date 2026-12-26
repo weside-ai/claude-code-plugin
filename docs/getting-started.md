@@ -59,14 +59,13 @@ Every option, its default and the doc that explains it: [docs/README.md § Optio
 
 ## Statusline usage feed for claude-swap
 
-If you rotate accounts with [claude-swap](https://github.com/realiti4/claude-swap) and one of them is a
-setup-token login whose usage endpoint answers 429, set `WE_CSWAP_FEED_ACCOUNTS` (comma-separated cswap
-emails, e.g. in the `env` block of `~/.claude/settings.json`). The statusline then records each
+If you rotate accounts with [claude-swap](https://github.com/realiti4/claude-swap), set
+`WE_CSWAP_FEED_ACCOUNTS` (comma-separated cswap emails, e.g. in the `env` block of
+`~/.claude/settings.json`) to spare cswap requests for those accounts. The statusline then records each
 session's `rate_limits` per account in `~/.claude/.we-rate-limits.json` and, at most once a minute,
-feeds the listed accounts to `cswap import-usage`. A window whose reset has passed is fed as 0 %,
-and every fed row counts as current (`usageAgeSeconds: 0`). That rests on one premise: every use of a
-listed account runs in an interactive Claude Code session with this statusline on this machine. List
-only such accounts. Headless `claude -p` runs render no statusline, and claude.ai, mobile or another
-machine count against the same limits unseen; with those, the feed reports too little and
-`cswap auto` may switch to an exhausted account.
+feeds the listed accounts to `cswap import-usage`, with the age of the reading. A reading older than
+three minutes is not fed, and neither is one whose account is uncertain: a session that saw cswap switch
+to another account feeds nothing until it restarts, and a reading from before the last switch is
+dropped until its numbers change. Then cswap measures the account itself; a cswap version that cannot
+measure a setup-token login shows no current usage for it in that time.
 Dry run: `node ~/.claude/we-statusline.js --feed-cswap --dry-run`.
