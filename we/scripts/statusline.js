@@ -235,28 +235,31 @@ if (process.argv[2] === '--refresh-bg') {
 
 // ── Rate limits per account → cswap (opt-in) ────────────────────────────────
 //
-// claude-swap (`cswap`) switches accounts on usage it reads from the usage endpoint. For an account
-// logged in with a long-lived setup-token that endpoint answers 429, so cswap never sees headroom
-// and `cswap auto` never activates the account. Claude Code hands this script the numbers cswap
-// lacks (`rate_limits`). With WE_CSWAP_FEED_ACCOUNTS set (comma-separated cswap emails), every
-// session records its account's readings and, at most once a minute across all sessions, feeds the
-// listed accounts to `cswap import-usage`. Unset, none of this runs.
+// claude-swap (`cswap`) switches accounts on usage it reads itself. Claude Code hands this script the
+// same numbers with every response (`rate_limits`), without a request. With WE_CSWAP_FEED_ACCOUNTS
+// set (comma-separated cswap emails), every session records its account's readings and, at most once
+// a minute across all sessions, feeds the listed accounts to `cswap import-usage`. Unset, none of
+// this runs.
 //
-// Never in the render path: render claims a per-minute slot (one O_EXCL create per config home) and
-// spawns a detached child, which reads the identity, merges the reading and runs the feed. The
+// Render notes when a reading first appeared (one small file per session), claims a per-minute slot
+// and spawns a detached child, which reads the identity, records the reading and runs the feed. The
 // identity comes from the same `.claude.json` cswap reads (`oauthAccount`), never a credential.
 //
-// A session keeps the account it started under; `cswap` switching the global login does not move it.
-// So the first render of a session binds the account `oauthAccount` names then (RL_SESSIONS, one file
-// per session id), and a reading is recorded only while `oauthAccount` still names that account.
-// Otherwise a session of account A would land its readings on the account B the switch activated.
+// Whether a running session follows a `cswap` switch is not visible here, and `rate_limits` names no
+// account. So a reading counts only where both answers name the same account: the session's first
+// render binds the account `oauthAccount` names then (RL_SESSIONS), the first check that finds another
+// account there ends the session's readings until it restarts, and a reading that appeared before
+// cswap's last switch settled is dropped. In doubt nothing is fed, and cswap measures for itself.
 const RL_FILE = path.join(os.homedir(), '.claude', '.we-rate-limits.json');
 const RL_INTERVAL_MS = 60_000;
 const FEED_STAMP = path.join(os.homedir(), '.claude', '.we-cswap-feed.stamp');
 const FEED_STATUS = path.join(os.homedir(), '.claude', '.we-cswap-feed.last');
 // Keeps cswap's own collectors off a fed account between two feeds (cswap bounds it by the reading's
-// earliest reset and an hour). Three feed intervals: one missed feed does not hand polling back.
+// earliest reset and an hour). Three feed intervals: one missed feed does not hand polling back. A
+// reading older than this is not fed: it would keep cswap from taking a newer one.
 const FEED_HOLD_S = 180;
+// A request sent before a switch can still answer this long after it.
+const SWITCH_SETTLE_S = 60;
 const RL_SESSIONS = path.join(os.homedir(), '.claude', 'we-rl-sessions');
 const RL_SESSIONS_MAX_AGE_MS = 45 * 86_400_000;
 const SESSION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -326,27 +329,42 @@ function claudeProcess() {
   return String(pid);
 }
 
-// First render of a session in this Claude Code process: the account it runs under is the one
-// `oauthAccount` names now. A new process under the same session id (`--resume` after a switch)
-// binds anew; within one process every later render costs one read of this small file, never of
-// `.claude.json`. A `/login` inside a running session is not followed: its readings are dropped
-// until the session restarts, never credited to the wrong account.
-function bindSession(sessionId, cfg) {
-  const proc = claudeProcess();
-  const existing = readBinding(sessionId);
-  if (existing && existing.proc === proc) return existing;
-  const identity = readIdentity(cfg);
-  if (!identity) return null;
-  const binding = { ...identity, proc };
+function writeBinding(sessionId, binding) {
   try {
     fs.mkdirSync(RL_SESSIONS, { recursive: true });
     const tmp = `${sessionBindingPath(sessionId)}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(binding));
     fs.renameSync(tmp, sessionBindingPath(sessionId));
+    return true;
   } catch (e) {
-    return null;
+    return false;
   }
-  return binding;
+}
+
+// What tells one reading from the next; '' without one.
+function readingKey(rl) {
+  if (!rl || (!rl.five_hour && !rl.seven_day)) return '';
+  return JSON.stringify([rl.five_hour, rl.seven_day]
+    .map((w) => (w ? [w.used_percentage ?? null, w.resets_at ?? null] : null)));
+}
+
+// First render of a session in this Claude Code process: the account it runs under is the one
+// `oauthAccount` names now. A new process under the same session id (`--resume` after a switch)
+// binds anew; within one process a later render reads this small file, never `.claude.json`, and
+// writes it when the reading changed: `seenAt` (epoch s) is when `reading` first appeared. A reading
+// already there when its session is first seen has an unknown age: `seenAt` 0.
+function bindSession(sessionId, cfg, reading) {
+  const proc = claudeProcess();
+  let binding = readBinding(sessionId);
+  if (!binding || binding.proc !== proc) {
+    const identity = readIdentity(cfg);
+    if (!identity) return null;
+    binding = { ...identity, proc };
+  }
+  if (binding.reading === undefined) binding = { ...binding, reading, seenAt: 0 };
+  else if (reading && binding.reading !== reading) binding = { ...binding, reading, seenAt: Date.now() / 1000 };
+  else return binding;
+  return writeBinding(sessionId, binding) ? binding : null;
 }
 
 function maybeRecordRateLimits(data) {
@@ -355,15 +373,13 @@ function maybeRecordRateLimits(data) {
   const sessionId = String(data.session_id || '');
   if (!SESSION_ID_RE.test(sessionId)) return;
   const cfg = claudeConfigPath();
-  const binding = bindSession(sessionId, cfg);
-  if (!binding) return;
-  // No reading (API-key session, or before the first response): leave the minute's slot to a render
-  // that has one. Sessions with readings run the feed.
   const rl = data.rate_limits;
-  if (!rl || (!rl.five_hour && !rl.seven_day)) return;
-  // The child found another account active: skip for a minute without taking the slot from a
-  // session whose account is active (one detached check per minute and foreign session at most).
-  if (typeof binding.foreignUntil === 'number' && Date.now() < binding.foreignUntil) return;
+  const reading = readingKey(rl);
+  const binding = bindSession(sessionId, cfg, reading);
+  if (!binding) return;
+  // No reading (API-key session, or before the first response), one too old to feed, or a session
+  // that saw another account active: leave the minute's slot to a render that has something to feed.
+  if (!reading || binding.foreign || Date.now() / 1000 - binding.seenAt > FEED_HOLD_S) return;
   if (!claimSlot(`${RL_FILE}.${shortHash(cfg)}.stamp`, RL_INTERVAL_MS)) return;
   try {
     const child = spawn(
@@ -380,23 +396,37 @@ function sameAccount(a, b) {
     && (a.organizationUuid || '') === (b.organizationUuid || '');
 }
 
-// A reading belongs to the account the session is bound to. When `oauthAccount` names another one
-// (a switch after the session started), the reading is dropped, the minute's slot handed back, and
-// the binding notes a minute in which the render path skips.
-function sessionStillOnItsAccount(cfg, sessionId, identity) {
-  if (!SESSION_ID_RE.test(String(sessionId || ''))) return false;
+// When cswap last changed its accounts, the active one included (epoch s; 0 without a cswap store).
+// Also moves on `cswap threshold` and the like, which costs one reading at most.
+function lastSwitchAt() {
+  const xdg = (process.env.XDG_DATA_HOME || '').replace(/^~(?=$|\/)/, os.homedir());
+  const root = process.platform === 'linux'
+    ? path.join(path.isAbsolute(xdg) ? xdg : path.join(os.homedir(), '.local', 'share'), 'claude-swap')
+    : path.join(os.homedir(), '.claude-swap-backup');
+  try {
+    const at = Date.parse(JSON.parse(fs.readFileSync(path.join(root, 'sequence.json'), 'utf8')).lastUpdated);
+    return Number.isFinite(at) ? at / 1000 : 0;
+  } catch (e) {
+    return 0;
+  }
+}
+
+// When the session's current reading was taken (epoch s), or null when it is not certain that the
+// account active now is the one it was taken with (section comment above). Another account active
+// marks the session for good and hands the minute's slot back.
+function readingTakenAt(cfg, sessionId, identity, reading) {
+  if (!SESSION_ID_RE.test(String(sessionId || ''))) return null;
   const binding = readBinding(sessionId);
-  if (!binding) return false;
-  if (sameAccount(binding, identity)) return true;
-  try {
-    fs.unlinkSync(`${RL_FILE}.${shortHash(cfg)}.stamp`);
-  } catch (e) {}
-  try {
-    const tmp = `${sessionBindingPath(sessionId)}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ ...binding, foreignUntil: Date.now() + RL_INTERVAL_MS }));
-    fs.renameSync(tmp, sessionBindingPath(sessionId));
-  } catch (e) {}
-  return false;
+  if (!binding || binding.foreign) return null;
+  if (!sameAccount(binding, identity)) {
+    writeBinding(sessionId, { ...binding, foreign: true });
+    try {
+      fs.unlinkSync(`${RL_FILE}.${shortHash(cfg)}.stamp`);
+    } catch (e) {}
+    return null;
+  }
+  if (!binding.seenAt || binding.reading !== reading) return null;
+  return binding.seenAt >= lastSwitchAt() + SWITCH_SETTLE_S ? binding.seenAt : null;
 }
 
 // Bindings of ended sessions: at most once a day, files older than RL_SESSIONS_MAX_AGE_MS go.
@@ -430,10 +460,18 @@ function readRateLimitsFile(file) {
   return null;
 }
 
-function recordRateLimits(cfg, rateLimits, nowS, sessionId) {
+// A window Claude Code stopped reporting: 0 % once its last known reset passed. `undefined` while
+// that window should still be open: its use is unknown then.
+function missingWindow(prev, atS) {
+  if (!prev) return null;
+  return typeof prev.resetsAt !== 'number' || prev.resetsAt <= atS ? { pct: 0 } : undefined;
+}
+
+function recordRateLimits(cfg, rateLimits, sessionId) {
   const identity = readIdentity(cfg);
   if (!identity) return;
-  if (!sessionStillOnItsAccount(cfg, sessionId, identity)) return;
+  const takenAt = readingTakenAt(cfg, sessionId, identity, readingKey(rateLimits));
+  if (takenAt === null) return;
   const fiveHour = windowFromStatusline(rateLimits.five_hour);
   const sevenDay = windowFromStatusline(rateLimits.seven_day);
   if (!fiveHour && !sevenDay) return; // no observation: never bump observedAt without one
@@ -448,14 +486,11 @@ function recordRateLimits(cfg, rateLimits, nowS, sessionId) {
     const doc = readRateLimitsFile(RL_FILE) || { schemaVersion: 1, accounts: {} };
     const key = `${identity.email}\u0000${identity.organizationUuid}`;
     const prev = doc.accounts[key] || {};
-    // A window Claude Code stopped reporting (its reset passed) keeps the last reading: the feed
-    // derives the new window from that reset.
-    doc.accounts[key] = {
-      ...identity,
-      observedAt: nowS,
-      fiveHour: fiveHour || prev.fiveHour || null,
-      sevenDay: sevenDay || prev.sevenDay || null,
-    };
+    if (prev.observedAt >= takenAt) return; // another session's reading is as new
+    const five = fiveHour || missingWindow(prev.fiveHour, takenAt);
+    const seven = sevenDay || missingWindow(prev.sevenDay, takenAt);
+    if (five === undefined || seven === undefined) return;
+    doc.accounts[key] = { ...identity, observedAt: takenAt, fiveHour: five, sevenDay: seven };
     const tmp = `${RL_FILE}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(doc));
     fs.renameSync(tmp, RL_FILE);
@@ -466,13 +501,8 @@ function recordRateLimits(cfg, rateLimits, nowS, sessionId) {
   }
 }
 
-// One window as of `nowS`. A window whose reset has passed is per definition new, and a new window
-// carries no usage until a request opens it; every request on a fed account runs in a session
-// whose statusline would have recorded a newer reading. So "reset passed, no newer reading" means
-// pct 0 — a derivation from those two facts, not an estimate. It carries no resetsAt: an unopened
-// window has none (the usage endpoint reports exactly `{pct: 0}` for it), and an invented reset
-// would cap cswap's hold and trust at a time nobody measured. A window before its reset keeps the
-// last reading: usage only rises within a window, and any rise would have produced a newer reading.
+// One window as of `nowS`. One whose reset passed since the reading is new and holds no usage; it
+// carries no resetsAt: an unopened window has none (the usage endpoint reports exactly `{pct: 0}`).
 function deriveWindow(w, nowS) {
   if (!w || typeof w.pct !== 'number') return null;
   if (typeof w.resetsAt === 'number' && w.resetsAt <= nowS) return { pct: 0 };
@@ -482,15 +512,16 @@ function deriveWindow(w, nowS) {
 }
 
 // The `cswap import-usage` document (shape of `cswap list --json`) for the listed accounts, or
-// null when there is nothing to feed. usageAgeSeconds is 0 because the row is the state now, under
-// the premise above (every use of the account shows in a statusline on this machine); the time of
-// the last real reading stays in the rate-limits file as observedAt.
+// null when there is nothing to feed. usageAgeSeconds is the age of the reading, so cswap keeps its
+// own where that is newer.
 function buildFeedDocument(doc, accounts, nowS) {
   if (!doc) return null;
   const rows = [];
   for (const entry of Object.values(doc.accounts)) {
     if (!entry || typeof entry.email !== 'string') continue;
     if (!accounts.includes(entry.email.toLowerCase())) continue;
+    const ageS = Math.max(0, nowS - entry.observedAt);
+    if (!(ageS <= FEED_HOLD_S)) continue;
     const usage = {};
     const fiveHour = deriveWindow(entry.fiveHour, nowS);
     const sevenDay = deriveWindow(entry.sevenDay, nowS);
@@ -501,7 +532,7 @@ function buildFeedDocument(doc, accounts, nowS) {
       email: entry.email,
       organizationUuid: entry.organizationUuid || '',
       usageStatus: 'ok',
-      usageAgeSeconds: 0,
+      usageAgeSeconds: ageS,
       usage,
     });
   }
@@ -537,7 +568,7 @@ function feedCswap({ dryRun = false, file = RL_FILE } = {}) {
 
 if (process.argv[2] === '--record-rate-limits') {
   try {
-    recordRateLimits(process.argv[3], JSON.parse(process.argv[4] || '{}'), Date.now() / 1000, process.argv[5]);
+    recordRateLimits(process.argv[3], JSON.parse(process.argv[4] || '{}'), process.argv[5]);
   } catch (e) {}
   try {
     pruneBindings();
