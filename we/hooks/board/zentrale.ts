@@ -2,6 +2,7 @@
 // `scripts/command_center/zentrale.py --json` and `scripts/flow_intervals.py --json` print; every
 // age arrives as text (`age`, crew_view.py age_text), so the pane formats none of its own.
 import type { CrewEntry, ZentraleDoc, ZentraleRow } from '../../types'
+import { clip } from './board'
 
 export type Line = { key: string; text: string; indent?: number; color?: string; bold?: boolean; dim?: boolean }
 
@@ -14,6 +15,15 @@ export const SECTIONS = [
   ['ci', 'CI'],
   ['accounts', 'Accounts'],
 ] as const
+
+// Where rows and lanes come from, in at most two lines: what the reader can do stands on the second;
+// (the pane indents it by two); without it a line too long for the pane breaks there, so its reason at the end stays readable.
+export const wesideLines = (w: NonNullable<ZentraleDoc['weside']>, width: number): string[] => {
+  const line = `${w.ok ? '' : '⚠ '}${w.line}`
+  if (w.detail) return [clip(line, width), clip(w.detail, width - 2)]
+  const at = line.length > width ? line.lastIndexOf(' · ', width) : -1
+  return at > 0 ? [line.slice(0, at), clip(line.slice(at + 3), width - 2)] : [clip(line, width)]
+}
 
 // Among weside's rows the machine's own say so, so a local value never reads as weside's.
 const mark = (r: { local?: boolean }) => (r.local ? ['this machine'] : [])

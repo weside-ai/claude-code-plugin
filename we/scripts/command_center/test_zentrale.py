@@ -450,65 +450,93 @@ def cut(code, **facts):
     return {"reachable": False, "read_at": at(12), "reason": {"code": code, **facts}}
 
 
-HERE_LINE = "weside not reachable · showing this machine only, 12:00 UTC"
+HERE_LINE = "showing this machine only, 12:00 UTC"
 HEARD = "last contact 12 min ago"
+GONE = f"weside not reachable · {HERE_LINE} · "
+APART = f"not in sync with weside · {HERE_LINE}"
 
 
 @pytest.mark.parametrize(
-    "more, why",
+    "more, line, detail",
     [
-        (cut("network"), f"{HEARD} · no network"),
+        (cut("network"), f"{GONE}{HEARD} · no network", None),
+        (cut("server"), f"{GONE}{HEARD} · server error", None),
+        ({**cut("no_answer"), "read_at": None}, f"{GONE}no contact yet · no answer", None),
         (
             cut("login", text="E401 \x1b[2J"),
-            f"{HEARD} · sign-in rejected, run `weside auth login`",
+            f"{APART} · {HEARD}",
+            "sign-in rejected · run `weside auth login`",
         ),
-        ({**cut("no_answer"), "read_at": None}, "no contact yet · no answer"),
-        (cut("E_NEW", text="Traceback"), HEARD),
-        (cut(["network"]), HEARD),
+        (
+            cut("second_factor"),
+            f"{APART} · {HEARD}",
+            "your account uses a second factor · the weside CLI doesn't support it yet",
+        ),
+        (
+            cut("no_circle"),
+            f"{APART} · {HEARD}",
+            "circle not found · check `weside.circle_id` in .weside/config.json",
+        ),
         (
             cut("other_machine", moved_at=at(90)),
-            f"{HEARD} · board on another machine since 10:30 UTC, `weside crew move` brings it here",
+            f"{APART} · {HEARD}",
+            "board moved to another machine, 10:30 UTC · `weside crew move` brings it back",
         ),
         (
             cut("other_machine", moved_at=at(24 * 60)),
-            f"{HEARD} · board on another machine since 2026-03-31 12:00 UTC, "
-            "`weside crew move` brings it here",
+            f"{APART} · {HEARD}",
+            "board moved to another machine, 31 Mar · `weside crew move` brings it back",
+        ),
+        (
+            cut("other_machine", moved_at=None),
+            f"{APART} · {HEARD}",
+            "board moved to another machine · `weside crew move` brings it back",
         ),
         (
             cut("version", found=2, known=1),
-            f"{HEARD} · plugin and CLI do not fit (version 2 and 1), update the `weside` CLI",
+            f"{APART} · {HEARD}",
+            "weside CLI is too old · update it",
         ),
-        (
-            {"read_at": at(3)},
-            "last contact 3 min ago · sync not running, start `weside crew serve`",
-        ),
+        (cut("version", found=1, known=2), f"{APART} · {HEARD}", "plugin is too old · update it"),
         (
             {"reason": {"code": "refused", "text": "422"}},  # weside answers, and takes nothing
-            "last contact 20 s ago · weside did not take the data",
+            f"{APART} · last contact 20 s ago · weside rejected the data, see log",
+            None,
         ),
+        (cut("E_NEW", text="Traceback"), f"{APART} · {HEARD}", None),
+        (cut(["network"]), f"{APART} · {HEARD}", None),
         (
-            {"schema_version": 2},
-            "plugin and CLI do not fit (version 2 and 1), update the plugin",
+            {"read_at": at(3)},
+            f"{APART} · last contact 3 min ago",
+            "sync isn't running · start it with `weside crew serve`",
         ),
-        ({"state": {"board": {}, "items": ["x"]}}, "the file from weside cannot be read"),
+        ({"schema_version": 2}, APART, "plugin is too old · update it"),
+        ({"schema_version": 0}, APART, "weside CLI is too old · update it"),
+        (
+            {"state": {"board": {}, "items": ["x"]}},
+            f"{APART} · can't read the data from weside",
+            None,
+        ),
     ],
 )
-def test_out_of_contact_the_machine_is_shown_with_the_reason(seen, more, why):
+def test_out_of_contact_the_machine_is_shown_with_the_reason(seen, more, line, detail):
     got = seen["put"]([end("owner", "question", "Q9")], **more)
-    assert got["weside"] == {"from": "machine", "ok": False, "line": f"{HERE_LINE} · {why}"}
+    assert got["weside"] == {"from": "machine", "ok": False, "line": line, "detail": detail}
+    assert len(f"  {detail or ''}") <= 80  # the pane's second line, unclipped at 80 columns
     assert [r["item"] for r in got["sections"]["owner"]] == ["Q4"]
     assert "local" not in got["sections"]["owner"][0]
 
 
 def test_the_processes_that_are_missing(seen):
     """No file yet, no collector, and neither: a machine that takes no part sees what it saw."""
-    assert zbuild(seen)["weside"]["line"].endswith(
-        "no contact yet · sync not running, start `weside crew serve`"
-    )
+    waits = zbuild(seen)["weside"]
+    assert waits["line"] == f"{APART} · no contact yet"
+    assert waits["detail"] == "sync isn't running · start it with `weside crew serve`"
     fcntl.flock(seen["lock"], fcntl.LOCK_UN)
     assert zbuild(seen)["weside"] is None
     dead = seen["put"]([end("owner", "question", "Q9")])
-    assert "collector not running" in dead["weside"]["line"]
+    assert dead["weside"]["line"] == f"this machine sends nothing new to weside · {HERE_LINE}"
+    assert dead["weside"]["detail"] == "collector isn't running"
     assert [r["item"] for r in dead["sections"]["owner"]] == ["Q4"]
     (seen["repo"] / ".weside" / "config.json").unlink()
     assert seen["put"]()["weside"] is None
@@ -519,6 +547,7 @@ def test_a_circle_without_a_board_is_no_fault(seen):
         "from": "machine",
         "ok": True,
         "line": "weside has no board for this circle yet · showing this machine only, 12:00 UTC",
+        "detail": None,
     }
 
 
@@ -563,4 +592,7 @@ def test_every_reason_of_the_contract_has_its_words():
     """board.md's table is what the carrier is built against."""
     contract = (HERE.parents[1] / "docs" / "board.md").read_text(encoding="utf-8")
     table = contract.split("| Code | When |")[1].split("\n\n")[0]
-    assert set(re.findall(r"^\s*\| `(\w+)` \|", table, re.M)) == set(weside_view.REASONS)
+    assert set(re.findall(r"^\s*\| `(\w+)` \|", table, re.M)) == {
+        *weside_view.AT_THE_END,
+        *weside_view.OWN_LINE,
+    }

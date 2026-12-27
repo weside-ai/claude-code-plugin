@@ -381,7 +381,7 @@ export type ZentraleDoc = {
   fast: boolean
   header: string[]
   // null: a repo without a weside circle, or a read of the machine alone (`weside_view.py`)
-  weside?: { from: 'weside' | 'machine'; ok: boolean; line: string; lanes?: { who: string; kind: string; start: string; end: string }[] } | null
+  weside?: { from: 'weside' | 'machine'; ok: boolean; line: string; detail: string | null; lanes?: { who: string; kind: string; start: string; end: string }[] } | null
   gaps: string[]
   sources: Record<string, { fetched_at: string | null; gap: string | null }>
   sections: {

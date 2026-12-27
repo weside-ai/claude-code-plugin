@@ -4,7 +4,7 @@
 
 It never calls weside and writes nothing. `apply` turns the local sections into the shown ones and
 returns the `weside` part of `zentrale.py`'s document: `from` (`weside` or `machine`), `line` (one
-sentence for the head), `ok` (false when something is wrong), and `lanes` when weside is shown.
+sentence for the head), `detail` (what the reader can do, a line of its own, or null), `ok` (false when something is wrong), and `lanes` when weside is shown.
 
 - weside is shown while the collector runs, the last contact worked and is younger than three minutes.
 - A row or session that only the machine knows is added, a session whose own board line is newer here
@@ -32,31 +32,41 @@ import flow_intervals as fi  # noqa: E402
 import open_ends  # noqa: E402
 
 SCHEMA_VERSION = 1
-UNREADABLE = "the file from weside cannot be read"
 FRESH = timedelta(minutes=3)
 LANES = timedelta(hours=24)
 SECTIONS = ("owner", "red", "waiting")
-# the carrier's reason codes in words (board.md § The crew in weside owns the list); a code that is not
-# here is unknown and gets no words. `{…}`: a fact of the reason, empty without it.
-REASONS = {
+# How the head's line begins: always what is really shown, and `weside not reachable` only where it is.
+NOT_REACHABLE = "weside not reachable"
+NOT_IN_SYNC = "not in sync with weside"
+SENDS_NOTHING = "this machine sends nothing new to weside"
+UNREADABLE = "can't read the data from weside"
+SYNC_DOWN = "sync isn't running · start it with `weside crew serve`"
+COLLECTOR_DOWN = "collector isn't running"
+CLI_OLD = "weside CLI is too old · update it"
+PLUGIN_OLD = "plugin is too old · update it"
+# The carrier's reason codes (board.md § The crew in weside owns the list) in words: at the end of the
+# line, or on a line of their own where the reader can do something. An unknown code gets no words.
+AT_THE_END = {
     "network": "no network",
     "no_answer": "no answer",
     "server": "server error",
-    "login": "sign-in rejected, run `weside auth login`",
-    "second_factor": "your account has a second factor, the weside CLI cannot use it yet",
-    "no_circle": "circle not found, check `weside.circle_id` in .weside/config.json",
-    "other_machine": "board on another machine{since}, `weside crew move` brings it here",
-    "refused": "weside did not take the data",
-    "version": "plugin and CLI do not fit{versions}, update {older}",
+    "refused": "weside rejected the data, see log",
+}
+OWN_LINE = {
+    "login": "sign-in rejected · run `weside auth login`",
+    "second_factor": "your account uses a second factor · the weside CLI doesn't support it yet",
+    "no_circle": "circle not found · check `weside.circle_id` in .weside/config.json",
+    "other_machine": "board moved to another machine{moved} · `weside crew move` brings it back",
+    "version": CLI_OLD,
 }
 
 
 class NotShown(Exception):  # noqa: N818 (a state of the view, not an error of the program)
-    """Why the machine's own state is shown, in the parts of the head's line."""
+    """Why the machine's own state is shown: how the line begins, what it ends with, the line below."""
 
-    def __init__(self, *parts: str | None):
-        super().__init__(*parts)
-        self.parts = [p for p in parts if p]
+    def __init__(self, lead: str, *end: str | None, detail: str | None = None):
+        super().__init__(lead, *end)
+        self.lead, self.end, self.detail = lead, [e for e in end if e], detail
 
 
 class NoBoardError(Exception):
@@ -70,28 +80,23 @@ def ago(delta: timedelta) -> str:
     return f"{seconds // 60} min" if seconds < 3600 else crew_view.age_text(seconds)
 
 
-def _versions(found, known, writer: str, reader: str) -> str:
-    """What to update when `reader` does not know the version `writer` wrote."""
-    both = isinstance(found, int) and isinstance(known, int)
-    words = f" (version {found} and {known})" if both else ""
-    older = reader if both and found > known else writer
-    return REASONS["version"].format(versions=words, older=older)
-
-
-def _reason(reason, until: datetime) -> str | None:
-    """The carrier's reason in words, None for none or an unknown code."""
+def _reason(reason, until: datetime) -> tuple:
+    """(code, words at the line's end, words of a line of their own); three None without a known code."""
     reason = reason if isinstance(reason, dict) else {}
     code = reason.get("code")
-    if code == "version":
-        return _versions(
-            reason.get("found"), reason.get("known"), "the plugin", "the `weside` CLI"
-        )
-    words = REASONS.get(code) if isinstance(code, str) else None
-    if words is None:
-        return None
-    at = fi.parse_ts(reason.get("moved_at"))
-    day = "" if at and at.date() == until.date() else "%Y-%m-%d "
-    return words.format(since=f" since {at.strftime(day + '%H:%M')} UTC" if at else "")
+    if not isinstance(code, str) or code not in {**AT_THE_END, **OWN_LINE}:
+        return None, None, None
+    detail = OWN_LINE.get(code)
+    if code == "other_machine":
+        at = fi.parse_ts(reason.get("moved_at"))
+        today = at and at.date() == until.date()
+        moved = "" if not at else f", {at:%H:%M} UTC" if today else f", {at:%d %b}"
+        detail = detail.format(moved=moved)
+    elif code == "version":
+        found, known = reason.get("found"), reason.get("known")
+        if isinstance(found, int) and isinstance(known, int) and found < known:
+            detail = PLUGIN_OLD
+    return code, AT_THE_END.get(code), detail
 
 
 def _file(crew_path, crew, cwd: Path) -> tuple:
@@ -111,15 +116,16 @@ def load(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        raise NotShown("no contact yet", "sync not running, start `weside crew serve`") from None
+        raise NotShown(NOT_IN_SYNC, "no contact yet", detail=SYNC_DOWN) from None
     except (OSError, ValueError):
-        raise NotShown(UNREADABLE) from None
+        raise NotShown(NOT_IN_SYNC, UNREADABLE) from None
     data = open_ends.clean(data)
     if not isinstance(data, dict):
-        raise NotShown(UNREADABLE)
+        raise NotShown(NOT_IN_SYNC, UNREADABLE)
     version = data.get("schema_version")
     if version != SCHEMA_VERSION:
-        raise NotShown(_versions(version, SCHEMA_VERSION, "the `weside` CLI", "the plugin"))
+        newer = isinstance(version, int) and version > SCHEMA_VERSION
+        raise NotShown(NOT_IN_SYNC, detail=PLUGIN_OLD if newer else CLI_OLD)
     return data
 
 
@@ -127,14 +133,15 @@ def _contact(data: dict, until: datetime, collector: bool) -> datetime:
     """When weside was last heard; raises `NotShown` unless it is in contact."""
     at = fi.parse_ts(data.get("read_at"))
     heard = f"last contact {ago(until - at)} ago" if at else "no contact yet"
-    why = _reason(data.get("reason"), until)
+    code, end, detail = _reason(data.get("reason"), until)
     # a refused batch or document leaves weside reachable: it answers, with an old state of this machine
-    if data.get("reachable") is not True or why:
-        raise NotShown(heard, why)
+    if data.get("reachable") is not True or code:
+        lead = NOT_REACHABLE if code in ("network", "no_answer", "server") else NOT_IN_SYNC
+        raise NotShown(lead, heard, end, detail=detail)
     if at is None or until - at >= FRESH:
-        raise NotShown(heard, "sync not running, start `weside crew serve`")
+        raise NotShown(NOT_IN_SYNC, heard, detail=SYNC_DOWN)
     if not collector:
-        raise NotShown(heard, "collector not running, weside gets nothing new from here")
+        raise NotShown(SENDS_NOTHING, detail=COLLECTOR_DOWN)
     return at
 
 
@@ -307,13 +314,13 @@ def apply(crew_path, crew, cwd: Path, sections: dict, until: datetime) -> dict |
             shown["working"] = sessions(state, sections["working"], until)
             drawn = lanes(state, data.get("changes") or [], at)
         except (AttributeError, KeyError, TypeError, ValueError):
-            raise NotShown(UNREADABLE) from None
+            raise NotShown(NOT_IN_SYNC, UNREADABLE) from None
     except NoBoardError:
         line = f"weside has no board for this circle yet · {here}"
-        return {"from": "machine", "ok": True, "line": line}
+        return {"from": "machine", "ok": True, "line": line, "detail": None}
     except NotShown as exc:
-        line = " · ".join(["weside not reachable", here, *exc.parts])
-        return {"from": "machine", "ok": False, "line": line}
+        line = " · ".join([exc.lead, here, *exc.end])
+        return {"from": "machine", "ok": False, "line": line, "detail": exc.detail}
     sections.update(shown)
     line = f"from weside · {ago(until - at)} ago"
-    return {"from": "weside", "ok": True, "line": line, "lanes": drawn}
+    return {"from": "weside", "ok": True, "line": line, "detail": None, "lanes": drawn}

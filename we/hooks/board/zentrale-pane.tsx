@@ -8,7 +8,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { ZentraleDoc, ZentraleView } from '../../types'
 import { clip } from './board'
-import { LEGEND, lanes, sectionLines } from './zentrale'
+import { LEGEND, lanes, sectionLines, wesideLines } from './zentrale'
 import type { Interval } from './zentrale'
 
 type On = Parameters<Register>[0]
@@ -164,7 +164,7 @@ export const registerZentrale = (on: On) => {
     const head = [
       <Text key="title" bold>{clip(`Zentrale · ${doc?.project ?? '?'}`, width)}</Text>,
       ...(v.web ? [<Text key="web" color={v.web.alive ? undefined : 'warning'}>{clip(webLine(v.web), width)}</Text>] : []),
-      ...(doc?.weside ? [<Text key="weside" color={doc.weside.ok ? undefined : 'warning'}>{clip(`${doc.weside.ok ? '' : '⚠ '}${doc.weside.line}`, width)}</Text>] : []),
+      ...(doc?.weside ? wesideLines(doc.weside, width).map((l, i) => <Box key={`weside-${i}`} paddingLeft={i * 2}><Text color={doc.weside!.ok ? undefined : 'warning'}>{l}</Text></Box>) : []),
       ...(v.error ? [<Text key="error" color="error">{clip(`⚠ ${v.error}`, width)}</Text>] : []),
       ...(doc?.gaps ?? []).map((g, i) => <Text key={`gap-${i}`} color="warning">{clip(`⚠ ${g}`, width)}</Text>),
     ]

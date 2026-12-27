@@ -1065,17 +1065,17 @@ error's own words (stderr of the collector), and the title of anything labelled 
   last good one.
 - `reason`: null, or `{"code": …, "text": …, "moved_at": …}` with a code of the closed list below.
   With a reason the Zentrale shows this machine only. It has its own words for each code
-  (`weside_view.py` `REASONS`) and takes a code it does not know as no reason; `text` is for whoever
+  (`weside_view.py` `AT_THE_END`, `OWN_LINE`) and takes a code it does not know as no reason; `text` is for whoever
   reads the file, one sentence without a token, a path or an answer's body, and is not shown.
 
   | Code | When | Further fields |
   |---|---|---|
   | `network` | no connection: name, route, TLS | |
   | `no_answer` | connected, no answer in time | |
-  | `server` | a 5xx, or a 429 | |
+  | `server` | a 5xx, a 429, or an answer no other code fits | |
   | `login` | the login is revoked or missing | |
   | `second_factor` | the account's second factor stands in the way | |
-  | `no_circle` | the circle is gone or not this person's | |
+  | `no_circle` | the circle is gone, not this person's, or the default one, which takes no board | |
   | `other_machine` | the board belongs to another machine | `moved_at`: when it moved, UTC, or null |
   | `refused` | weside refused a batch for its content | |
   | `version` | a crew document of a version the carrier does not know | `found`, `known`: numbers |

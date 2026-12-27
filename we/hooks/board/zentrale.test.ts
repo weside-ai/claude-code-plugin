@@ -275,8 +275,8 @@ test('Swimlanes, then 2 and 1, switch the window (AC13)', async ($, on) => {
 // --- weside's board ---------------------------------------------------------------------------
 
 const LANE = [{ who: 'far-1', kind: 'blocked', start: iso(6), end: iso(0) }]
-const FROM_WESIDE = { from: 'weside', ok: true, line: 'from weside · 20 s ago', lanes: LANE }
-const CUT = { from: 'machine', ok: false, line: 'weside not reachable · showing this machine only, 21:10 UTC · last contact 12 min ago · no network' }
+const FROM_WESIDE = { from: 'weside', ok: true, line: 'from weside · 20 s ago', detail: null, lanes: LANE }
+const CUT = { from: 'machine', ok: false, line: 'weside not reachable · showing this machine only, 21:10 UTC · last contact 12 min ago · no network', detail: null }
 
 test("Zentrale: weside's board says so with its age, a local row is marked, the lanes need no second read", async ($, on) => {
   let weside: unknown = FROM_WESIDE
@@ -307,8 +307,16 @@ test("Zentrale: weside's board says so with its age, a local row is marked, the 
   expect(lines[2]).toBe(`⚠ ${CUT.line}`)
   const narrow = await draw($, 80)
   await narrow.ui.unmount()
-  expect(narrow.lines[2]).toContain('⚠ weside not reachable · showing this machine only, 21:10 UTC')
-  expect(intervals()).toBe(1)
+  expect(narrow.lines.slice(2, 4)).toEqual(['⚠ weside not reachable · showing this machine only, 21:10 UTC', '  last contact 12 min ago · no network'])
+  weside = { ...CUT, line: 'not in sync with weside · showing this machine only, 21:10 UTC · last contact 12 min ago', detail: 'sign-in rejected · run `weside auth login`' }
+  await clock.advance(30_000)
+  await clock.settle()
+  const told = await draw($, 80)
+  await told.ui.unmount()
+  expect(told.lines[2]).toContain('⚠ not in sync with weside · showing this machine only, 21:10 UTC')
+  expect(told.lines[3]).toBe('  sign-in rejected · run `weside auth login`')
+  expect(told.lines[4]).toBe('Swimlanes · last 8 h')
+  expect(intervals()).toBe(2) // one read per refresh out of contact
   expect(lines.some(l => l.startsWith('alpha-7 ') && l.includes('▓'))).toBe(true)
   expect(lines.some(l => l.startsWith('far-1'))).toBe(false)
 })

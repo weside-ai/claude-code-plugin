@@ -276,7 +276,9 @@ def _row(kind, item, title, source, until) -> dict:
 
 def text(doc: dict) -> str:
     weside = doc["weside"]
-    out = [*([weside["line"]] if weside else []), *doc["header"], *doc["gaps"]]
+    out = [*doc["header"], *doc["gaps"]]
+    if weside:
+        out = [weside["line"], *([f"  {weside['detail']}"] if weside["detail"] else []), *out]
 
     def mark(entry: dict) -> str:
         return " · this machine" if entry.get("local") else ""
