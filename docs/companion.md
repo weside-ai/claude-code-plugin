@@ -15,8 +15,9 @@ With an account:
   stored; a message from a teammate or another session is, under its sender's name and marked as
   not the owner's. Each stored prompt ends with `[Claude Code · <repo> · Session <id>]`. System
   reminders are stripped.
-- `/we:council` gives a member with a linked Companion that Companion's council identity. The server
-  strips private context from it; a member that cannot be reached joins with the generic lens.
+- `/we:council` seats a Companion's running session; where none runs, an agent carries that Companion's
+  council identity. The server strips private context from it; a Companion that cannot be reached is
+  seated with the generic lens.
 
 ## A companion session
 

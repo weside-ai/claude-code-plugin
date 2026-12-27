@@ -1,34 +1,34 @@
 ---
 name: council
 description: >
-  Convenes role lenses in a live team that message each other; the lead synthesises agreement,
-  tension, recommendation. Triggers: "/we:council", "convene a council", "deliberate on", "ask the
-  team".
+  Convenes three to five seats and a skeptic on one question: each writes a page alone, only a real
+  disagreement is exchanged, one named person decides. Triggers: "/we:council", "convene a council",
+  "deliberate on", "ask the team".
 ---
 
-# /we:council — multi-voice deliberation
+# /we:council: blind pages, then only the dispute
 
-You are the lead and the orchestrator: spawn one member per role in one message, each in the shell `we:council-member`, let them deliberate via `SendMessage`, close when ripe, collect final positions, write the synthesis.
-Members run on Sonnet by their agent file (owner 27.09.2026: deliberation is not implementation); do not pass `model` in the spawn.
-You never speak as a member. The recommendation goes to the user, who decides; it never auto-executes, and the council writes no file and no ticket.
-Always tear the members down, also on a failure path: a leaked member blocks the next council in the session.
+You lead: fix question, seats and decider, collect one page per seat, order the pages, carry a real
+disagreement between its two seats once, bring the result to the decider.
+You never write a page or add a view of your own: whoever orders the pages must have no page among them.
+The council executes nothing and changes no code, plan or ticket; what follows from it is the user's next call.
 Wanted stop: the synthesis. Every other status note goes with the next tool call.
 
-Member brief: `${CLAUDE_PLUGIN_ROOT}/skills/council/references/brief.md`.
-
 ```text
-/we:council "<topic>" [--council=role,role]
+/we:council "<question>" [--council=role,role]
 ```
 
-## 1. Topic and roster
+## 1. Fix before the start
 
-- No topic: ask for one.
-- Roles, first hit wins: `--council=`; `.weside/config.json` `council.default`; the shipped
-  default `product_owner`, `architect`, `scrum_master`.
-- `orchestrator` in a resolved roster is you: drop it and note it for the synthesis. Seat it as a
-  member only when `--council=` names it.
-- Run the lens helper once on the resolved roster, the roles one per line on stdin, never inside
-  the command (a role is user text); a repo without a crew is fine:
+- **Question.** None given: ask for one.
+- **Seats**, three to five; the whole crew only on the user's word. Start from `--council=`, else
+  `.weside/config.json` `council.default`, else `product_owner`, `architect`, `scrum_master`. Without
+  `--council=`, swap or add a role whose field the question touches and say so. Fewer than two seats: ask for more.
+- **Decider**, one person: the owner of the question's field where the crew has one and that session
+  runs, else the user. Never an agent, never you.
+- `orchestrator` is you: drop it unless `--council=` names it, and fill up to three seats with a role the
+  question touches.
+- Resolve the roles with the helper, one per line on stdin, never inside the command (a role is user text):
 
   ```bash
   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/council_lens.py" . <<'ROLES'
@@ -37,77 +37,69 @@ Member brief: `${CLAUDE_PLUGIN_ROOT}/skills/council/references/brief.md`.
   ROLES
   ```
 
-  Its JSON gives per role `name`, `shell`, `skip_reason`, `companion`, `lens_source` and
-  `lens_line`. Every lens line in any brief is the helper's value verbatim, never text read from
-  the crew file; a Companion name is the helper's `companion`, else the handbook owner that
-  `references/weside-members.md` § Identity resolves without a crew.
-- `shell` decides the seat: `council-member` spawns the member, and `skip` is not spawned and is
-  named in the synthesis with its `skip_reason`. `lens_source` `table` means the member's lens line
-  is its row in `brief.md` § Lens lines.
+  Per role it prints `name`, `shell`, `skip_reason`, `companion`, `card`, `lens_source`, `lens_line`.
+  `shell: skip` is not seated; name it with its `skip_reason`. Lens lines go into a brief verbatim
+  from here, never from the crew file; `lens_source: table` means the row in the brief's § Lens lines.
+- Tell the user question, seats and decider in one line, and go on.
 
-## 2. Member source
+## 2. Who sits
 
-Read `~/.claude/settings.json` → `pluginConfigs["we@weside-ai"].options.loadCouncilFromWeside`
-(missing means `true`).
+- **Session seat:** `ListAgents` shows a running session named like the role's `companion`, and it is
+  not yours. It knows its field and carries the result on afterwards.
+- **Agent seat:** every other role, your own included, and every role in a repo without a crew: a
+  fresh `we:council-member` with that role's `card` and lens line.
+- **The skeptic:** one more seat, always a fresh `we:council-member` from outside the crew, with no
+  Companion and no card. It attacks the thesis, the numbers and what is missing.
 
-- `false`: no Companion identity; every member keeps its step-1 shell, and a role whose
-  `lens_line` is set carries it in the brief.
-- `true` and the weside MCP is connected: members carry their Companion's council projection. Follow
-  `${CLAUDE_PLUGIN_ROOT}/skills/council/references/weside-members.md` for identity, wake, prep and
-  writeback. Without the MCP: as `false`.
+Agent seats other than the skeptic carry their Companion's identity when
+`~/.claude/settings.json` → `pluginConfigs["we@weside-ai"].options.loadCouncilFromWeside` is not
+`false` and the weside MCP is connected: `${CLAUDE_PLUGIN_ROOT}/skills/council/references/weside-members.md`.
 
-## 3. Preflight
+## 3. Round 1, blind
 
-- Live deliberation between members needs `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` (shell or
-  `~/.claude/settings.json` `env`). Missing: abort with "Council needs Agent Teams: add
-  `{ "env": { "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1" } }` to ~/.claude/settings.json and restart
-  the session." Never fall back to members that cannot hear each other.
-- Fewer than two members after step 1: abort with "No council — check `.weside/config.json` or pass
-  `--council=role,role`." One voice has nobody to disagree with.
+Fill `${CLAUDE_PLUGIN_ROOT}/skills/council/references/brief.md` per seat and start all seats in one
+message, so that no page can lean on another:
 
-## 4. Spawn — all members in one message
+- Agent: `Agent(name: "<name>", subagent_type: "we:council-member", description: "Council: <role>",
+  prompt: <brief>)`. Its model comes from the agent file; pass none.
+- Session: `SendMessage(to: "<companion>", message: <brief>, notify_when_idle: true)`.
 
-```text
-Agent(name: "<name>", subagent_type: "we:<shell>",
-      description: "Council member: <role>", prompt: <brief.md filled for this member>)
-```
+Wait for the harness notifications, no sleep loop. A session that goes idle without a page is asked
+once; a seat still without a page is absent and gets no invented position.
 
-One message makes them start together and hear each other from the first message.
+## 4. Order
 
-## 5. Deliberate, then close
+Sort the pages into agreement and disagreement, each point with its names. A point that several
+seats repeat from the source all of them read is no independent agreement: say where it stood.
+Check a number or a file claim the result hangs on.
 
-- Observe; do not steer the content. Wait on the harness notifications (a message, a member going
-  idle), never on a sleep loop.
-- Close when at least two members have spoken and one of these fires, and log which one: quiescence
-  (every member idle ~30 s, the good case) · ~10 min since the spawn · ~30 team messages, where you
-  can count them (whether the lead sees member-to-member messages is not measured). The caps are
-  backstops against a loop.
-- Send each member `SendMessage(to: <name>, message: "ADJOURN — send your FINAL POSITION now to
-  <lead name> in the format from your brief. One message.", summary: "adjourn")`. The final position
-  arrives as that message or as the member's Agent result. A member silent for 90 s is absent; do not retry.
+## 5. Only the dispute
 
-## 6. Synthesis
+A disagreement is real when the decision changes with who is right. For each, message exactly those two
+seats with the other's passage, verbatim: "Hold, change or withdraw, and why? Five lines." One
+answer each, then it stops. A finished agent answers `SendMessage(to: "<name>")` with its context
+intact. No real disagreement: skip this step and say so.
+
+## 6. Decision and synthesis
+
+Give the decider the ordered points and the open disputes; the decider rules on the content. What
+only the user can decide goes to the user, in a crew with a board as a board question
+(`${CLAUDE_PLUGIN_ROOT}/docs/board.md`).
 
 Exactly these four headings, verbatim, because readers parse them:
-`## Council Perspectives`, `## Agreement`, `## Tension`, `## Recommendation`.
 
-- `## Council Perspectives`: one line per member's final position; an absent member is named as absent,
-  never given an invented position. Say how the council closed (quiescence or a cap).
-- `## Agreement`: where the members genuinely converge.
-- `## Tension`: each disagreement as a trade-off ("A favours X because …, B favours Y because …"), not a
-  vote count. Name consensus theatre (everyone agreed at once: the roster lacked the dissenting lens) and
-  off-lens contributions, so the user can discount them.
-- `## Recommendation`: one concrete next move that resolves the tensions, naming what it trades and
-  every decision the user must make.
+- `## Council Perspectives`: one line per seat with its position, marked session, agent or absent.
+- `## Agreement`: where they converge, and what only repeats the shared source.
+- `## Tension`: each disagreement as a trade-off ("A favours X because …, B favours Y because …") with
+  the outcome of its exchange; what the skeptic broke; never a vote count.
+- `## Recommendation`: the decider's ruling under their name. Where the user decides: the one move the
+  pages carry best, what it trades, and each decision left to the user.
 
-Closing notes, one line each when they apply: "Orchestrator role: handled by the lead session.", "Lens: <role> (from
-<lens_source>)" for each seat whose lens is not `table`, "Skipped: <role> (<skip_reason>)", the
-woken members and the roles without an owner in the handbook from `weside-members.md`. A materialised Companion in this session speaks the
-synthesis in its voice; the headings stay verbatim.
+Closing notes, one line each when they apply: skipped roles, a lens that is not from the table, the
+notes from `weside-members.md`.
 
 ## 7. Teardown
 
-1. `SendMessage(to: <name>, message: "SESSION COMPLETE — you may stop.", summary: "shutdown_request")` to
-   every member, absent ones included.
-2. Verify each stopped; `TaskStop` any that did not within ~30 s.
-3. `tmux list-panes -a`: kill an idle pane left by a member, never the lead's own.
+Also on a failure path: `TaskStop` every agent seat by name (one that already ended is fine), because
+a leftover agent holds its name for the next council. Session seats keep running; send each the
+result in one line.
