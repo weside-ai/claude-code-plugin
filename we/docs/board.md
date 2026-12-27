@@ -209,7 +209,7 @@ this host (`scripts/command_center/crewd.py probe`). `we-crewd` serves the same 
 flow page read-only, for a browser or a phone behind the network's own gate; its docstring owns the
 bind rule, the field allowlist, the redaction and the headers, and a launcher of the host starts it
 with `crewd.py serve --bind "$(crewd.py pod-ip)"`. Until `/board` runs in a session the pane polls
-nothing; the deliverer (§ Answers) checks the board file every three seconds in every session, pane or not, and acts only in the orchestrator's. Once open, the pane checks the file's modification time every three seconds and re-reads it
+nothing; the deliverer (§ Answers) checks the board file every three seconds in every session, pane or not, and acts only in the one that holds the mark (§ Who delivers). Once open, the pane checks the file's modification time every three seconds and re-reads it
 when it moved; every minute it re-reads the file and the live column whatever happened.
 
 The option `boardAutoOpen` (`/plugin` → we → Configure) opens it at session start: `off` (default),
@@ -283,7 +283,7 @@ names are those of the default board.
 | `owner_queue[].id` | the question's id; without one the row has no answer buttons |
 | `owner_queue[].session`, `.key`, `.ask`, `.recommendation` | who asks, the ticket, the question, the asker's recommendation; **Accept** shows only with a recommendation, **Deny** always |
 | `owner_queue[].to`, `.to_name`, `.label` | optional: a question `board.py ask --to` sent to a human on another machine, that human's name and the ticket label it carries (§ Several humans); its answer comes from the ticket, so the card shows `waiting on <to_name> (label <label>)` and only **Withdraw** |
-| `owner_queue[].key_title`, `.cause`, `.ts` | the ticket's title, why the owner is asked (`merge-go`, `plan`, `prod`, `cut-fence`, `access-click`, `window-go`, `info`; a `window-go` is a go the owner must type in the asking session's own window, its `ask` naming that window and the exact sentence) and when it was posted (ISO UTC); `board.py ask` writes all three |
+| `owner_queue[].key_title`, `.cause`, `.ts` | the ticket's title, why the owner is asked (`merge-go`, `plan`, `prod`, `cut-fence`, `access-click`, `window-go`, `info`; a `window-go` is a go for what a session is about to do in its own window: the owner's answer on the board or in weside is the go, and what only a person at the machine can do stands in the `ask`; a `prod` question names the version in the first sentence of its `ask`, so the reader sees what the yes releases) and when it was posted (ISO UTC); `board.py ask` writes all three |
 | `owner_queue[].pr_url`, `.one_way` | the open PR a `merge-go` question is about and its one-way class (`board.py ask --pr`, `--one-way`); with both, the card shows `merge go (<class>): <url>` and names **Accept** **Go** (it writes `accept`, the owner's go: the deliverer sends `accept_hand`, § Answers, and the asking session arms the PR with `arm_pr.sh <PR>`), and `board.py close-merged` closes it once the PR is merged or closed |
 | `owner_queue[].kind`, `.source`, `.owner` | `task` (`board.py ask --kind task`: the card offers **Taken** in place of **Accept** and stamps `taken`; the deliverer sends `accept_task`, § Answers); where the ask's fact comes from (`--source`, shown dimmed under the ask); the member who owns the subject (`--owner`, or `--component` resolved through the crew's `members.*.components`): the deliverer sends that session a copy of every answer (§ Answers) |
 | `owner_queue[].urgent`, `.obsolete` | `true` for a question asked `--urgent` (listed first in the bundle); the reason a question became moot (`board.py blocked --clear`, § Blocked workers) |
@@ -320,16 +320,38 @@ and its status, the read before any session repeats it or writes the same answer
 | Field | Meaning |
 |---|---|
 | `id` | the question's `owner_queue[].id`, or the item's `news[].id` |
-| `answer` | `accept`, `deny`, `followup`, `update` or `withdraw` for a question, `pr_merged` or `pr_closed` when `board.py close-merged` closed it (with `pr`); `read` for a news item; `rebuild` for Refresh's request (id `rebuild`, § Refresh) |
+| `answer` | `accept`, `deny`, `followup`, `update` or `withdraw` for a question, `pr_merged` or `pr_closed` when `board.py close-merged` closed it (with `pr`), or when an Accept found its PR merged (`detail: already_merged`); `stale_head` for an Accept whose PR has a new head (§ Where an answer takes effect); `read` for a news item; `rebuild` for Refresh's request (id `rebuild`, § Refresh) |
 | `ts` | when it was pressed, ISO UTC |
 | `session` | the name of the session the line was written in, as `claude agents` lists it; `null` when the live column does not know it |
 | `ask`, `recommendation` | the open question's ask and recommendation, verbatim, on a line `board.py` wrote; a pane line takes them from the board item when it is delivered |
-| `via`, `quote` | only on a line `board.py answer` wrote (`chat`, and the owner's own words when given) or `board.py signals` read from a ticket (`ticket`, and the reply; § Several humans) |
+| `via`, `quote` | only on a line `board.py answer` wrote (`chat`, and the owner's own words when given), `board.py signals` read from a ticket (`ticket`, and the reply; § Several humans) or weside sent (`weside`, and the message) |
+| `pr` | also on every Accept of a `merge-go`: the PR it lets go |
+| `head`, `head_now` | on an Accept of a `merge-go` the head the question was asked for, the one the yes approves; on `stale_head` also the PR's head then |
+| `entry_id`, `answered_at` | on a line from weside: the answer's id there, by which a repeat is found, and when it was given; `ts` is when it took effect here |
 
 The file only grows (`answer.py` and `board.py` append with `O_APPEND`, nothing rewrites it);
 `board.py` removes the question from `owner_queue`, or the item from `news`, once handled (§ Pruning). The pane
 shows the newest answer beside the question (`✓ accepted 18:12 UTC (Orchestrator)`), so nobody answers
 twice, re-read with the board's three-second watch.
+
+### Where an answer takes effect
+
+One function applies every answer: `apply` in `hooks/board/answer.py`, for a press in the pane,
+`board.py answer`, a reply read from a ticket and an answer from weside. Its docstring has the order
+and the reasons. What a reader of the board sees of it:
+
+| The answer | What happens |
+|---|---|
+| an Accept on a `merge-go` whose PR has another head than the question | one line `stale_head`: the question stays open and reads `PR has changed, will be asked again`; its asker is told to ask again for the new head |
+| an Accept on a `merge-go` whose PR is merged | the question closes as `pr_merged`; nothing is armed and nobody is told to ask again |
+| the head cannot be read (`gh` down or slow) | a click counts as before; an answer from weside waits and is tried again |
+| any answer on a question that an answer closed | no answer line; a `duplicate-answer` line in `board-questions.jsonl` (none for a second Accept once the question is off the board) |
+
+The head is read before the board's lock is taken, so a hanging `gh` holds nobody up, and the
+comparison is seconds old when the line is written. It spares a yes that is void already; it binds
+none. The approved head therefore stands in the delivered text, whatever `answer_prompts` says, and
+the session that arms compares it. A merge question asked without a head says there that none is
+known. Nothing hands an answer from weside in yet; the function is ready for one.
 
 **Accept**, **Deny** and **Withdraw** close the question at once: the card stays dim with the question struck
 through, no buttons, the stamp and the delivery line under it, below the open questions for ten minutes
@@ -345,13 +367,10 @@ ticket and say so in one comment there`. **Read** sends nothing: the item leaves
 ### Delivery
 
 The pane sends nothing itself. Questions are posted by their asker; the coordinator delivers and
-tidies, it is no post office. One deliverer carries every answer line: the board module in the
-orchestrator's session, the one whose name equals `updated_by`, or, while that field is empty (a
-`board.py` write never sets it), the crew's coordinator (`roles.coordinator` in the crew file of the
-session's repo, read once at session start, and only when the board is that crew's `board.file`); found by matching its session id against
-`claude agents --json`. It runs from session start, pane open or not, every three seconds, and at
-once after a press in that session. The pane says it in red above the queue when neither names a
-coordinator, when a press (a line without `via`) has had no verdict from any recipient for five
+tidies, it is no post office. One deliverer at a time carries every answer line: the board module in
+the coordinator's session, or in its deputy's while the coordinator is gone (§ Who delivers). It runs
+from session start, pane open or not, every three seconds, and at once after a press in that session. The pane says it in red above the queue when neither names a
+coordinator, when a press (a line without `via`, or one from weside) has had no verdict from any recipient for five
 minutes, and as `delivery broken since <time> (<reason>)` from the second delivery in a row that
 failed (`owner` copies aside); the event poller pushes that once per outage (`delivery_broken`). Per line it writes one row per recipient to
 `board-deliveries.jsonl` beside the answers file (through `hooks/board/deliveries.py`, append-only):
@@ -362,7 +381,7 @@ failed (`owner` copies aside); the event poller pushes that once per outage (`de
 
 | Recipient (`role`) | When | Carrier | Delivered when |
 |---|---|---|---|
-| `coordinator` (the orchestrator) | always, unless the line came from its own chat (`via: chat`, `session` = the orchestrator) or goes to its asker directly (`answer_to: asker`; a Follow-up still names whom to talk to) | a prompt as if typed: `<id>: proposal accepted` (an Accept on a one-way `merge-go` with its PR, **Go**: ``<id>: the owner's go on <pr_url> — the asking session arms that PR with `arm_pr.sh`; `board.py show <id>` keeps the go``; **Taken** on a task: `<id>: taken — the owner does this task; do not do it yourself`), `<id>: proposal denied`, `<id>: follow-up. Complete the question with what it lacks (options, consequences, recommendation) and offer to talk it over.` or `<id>: please check whether this question is still current and correctly worded (goal still active? needs an update?)`, then where it was written (`(answered from the board pane in <session>)`, `(answered in the chat of <session>)` or `(answered on ticket <KEY> (<human>))` after a space: transparency, no check), then on lines of their own the question (`The question: "<ask>"`), its recommendation (`The recommendation accepted: "…"`, `denied` on a Deny) and the owner's words when the line has a `quote` | the session stored the prompt as a user row |
+| `coordinator` (the orchestrator) | always, unless the line came from its own chat (`via: chat`, `session` = the orchestrator) or goes to its asker directly (`answer_to: asker`; a Follow-up still names whom to talk to) | a prompt as if typed: `<id>: proposal accepted` (an Accept on a one-way `merge-go` with its PR, **Go**: ``<id>: the owner's go on <pr_url> — the asking session arms that PR with `arm_pr.sh`; `board.py show <id>` keeps the go``; **Taken** on a task: `<id>: taken — the owner does this task; do not do it yourself`), `<id>: proposal denied`, `<id>: follow-up. Complete the question with what it lacks (options, consequences, recommendation) and offer to talk it over.` or `<id>: please check whether this question is still current and correctly worded (goal still active? needs an update?)`, then where it was written (`(answered from the board pane in <session>)`, `(answered in the chat of <session>)` `(answered on ticket <KEY> (<human>))` or `(answered in weside, entry <id>)` after a space: transparency, no check), then on lines of their own the question (`The question: "<ask>"`), its recommendation (`The recommendation accepted: "…"`, `denied` on a Deny) the owner's words when the line has a `quote`, on an Accept of a `merge-go` the approved head in full with the request to compare it before arming, and on any other answer from weside that an entry id seen before is a repetition | the session stored the prompt as a user row |
 | `asker` (`owner_queue[].session`; the live name of its `asker_id` when a live session has that id) | unless the line was written in the asker's own session, or the asker is the coordinator (its `coordinator` prompt carries the answer, and its delivered row lets `prune` drop the question); a question no longer on the board has none | a message to that session: the same text, for **Update** `check whether <id> is still current and well worded; re-ask it with a new id or withdraw it` | the engine queued it there |
 | `owner` (`owner_queue[].owner`) | unless it is the coordinator, the asker or the session that wrote the line | a message to that session: the coordinator's text plus `(copy for the owner of this subject)`; a refusal is a ledger row only, no routing line | the engine queued it there |
 | `starter` (`owner_queue[].starter`) | only on a question with `answer_to: asker`, once the asker refused or was not reached | a message to the asker's starter: the asker's text plus `(for <asker>, which did not take it: carry it on or act on it)` | the engine queued it there |
@@ -409,6 +428,35 @@ five (older hand-written lines with `decided` or a sentence) are read without er
 the pane shows the last known answer instead. A failed ledger write is logged and the line is
 carried again on the next pass.
 
+### Who delivers
+
+The coordinator is the session whose name equals `updated_by`, or, while that field is empty (a
+`board.py` write never sets it), the first name `crew.py deliverer` prints. That command lists the
+sessions that may deliver on this machine in the order they step in: the coordinator, then the crew's
+other members in file order; in a crew of several humans only what this human runs. Each session reads
+the list once at its start, only for the crew's own `board.file`, and finds its own name by matching
+its session id against `claude agents --json`. A board without a crew has one deliverer.
+
+The mark says whose turn it is: `<stem>-deliverer.json` beside the board, `{"holder": "<session id>",
+"since", "expires"}`, good for 60 s and renewed every 20 s, written under the board's lock
+(`deliveries.py mark`). Only its holder sends.
+
+| What happens | Who delivers |
+|---|---|
+| the coordinator runs | the coordinator, which takes the mark as soon as it is free |
+| the coordinator is gone, or hangs without renewing | the first deputy that runs, within two minutes: each place in the list waits five seconds longer for the expired mark |
+| a session cannot send (a background job has no `$.session.send`) | the next one: that session hands the mark back once no prompt of its own waits, writes no refusal and takes no turn again until it restarts |
+| a deputy has held the mark for ten minutes | the coordinator if it runs, else a deputy takes a new turn |
+
+A deputy carries a line once it has seen it for ten seconds. The coordinator's own copy travels from it as a
+message; while the coordinator is not reachable that copy stays owed (`coordinator not running`), and
+the coordinator carries it once it is back.
+
+Before each send the holder reads the mark and the ledger again: a session that lost its turn meanwhile
+sends nothing, and a key with a verdict is not sent twice. A deliverer that dies between a send and its
+ledger row leaves one answer the next holder sends again; the text says how to tell (§ Where an answer
+takes effect).
+
 ### Answers given in a chat
 
 When the owner answers a question in a session's chat instead of the pane, that session writes it
@@ -430,10 +478,10 @@ and exit 0 with `<id> is closed by <kind>; recorded as a duplicate, nothing runs
 the question stays open on the pane.
 
 **The go comment.** An Accept on a one-way `merge-go` question that carries a Codex finding posts
-one PR comment through `gh` (the session's GitHub identity), from either answer path (`answer.py`
-`post_go`: the pane's press and `board.py answer`). Its first line is exactly
+one PR comment through `gh` (the session's GitHub identity), from every answer path (`answer.py`
+`post_go`). Its first line is exactly
 `<!-- board-go Q<n> head=<the question's 40-hex head sha> -->`, then the owner's answer quoted (the
-chat's `--quote`, else `Go (Accept on the board)`), the finding and the asking session's reason. A
+chat's `--quote` or the message from weside, else `Go (Accept on the board)`), the finding and the asking session's reason. A
 CI job counts that marker on the PR's current head as the skip; a question superseded by a new head
 never reaches it. The marker records the answer the board holds; it is no proof of who gave it, since
 any session with the same identity could post the line (the crew does not guard against its own

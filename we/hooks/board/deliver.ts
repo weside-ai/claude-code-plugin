@@ -1,10 +1,13 @@
 // Delivery of the board's answers (docs/board.md § Answers), the pure half: which answer lines still
 // owe whom a message, how the ledger folds, which notice means a hold. register.tsx wires the events.
 //
-// One deliverer, in the coordinator's session (its live name is the board's `updated_by`, while that is
-// empty the session `crew.py deliverer` names for this machine: the coordinator, or on a machine of a
-// crew with several humans that runs none, the first role its human runs), carries
-// each answer line to up to three recipients and writes one ledger row per recipient:
+// One deliverer at a time, the session that holds the mark (lease.ts): the coordinator (its live name is
+// the board's `updated_by`, while that is empty the first name `crew.py deliverer` prints for this
+// machine), and while it is gone or cannot send the next companion session of that list, its deputy. It
+// carries each answer line to up to three recipients and writes one ledger row per recipient; before each
+// send it reads mark and ledger again. What goes to the deliverer's own session is a prompt, what goes to
+// another a message, whatever the role: from a deputy the coordinator's copy travels by `$.session.send`,
+// and one it does not take stays owed (`coordinator not running`) until the coordinator is back.
 //   coordinator  `$.prompt.submit` as the person; delivered once its user row is stored. No row after 30 s idle since the submit: submit once more,
 //                row `resubmitted`; still none: `delivered: false`. A turn that ends meanwhile is no
 //                miss: the prompt may wait in the queue behind it, and a resubmit then lands twice.
@@ -29,7 +32,7 @@
 import type { BoardAcceptVariant, BoardAnswer, BoardAnswerKind, BoardDeliveredKind, BoardDelivery, BoardDeliveryRole, BoardPromptKind } from '../../types'
 import { CLOSING, answerKindOf, answerPrompt } from './board'
 
-const DELIVERED: readonly BoardDeliveredKind[] = ['accept', 'deny', 'followup', 'update', 'withdraw', 'rebuild', 'pr_merged', 'pr_closed']
+const DELIVERED: readonly BoardDeliveredKind[] = ['accept', 'deny', 'followup', 'update', 'withdraw', 'rebuild', 'pr_merged', 'pr_closed', 'stale_head']
 
 // How long a pane waits for any ledger row of an answer before it marks the coordinator not running.
 export const MARK_AFTER_MS = 60_000
@@ -53,6 +56,12 @@ export type AnswerLine = {
   recommendation?: string
   // The PR a `pr_merged`/`pr_closed` line closed its question on (`board.py close-merged`).
   pr?: string
+  // On a yes to a merge question the head it approves; on `stale_head` the one it was asked for.
+  head?: string
+  // `already_merged`: the PR was merged before the yes (answer.py `apply`).
+  detail?: string
+  // The id weside gave the answer (`via: weside`).
+  entryId?: string
 }
 
 const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined)
@@ -86,6 +95,9 @@ export const answerLines = (text: string): AnswerLine[] => {
       ...(str(a.ask) ? { ask: str(a.ask) } : {}),
       ...(str(a.recommendation) ? { recommendation: str(a.recommendation) } : {}),
       ...(str(a.pr) ? { pr: str(a.pr) } : {}),
+      ...(str(a.head) ? { head: str(a.head) } : {}),
+      ...(str(a.detail) ? { detail: str(a.detail) } : {}),
+      ...(str(a.entry_id) ? { entryId: str(a.entry_id) } : {}),
     })
   }
   return out
@@ -252,13 +264,31 @@ const questionOf = (line: AnswerLine) =>
   `${line.ask ? `\nThe question: "${line.ask}"` : ''}${
     line.recommendation ? `\n${REC[line.answer] ?? 'The recommendation'}: "${line.recommendation}"` : ''
   }`
-const quoteOf = (line: AnswerLine) => `${questionOf(line)}${line.quote ? `\nThe owner's words: "${line.quote}"` : ''}`
+// The head a yes approved travels with it: answer.py compared it seconds before it wrote the line, and
+// `arm_pr.sh` arms the head it reads, so only the arming session can tell that both are this one.
+const headOf = (line: AnswerLine) =>
+  line.answer === 'accept' && line.head
+    ? `\nThe approved head: ${line.head}. Compare it with the PR before arming, and with the head the arming names; if either differs, disarm and ask again.`
+    : line.answer === 'accept' && line.pr
+    ? '\nNo approved head is known for this yes. Ask again before arming a one-way change.'
+    : ''
+// A message of several lines is quoted line by line: none of them can stand there as one of ours.
+const wordsOf = (quote: string | undefined) =>
+  !quote ? '' : quote.includes('\n') ? `\nThe owner's words:\n${quote.split('\n').map(l => `> ${l}`).join('\n')}` : `\nThe owner's words: "${quote}"`
+// A deliverer that dies between sending and its ledger row sends once more. A go on a PR is safe by its head;
+// any other answer from weside says how to tell a repetition.
+const repeatOf = (line: AnswerLine) =>
+  line.entryId && !line.head ? '\nAn entry id you have seen before is a repetition, not a new go.' : ''
+const quoteOf = (line: AnswerLine) =>
+  `${questionOf(line)}${wordsOf(line.quote)}${headOf(line)}${repeatOf(line)}`
 
 // Where the answer was written: the session that wrote the line (a chat answer says so), the ticket a
-// reply was read from (`board.py signals`, `via: ticket`), else the pane.
+// reply was read from (`board.py signals`, `via: ticket`), weside with its entry, else the pane.
 const WRITTEN = { chat: 'in the chat of', ticket: 'on' } as Record<string, string>
 export const writerNote = (line: AnswerLine) =>
-  line.answer === 'pr_merged' || line.answer === 'pr_closed'
+  line.via === 'weside'
+    ? ` (answered in weside${line.entryId ? `, entry ${line.entryId}` : ''})`
+    : (line.answer === 'pr_merged' || line.answer === 'pr_closed') && !line.detail
     ? ' (closed by board.py close-merged)'
     : line.answer === 'rebuild'
     ? ` (Refresh pressed on the board pane in ${line.session ?? 'a session without a name'})`
@@ -268,14 +298,20 @@ export const writerNote = (line: AnswerLine) =>
 // "proposal accepted", which a coordinator would read as a go to merge or to do the task.
 const kindOf = (line: AnswerLine, accept?: AcceptAs): BoardPromptKind => (line.answer === 'accept' && accept ? accept.as : line.answer)
 
+// `pr_merged` says "merged by hand", the owner's yes; a yes that came after the merge has its own sentence.
+const sentenceOf = (kind: BoardPromptKind, line: AnswerLine, prompts: Prompts, accept?: AcceptAs) =>
+  line.detail === 'already_merged'
+    ? `${line.id}: the PR is already merged; the question is settled, nothing to arm or ask again.${line.pr ? ` (${line.pr})` : ''}`
+    : answerPrompt(kind, line.id, prompts, accept?.pr ?? line.pr)
+
 // The prompt the coordinator receives: today's text per kind, the owner's words when the owner gave them.
 export const coordinatorText = (line: AnswerLine, prompts: Prompts, accept?: AcceptAs) =>
-  `${answerPrompt(kindOf(line, accept), line.id, prompts, accept?.pr ?? line.pr)}${writerNote(line)}${quoteOf(line)}`
+  `${sentenceOf(kindOf(line, accept), line, prompts, accept)}${writerNote(line)}${quoteOf(line)}`
 
 // The peer message to the asker: the same answer; for Update, the request to check the question.
 const askerKind = (line: AnswerLine, accept?: AcceptAs): BoardPromptKind => (line.answer === 'update' ? 'update_asker' : kindOf(line, accept))
 export const askerText = (line: AnswerLine, prompts: Prompts, accept?: AcceptAs) =>
-  `${answerPrompt(askerKind(line, accept), line.id, prompts, accept?.pr ?? line.pr)}${writerNote(line)}${quoteOf(line)}`
+  `${sentenceOf(askerKind(line, accept), line, prompts, accept)}${writerNote(line)}${quoteOf(line)}`
 
 // The peer message to a gone asker's starter: the asker's text, marked as such.
 export const starterText = (line: AnswerLine, asker: string, prompts: Prompts, accept?: AcceptAs) =>
@@ -293,11 +329,17 @@ const oneLine = (reason: string) => reason.replace(/\s+/g, ' ').trim()
 
 // The coordinator's routing line when the asker was not reached.
 export const routeText = (line: AnswerLine, asker: string, reason: string) =>
-  `${line.id}: the owner's answer (${line.answer}) did not reach ${asker} (${oneLine(reason)}); wake that session or route the answer`
+  `${line.id}: the owner's answer (${line.answer}) did not reach ${asker} (${oneLine(reason)}); wake that session or route the answer${headOf(line)}`
 
-// The text a coordinator-side delivery submits: the answer itself, or the routing line.
-export const promptTextOf = (d: Delivery, prompts: Prompts) =>
-  d.role === 'route'
+// The text of one delivery, by its recipient's role; to the coordinator the answer itself, or the routing line.
+export const textOf = (d: Delivery, prompts: Prompts) =>
+  d.role === 'asker'
+    ? askerText(d.line, prompts, d.accept)
+    : d.role === 'starter'
+    ? starterText(d.line, d.asker ?? '?', prompts, d.accept)
+    : d.role === 'owner'
+    ? ownerText(d.line, prompts, d.accept)
+    : d.role === 'route'
     ? d.about?.delivered
       ? followupRouteText(d.line, d.about.to, prompts, d.window)
       : routeText(d.line, d.about?.to ?? '?', d.about?.reason ?? 'not delivered')
@@ -351,7 +393,7 @@ export const rebuildWaits = (lines: readonly AnswerLine[], ledger: Ledger, now: 
 // How long a pressed answer may wait without any delivered row before the pane says so.
 export const STUCK_MS = 300_000
 
-// The ids whose newest pane press (no `via`: a chat line was answered in its chat) has no verdict
+// The ids whose newest press in a pane (no `via`: a chat line was answered in its chat) or in weside has no verdict
 // after STUCK_MS: no recipient delivered or refused (a refusal shows on its card already). Before the ledger's epoch nothing is ever sent, so
 // such a line counts only while the deliverer has not started yet (no epoch).
 export const stuckAnswers = (
@@ -361,7 +403,7 @@ export const stuckAnswers = (
   now: number,
 ): string[] =>
   Object.values(given)
-    .filter(a => DELIVERED.includes(a.answer as BoardDeliveredKind) && !a.via)
+    .filter(a => DELIVERED.includes(a.answer as BoardDeliveredKind) && (!a.via || a.via === 'weside'))
     .filter(a => now - Date.parse(a.ts) >= STUCK_MS && (!epoch || after(a.ts, epoch)))
     .filter(a => !ROLES.some(role => isFinal(rows[keyOf(a.id, a.ts, role)])))
     .map(a => a.id)
@@ -472,7 +514,7 @@ export const deliveryLine = (
   const withCoordinator = (reason: string | undefined) => ({ text: `not delivered, with ${coordinator ?? 'the orchestrator'} (${shortReason(reason)})`, isDelivered: false })
   if (asker && !asker.delivered && isFinal(asker) && starter?.delivered) return { text: `→ delivered to ${starter.to} ${hhmm(starter.ts)} (${asker.to} gone)`, isDelivered: true }
   if (asker && !asker.delivered && isFinal(asker)) return withCoordinator(starter && isFinal(starter) ? starter.reason : asker.reason)
-  if (own && !own.delivered && own.reason === NOT_RUNNING) return withCoordinator('not running')
+  if (own && !own.delivered && own.reason === NOT_RUNNING && !asker?.delivered) return withCoordinator('not running')
   if (own && !own.delivered && isFinal(own)) return withCoordinator(own.reason)
   const reached = asker?.delivered ? asker : own?.delivered ? own : undefined
   return reached ? { text: `→ delivered to ${reached.to} ${hhmm(reached.ts)}`, isDelivered: true } : undefined

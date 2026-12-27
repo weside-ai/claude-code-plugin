@@ -54,7 +54,7 @@ human's `runs` (the coordinator when it runs, else the first; `--role` another, 
 named on stderr) under that human's name for it (`humans.<me>.companions.<role>`, else the member's
 name), and sets `WE_HUMAN` and `WE_ROLE_ID` (the role key) beside `WESIDE_COMPANION`. Skills and
 hooks key on the role key, never on the name. On a machine whose human runs no coordinator, the
-board's deliverer is the first role that human runs (`crew.py deliverer`); a companion name that is
+board's deliverer is the first role that human runs (`crew.py deliverer`, first line); a companion name that is
 another member's slug is refused (`crew.py validate`), since a slug resolves first.
 
 A plain `claude` is unpinned and acts as the account's selected companion.

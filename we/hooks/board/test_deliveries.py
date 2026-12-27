@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -81,3 +83,66 @@ def test_an_owner_copy_is_a_ledger_row(tmp_path):
     path = tmp_path / "board-deliveries.jsonl"
     deliveries.append(str(path), [{**ROW, "role": "owner", "to": "ada"}])
     assert json.loads(path.read_text())["role"] == "owner"
+
+
+# ── the mark ──
+
+NOW = datetime(2026, 11, 3, 16, 0, tzinfo=timezone.utc)
+RACE = """
+import sys; sys.path.insert(0, sys.argv[1]); import deliveries
+sys.stdin.readline(); sys.exit(deliveries.main(["deliveries.py", "mark", "take", *sys.argv[2:]]))
+"""
+
+
+def held(board):
+    return json.loads(board.with_name("board-deliverer.json").read_text())
+
+
+def test_two_sessions_at_once_get_one_mark(tmp_path):
+    board = tmp_path / "board.json"
+    here = str(Path(deliveries.__file__).parent)
+    procs = [
+        subprocess.Popen(
+            [sys.executable, "-c", RACE, here, str(board), f"s-{n}"], stdin=subprocess.PIPE
+        )
+        for n in range(4)
+    ]
+    for p in procs:
+        p.stdin.write(b"go\n")
+        p.stdin.flush()
+    codes = [p.wait(timeout=60) for p in procs]
+    assert sorted(codes) == [0, 3, 3, 3]
+    assert held(board)["holder"] == f"s-{codes.index(0)}"
+
+
+def test_the_mark_is_renewed_by_its_holder_and_taken_once_expired(tmp_path):
+    board = tmp_path / "board.json"
+    at = lambda s: NOW + timedelta(seconds=s)  # noqa: E731
+    assert deliveries.mark("take", board, "a", at(0))
+    assert not deliveries.mark("take", board, "b", at(59))
+    assert deliveries.mark("take", board, "a", at(20))  # renewed: the holder keeps its start
+    assert held(board) == {
+        "holder": "a",
+        "since": "2026-11-03T16:00:00.000Z",
+        "expires": "2026-11-03T16:01:20.000Z",
+    }
+    assert not deliveries.mark("take", board, "b", at(79))
+    assert deliveries.mark("take", board, "b", at(80))
+    assert not deliveries.mark("drop", board, "a", at(81))  # only the holder gives it back
+    assert deliveries.mark("drop", board, "b", at(82))
+    assert held(board)["holder"] is None
+    assert deliveries.mark("take", board, "a", at(82))
+    assert held(board)["since"] == "2026-11-03T16:01:22.000Z"
+
+
+def test_a_mark_that_ends_further_ahead_than_one_lasts_is_none(tmp_path):
+    """The clock was an hour ahead when it was written, and the holder ended."""
+    board = tmp_path / "board.json"
+    assert deliveries.mark("take", board, "a", NOW + timedelta(hours=1))
+    assert deliveries.mark("take", board, "b", NOW)
+    assert held(board)["expires"] == "2026-11-03T16:01:00.000Z"
+
+
+def test_a_torn_mark_is_replaced(tmp_path):
+    (tmp_path / "board-deliverer.json").write_text('{"holder": "a", "exp')
+    assert deliveries.mark("take", tmp_path / "board.json", "b", NOW)

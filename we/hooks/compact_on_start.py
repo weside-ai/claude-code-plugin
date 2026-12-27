@@ -56,7 +56,16 @@ LOG_ENTRIES = 3
 LOG_CAP = 600
 ANSWER_DAYS = 7
 # answer kinds that settle or reopen a question; a Read or a rebuild request decides nothing
-DECIDING = ("accept", "deny", "followup", "update", "withdraw", "pr_merged", "pr_closed")
+DECIDING = (
+    "accept",
+    "deny",
+    "followup",
+    "update",
+    "withdraw",
+    "pr_merged",
+    "pr_closed",
+    "stale_head",
+)
 FLAG_DIR = "epic-age"
 MEMORY = (
     "Before your next step, read your own memory file with open commitments (the task list via "
@@ -223,8 +232,11 @@ def key_block(data: dict[str, Any], cap: int, answers: int) -> str:
     )
     for a in shown:
         quote = f' · "{fmt(a["quote"], cap)}"' if a.get("quote") else ""
+        # A yes on a merge question counts for one head; answer.py writes `pr` on each such line.
+        head = f" · approved head {a['head']}" if a.get("head") else " · no approved head known"
         out.append(
             f"- {a.get('id')} {a['key']} {a.get('answer')} {str(a.get('ts', ''))[:16]}Z"
+            f"{head if a.get('answer') == 'accept' and (a.get('head') or a.get('pr')) else ''}"
             f"{quote} · ask: {fmt(a['ask'], cap)}"
         )
     return "\n".join(out)

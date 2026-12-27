@@ -1432,7 +1432,7 @@ def test_the_deciding_human_is_the_first_with_decides(tmp_path):
     assert crew.deciding_human(loaded)[0] == "alice"
 
 
-def test_the_deliverer_is_the_coordinator_or_the_first_role_this_human_runs(tmp_path):
+def test_the_deliverers_start_with_the_coordinator_or_the_first_role_this_human_runs(tmp_path):
     core, _ = workspace(tmp_path, with_(humans=HUMANS))
     loaded = crew.load(core / ".weside" / "crew.json")
     assert crew.deliverer(loaded, {"WE_HUMAN": "alice"}) == "Otto"
@@ -1440,7 +1440,15 @@ def test_the_deliverer_is_the_coordinator_or_the_first_role_this_human_runs(tmp_
     assert crew.deliverer(loaded, {"WE_HUMAN": "bob"}) == "Paula"
     assert crew.deliverer(CREW, {}) == crew.holder_name(CREW, "coordinator")
     out = run(core, "deliverer", env={"WE_HUMAN": "bob"})
-    assert out.returncode == 0 and out.stdout.strip() == "Paula"
+    assert out.returncode == 0 and out.stdout.splitlines()[0] == "Paula"
+    # who steps in: on a machine of several humans what this one runs, else every member, each once
+    names = [m["name"] for m in CREW["members"].values()]
+    order = crew.deliverers(CREW, {})
+    assert order[0] == crew.holder_name(CREW, "coordinator")
+    assert sorted(order) == sorted(names)
+    assert order[1:] == [n for n in names if n != order[0]]
+    assert crew.deliverers(loaded, {"WE_HUMAN": "bob"}) == out.stdout.splitlines()
+    assert "Otto" not in out.stdout.splitlines()
 
 
 @pytest.mark.parametrize("value, ok", [(["ops@example.com"], True), ([], True), ("ops", False)])

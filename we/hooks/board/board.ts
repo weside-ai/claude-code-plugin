@@ -7,7 +7,7 @@ import type { Part } from './work'
 
 const MIN = 60_000
 const DAY = 86_400_000
-const DELIVERED_KINDS: readonly BoardDeliveredKind[] = ['accept', 'deny', 'followup', 'update', 'withdraw', 'rebuild', 'pr_merged', 'pr_closed']
+const DELIVERED_KINDS: readonly BoardDeliveredKind[] = ['accept', 'deny', 'followup', 'update', 'withdraw', 'rebuild', 'pr_merged', 'pr_closed', 'stale_head']
 const PROMPT_KINDS: readonly BoardPromptKind[] = [...DELIVERED_KINDS, 'update_asker', 'accept_hand', 'accept_task', 'followup_route']
 const KINDS: readonly BoardAnswerKind[] = [...DELIVERED_KINDS, 'read']
 // An Accept, Deny or Withdraw closes its question, as does close-merged's `pr_merged`/`pr_closed`: the pane
@@ -324,6 +324,7 @@ const DEFAULT_PROMPT: Record<BoardPromptKind, string> = {
   update_asker: 'check whether {id} is still current and well worded; re-ask it with a new id or withdraw it',
   pr_merged: '{id}: the PR was merged by hand; the question is settled ({pr})',
   pr_closed: '{id}: the PR was closed; the question is settled ({pr})',
+  stale_head: '{id}: the owner said yes, but {pr} has changed since the question was asked, so the yes does not count. Ask again for its new head.',
   accept_hand: "{id}: the owner's go on {pr} — the asking session arms that PR with `arm_pr.sh`; `board.py show {id}` keeps the go",
   accept_task: '{id}: taken — the owner does this task; do not do it yourself',
   followup_route: '{id}: Follow-up → tell the owner in one line: talk to {who}. Do not answer or relay it yourself.',
