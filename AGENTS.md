@@ -84,6 +84,8 @@ we/                               plugin root
                                   routed lines), epic_owner.py (the `epic_master` target: a PR's or red run's
                                   master session over board and ticket snapshot), push_notify.py (the
                                   poller's one webhook post to the human),
+                                  crew_document.py (what one weside circle sees of this machine: the collector, one
+                                  file per circle, nothing without one),
                                   transcript.py (a session's last tool call: the one a prompt waits on)
                                   command_center/crewd.py (we-crewd: the Zentrale as a read-only web page, bound
                                   to the host's own address, its port and the pane's probe), redaction.py (the one
@@ -168,5 +170,8 @@ the human included), or the Version Bump Check blocks it; bump the others when t
 
 ## Plugin and weside backend
 
-The plugin reaches the weside backend only through the `weside-mcp` server. A change to an MCP tool
+The plugin reaches the weside backend only through the `weside-mcp` server. One exception, for a repo that
+names a circle: the plugin writes the crew document to a local file and the `weside` CLI carries it
+out and weside's board back in (`we/docs/board.md` § The crew in weside); the plugin itself calls no
+weside address and holds no token. A change to an MCP tool
 signature needs both the backend implementation and the skills that call the tool updated.

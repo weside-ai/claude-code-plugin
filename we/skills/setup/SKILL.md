@@ -70,18 +70,19 @@ never commit yourself.
 
    English:
 
-   > Do you want to see this repo's crew in the weside app? Then what this repo's sessions are doing
-   > goes to one of your circles: sessions, open questions, tickets and pull requests, never code or
-   > paths. Only you can see it. Choose a circle, or create a new one named "Crew": it starts empty,
-   > without the rooms and companions of your other circles. Skip: nothing leaves this machine.
+   > Do you want to see this repo's crew in the weside app? Then this machine sends weside what this
+   > repo's sessions are doing: sessions, open questions, tickets and pull requests. Your files and
+   > conversations never go along. It lands in one of your circles; only you and that circle's
+   > companions can see it. Choose a circle, or create a new one named "Crew"; it starts empty.
+   > Skip: nothing leaves this machine.
 
    German:
 
-   > Möchtest du die Crew dieses Repos in der weside-App sehen? Dann geht, was die Sessions dieses
-   > Repos tun, in eine deiner Zonen: Sessions, offene Fragen, Tickets und Pull Requests, nie Code
-   > oder Pfade. Nur du siehst es. Wähle eine Zone oder lege eine neue namens „Crew“ an: Sie
-   > startet leer, ohne die Räume und Companions deiner anderen Zonen. Überspringen: Nichts verlässt
-   > diesen Rechner.
+   > Möchtest du die Crew dieses Repos in der weside-App sehen? Dann überträgt dieser Rechner an
+   > weside, was die Sessions dieses Repos tun: Sessions, offene Fragen, Tickets und Pull Requests.
+   > Deine Dateien und Gespräche gehen nie mit. Es landet in einer deiner Zonen; sehen können es nur
+   > du und die Companions dieser Zone. Wähle eine Zone oder lege eine neue namens „Crew“ an, sie
+   > startet leer. Überspringen: Nichts verlässt diesen Rechner.
 
    Offer the entries of `circles` by name; `current` is the set one. A new one:
    `weside circles create Crew --json`, its `id` is the number. Write `weside.circle_id`; a skip

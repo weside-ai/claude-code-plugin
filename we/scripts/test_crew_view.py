@@ -166,6 +166,8 @@ def test_waiting_first_oldest_first_workers_under_their_starter(board):
         "PROJ-2",
         "lead",
     )
+    assert (w_old["starter_id"], w_old["said_at"]) == ("s-lead", at(5))
+    assert samu["starter_id"] is None
     assert (
         crew_view.text_line(samu)
         == "samu · coordinator · Q-Triage PROJ-31 · since 0h12 · waits: human · 9.14.0"
@@ -175,9 +177,9 @@ def test_waiting_first_oldest_first_workers_under_their_starter(board):
 def test_json_carries_schema_version_and_the_frozen_field_list(board):
     doc = doc_of(board)
     # Changing a field without raising SCHEMA_VERSION turns this red: the pane and the web read it.
-    assert crew_view.SCHEMA_VERSION == 2
+    assert crew_view.SCHEMA_VERSION == 3
     assert sorted(doc) == ["board", "generated_at", "schema_version", "sessions"]
-    assert doc["schema_version"] == 2
+    assert doc["schema_version"] == 3
     assert crew_view.FIELDS == (
         "name",
         "session_id",
@@ -195,6 +197,9 @@ def test_json_carries_schema_version_and_the_frozen_field_list(board):
         "starter",
         "group",
         "waits",
+        "starter_id",
+        "cwd",
+        "said_at",
     )
     assert all(tuple(e) == crew_view.FIELDS for e in doc["sessions"])
 
@@ -204,7 +209,7 @@ def test_the_view_has_no_verb_and_writes_nothing(board, tmp_path, monkeypatch, c
     monkeypatch.setattr(crew_view.session_refresh, "roll_call", lambda *_a, **_k: ROLL)
     before = {p: p.stat().st_mtime_ns for p in tmp_path.rglob("*")}
     assert crew_view.main(["--json", "--board", str(board)]) == 0
-    assert json.loads(capsys.readouterr().out)["schema_version"] == 2
+    assert json.loads(capsys.readouterr().out)["schema_version"] == 3
     assert {p: p.stat().st_mtime_ns for p in tmp_path.rglob("*")} == before
     with pytest.raises(SystemExit):
         crew_view.main(["set", "x"])  # no verb exists, a writing one least of all

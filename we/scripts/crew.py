@@ -846,8 +846,9 @@ def _validate_board_words(path, data):
     url = block.get("work_item_url")
     if url is not None and not (
         isinstance(url, str)
-        and re.fullmatch(r"https://[A-Za-z0-9.-]+(?::\d+)?/[^\s<>\"'\\]*", url)
-        and url.count("{key}") == 1
+        and re.fullmatch(
+            r"https://[A-Za-z0-9.-]+(?::\d+)?/[^\s<>\"'\\{}]*\{key\}[^\s<>\"'\\{}]*", url
+        )
     ):
         raise _fail(path, "board.work_item_url must be an https URL with {key} in its path once")
     word = block.get("change_word")

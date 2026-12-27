@@ -533,7 +533,9 @@ the asker, in the commit it makes anyway: the board is pruned, the code stays.
 Every `ask` past the field check appends one line to `board-questions.jsonl`:
 `{id?, ts, session, key, key_title, ask, recommendation, cause, outcome, reason?, reader?}`, with
 `outcome` `posted` (only then `id`), `returned`, `duplicate` (with `of`), `replaced` (with `by`), `repeat` (with the first `id`), `closed` (`close-merged`) or `pruned` (§ Pruning), and `reader` the reader's raw
-`decides`, `on_yes`, `form`. A duplicate answer adds a `duplicate-answer` line (§ Answers given in a
+`decides`, `on_yes`, `form`. A `posted` line alone also carries `uid` (an id of the question's own, since the
+numbers restart on an empty state directory) and `checkout` (the main checkout the asker works in);
+the crew document reads both (§ The crew in weside), the board shows neither. A duplicate answer adds a `duplicate-answer` line (§ Answers given in a
 chat). The line keeps the question's text after it leaves `owner_queue` (§ Pruning, `close-merged`), so
 questions per day and answer times come from this log joined with `board-answers.jsonl` by `id`.
 `--urgent` adds `urgent: true` to the item and to its log line; the urgency changes only the order
@@ -998,6 +1000,76 @@ current?). `board.py reply` writes the answer and takes the label off in one car
 or Withdraw closes the question: `signals` reads its ticket no more, and a later comment there
 answers nothing. A claim comment counts only from the account of the human it names or a shared
 account, the local claims always.
+
+## The crew in weside
+
+Optional, and off until a repo names a circle (`.weside/config.json` `weside.circle_id`, question 9 of
+`/we:setup`; `scripts/crew_circle.py` owns which circle a directory belongs to). Then two processes
+without a model keep the crew on the weside board of that circle: the plugin's **collector**
+(`scripts/command_center/crew_document.py loop`) writes one document per circle, and the
+**carrier** of the `weside` CLI sends it and brings weside's board and its entries back. Neither
+calls the other's code: these files are the seam. All lie in `<state dir>/crew/`, mode 600, each
+replaced whole through a temp file and a rename, so a reader never sees half of one.
+
+| File | Written by | Holds |
+|---|---|---|
+| `<circle id>.json` | the collector | the crew document, always the whole state |
+| `<circle id>.weside.json` | the carrier | weside's board as last read, and whether weside can be reached |
+| `<circle id>.entries/<entry id>.json` | the carrier | one entry from weside as it came, with `document_id` and the board's `moved_at` as the carrier knew them; `target` and `text` are there also when null |
+| `<circle id>.entries/<entry id>.result.json` | who applied the entry | its result; the carrier sends it and deletes both files once weside confirmed it |
+| `<circle id>.entries/stopped/` | the carrier | entries a move of the board ended; nobody applies them |
+| `collector.lock` | the collector | held (`flock`) while it runs, one per machine |
+
+**The document.** `schema_version` (1), `document_id`, `revision`, `sources`, `items`, `members`,
+`settings`, `without_circle`.
+
+- `document_id`: this machine's id, one line in `~/.weside/crew/document_id` (8 to 64 characters
+  `A-Z a-z 0-9 _ -`), made once and read anew for every document, so the CLI may replace that file
+  when the board moves here. A file that cannot be read stops the collector's writing; it never
+  makes a second id.
+- `revision`: a number that rises by one with every change of the content. A document that differs
+  only in a source's `collected_at` keeps it. It starts again at 1 when the document was lost.
+- `sources`: name → `collected_at` (when it was last read, null: never), `every_s`, `read`, `gap`
+  (`failed`, `stale`, `missing` or null). The items of a source with `read: false` stand there as last
+  read. A source with `read: true` and no items has none any more.
+- `items`: `kind`, `key`, `source`, `written_at` (when the value last changed), `facts`, `text`. The
+  kinds are `session`, `member_state`, `work_item`, `change_request`, `open_end`, `question`; their
+  fields are `FACTS` and `TEXT` in `crew_document.py`, every one there, null where not known.
+- `members`: `key` and `name` of each member of the crew file; missing when that file could not be
+  read, which is not the same as empty.
+- `settings`: `work_item_url` and `change_word` from the crew's `board` block.
+- `without_circle`: how many live sessions of the machine name no circle. They stand nowhere else.
+
+What stays on the machine: paths, host names, a session's directory, model and plugin version, an
+error's own words (stderr of the collector), and the title of anything labelled `security`.
+
+**The carrier's file** `<circle id>.weside.json`, which `zentrale.py` reads:
+
+```json
+{
+  "schema_version": 1,
+  "read_at": "2026-01-02T10:00:00Z",
+  "reachable": true,
+  "reason": null,
+  "state": { "cursor": "…", "board": {}, "sources": {}, "items": [] },
+  "changes": []
+}
+```
+
+- `read_at`: when weside last confirmed what stands here (an answer or a heartbeat with this cursor),
+  UTC. The carrier writes the file with every heartbeat, so an old `read_at` means that it is gone.
+- `reachable`: whether the last contact worked. `false` keeps `read_at`, `state` and `changes` of the
+  last good one.
+- `reason`: null, or `{"code": …, "text": …}`. Codes: `network`, `login` (revoked), `second_factor`,
+  `no_circle`, `other_machine`, `refused` (weside refused the content), `version` (a document of a
+  version the carrier does not know). `text` is one sentence for the terminal, without a token, a
+  path or an answer's body; a reader that does not know a code shows the text.
+- `state`: the body of `GET /api/v2/crew/{circle_id}/state` as it came, brought up to date with the
+  changes after it. `board: null` in it means that nothing was sent to this circle yet.
+- `changes`: the rows of kind `session` and `carrier` of the last 24 hours as `GET
+  …/changes` gives them, oldest first: the terminal draws its lanes from them.
+- Every text in it comes from outside: a reader strips control characters before it prints one. A
+  reader that meets another `schema_version` shows the local state and says so.
 
 ## Requirements
 

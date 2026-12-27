@@ -298,6 +298,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -310,6 +311,7 @@ import board_humans  # noqa: E402
 import board_staging  # noqa: E402
 import cold_reader  # noqa: E402
 import crew as crew_mod  # noqa: E402
+import crew_circle  # noqa: E402
 import flow_log  # noqa: E402  (the one writer of the flow log)
 import lens_verdict  # noqa: E402
 import plan_tier  # noqa: E402
@@ -2156,6 +2158,19 @@ def _repeat_of(state, fields, now):
 _project_config = crew_mod.project_config
 
 
+def _asker_checkout(env=None):
+    """The main checkout the asking session works in (`crew_circle.checkout_of`), from the directory
+    `claude agents --json` lists for it, as the crew document resolves its session: the shell may
+    stand in another repo. The shell's own directory when no listing names the session."""
+    sid = (os.environ if env is None else env).get("CLAUDE_CODE_SESSION_ID")
+    try:
+        rows = _agent_rows("ask") if sid else []
+    except BoardError:
+        rows = []
+    row = next((r for r in rows if isinstance(r, dict) and r.get("sessionId") == sid), {})
+    return str(crew_circle.checkout_of(row.get("cwd") or Path.cwd()))
+
+
 def _asker_stamp(session, env=None, cwd=None, crew=None):
     """Who receives the answer (docs/board.md § Delivery): `asker_id` (the asking session's id),
     `starter` (the launcher marker's, so a gone worker's answer reaches its starter), both only
@@ -2334,7 +2349,10 @@ def cmd_ask(state, args, crew, now):
         for old in replaced:
             state.append_question({"id": old, "ts": base["ts"], "outcome": "replaced", "by": qid})
         _log_superseded(state, superseded, {**base, "id": qid})
-        state.append_question({"id": qid, **base, "outcome": "posted", "reader": reader})
+        # `uid`: the numbers restart on an empty state directory, an answer must not find the old Q7.
+        # `checkout` outlives the asker; it decides the question's circle and stays on the machine.
+        own = {"uid": uuid.uuid4().hex, "checkout": _asker_checkout()}
+        state.append_question({"id": qid, **base, "outcome": "posted", "reader": reader, **own})
 
     qid = state.write_board(posted, after=log_posted)
     _print_ask(qid, "posted", _remote_ops(args, crew, fields))

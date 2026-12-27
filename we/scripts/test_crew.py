@@ -305,6 +305,7 @@ def run(core: Path, *args: str, env: dict | None = None, isolated: bool = False)
     flags = ["-I"] if isolated else []
     return subprocess.run(
         [sys.executable, *flags, str(SCRIPT), *args, "--from", str(core)],
+        cwd=core,  # `is-role` reads its own directory: a worker's tree would answer "worker"
         capture_output=True,
         text=True,
         env={**base, **(env or {})},
@@ -1240,6 +1241,7 @@ def test_the_words_a_device_shows_are_validated_where_the_crew_loads(tmp_path):
             ("work_item_url", "https://{key}.example.org/", url),
             ("work_item_url", "https://tickets.example.org/browse/", url),
             ("work_item_url", "https://tickets.example.org/{key}/{key}", url),
+            ("work_item_url", "https://tickets.example.org/{key}/{id}", url),
             ("change_word", "", word),
             ("change_word", "abcdefghijklm", word),
             ("change_word", "PR 2", word),

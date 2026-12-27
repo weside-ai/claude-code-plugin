@@ -124,6 +124,25 @@ def test_jql_from_the_crew(tmp_path, monkeypatch):
     )
 
 
+def test_the_board_query_fills_a_section_of_its_own_and_never_costs_the_snapshot(
+    tmp_path, monkeypatch, capsys
+):
+    """no reader of `stories` sees a parked story; a failed query leaves the rest."""
+    crew = {"flow": {"tickets_jql": "open", "board_jql": "parked"}}
+    monkeypatch.setattr(tf.ts, "locate", lambda _board: (tmp_path / "b.json", crew))
+    fake = Fake(
+        {"issues": [issue("XYZ-1", "In Progress")]}, {"issues": [issue("XYZ-2", "On Hold")]}
+    )
+    assert tf.main([], env=ENV, opener=fake) == 0
+    path = tmp_path / "b-tickets.json"
+    doc = json.loads(path.read_text())
+    assert list(doc["stories"]) == ["XYZ-1"] and list(tf.ts.read_board(path)) == ["XYZ-2"]
+    fake = Fake({"issues": [issue("XYZ-1", "In Progress")]}, http_error(400, b"{}"))
+    assert tf.main([], env=ENV, opener=fake) == 0
+    assert list(json.loads(path.read_text())["stories"]) == ["XYZ-1"]
+    assert tf.ts.read_board(path) is None and "flow.board_jql" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     ("env", "extra", "code", "says"),
     [

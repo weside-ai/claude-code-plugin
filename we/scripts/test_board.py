@@ -3992,6 +3992,26 @@ class TestUrgent:
         assert board_of(crewless)["owner_queue"][-1]["urgent"] is True
         assert jsonl(crewless / "board-questions.jsonl")[-1]["urgent"] is True
 
+    def test_the_log_alone_says_where_a_question_was_asked(self, crewless):
+        """an id of its own, and the main checkout of the asker's directory, not
+        of the shell's; the board the terminal shows carries neither."""
+        repo = crewless / "elsewhere"
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        (repo / "src").mkdir()
+        row = {"sessionId": "sid-12", "name": "lead-12", "cwd": str(repo / "src")}
+        (crewless / "agents.json").write_text(json.dumps([row]), encoding="utf-8")
+        answer_with(crewless, CLEAR)
+        assert go(crewless, *ask_argv()) == 0
+        first = jsonl(crewless / "board-questions.jsonl")[-1]
+        assert first["checkout"] == str(repo.resolve())
+        assert not {"uid", "checkout"} & set(board_of(crewless)["owner_queue"][-1])
+        # an empty state directory gives the number out again, never the id
+        (crewless / "board-questions.jsonl").unlink()
+        (crewless / "board.json").write_text(json.dumps(LIVE), encoding="utf-8")
+        assert go(crewless, *ask_argv()) == 0
+        again = jsonl(crewless / "board-questions.jsonl")[-1]
+        assert again["id"] == first["id"] and again["uid"] != first["uid"]
+
     def test_a_plain_ask_carries_no_urgent_field(self, crewless):
         answer_with(crewless, CLEAR)
         go(crewless, *ask_argv())

@@ -72,6 +72,17 @@ def test_record_keeps_fix_version_names():
     assert "versions" not in ts._record({"key": "A-1", "fields": {"status": {"name": "Backlog"}}})
 
 
+def test_record_says_whether_the_security_label_is_on_it():
+    """An answer without labels says nothing: not known, never "no"."""
+
+    def of(**fields):
+        return ts._record({"key": "A-1", "fields": {"status": {"name": "x"}, **fields}})
+
+    assert of(labels=["backend", "Security"])["security"] is True
+    assert of(labels=[])["security"] is False
+    assert "security" not in of()
+
+
 def test_write_is_atomic_with_its_fields(tmp_path, monkeypatch):
     board = tmp_path / "board.json"
     out = run_write(board, json.dumps(SEARCH))
@@ -88,6 +99,7 @@ def test_write_is_atomic_with_its_fields(tmp_path, monkeypatch):
             "epic": "ABC-1",
             "components": ["Platform"],
             "owners": ["owner-ada"],
+            "security": False,
             "priority": "High",
             "updated": "2026-11-21T09:00:00Z",
         },
