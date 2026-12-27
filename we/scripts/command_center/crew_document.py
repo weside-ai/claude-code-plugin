@@ -16,9 +16,11 @@ What may leave the machine is decided here, twice, and nowhere else:
   document of the circle its repo names, and into no other. No circle: it is in none, only counted
   (sessions, `without_circle`). A repo that declares another crew is never read into this one's,
   whatever circle it names. A place that cannot be told right now (a config half written, a folder
-  gone) keeps the circle the item had in the last document; without one it is in none. Tickets,
-  escalations, the main verdict and a question asked before `board.py` wrote its place belong to
-  the circle of the repo that holds the crew file.
+  gone) lets nothing new out: the item stays as the last document had it, or is in none. A name
+  (who holds an open end, who asked) goes only where every session it can mean is; one nobody can
+  place stays here, and so does a board line that a session shares its name with only (`Run.where`).
+  Tickets, escalations, the main verdict and a question asked before `board.py` wrote its place
+  belong to the circle of the repo that holds the crew file.
 - **By field.** `FACTS` and `TEXT` are the contract's fields per kind; `_item` drops every other one,
   then `redact` runs over every string. Paths, host names, models, versions and an error's own
   sentence have no field; that sentence goes to stderr.
@@ -26,7 +28,8 @@ What may leave the machine is decided here, twice, and nowhere else:
 **Titles.** The label `security` on a ticket or a change request takes its title out of every title
 field and what wakes it with it (`title_withheld`). A change request takes the rule of each ticket its
 title or branch names as well, a question and an open end that of what they name. Not known counts
-as yes, unless the last document already knew better. A question's own `ask` and
+as yes, unless the last document knew better about the same title. `security` decides it from the
+labels, here and nowhere else. A question's own `ask` and
 `recommendation` stay: the owner decides on them.
 
 **Honest times.** `written_at` is when an item last changed, found by comparing with the last document,
@@ -76,6 +79,7 @@ import gh_source  # noqa: E402
 import identity_cache  # noqa: E402
 import open_ends  # noqa: E402
 import plugin_install  # noqa: E402
+import session_refresh  # noqa: E402
 import start  # noqa: E402
 import ticket_snapshot  # noqa: E402
 import worker_launch  # noqa: E402
@@ -173,10 +177,12 @@ ACTIVITIES = (
     "parked",
 )
 CHECKS = {"pass": "green", "fail": "red", "pending": "running"}
-SECURITY = ticket_snapshot.SECURITY
+SECURITY = "security"
+LABELS_PAGE = 100  # what the PR query asks for: a full page may hide a label
 EVERY_S = 60
 POLL_S = 2
 SETTLE_S = 5  # a burst of board writes is one document
+LOCK_TRIES = 10
 CLOSED_DAYS = 30
 FAREWELL_S = 86400
 ACTIVITY_WINDOW = timedelta(hours=2)
@@ -279,12 +285,40 @@ def _clean(value, chars: int):
     return redact(str(value))[:chars]
 
 
+def _item_key(key: str) -> str:
+    """Redacted like every other string; what that takes away stays distinct by a hash."""
+    clean = UNSTORABLE.sub("", redact(key))
+    if clean == key and len(key) <= KEY_CHARS:
+        return key
+    return f"{clean[: KEY_CHARS - 13]}~{hashlib.sha256(key.encode('utf-8', 'replace')).hexdigest()[:12]}"
+
+
+def _again(item: dict) -> dict:
+    """An item of the last document once more: today's fields and today's redaction."""
+    return _item(*_key(item), item["source"], item["facts"], item["text"], item["written_at"])
+
+
+def question_key(qid: str, asked: dict, q: dict) -> str:
+    """A question's key: its own id, or for one asked before the log had ids a hash of its number
+    and time. No crew id in it: that comes from an address and may name a host, and it changes
+    when git does not answer. The same line gives the same key, so an answer finds its question."""
+    when = asked.get("ts") or q.get("ts") or q.get("since")
+    return asked.get("uid") or hashlib.sha256(f"{qid} {when}".encode()).hexdigest()[:32]
+
+
+def security(labels) -> bool | None:
+    """Whether the label that holds a title back is among them; None when they are not known."""
+    if not isinstance(labels, list) or not all(isinstance(x, str) for x in labels):
+        return None
+    return any(x.strip().casefold() == SECURITY for x in labels)
+
+
 def _item(kind: str, key: str, source: str, facts: dict, text: dict, at=None) -> dict:
     """One item with the contract's fields and no other. `at` is the source's own time of the value,
     replaced by `_dated`."""
     return {
         "kind": kind,
-        "key": str(key)[:KEY_CHARS],
+        "key": _item_key(str(key)),
         "source": source,
         "written_at": at,
         "facts": {f: _clean(facts.get(f), FACT_CHARS) for f in FACTS[kind]},
@@ -318,70 +352,88 @@ def _dated(item: dict, prior: dict | None, now: str) -> dict:
 class Titles:
     """Whose title is held back (module docstring § Titles): True, False, or None for not known."""
 
-    def __init__(self, pattern: str, tickets: dict, prs: dict, prior: dict):
-        self.pattern, self.tickets, self.prs, self.prior = pattern, tickets, prs, prior
+    REFERS = ("keys", "key", "item", "change_url")
 
-    def keys(self, title, branch=None) -> list:
-        """The ticket keys a title and a branch name. A branch may write them in lower case, where
-        `phase-2` looks like one too: there the first counts, and each one the snapshot knows."""
-        found = re.findall(self.pattern, str(title or "")) + re.findall(self.pattern, branch or "")
-        small = [k.upper() for k in re.findall(self.pattern, branch or "", re.IGNORECASE)]
-        found += [k for i, k in enumerate(small) if k in self.tickets or (i == 0 and not found)]
+    def __init__(self, pattern: str, tickets: dict, prs: dict):
+        self.pattern, self.tickets, self.prs = pattern, tickets, prs
+        self.projects = {re.sub(r"\d+$", "", k) for k in tickets}
+
+    def _find(self, text, flags=0) -> list:
+        return [m.group(0) for m in re.finditer(self.pattern, str(text or ""), flags)]
+
+    def keys(self, title, branch=None, doubt=True) -> list:
+        """The ticket keys a title and a branch name. In lower case `phase-2` looks like one too:
+        there each one of a project the snapshot knows counts, and a branch's first where nothing
+        else is named. Without a snapshot no project is known, and with `doubt` all count."""
+        found = self._find(title) + self._find(branch)
+        for text in (title, branch):
+            for i, k in enumerate(self._find(text, re.IGNORECASE)):
+                key = k.upper()
+                known = re.sub(r"\d+$", "", key) in self.projects or (doubt and not self.projects)
+                if known or (text is branch and i == 0 and not found):
+                    found.append(key)
         return list(dict.fromkeys(found))
 
-    def _before(self, kind: str, key: str) -> bool | None:
-        item = self.prior.get((kind, key))
-        return item["facts"].get("title_withheld") if item else None
-
     def story(self, key: str) -> bool | None:
-        labelled = [r["security"] for r in self.tickets.get(key, []) if "security" in r]
-        return any(labelled) if labelled else self._before("work_item", key)
+        found = [security(r.get("labels")) for r in self.tickets.get(key, [])]
+        return True if True in found else False if False in found else None
+
+    def named(self, *texts) -> bool | None:
+        """The rule of every ticket the texts name; False where they name none."""
+        return self.any(*(self.story(k) for t in texts for k in self.keys(t)))
 
     def change(self, ref: str) -> bool | None:
         pr = self.prs.get(ref)
         if pr is None:
-            return self._before("change_request", ref)
+            return None
         nodes = (pr.get("labels") or {}).get("nodes")
-        own = (
-            any(str((n or {}).get("name")).casefold() == SECURITY for n in nodes)
-            if isinstance(nodes, list)
-            else None
-        )
+        labels = [(n or {}).get("name") for n in nodes] if isinstance(nodes, list) else None
+        own = security(labels)
+        if own is False and len(labels) >= LABELS_PAGE:
+            own = None
         return self.any(own, *map(self.story, self.keys(pr.get("title"), pr.get("headRefName"))))
 
     @staticmethod
     def any(*of) -> bool | None:
         return True if True in of else None if None in of else False
 
-    def of(self, item: dict, questions: dict) -> bool | None:
-        """The rule for one finished item, by what it names; `questions`: number → its own rule."""
-        facts = item["facts"]
+    def of(self, item: dict, decided: dict) -> bool | None:
+        """The rule for one finished item, by what it names; `decided`: (kind, key) → the rule its
+        own item in this document got, so an open end never knows less than what it points at."""
+        facts, text = item["facts"], item["text"]
         if item["kind"] == "work_item":
             return self.story(item["key"])
         if item["kind"] == "change_request":
             return self.change(item["key"])
         if item["kind"] == "question":
             ref = open_ends._pr_ref(facts["change_url"]) if facts["change_url"] else None
-            keys = self.keys(facts["key"])
-            return self.any(*map(self.story, keys), *([self.change(ref)] if ref else []))
-        by_end = {
-            "work_item": self.story,
-            "change_request": self.change,
-            "question": questions.get,
-            "escalation": lambda _item: None,  # its keys stand in the log alone: `read_open_ends`
-        }
-        return by_end.get(facts["end_kind"], lambda _item: False)(facts["item"])
+            own = self.named(facts["key"], text["key_title"])
+            return self.any(own, *([self.change(ref)] if ref else []))
+        end = facts["end_kind"]
+        if (end, facts["item"]) in decided:
+            return decided[end, facts["item"]]
+        if end in ("work_item", "change_request"):
+            return (self.story if end == "work_item" else self.change)(facts["item"])
+        return None if end in ("question", "escalation") else self.named(text["title"])
 
-    def hold(self, item: dict, prior: dict | None, questions: dict) -> None:
-        """Sets `title_withheld` on `item` and empties its titles. `rule` is one its reader found."""
-        if item["kind"] not in TITLES:
+    def hold(self, item: dict, prior: dict | None, decided: dict) -> None:
+        """Sets `title_withheld` on `item` and empties its titles. `rule` is one its reader found. Not
+        known is held back, unless the last document knew better about this very title."""
+        kind = item["kind"]
+        if kind not in TITLES:
             return
-        rule = item.pop("rule") if "rule" in item else self.of(item, questions)
+        rule = item.pop("rule") if "rule" in item else self.of(item, decided)
         if rule is None:
-            rule = prior["facts"]["title_withheld"] is not False if prior else True
+            rule = not (
+                prior
+                and prior["facts"]["title_withheld"] is False
+                and all(prior["text"][f] == item["text"][f] for f in TITLES[kind])
+                and all(prior["facts"].get(f) == item["facts"].get(f) for f in self.REFERS)
+            )
         item["facts"]["title_withheld"] = rule
         if rule:
-            item["text"].update(dict.fromkeys(TITLES[item["kind"]]))
+            item["text"].update(dict.fromkeys(TITLES[kind]))
+        decided[kind, item["facts"]["question_id"] if kind == "question" else item["key"]] = rule
 
 
 # --- one run -----------------------------------------------------------------------------------
@@ -398,10 +450,15 @@ class Run:
         self.items: list = []  # (circle, item)
         self.sources: dict = {}  # circle → {name: source}
         self.without = 0
+        humans = crew_mod.humans(crew) if crew else {}
+        self.humans = [h["name"] for h in humans.values() if h.get("name")]
         self.members_of = {home}  # circles a repo of the crew names
         self.board: dict = {}
         self.view: list = []
-        self.circle_of_session: dict = {}  # name and id → circle or None
+        self.rows: list = []
+        # session id or name → every circle a session of it is in (None: none, UNKNOWN: not told)
+        self.where: dict = {}
+        self.live_in: set = set()
 
     # placing
 
@@ -414,6 +471,24 @@ class Run:
         if circle is UNKNOWN:
             return next((c for c in self.prior if self.before(c, kind, key)), None)
         return circle
+
+    def seen(self, who, circle) -> bool:
+        """Whether every session `who` can mean is in `circle`. Not found is no: a name nobody can
+        place stays here."""
+        return circle is not None and self.where.get(who) == {circle}
+
+    def only_place(self, who):
+        """The one circle of `who`; None when there is none, or a doubt."""
+        found = self.where.get(who) or {None}
+        circle = next(iter(found))
+        return circle if len(found) == 1 and circle is not UNKNOWN else None
+
+    def keep(self, kind: str, key: str, circles=None) -> None:
+        """The item as last read, in each circle that had it: nothing new goes out on a doubt."""
+        for circle in self.prior if circles is None else circles:
+            item = self.before(circle, kind, key)
+            if item:
+                self.add(circle, _again(item))
 
     def add(self, circle, item: dict) -> None:
         if circle is not None:
@@ -438,8 +513,7 @@ class Run:
     def circles(self) -> set:
         """The circles that get a document: named by the crew's repos, by a live session's, or
         written before."""
-        named = {c for c in self.circle_of_session.values() if c is not None}
-        return (self.members_of | named | set(self.prior)) - {None}
+        return (self.members_of | self.live_in | set(self.prior)) - {None}
 
     # reading
 
@@ -450,10 +524,10 @@ class Run:
                 if path.is_dir() and path not in self.roots:
                     self.roots.append(path)
         self.members_of |= {self.places.of(str(r)) for r in self.roots} - {UNKNOWN, None}
-        board_gap = self.read_board()
+        self.board_gap = board_gap = self.read_board()
         self.read_tickets()
         self.read_github()
-        session_gap = self.read_sessions(board_gap)
+        self.session_gap = session_gap = self.read_sessions()
         self.every("board", board_gap)
         self.every("sessions", session_gap)
         self.every("member_states", self.read_member_states())
@@ -466,7 +540,7 @@ class Run:
     def read_board(self) -> str | None:
         self.board_path = crew_mod.board_file(self.crew_path, self.crew)
         self.state = boardlib.StateDir(self.board_path)
-        self.transitions, self.questions, self.answers = {}, [], []
+        self.transitions, self.questions, self.answers, self.escalations = {}, [], [], {}
         if not self.board_path.is_file():
             self.log(f"board: not found ({self.board_path})")
             return "missing"
@@ -474,6 +548,7 @@ class Run:
             self.board = self.state.board()
             self.transitions = self.state.last_rows()
             self.questions, self.answers = self.state.questions(), self.state.answers()
+            self.escalations = boardlib.fold_escalations(self.state.escalations())
         except (boardlib.BoardError, OSError, ValueError) as exc:
             self.log(f"board: not read ({exc})")
             return "failed"
@@ -517,6 +592,9 @@ class Run:
                 continue
             last = self.transitions.get(key) or {}
             wakes = last.get("reopen") if last.get("to") == state == "on_hold" else None
+            if self.board_gap and state == "on_hold":  # the board's log tells it, and was not read
+                kept = self.before(self.home, "work_item", key)
+                wakes = kept["text"]["wakes_on"] if kept else None
             facts = {
                 "state": state,
                 "epic": rec.get("epic"),
@@ -541,7 +619,7 @@ class Run:
         flow = {**crew_mod.DEFAULTS["flow"], **(self.crew.get("flow") or {})}
         limit = timedelta(minutes=float(flow["stale_min"]))
         every_s = max(60, int(limit.total_seconds() / 3))
-        self.prs, self.repos, self.repo_circle = {}, [], {}
+        self.prs, self.repos, self.repo_circle, self.repo_gap = {}, [], {}, False
         for repo in gh_source.repos_of(self.crew_path, self.crew):
             name = github(repo)
             circle = self.repo_place(repo, name)
@@ -563,6 +641,7 @@ class Run:
                     self.log(f"{name}: stale since {doc.get('fetched_at')}")
                 self.prs.update({f"{repo}#{n}": pr for n, pr in doc["prs"].items()})
             self.repo_circle[repo] = circle
+            self.repo_gap = self.repo_gap or gap is not None
             self.source(circle, name, iso(at), gap, every_s)
             if not gap:
                 self.repos.append(doc)
@@ -600,7 +679,7 @@ class Run:
         since = (times[-1] if word == "green" else times[0]) if times else None
         title, branch = pr.get("title") or "", pr.get("headRefName") or ""
         facts = {
-            "keys": Titles(self.pattern(), self.tickets, {}, {}).keys(title, branch),
+            "keys": Titles(self.pattern(), self.tickets, {}).keys(title, branch, False),
             "checks": word,
             "checks_since": since,
             "url": f"https://github.com/{doc['repo']}/pull/{number}",
@@ -636,36 +715,93 @@ class Run:
 
     # sessions
 
-    def read_sessions(self, board_gap) -> str | None:
+    def read_sessions(self) -> str | None:
+        lines = [x for x in self.board.get("sessions") or [] if isinstance(x, dict)]
         try:
             rows = worker_launch.sessions() if self.agents is None else self.agents
         except worker_launch.LaunchError as exc:
             self.log(f"sessions: not read ({exc})")
+            self.place_as_before()
+            self.place_lines(lines)
             return "failed"
         self.rows = [dict(r) for r in rows if isinstance(r, dict)]
-        live = crew_view.live_rows(self.rows)
-        self.view = [
-            e
-            for e in crew_view.document(
-                rows=live, board=self.board_path, now=self.until.timestamp()
-            )["sessions"]
-            if e["session_id"]
-        ]
-        for e in self.view:
-            circle = self.place(e["cwd"], "session", e["session_id"])
-            if circle is None and self.places.of(e["cwd"]) is UNKNOWN:
-                self.log(f"session {e['name']}: its folder tells no circle; left out")
-            if circle is None and not self.other_crew(e["cwd"]):
-                self.without += 1
-            self.circle_of_session[e["session_id"]] = self.circle_of_session[e["name"]] = circle
+        live, now = crew_view.live_rows(self.rows), self.until.timestamp()
+        roll = session_refresh.roll_call(live, now=now)
+        bare = [e for e in crew_view.entries(live, roll, [], now) if e["session_id"]]
+        full = [e for e in crew_view.entries(live, roll, lines, now) if e["session_id"]]
+        doubts = self.place_sessions(bare)
+        self.place_lines(lines)
         pids = {str(r.get("sessionId")): r.get("pid") for r in live}
         launched = self.launched()
         activity = self.activity()
-        for e in self.view:
-            circle = self.circle_of_session[e["session_id"]]
-            if circle is not None:
-                self.session(circle, e, pids, launched, activity, board_gap)
+        self.view = bare
+        for without, e in zip(bare, full):
+            sid = e["session_id"]
+            [circle] = self.where[sid]
+            if sid in doubts:
+                self.keep("session", sid)
+            elif circle is not None:
+                mine = self.line_of(lines, sid, e["name"], circle)
+                self.session(circle, e if mine else without, pids, launched, activity)
         return None
+
+    def place_as_before(self) -> None:
+        """Without a listing: the names each circle was already shown."""
+        for circle, last in self.prior.items():
+            for item in last["by_key"].values():
+                if item["kind"] == "session":
+                    self.where[item["key"]] = {circle}
+                    self.where.setdefault(item["facts"]["name"], set()).add(circle)
+
+    def place_sessions(self, view: list) -> set:
+        """Fills `where` from the listing; the ids whose folder tells no circle right now."""
+        doubts = set()
+        for e in view:
+            sid, name = e["session_id"], e["name"]
+            circle = self.places.of(e["cwd"])
+            if circle is UNKNOWN:
+                doubts.add(sid)
+                circle = next((c for c in self.prior if self.before(c, "session", sid)), None)
+                if circle is None:
+                    self.log(f"session {name}: its folder tells no circle; left out")
+            if circle is None and not self.other_crew(e["cwd"]):
+                self.without += 1
+            self.where[sid] = {circle}
+            self.where.setdefault(name, set()).add(circle)
+            self.live_in |= {circle} - {None}
+        for r in self.rows:  # the ended ones the listing still holds
+            sid, circle = str(r.get("sessionId") or ""), self.places.of(r.get("cwd"))
+            if sid and sid not in self.where:
+                self.where[sid] = {circle}
+                if circle is not UNKNOWN or r.get("name") not in self.where:
+                    self.where.setdefault(r.get("name"), set()).add(circle)
+        return doubts
+
+    def line_place(self, line: dict):
+        """The circle a board line was written from, by its session, else its directory; UNKNOWN."""
+        found = self.where.get(line.get("session_id") or "")
+        if found:
+            return next(iter(found))
+        return self.places.of(line["cwd"]) if line.get("cwd") else UNKNOWN
+
+    def place_lines(self, lines: list) -> None:
+        """A line outlives its session and keeps an old name: its place counts for that name. One
+        that says neither session nor directory adds nothing to a name that has a place."""
+        for line in lines:
+            name = line.get("name")
+            tells = line.get("session_id") or line.get("cwd")
+            if isinstance(name, str) and (tells or name not in self.where):
+                self.where.setdefault(name, set()).add(self.line_place(line))
+
+    def line_of(self, lines: list, sid: str, name: str, circle: int) -> bool:
+        """Whether the board line the crew view gives a session may leave with it. One found by the
+        name alone may be a namesake's from another circle."""
+        line = crew_view._line_for(lines, sid, name)
+        if not line or line.get("session_id") == sid:
+            return True
+        if line.get("session_id") or line.get("cwd"):
+            return self.line_place(line) == circle
+        return self.seen(name, circle)
 
     def other_crew(self, cwd) -> bool:
         """A session in another crew's repo is not one of ours that lacks a circle."""
@@ -710,7 +846,7 @@ class Run:
             out[sid or r["who"]] = {**r, "since": None if edge else r["since"]}
         return out
 
-    def session(self, circle, e: dict, pids: dict, launched: dict, activity: dict, board_gap):
+    def session(self, circle, e: dict, pids: dict, launched: dict, activity: dict):
         sid, name = e["session_id"], e["name"]
         worker = e["role"] == "worker"
         pin = None if worker else start.companion_pin(pids.get(sid))
@@ -719,7 +855,8 @@ class Run:
         if circle not in self.members_of:
             found = None
         roles = self.crew.get("roles") or {}
-        line = launched.get(name) or {}
+        alone = self.seen(name, circle)  # the two logs below know a session by its name only
+        line = (launched.get(name) or {}) if alone else {}
         starter = (e["starter_id"] or line.get("starter_session")) if worker else None
         prior = self.before(circle, "session", sid)
         facts = {
@@ -736,15 +873,18 @@ class Run:
             "blocked_kind": e["blocked_kind"],
             "said_at": e["said_at"],
             # only a session this circle sees: the id of another crew's would tell of it
-            "started_by": starter if self.circle_of_session.get(starter) == circle else None,
+            "started_by": starter if self.seen(starter, circle) else None,
         }
         doing = e["doing"]
-        if board_gap and prior:  # what only the board tells stays as last read
+        if self.board_gap and prior:  # what only the board tells stays as last read
             for field in ("keys", "waiting_on", "blocked_kind", "said_at"):
                 facts[field] = facts[field] or prior["facts"][field]
             doing = prior["text"]["doing"]
-        act = activity.get(sid) or activity.get(name) or {}
+        act = (activity.get(sid) or activity.get(name) or {}) if alone else {}
         self.waits(facts, act, circle)
+        idle = facts["activity"] in ("idle", "idle-after-end")
+        if idle and self.repo_gap and prior and prior["facts"]["activity"] in ("waiting:ci", None):
+            facts["activity"] = None  # a wait on CI cannot be told from idle until GitHub is read
         facts["since"] = self.since(facts, act, e, prior)
         item = _item("session", sid, "sessions", facts, {"doing": doing}, facts["since"])
         self.add(circle, item)
@@ -767,7 +907,7 @@ class Run:
             sid = next(
                 (e["session_id"] for e in self.view if on in (e["name"], e["session_id"])), None
             )
-            on = sid if self.circle_of_session.get(sid) == circle else None
+            on = sid if self.seen(on, circle) else None
         facts["waiting_on"] = on
 
     def since(self, facts: dict, act: dict, e: dict, prior: dict | None) -> str | None:
@@ -794,10 +934,10 @@ class Run:
             worker_supervisor.state_dir(),
             self.until.timestamp(),
         )
-        folders = {str(r.get("name")): r.get("cwd") for r in self.rows}
         for row in ci_state.worker_rows(records, self.until):
-            circle = self.place(folders.get(row["item"]), "open_end", f"red:worker:{row['item']}")
-            self.open_end(circle, "red", {**row, "source": "sessions"}, "sessions")
+            # the row's own title carries the command that resumes it, with the worktree's path
+            plain = {**row, "title": " ".join(row["classes"])}
+            self.open_end(self.only_place(row["item"]), "red", plain, "sessions")
 
     # members, questions, open ends
 
@@ -820,15 +960,18 @@ class Run:
                 return "failed"
             read.append((slug, entry, data))
         for slug, entry, data in read:
-            circle = self.place(data.get("checkout"), "member_state", slug)
+            circle = self.places.of(data.get("checkout"))
+            if circle is UNKNOWN:
+                self.keep("member_state", slug)
+                continue
             facts = {"name": entry.get("name") or slug, "written_by": data.get("session_id")}
             at = stamp(data.get("written_at"))
             text = {"state_text": data["text"]}
             self.add(circle, _item("member_state", slug, "member_states", facts, text, at))
-            for other in self.prior:  # written for another circle since: this one keeps its text
-                kept = self.before(other, "member_state", slug)
-                if kept and other != circle:
-                    self.add(other, kept)
+            if circle is not None:  # written for another circle since: this one keeps its text
+                named = self.members_of | self.live_in
+                others = [c for c in self.prior if c != circle and c in named]
+                self.keep("member_state", slug, others)
         return None
 
     def read_questions(self) -> None:
@@ -843,11 +986,8 @@ class Run:
             for q in self.board.get("owner_queue") or []
             if isinstance(q, dict) and isinstance(q.get("id"), str)
         }
-        crew_id = crew_mod.crew_id(self.crew_path)
-        if not re.fullmatch(r"[\w.-]+/[\w.-]+", crew_id):  # without an origin it is a path
-            crew_id = hashlib.sha256(crew_id.encode()).hexdigest()[:16]
         oldest = iso(self.until - timedelta(days=CLOSED_DAYS))
-        self.question_place: dict = {}
+        self.question_place: dict = {}  # number → (circle, its asker's name as shown)
         posted = [
             qid for qid, xs in lines.items() if any(x.get("outcome") == "posted" for x in xs)
         ]
@@ -859,18 +999,13 @@ class Run:
             asked_at = stamp(asked.get("ts") or q.get("ts") or q.get("since"))
             if state != "open" and (closed_at or asked_at or "") < oldest:
                 continue
-            own = (
-                asked.get("uid")
-                or hashlib.sha256(
-                    f"{qid} {asked.get('ts') or q.get('ts') or q.get('since')}".encode()
-                ).hexdigest()[:32]
-            )
-            key = f"{crew_id}:{own}"
+            key = question_key(qid, asked, q)
             circle = self.home
-            if asked.get("checkout"):
+            if "checkout" in asked:  # null: the asker's place was not known, so in none
                 circle = self.place(asked["checkout"], "question", key)
-            self.question_place[qid] = circle
-            self.add(circle, self.question(qid, key, q, state, asked_at, closed_at, circle))
+            item = self.question(qid, key, q, state, asked_at, closed_at, circle)
+            self.question_place[qid] = circle, item["facts"]["session_name"]
+            self.add(circle, item)
 
     def question_state(self, qid, lines: list, answers: list) -> tuple:
         """(the contract's state, when it closed)."""
@@ -900,11 +1035,16 @@ class Run:
                 ask = ask.removesuffix("\n" + boardlib._codex_line(q)) if ask else ask
         ref = open_ends._pr_ref(q.get("pr_url") or "")
         asker, name = q.get("asker_id"), q.get("session")
-        elsewhere = {self.circle_of_session.get(x, circle) for x in (asker, name)} - {circle}
+        place = self.where.get(asker) or self.where.get(name)
+        # an ended asker is placed by the checkout it asked in; from before that was kept, by nothing
+        shown = place == {circle} if place else bool(q.get("checkout"))
+        kept = self.before(circle, "question", key)
+        if self.session_gap and kept:
+            asker, name, shown = kept["facts"]["session"], kept["facts"]["session_name"], True
         facts = {
             "question_id": qid,
-            "session": None if elsewhere else asker,
-            "session_name": None if elsewhere else name,
+            "session": asker if shown else None,
+            "session_name": name if shown else None,
             "key": q.get("key"),
             "cause": q.get("cause"),
             "question_kind": q.get("kind"),
@@ -929,26 +1069,19 @@ class Run:
         opened = open_ends.build(
             self.board_path, self.crew_path, self.crew, self.until, repos=self.repos
         )
-        folders = {
-            x.get("name"): x.get("cwd")
-            for x in self.board.get("sessions") or []
-            if isinstance(x, dict)
-        }
-        records = boardlib.fold_escalations(self.state.escalations())
-        titles = self.titles(self.home)
-        for row in opened["rows"]:
-            kind, item, source = row["kind"], row["item"], "board"
+        titles = self.titles()
+        for found in opened["rows"]:
+            row, source = found, "board"
+            kind, item = row["kind"], row["item"]
             circle, rule = self.home, {}
             if kind == "question":
-                circle = self.question_place.get(item, self.home)
+                circle, asker = self.question_place.get(item, (None, None))
+                row = {**row, "for": asker if row["for"] else None}
             elif kind == "wait":
-                circle = self.circle_of_session.get(item)
-                if item not in self.circle_of_session:
-                    circle = self.place(folders.get(item), "open_end", f"waiting:session:{item}")
+                circle = self.only_place(item)
             elif kind == "escalation":
-                rec = records.get(item) or {}
-                names = titles.keys(f"{rec.get('key')} {row['title']}")
-                rule = {"rule": titles.any(*map(titles.story, names))}
+                rec = self.escalations.get(item) or {}
+                rule = {"rule": titles.named(rec.get("key"), row["title"])}
             elif kind == "story":
                 source = "tickets" if row["source"] == "tickets" else "board"
             elif kind == "pr":
@@ -965,20 +1098,20 @@ class Run:
         return out or ["waiting"]
 
     def open_end(self, circle, section: str, row: dict, source: str, rule=None) -> None:
-        def who(name):
-            """A name, unless it is a session this circle does not see."""
-            if not name or name == open_ends.NO_HOLDER:
-                return None
-            name = name.replace(" (no session)", "")
-            return name if self.circle_of_session.get(name, circle) == circle else None
-
         end = open_ends.END_KINDS[row["kind"]]
+        words = (open_ends.OWNER, *crew_mod.ROLE_KEYS, *self.humans)
+
+        def who(name):
+            """The owner, a role, a human of the crew, or a session this circle sees."""
+            name = (name or "").replace(" (no session)", "")
+            return name if name in words or self.seen(name, circle) else None
+
         facts = {
             "section": section,
             "end_kind": end,
             "item": row["item"],
             "holder": who(row["holder"]),
-            "for": who(row["for"]),
+            "for": row["for"] if end == "question" else who(row["for"]),
             "since": stamp(row["since"]),
             "red": row["red"],
         }
@@ -994,15 +1127,13 @@ class Run:
 
     # the documents
 
-    def titles(self, circle) -> Titles:
-        prior = {**self.prior.get(self.home, {}).get("by_key", {})}
-        prior.update(self.prior.get(circle, {}).get("by_key", {}))
-        return Titles(self.pattern(), self.tickets, self.prs, prior)
+    def titles(self) -> Titles:
+        return Titles(self.pattern(), self.tickets, self.prs)
 
     def assemble(self, circle) -> dict:
         prior = self.prior.get(circle) or {"sources": {}, "by_key": {}}
         sources = self.sources.get(circle, {})
-        titles = self.titles(circle)
+        titles = self.titles()
         fresh = {_key(i): i for c, i in self.items if c == circle}
         # an open end of any source names who holds it, and only the board knows that
         no_board = not sources.get("board", {}).get("read")
@@ -1012,14 +1143,10 @@ class Run:
                 not source["read"] or (no_board and item["kind"] == "open_end")
             )
             if key not in fresh and kept:
-                fresh[key] = _item(*key, item["source"], item["facts"], item["text"])
-                fresh[key]["written_at"] = item["written_at"]
-        questions = {}
-        for item in sorted(fresh.values(), key=lambda i: i["kind"] != "question"):
-            before = prior["by_key"].get(_key(item))
-            titles.hold(item, before, questions)
-            if item["kind"] == "question":
-                questions[item["facts"]["question_id"]] = item["facts"]["title_withheld"]
+                fresh[key] = _again(item)
+        decided: dict = {}
+        for item in sorted(fresh.values(), key=lambda i: i["kind"] == "open_end"):  # last
+            titles.hold(item, prior["by_key"].get(_key(item)), decided)
         for name, last in prior["sources"].items():
             if name not in sources:
                 gone = last["collected_at"] if last["every_s"] == FAREWELL_S else self.now
@@ -1168,10 +1295,14 @@ def lock(folder: Path):
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd = os.open(str(folder / crew_circle.LOCK), os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            raise DocumentError("another collector runs on this machine") from None
+        for left in range(LOCK_TRIES, -1, -1):
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if not left:
+                    raise DocumentError("another collector runs on this machine") from None
+                time.sleep(0.1)  # `crew_circle.collector_runs` holds it for a moment to look
         yield
     finally:
         os.close(fd)
@@ -1188,15 +1319,23 @@ def write(folder: Path, cwd: Path, until: datetime, log, **sources) -> list:
     return [save(folder, c, body, prior.get(c), machine) for c, body in docs.items()]
 
 
+def _crew(cwd: Path) -> tuple:
+    """(crew file, crew); (None, None) without one. A broken file is an error, never "no crew":
+    the default state directory may be another crew's."""
+    try:
+        path = crew_mod.find(crew_circle.checkout_of(cwd))
+        return path, crew_mod.load(path) if path else None
+    except crew_mod.CrewError as exc:
+        raise DocumentError(str(exc)) from None
+
+
 def _folder(cwd: Path) -> Path:
-    path, crew = open_ends.load_crew(crew_circle.checkout_of(cwd))
-    return crew_circle.folder(crew_mod.state_dir(path, crew if path else None))
+    return crew_circle.folder(crew_mod.state_dir(*_crew(cwd)))
 
 
 def _watch(cwd: Path) -> tuple:
     """(the board file, the folder of the state texts): a change there does not wait a minute."""
-    path, crew = open_ends.load_crew(crew_circle.checkout_of(cwd))
-    crew = crew if path else None
+    path, crew = _crew(cwd)
     return crew_mod.board_file(path, crew), crew_mod.state_dir(path, crew) / "member-state"
 
 
@@ -1213,15 +1352,21 @@ def _installed() -> list:
 
 
 def loop(cwd: Path) -> int:
-    log, begun = Log(), _installed()
-    with lock(_folder(cwd)):
+    log, begun, folder = Log(), _installed(), _folder(cwd)
+    watch = _watch(cwd)
+    with lock(folder):
         while _installed() == begun:
-            watch, at = _watch(cwd), time.monotonic()
+            at = time.monotonic()
+            with contextlib.suppress(DocumentError):  # a broken crew file: `write` says so
+                if _folder(cwd) != folder:
+                    print("crew_document: the state directory changed, ending", file=sys.stderr)
+                    return 0
+                watch = _watch(cwd)
             seen = _marks(*watch)
             try:
-                write(_folder(cwd), cwd, datetime.now(timezone.utc), log)
-            except (DocumentError, OSError) as exc:
-                log(str(exc))
+                write(folder, cwd, datetime.now(timezone.utc), log)
+            except Exception as exc:  # one bad run must not end the ones after it
+                log(str(exc) if isinstance(exc, DocumentError) else f"{type(exc).__name__}: {exc}")
             log.turn()
             while time.monotonic() - at < EVERY_S and _installed() == begun:
                 time.sleep(POLL_S)

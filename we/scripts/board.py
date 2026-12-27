@@ -2158,17 +2158,23 @@ def _repeat_of(state, fields, now):
 _project_config = crew_mod.project_config
 
 
-def _asker_checkout(env=None):
+def _asker_checkout(state, env=None):
     """The main checkout the asking session works in (`crew_circle.checkout_of`), from the directory
-    `claude agents --json` lists for it, as the crew document resolves its session: the shell may
-    stand in another repo. The shell's own directory when no listing names the session."""
+    `claude agents --json` lists for it, else its board line's; the shell may stand in another
+    repo. None when neither names the session: then nobody knows, and the crew document shows the
+    question to no circle. Without a session (a person's own shell) the shell's directory counts."""
     sid = (os.environ if env is None else env).get("CLAUDE_CODE_SESSION_ID")
+    if not sid:
+        return str(crew_circle.checkout_of(Path.cwd()))
     try:
-        rows = _agent_rows("ask") if sid else []
+        rows = _agent_rows("ask")
     except BoardError:
         rows = []
-    row = next((r for r in rows if isinstance(r, dict) and r.get("sessionId") == sid), {})
-    return str(crew_circle.checkout_of(row.get("cwd") or Path.cwd()))
+    places = [r.get("cwd") for r in rows if isinstance(r, dict) and r.get("sessionId") == sid]
+    lines = state.board().get("sessions") or []
+    places += [x.get("cwd") for x in lines if isinstance(x, dict) and x.get("session_id") == sid]
+    place = next((p for p in places if isinstance(p, str) and p), None)
+    return str(crew_circle.checkout_of(place)) if place else None
 
 
 def _asker_stamp(session, env=None, cwd=None, crew=None):
@@ -2328,6 +2334,10 @@ def cmd_ask(state, args, crew, now):
         raise BoardError(f"board.py ask: {text}{_mangled(asked, fields['recommendation'])}")
 
     replaced = []
+    # `uid`: the numbers restart on an empty state directory, an answer must not find the old Q7.
+    # `checkout` outlives the asker; it decides the question's circle and stays on the machine. Read
+    # here, not under the board's lock: the listing may take longer than another writer waits.
+    own = {"uid": uuid.uuid4().hex, "checkout": _asker_checkout(state)}
 
     def posted(board):
         for line in asker_lines(board):
@@ -2349,9 +2359,6 @@ def cmd_ask(state, args, crew, now):
         for old in replaced:
             state.append_question({"id": old, "ts": base["ts"], "outcome": "replaced", "by": qid})
         _log_superseded(state, superseded, {**base, "id": qid})
-        # `uid`: the numbers restart on an empty state directory, an answer must not find the old Q7.
-        # `checkout` outlives the asker; it decides the question's circle and stays on the machine.
-        own = {"uid": uuid.uuid4().hex, "checkout": _asker_checkout()}
         state.append_question({"id": qid, **base, "outcome": "posted", "reader": reader, **own})
 
     qid = state.write_board(posted, after=log_posted)

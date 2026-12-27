@@ -24,7 +24,7 @@ Before any full build the slow sources are `loading` gaps.
 
 `weside`: null, or where the rows, sessions and lanes come from in a repo that names a weside circle
 (`weside_view.py`): weside's board as the carrier keeps it in a local file, or the machine with the
-reason. `--fast` and `--local` read the machine alone.
+reason. `--fast`, `--local`, `--until` and another crew's `--board` read the machine alone.
 
 `sources`: per source its `fetched_at`, or its gap. Every unread source is one `gaps` line; the
 build goes on and exits 0. Nothing is written but the cache directory.
@@ -46,6 +46,7 @@ sys.path.insert(0, str(HERE.parent))
 import accounts as accounts_mod  # noqa: E402
 import ci_source  # noqa: E402
 import ci_state  # noqa: E402
+import crew as crew_mod  # noqa: E402
 import crew_view  # noqa: E402
 import flow_intervals as fi  # noqa: E402
 import flow_log  # noqa: E402
@@ -85,6 +86,7 @@ def read_slow(
 
 def load_slow(cache: Path, project) -> dict | None:
     try:
+        ci_source.own_cache(cache)  # it lies below the temp directory: another user's is not read
         data = json.loads(_slow_path(cache, project).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
@@ -237,7 +239,12 @@ def build(
         "ci": ci,
         "accounts": accounts,
     }
-    weside = None if fast or local else weside_view.apply(crew_path, crew, cwd, sections, until)
+    theirs = board is None or board_path == crew_mod.board_file(crew_path, crew)
+    weside = (
+        None
+        if fast or local or not theirs
+        else weside_view.apply(crew_path, crew, cwd, sections, until)
+    )
     lists = [sections[k] for k in ("owner", "red", "waiting", "working")]
     for item in [i for part in [*lists, *(r["checks"] for r in ci["repos"])] for i in part]:
         item["age"] = crew_view.age_text(item.get("age_s"))  # the one age format, TS prints it
@@ -320,7 +327,7 @@ def main(argv=None) -> int:
     args = p.parse_args(argv)
     doc = build(
         fast=args.fast,
-        local=args.local,
+        local=args.local or args.until is not None,  # weside knows only now
         until=fi.parse_ts(args.until) if args.until else None,
         board=args.board,
         tickets=args.tickets,

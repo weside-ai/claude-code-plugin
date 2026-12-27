@@ -4012,6 +4012,31 @@ class TestUrgent:
         again = jsonl(crewless / "board-questions.jsonl")[-1]
         assert again["id"] == first["id"] and again["uid"] != first["uid"]
 
+    def test_an_asker_nobody_can_place_is_not_placed_by_the_shell(self, crewless, monkeypatch):
+        """Without a listing its board line tells; without that the place is null, never a guess."""
+        held = []
+        state = board.StateDir(crewless / "board.json")
+
+        def listing(_verb):
+            held.append(state)  # another writer takes the lock meanwhile
+            state.write_board(lambda _b: None)
+            raise board.BoardError("claude agents: timeout")
+
+        monkeypatch.setattr(board, "_agent_rows", listing)
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sid-12")
+        answer_with(crewless, CLEAR)
+        assert go(crewless, *ask_argv()) == 0 and held
+        assert jsonl(crewless / "board-questions.jsonl")[-1]["checkout"] is None
+        place = crewless / "elsewhere"
+        place.mkdir()
+        line = {"name": "lead-12", "session_id": "sid-12", "cwd": str(place)}
+        state.write_board(lambda b: b.update(sessions=[line]))
+        assert (
+            go(crewless, *ask_argv(**{"--key": "PROJ-13", "--ask": "Should the banner go too?"}))
+            == 0
+        )
+        assert jsonl(crewless / "board-questions.jsonl")[-1]["checkout"] == str(place.resolve())
+
     def test_a_plain_ask_carries_no_urgent_field(self, crewless):
         answer_with(crewless, CLEAR)
         go(crewless, *ask_argv())

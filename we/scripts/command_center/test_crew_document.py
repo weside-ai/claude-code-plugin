@@ -168,7 +168,7 @@ def names(doc) -> set:
 
 
 def story(title="a title", status="In Progress", security=False, **more) -> dict:
-    return {"status": status, "summary": title, "security": security, **more}
+    return {"status": status, "summary": title, "labels": ["Security"] * security, **more}
 
 
 # --- by circle: AC 2, 3, 26 ----------------------------------------------------------------------
@@ -278,9 +278,9 @@ def titles(world, docs) -> str:
 @pytest.mark.parametrize("security", [True, None])
 def test_a_security_title_is_in_no_title_field(world, security):
     """AC 4: the ticket's label, or labels nobody knows; a PR by its ticket and by its own label."""
-    record = story(SECRET_TITLE, "ON_HOLD", security, owners=["owner-ada"])
+    record = story(SECRET_TITLE, "ON_HOLD", bool(security), owners=["owner-ada"])
     if security is None:
-        del record["security"]
+        del record["labels"]
     world.parked = {"ABC-1": record}
     world.stories = {"ABC-2": story("plain title")}
     jsonl(
@@ -682,7 +682,7 @@ def test_a_question_keeps_its_key_and_a_reused_number_gets_another(world):
     world.ask("Q7", uid="first", checkout=str(world.app))
     world.ask("Q8")  # before the log had ids
     keys = {i["facts"]["question_id"]: k for k, i in items(world.write()[5], "question").items()}
-    assert keys["Q7"] == "acme/app:first"
+    assert keys["Q7"] == "first"
     again = {i["facts"]["question_id"]: k for k, i in items(world.write(1)[5], "question").items()}
     assert again == keys
     (world.state / "board-questions.jsonl").unlink()
@@ -791,7 +791,7 @@ def test_one_collector_and_it_ends_when_the_plugin_changes(world, monkeypatch, c
     # a change of the board does not wait for the minute
     world.ask("Q1", uid="u1", checkout=str(world.app))
     world.lay()
-    wait_for(lambda: "acme/app:u1" in (world.folder / "5.json").read_text())
+    wait_for(lambda: '"u1"' in (world.folder / "5.json").read_text())
     versions[0] = "1.1"
     thread.join(20)
     assert done == [0] and not crew_circle.collector_runs(world.state)
@@ -802,3 +802,259 @@ def wait_for(true, seconds=20):
     while not true():
         assert time.monotonic() < end, "not in time"
         time.sleep(0.02)
+
+
+# --- not found, not known: it stays here -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("place", ["plain", "site", "other", "gone"])
+def test_a_name_no_session_of_the_circle_has_is_in_no_open_end(world, place):
+    """The board line outlives its session, or its name: only its id or directory places it."""
+    cwd = world.app.parent / "removed" if place == "gone" else getattr(world, place)
+    line = {"name": "secret-name", "session_id": "ended", "cwd": str(cwd), "keys": ["ABC-1"]}
+    world.lines.append({**line, "waiting_on": "coordinator", "since": at(9)})
+    world.session("new-name", world.app, {"name": "old-name", "keys": ["ABC-2"]})
+    world.stories = {"ABC-1": story(), "ABC-2": story()}
+    red = pr(1, [ctx("test", conclusion="FAILURE", done=at(20))], title="fix(ABC-1): x")
+    world.github[0] = world.repo_doc("acme/app", red)
+    moves = [{"key": k, "to": "in_progress", "ts": at(99)} for k in world.stories]
+    jsonl(world.state / "board-transitions.jsonl", moves)
+    world.ask("Q1", session="secret-name")  # from before the log kept a place
+    docs = world.write()
+    assert "secret-name" not in json.dumps(docs[5])
+    ends = items(docs[5], "open_end")
+    assert ends["red:change_request:acme/app#1"]["facts"]["holder"] is None
+    # a line under an old name is placed by its session
+    assert ends["waiting:work_item:ABC-2"]["facts"]["holder"] == "old-name"
+
+
+def test_a_failed_listing_names_nobody_new(world, monkeypatch):
+    world.session("Ada", world.app, {"keys": ["ABC-1"]})
+    world.session("site-build", world.site, {"keys": ["ABC-2"]})
+    world.session("wanderer", world.plain, {"keys": ["ABC-3"]})
+    world.stories = {f"ABC-{n}": story() for n in (1, 2, 3)}
+    moves = [{"key": k, "to": "in_progress", "ts": at(99)} for k in world.stories]
+    jsonl(world.state / "board-transitions.jsonl", moves)
+    first = world.write()[5]
+    break_sessions(world, monkeypatch)
+    cd.write(world.folder, world.app, UNTIL + timedelta(minutes=1), cd.Log(), cache=world.cache)
+    second = json.loads((world.folder / "5.json").read_text())
+    assert second["items"] == first["items"]
+    holders = {i["facts"]["holder"] for i in items(second, "open_end").values()}
+    assert holders == {"Ada", None}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        {"session_id": "ended", "cwd": "site"},
+        {"session_id": "ended", "cwd": "plain"},
+        {"session_id": "ended"},
+        {"cwd": "site"},
+    ],
+)
+def test_a_namesakes_line_from_another_circle_stays_there(world, line):
+    world.session("chat", world.app)
+    cwd = {"cwd": str(getattr(world, line["cwd"]))} if "cwd" in line else {}
+    world.lines.append({"name": "chat", "now": "secret", "keys": ["SEC-1"], **line, **cwd})
+    world.lines[-1].update(waiting_on="human", since=at(9), updated_at=at(9))
+    raw = json.dumps(world.write()[5])
+    assert "secret" not in raw and "SEC-1" not in raw
+    facts = items(json.loads(raw), "session")["sid-chat"]["facts"]
+    assert facts["waiting_on"] is None and facts["said_at"] is None
+
+
+def test_a_restarted_session_keeps_its_own_line(world):
+    world.session("chat", world.app)
+    line = {"name": "chat", "session_id": "ended", "cwd": str(world.app), "now": "goes on"}
+    world.lines.append(line)
+    [chat] = items(world.write()[5], "session").values()
+    assert chat["text"]["doing"] == "goes on"
+
+
+@pytest.mark.parametrize("title, branch", [("fix(ABC-99): new", "b"), ("chore: x", "ABC-99-x")])
+def test_an_earlier_answer_counts_for_the_same_title_only(world, title, branch):
+    """The last document knew a PR without a ticket; now it names one the snapshot does not have."""
+    world.stories = {"ABC-1": story()}
+
+    def lay(title, branch):
+        red = pr(1, [ctx("test", conclusion="FAILURE", done=at(20))], title=title)
+        red.update(headRefName=branch, labels={"nodes": []})
+        world.github[0] = world.repo_doc("acme/app", red)
+
+    lay("chore: x", "b")
+    assert items(world.write()[5], "change_request")["acme/app#1"]["text"]["title"] == "chore: x"
+    lay(title, branch)
+    doc = world.write(1)[5]
+    held = [i for i in doc["items"] if i["key"].endswith("acme/app#1")]
+    assert len(held) == 2 and all(i["facts"]["title_withheld"] for i in held)
+    assert title not in json.dumps(doc)
+
+
+def test_a_lower_case_key_of_a_known_project_is_a_name(world):
+    world.stories = {"ABC-2": story()}
+    prs = [pr(n, [ctx("test")], title="fix(ABC-2): x") for n in (1, 2, 3)]
+    for one, branch in zip(prs, ("fix/abc-77-hole", "fix/abc-2-phase-2", "ABC-2")):
+        one.update(headRefName=branch, labels={"nodes": []})
+    prs[2]["title"] = "fix(ABC-2): after abc-77"
+    world.github[0] = world.repo_doc("acme/app", *prs)
+    got = items(world.write()[5], "change_request")
+    held = {k: (i["facts"]["title_withheld"], i["facts"]["keys"]) for k, i in got.items()}
+    assert held == {
+        "acme/app#1": (True, ["ABC-2", "ABC-77"]),
+        "acme/app#2": (False, ["ABC-2"]),
+        "acme/app#3": (True, ["ABC-2", "ABC-77"]),
+    }
+
+
+@pytest.mark.parametrize(
+    "labels, held",
+    [
+        (["Security "], True),
+        ([{"name": "x"}], None),
+        ("security", None),
+        (None, None),
+        ([], False),
+    ],
+)
+def test_a_label_nobody_can_read_is_not_known(labels, held):
+    assert cd.security(labels) is held
+
+
+def test_a_full_page_of_labels_may_hide_one(world):
+    one = pr(1, [ctx("test")], title="chore: x")
+    one["labels"] = {"nodes": [{"name": f"l{n}"} for n in range(100)]}
+    world.github[0] = world.repo_doc("acme/app", one)
+    [change] = items(world.write()[5], "change_request").values()
+    assert change["facts"]["title_withheld"] is True
+
+
+def test_a_key_is_redacted_and_names_no_host(world):
+    git(world.app, "remote", "set-url", "origin", "ssh://git.internal.example/app.git")
+    world.session(f"w-{TOKEN}", world.app, {"waiting_on": "human", "since": at(9)})
+    world.session(f"v-{TOKEN}", world.app, {"waiting_on": "human", "since": at(9)})
+    world.ask("Q1", uid="u1", checkout=str(world.app))
+    world.ask("Q2")
+    doc = world.write()[5]
+    raw = json.dumps(doc)
+    assert TOKEN not in raw and "git.internal" not in raw
+    waits = [i for i in items(doc, "open_end").values() if i["facts"]["end_kind"] == "session"]
+    assert len({i["key"] for i in waits}) == 2
+    assert set(items(doc, "question")) > {"u1"}
+
+
+def test_a_dead_workers_row_carries_no_path(world, monkeypatch):
+    row = {"name": "ABC-7-build", "end": "limit", "alive": False}
+    row["resume"] = f"cd {world.app} && we-worker ABC-7-build --here --bg --resume sid"
+    monkeypatch.setattr(cd.worker_supervisor, "status_records", lambda *_a: [row])
+    monkeypatch.setattr(cd.ci_state, "RED_ENDS", ("limit",))
+    world.agents.append({"name": "ABC-7-build", "sessionId": "w", "pid": 0, "cwd": str(world.app)})
+    doc = world.write()[5]
+    end = items(doc, "open_end")["red:worker:ABC-7-build"]
+    assert end["text"]["title"] == "limit" and end["facts"]["holder"] == "ABC-7-build"
+    assert str(world.app) not in json.dumps(doc)
+
+
+def test_a_state_text_leaves_with_its_circle_and_through_todays_redaction(world, monkeypatch):
+    texts = world.state / "member-state"
+    texts.mkdir()
+
+    def write_text(place, text="t"):
+        doc = {"text": text, "written_at": at(9), "session_id": "s", "checkout": str(place)}
+        (texts / "ada.json").write_text(json.dumps(doc))
+
+    write_text(world.app, "word one")
+    world.write()
+    write_text(world.site)
+    monkeypatch.setattr(cd, "redact", lambda s: s.replace("word", "[REDACTED]"))
+    [kept] = items(world.write(1)[5], "member_state").values()
+    assert kept["text"]["state_text"] == "[REDACTED] one"
+    # a text from a place nobody can tell now changes nothing in the circle that had one
+    write_text(world.app.parent / "removed", "from elsewhere")
+    assert "from elsewhere" not in json.dumps(world.write(2))
+    # the repo takes its circle back: the text goes with the sessions and questions
+    write_text(world.app)
+    name(world.app, None)
+    assert not items(world.write(3)[5], "member_state")
+
+
+def test_another_users_cache_is_not_read(world, monkeypatch):
+    world.github[0] = world.repo_doc("acme/app", pr(1, [ctx("test")]))
+    monkeypatch.setattr(cd.ci_source.os, "getuid", lambda: 4242)
+    doc = world.write()[5]
+    assert not items(doc, "change_request")
+    assert doc["sources"]["github acme/app"]["gap"] == "missing"
+
+
+def test_a_question_whose_asker_had_no_place_is_in_no_document(world):
+    world.ask("Q1", uid="u1", checkout=None)
+    docs = world.write()
+    assert not any(items(d, "question") or items(d, "open_end") for d in docs.values())
+
+
+# --- one bad source, one bad run --------------------------------------------------------------------
+
+
+def test_what_the_board_tells_of_a_parked_story_stays_while_it_is_not_read(world, monkeypatch):
+    world.parked = {"ABC-1": story(status="ON_HOLD")}
+    moved = {"key": "ABC-1", "to": "on_hold", "ts": at(50), "reopen": "vendor answers"}
+    jsonl(world.state / "board-transitions.jsonl", [moved])
+    first = items(world.write()[5], "work_item")
+    break_board(world, monkeypatch)
+    assert items(world.write(1, lay=False)[5], "work_item") == first
+    # a torn log of escalations is the same source, and ends nothing
+    world.lay()
+    (world.state / "board-escalations.jsonl").write_bytes(b'{"id": "\xc3')
+    assert world.write(2, lay=False)[5]["sources"]["board"]["gap"] == "failed"
+
+
+def test_a_wait_on_ci_is_not_idle_while_github_is_not_read(world, monkeypatch):
+    kind = ["waiting:ci"]
+    world.session("Ada", world.app)
+    monkeypatch.setattr(
+        cd.Run, "activity", lambda _s: {"sid-Ada": {"kind": kind[0], "since": None}}
+    )
+
+    def activity(minutes):
+        [ada] = items(world.write(minutes)[5], "session").values()
+        return ada["facts"]["activity"]
+
+    assert activity(0) == "waiting:ci"
+    kind[0] = "idle"
+    fresh, world.github[0] = world.github[0], {"repo": "acme/app", "gap": "gh: down"}
+    assert [activity(1), activity(2)] == [None, None]
+    world.github[0] = fresh
+    assert activity(3) == "idle"
+
+
+def test_a_pattern_with_a_group_still_gives_whole_keys(world):
+    crew = {**CREW, "naming": {"key": r"(ABC|DEF)-(\d+)"}}
+    (world.app / ".weside" / "crew.json").write_text(json.dumps(crew))
+    world.stories = {"ABC-7": story()}
+    one = pr(1, [ctx("test")], title="ABC-7 fix")
+    one.update(headRefName="ABC-7-fix", labels={"nodes": []})
+    world.github[0] = world.repo_doc("acme/app", one)
+    [change] = items(world.write()[5], "change_request").values()
+    assert change["facts"]["keys"] == ["ABC-7"] and change["text"]["title"] == "ABC-7 fix"
+
+
+def test_a_broken_crew_file_never_turns_to_another_crews_folder(world, monkeypatch, capsys):
+    """`state_dir` stands in the crew file: unreadable, it is not the default one."""
+    monkeypatch.delenv("WE_STATE_DIR")
+    crew = {**CREW, "state_dir": str(world.state)}
+    (world.app / ".weside" / "crew.json").write_text(json.dumps(crew))
+    assert cd._folder(world.app) == world.folder
+    (world.app / ".weside" / "crew.json").write_text("{")
+    assert cd.main(["once", "--from", str(world.app)]) == 3
+    assert "crew.json" in capsys.readouterr().err
+
+
+def test_a_look_at_the_lock_does_not_stop_a_collector(world):
+    world.folder.mkdir()
+    path = world.folder / crew_circle.LOCK
+    path.touch()
+    look = path.open()
+    cd.fcntl.flock(look, cd.fcntl.LOCK_SH)
+    threading.Timer(0.3, look.close).start()
+    with cd.lock(world.folder):
+        pass

@@ -57,25 +57,32 @@ class CircleUnreadableError(Exception):
 
 
 def checkout_of(cwd: str | Path) -> Path:
-    """The main checkout of the repo `cwd` lies in; `cwd` itself where there is no repo."""
+    """The main checkout of the repo `cwd` lies in; `cwd` itself where there is no repo. A linked
+    worktree whose main checkout git does not name (a submodule's, a bare repo's, a git that failed)
+    answers with its own root, which `circle_of` then refuses to place."""
     here = Path(cwd).expanduser().resolve()
-    return context_load.main_worktree(here).resolve()
+    tree, gitdir = _linked(here)
+    main = context_load.main_worktree(here).resolve()
+    if tree and (gitdir is None or gitdir.parent.parent != (main / ".git").resolve()):
+        return tree
+    return main
 
 
-def _linked_to(folder: Path) -> bool:
-    """Whether `folder` lies in a linked worktree of a normal repo, read without git: then
-    `main_worktree` answering with the folder itself means that git failed, not that it is a main
-    checkout."""
+def _linked(folder: Path) -> tuple:
+    """(root, git dir) of the linked worktree `folder` lies in, read without git; (None, None) in
+    a main checkout, a submodule's own one or no repo. A git dir that cannot be read is None."""
     for root in (folder, *folder.parents):
         mark = root / ".git"
         if mark.is_dir():
-            return False
+            return None, None
         if mark.is_file():
             try:
-                return "/.git/worktrees/" in mark.read_text(encoding="utf-8")
-            except OSError:
-                return True
-    return False
+                named = mark.read_text(encoding="utf-8").partition("gitdir:")[2].strip()
+            except (OSError, UnicodeDecodeError):
+                return root, None
+            gitdir = (root / named).resolve()
+            return (root, gitdir) if gitdir.parent.name == "worktrees" else (None, None)
+    return None, None
 
 
 def circle_of(cwd: str | Path | None) -> int | None:
@@ -86,7 +93,7 @@ def circle_of(cwd: str | Path | None) -> int | None:
     if not here.is_absolute() or not here.is_dir():
         return None  # a removed worktree says nothing about its repo any more
     start = checkout_of(here)
-    if start == here.resolve() and _linked_to(start):
+    if _linked(start)[0]:
         raise CircleUnreadableError(f"{start}: git does not name its main checkout")
     if not (start / CONFIG).is_file():
         # git answers from a subfolder too: the checkout's own file comes first, then the folders

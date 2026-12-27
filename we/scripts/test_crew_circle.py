@@ -87,6 +87,28 @@ def test_a_doubt_is_no_answer(tmp_path, monkeypatch):
         crew_circle.circle_of(tmp_path / "tree")
 
 
+def test_a_worktree_of_a_submodule_or_a_bare_repo_is_a_doubt(tmp_path):
+    """Neither leads back to a main checkout, and the folder above must not answer for them."""
+    base = tmp_path / "work"
+    base.mkdir()
+    config(base, 5)
+    source, top = repo(base / "source", with_config=False), repo(base / "top", 7)
+    git(top, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(source), "sub")
+    config(top / "sub")
+    git(top / "sub", "worktree", "add", "-q", str(base / "sub-tree"), "-b", "b")
+    git(base, "clone", "-q", "--bare", str(source), str(base / "store.git"))
+    git(base / "store.git", "worktree", "add", "-q", str(base / "bare-tree"), "-b", "b")
+    git(base, "clone", "-q", "--bare", str(source), str(base / "hub" / ".git"))
+    git(base / "hub" / ".git", "worktree", "add", "-q", str(base / "hub-tree"), "-b", "b")
+    assert crew_circle.circle_of(top / "sub") is None
+    for tree in ("sub-tree", "bare-tree"):
+        (base / tree / "deep").mkdir()
+        for place in (base / tree, base / tree / "deep", crew_circle.checkout_of(base / tree)):
+            with pytest.raises(crew_circle.CircleUnreadableError):
+                crew_circle.circle_of(place)
+    assert crew_circle.checkout_of(base / "hub-tree") == (base / "hub").resolve()
+
+
 CIRCLES = {
     "circles": [
         {"id": 1, "name": "Private", "is_default": True, "live_memory_count": 9},

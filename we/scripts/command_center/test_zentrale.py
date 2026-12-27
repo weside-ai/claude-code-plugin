@@ -596,3 +596,17 @@ def test_every_reason_of_the_contract_has_its_words():
         *weside_view.AT_THE_END,
         *weside_view.OWN_LINE,
     }
+
+
+def test_another_time_or_another_board_is_the_machines_own(seen, monkeypatch, capsys):
+    """weside knows the crew's own board, and it knows it now."""
+    seen["put"]([end("owner", "question", "Q3")])
+    own, other = seen["state"] / "board.json", seen["state"] / "other.json"
+    other.write_text(own.read_text())
+    assert zbuild(seen, board=str(own))["weside"]["from"] == "weside"
+    assert zbuild(seen, board=str(other))["weside"] is None
+    asked = []
+    monkeypatch.setattr(zentrale, "build", lambda **kw: asked.append(kw["local"]) or {})
+    zentrale.main(["--json", "--until", "2026-04-01T12:00:00Z"])
+    zentrale.main(["--json"])
+    assert asked == [True, False]

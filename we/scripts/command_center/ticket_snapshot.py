@@ -11,9 +11,8 @@ a temp file in the same folder, then `os.replace`, so a reader sees the old file
 never half of one. The file is `{"schema_version": 2, "@taken": <UTC now>, "stories": {<KEY>:
 <record>…}, "epics": {<KEY>: <record>…}}`; a record carries `status` and, where the answer has
 them, `summary`, `epic` (the parent's key), `components`, `owners` (the `owner-*` labels),
-`versions` (the fix version names), `priority`, `updated` (UTC) and `security` (whether the label
-`security` is on it; missing where the answer has no labels: not known, which the crew document takes
-as yes). A crew with `flow.board_jql` has a third section `board`, `{KEY: record}` with `is_epic`
+`versions` (the fix version names), `priority`, `updated` (UTC) and `labels` as they came
+(missing where the answer has none: not known; `crew_document.py` decides what a label means). A crew with `flow.board_jql` has a third section `board`, `{KEY: record}` with `is_epic`
 beside the others: parked and lately finished stories. Only `command_center/crew_document.py` reads
 it (`read_board`), so no other reader shows a story it did not show before. There is no other write path: `ticket_fetch.py` (the scheduled
 fetch from the ticket system's REST search) calls `write` as a function.
@@ -52,7 +51,6 @@ import flow_intervals as fi  # noqa: E402
 SCHEMA_VERSION = 2
 ISO = "%Y-%m-%dT%H:%M:%SZ"
 RESERVED = ("schema_version", "@taken")
-SECURITY = "security"  # the label that holds a title back
 EPIC = "epic"  # issuetype name, case-insensitive
 
 
@@ -83,7 +81,7 @@ def _record(item: dict) -> dict:
         rec["owners"] = [
             x for x in fields["labels"] if isinstance(x, str) and x.startswith("owner-")
         ]
-        rec["security"] = any(str(x).casefold() == SECURITY for x in fields["labels"])
+        rec["labels"] = fields["labels"]
     if isinstance(fields.get("fixVersions"), list):
         rec["versions"] = [n for n in map(_name, fields["fixVersions"]) if isinstance(n, str)]
     if isinstance(_name(fields.get("priority")), str):

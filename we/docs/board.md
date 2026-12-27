@@ -536,7 +536,8 @@ Every `ask` past the field check appends one line to `board-questions.jsonl`:
 `{id?, ts, session, key, key_title, ask, recommendation, cause, outcome, reason?, reader?}`, with
 `outcome` `posted` (only then `id`), `returned`, `duplicate` (with `of`), `replaced` (with `by`), `repeat` (with the first `id`), `closed` (`close-merged`) or `pruned` (§ Pruning), and `reader` the reader's raw
 `decides`, `on_yes`, `form`. A `posted` line alone also carries `uid` (an id of the question's own, since the
-numbers restart on an empty state directory) and `checkout` (the main checkout the asker works in);
+numbers restart on an empty state directory) and `checkout` (the main checkout the asker works in, null when nobody could tell: then it is in no
+document);
 the crew document reads both (§ The crew in weside), the board shows neither. A duplicate answer adds a `duplicate-answer` line (§ Answers given in a
 chat). The line keeps the question's text after it leaves `owner_queue` (§ Pruning, `close-merged`), so
 questions per day and answer times come from this log joined with `board-answers.jsonl` by `id`.
@@ -1030,13 +1031,18 @@ replaced whole through a temp file and a rename, so a reader never sees half of 
   when the board moves here. A file that cannot be read stops the collector's writing; it never
   makes a second id.
 - `revision`: a number that rises by one with every change of the content. A document that differs
-  only in a source's `collected_at` keeps it. It starts again at 1 when the document was lost.
+  only in a source's `collected_at` keeps it. It is not the number of a batch to weside, which the
+  carrier counts itself. It starts again at 1 when the document was lost.
 - `sources`: name → `collected_at` (when it was last read, null: never), `every_s`, `read`, `gap`
   (`failed`, `stale`, `missing` or null). The items of a source with `read: false` stand there as last
   read. A source with `read: true` and no items has none any more.
 - `items`: `kind`, `key`, `source`, `written_at` (when the value last changed), `facts`, `text`. The
   kinds are `session`, `member_state`, `work_item`, `change_request`, `open_end`, `question`; their
   fields are `FACTS` and `TEXT` in `crew_document.py`, every one there, null where not known.
+- A question's `key` is the `uid` of its `posted` line in `board-questions.jsonl`; for a question from
+  before the log had one, a hash of its number and time (`crew_document.py` `question_key`). Who
+  applies an answer finds the question by computing the same key over the log's lines. No crew id
+  and no address is part of it.
 - `members`: `key` and `name` of each member of the crew file; missing when that file could not be
   read, which is not the same as empty.
 - `settings`: `work_item_url` and `change_word` from the crew's `board` block.
