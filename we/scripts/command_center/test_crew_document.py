@@ -13,12 +13,15 @@ import threading
 import time
 from datetime import timedelta
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE.parents[1] / "hooks" / "board"))
+import answer  # noqa: E402
 import crew_circle  # noqa: E402
 import crew_document as cd  # noqa: E402
 from test_open_ends import UNTIL, at, ctx, jsonl, pr  # noqa: E402
@@ -718,6 +721,27 @@ def test_a_question_says_how_it_ended(world):
     }
     want = {qid: (state, at(10)) for qid, (_log, _line, state) in closing.items()}
     assert got == {**want, "Q8": ("open", None)}  # closed ones for 30 days
+
+
+def test_what_the_head_check_writes_adds_no_word_to_the_document(world):
+    """A yes on a moved head and one on a merged change request leave in the words that were there."""
+    link = "https://github.com/acme/app/pull/"
+    pre = {"cause": "merge-go", "one_way": "money", "head": "a" * 40, "checkout": str(world.app)}
+    for n in (1, 2):
+        world.ask(f"Q{n}", pr_url=f"{link}{n}", uid=f"u{n}", **pre)
+    [before, _] = items(world.write()[5], "question").values()
+    state = cd.boardlib.StateDir(world.state / "board.json")
+    for n, pr_state, outcome in ((1, "OPEN", "stale_head"), (2, "MERGED", "already_merged")):
+        out = json.dumps({"state": pr_state, "headRefOid": "b" * 40})
+        gh = subprocess.CompletedProcess([], 0, stdout=out, stderr="")
+        got = answer.apply(state, f"Q{n}", "accept", "foxy", ts=at(1), run=Mock(return_value=gh))
+        assert got["outcome"] == outcome
+    doc = world.write(1)[5]
+    moved, merged = (items(doc, "question")[k] for k in ("u1", "u2"))
+    assert moved["facts"] == before["facts"] and moved["text"] == before["text"]
+    assert merged["facts"]["state"] == "superseded"  # as after `board.py close-merged`
+    raw = json.dumps(doc)
+    assert not [w for w in ("stale_head", "already_merged", "b" * 40) if w in raw]
 
 
 def test_the_board_keeps_its_names_the_document_has_the_contracts(world):
