@@ -4026,7 +4026,8 @@ class TestUrgent:
         monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sid-12")
         answer_with(crewless, CLEAR)
         assert go(crewless, *ask_argv()) == 0 and held
-        assert jsonl(crewless / "board-questions.jsonl")[-1]["checkout"] is None
+        unplaced = jsonl(crewless / "board-questions.jsonl")[-1]
+        assert (unplaced["checkout"], unplaced["asked_in"]) == (None, "sid-12")
         place = crewless / "elsewhere"
         place.mkdir()
         line = {"name": "lead-12", "session_id": "sid-12", "cwd": str(place)}

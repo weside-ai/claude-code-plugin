@@ -986,10 +986,26 @@ def test_another_users_cache_is_not_read(world, monkeypatch):
     assert doc["sources"]["github acme/app"]["gap"] == "missing"
 
 
-def test_a_question_whose_asker_had_no_place_is_in_no_document(world):
-    world.ask("Q1", uid="u1", checkout=None)
-    docs = world.write()
-    assert not any(items(d, "question") or items(d, "open_end") for d in docs.values())
+def test_a_question_without_a_place_waits_for_its_session(world, capsys):
+    """The listing failed while it was asked: in no document until one names the asker, then for
+    good, also when the session moves on or ends."""
+    world.ask("Q1", uid="u1", checkout=None, asked_in="sid-late")
+
+    def where(minutes):
+        docs = world.write(minutes)
+        ends = {c for c, d in docs.items() if items(d, "open_end")}
+        found = {c for c, d in docs.items() if items(d, "question")}
+        assert ends == found
+        return found
+
+    assert where(0) == set()
+    assert "Q1: nobody can tell where it was asked" in capsys.readouterr().err
+    world.session("late", world.site)
+    assert where(1) == {6}
+    world.agents[0]["cwd"] = str(world.app)
+    assert where(2) == {6}
+    world.agents.clear()
+    assert where(3) == {6}
 
 
 # --- one bad source, one bad run --------------------------------------------------------------------

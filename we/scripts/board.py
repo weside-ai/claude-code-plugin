@@ -2161,8 +2161,7 @@ _project_config = crew_mod.project_config
 def _asker_checkout(state, env=None):
     """The main checkout the asking session works in (`crew_circle.checkout_of`), from the directory
     `claude agents --json` lists for it, else its board line's; the shell may stand in another
-    repo. None when neither names the session: then nobody knows, and the crew document shows the
-    question to no circle. Without a session (a person's own shell) the shell's directory counts."""
+    repo. None when neither names the session: the crew document then waits for a listing that does. Without a session (a person's own shell) the shell's directory counts."""
     sid = (os.environ if env is None else env).get("CLAUDE_CODE_SESSION_ID")
     if not sid:
         return str(crew_circle.checkout_of(Path.cwd()))
@@ -2175,6 +2174,17 @@ def _asker_checkout(state, env=None):
     places += [x.get("cwd") for x in lines if isinstance(x, dict) and x.get("session_id") == sid]
     place = next((p for p in places if isinstance(p, str) and p), None)
     return str(crew_circle.checkout_of(place)) if place else None
+
+
+def _log_place(state):
+    """What only the `posted` line of a question carries, for the crew document. `uid`: the numbers
+    restart on an empty state directory, an answer must not find the old Q7. `checkout` outlives
+    the asker, decides the question's circle and stays on the machine; where it is not known,
+    `asked_in` lets a later listing tell it."""
+    own = {"uid": uuid.uuid4().hex, "checkout": _asker_checkout(state)}
+    if own["checkout"] is None:
+        own["asked_in"] = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    return own
 
 
 def _asker_stamp(session, env=None, cwd=None, crew=None):
@@ -2334,10 +2344,9 @@ def cmd_ask(state, args, crew, now):
         raise BoardError(f"board.py ask: {text}{_mangled(asked, fields['recommendation'])}")
 
     replaced = []
-    # `uid`: the numbers restart on an empty state directory, an answer must not find the old Q7.
-    # `checkout` outlives the asker; it decides the question's circle and stays on the machine. Read
-    # here, not under the board's lock: the listing may take longer than another writer waits.
-    own = {"uid": uuid.uuid4().hex, "checkout": _asker_checkout(state)}
+    own = _log_place(
+        state
+    )  # not under the board's lock: a listing may outlast another writer's wait
 
     def posted(board):
         for line in asker_lines(board):

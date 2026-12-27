@@ -1001,11 +1001,21 @@ class Run:
                 continue
             key = question_key(qid, asked, q)
             circle = self.home
-            if "checkout" in asked:  # null: the asker's place was not known, so in none
-                circle = self.place(asked["checkout"], "question", key)
+            if "checkout" in asked:
+                circle = self.question_circle(asked, key)
+                if circle is None and state == "open" and asked["checkout"] is None:
+                    self.log(f"{qid}: nobody can tell where it was asked; in no circle")
             item = self.question(qid, key, q, state, asked_at, closed_at, circle)
             self.question_place[qid] = circle, item["facts"]["session_name"]
             self.add(circle, item)
+
+    def question_circle(self, asked: dict, key: str):
+        """The circle of the checkout it was asked in. A null one means that no listing named the
+        asker then: its session places it as soon as one does, and that first answer stays."""
+        if asked["checkout"] is not None:
+            return self.place(asked["checkout"], "question", key)
+        had = next((c for c in self.prior if self.before(c, "question", key)), None)
+        return had if had is not None else self.only_place(asked.get("asked_in"))
 
     def question_state(self, qid, lines: list, answers: list) -> tuple:
         """(the contract's state, when it closed)."""
@@ -1037,7 +1047,7 @@ class Run:
         asker, name = q.get("asker_id"), q.get("session")
         place = self.where.get(asker) or self.where.get(name)
         # an ended asker is placed by the checkout it asked in; from before that was kept, by nothing
-        shown = place == {circle} if place else bool(q.get("checkout"))
+        shown = place == {circle} if place else bool(q.get("checkout") or q.get("asked_in"))
         kept = self.before(circle, "question", key)
         if self.session_gap and kept:
             asker, name, shown = kept["facts"]["session"], kept["facts"]["session_name"], True
