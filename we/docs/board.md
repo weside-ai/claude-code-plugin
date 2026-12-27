@@ -1060,21 +1060,23 @@ error's own words (stderr of the collector), and the title of anything labelled 
 
 - `read_at`: when weside last confirmed what stands here (an answer or a heartbeat with this cursor),
   UTC. The carrier writes the file with every heartbeat, so an old `read_at` means that it is gone.
-- `reachable`: whether the last contact worked. `false` keeps `read_at`, `state` and `changes` of the
+- `reachable`: whether the last contact worked; true also with the reasons `refused` and `version`,
+  since weside answers then and only takes nothing. `false` keeps `read_at`, `state` and `changes` of the
   last good one.
-- `reason`: null while `reachable`, else `{"code": …}` with a code of the closed list below. The
-  carrier sends no words: the Zentrale has them (`weside_view.py` `REASONS`) and takes a code it does
-  not know as no reason. No error text of its own goes in, only the named facts.
+- `reason`: null, or `{"code": …, "text": …, "moved_at": …}` with a code of the closed list below.
+  With a reason the Zentrale shows this machine only. It has its own words for each code
+  (`weside_view.py` `REASONS`) and takes a code it does not know as no reason; `text` is for whoever
+  reads the file, one sentence without a token, a path or an answer's body, and is not shown.
 
   | Code | When | Further fields |
   |---|---|---|
   | `network` | no connection: name, route, TLS | |
   | `no_answer` | connected, no answer in time | |
-  | `server_error` | a 5xx, or a 429 | |
+  | `server` | a 5xx, or a 429 | |
   | `login` | the login is revoked or missing | |
   | `second_factor` | the account's second factor stands in the way | |
   | `no_circle` | the circle is gone or not this person's | |
-  | `other_machine` | the board belongs to another machine | `since`: when it moved, UTC, or null |
+  | `other_machine` | the board belongs to another machine | `moved_at`: when it moved, UTC, or null |
   | `refused` | weside refused a batch for its content | |
   | `version` | a crew document of a version the carrier does not know | `found`, `known`: numbers |
 

@@ -32,7 +32,7 @@ import flow_intervals as fi  # noqa: E402
 import open_ends  # noqa: E402
 
 SCHEMA_VERSION = 1
-UNREADABLE = "the carrier's file cannot be read"
+UNREADABLE = "the file from weside cannot be read"
 FRESH = timedelta(minutes=3)
 LANES = timedelta(hours=24)
 SECTIONS = ("owner", "red", "waiting")
@@ -41,12 +41,12 @@ SECTIONS = ("owner", "red", "waiting")
 REASONS = {
     "network": "no network",
     "no_answer": "no answer",
-    "server_error": "server error",
+    "server": "server error",
     "login": "sign-in rejected, run `weside auth login`",
-    "second_factor": "the account has a second factor, the carrier cannot sign in with it",
+    "second_factor": "your account has a second factor, the weside CLI cannot use it yet",
     "no_circle": "circle not found, check `weside.circle_id` in .weside/config.json",
     "other_machine": "board on another machine{since}, `weside crew move` brings it here",
-    "refused": "weside did not take the data, update the `weside` CLI",
+    "refused": "weside did not take the data",
     "version": "plugin and CLI do not fit{versions}, update {older}",
 }
 
@@ -89,7 +89,7 @@ def _reason(reason, until: datetime) -> str | None:
     words = REASONS.get(code) if isinstance(code, str) else None
     if words is None:
         return None
-    at = fi.parse_ts(reason.get("since"))
+    at = fi.parse_ts(reason.get("moved_at"))
     day = "" if at and at.date() == until.date() else "%Y-%m-%d "
     return words.format(since=f" since {at.strftime(day + '%H:%M')} UTC" if at else "")
 
@@ -111,9 +111,7 @@ def load(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        raise NotShown(
-            "no contact yet", "carrier not running, start `weside crew serve`"
-        ) from None
+        raise NotShown("no contact yet", "sync not running, start `weside crew serve`") from None
     except (OSError, ValueError):
         raise NotShown(UNREADABLE) from None
     data = open_ends.clean(data)
@@ -129,10 +127,12 @@ def _contact(data: dict, until: datetime, collector: bool) -> datetime:
     """When weside was last heard; raises `NotShown` unless it is in contact."""
     at = fi.parse_ts(data.get("read_at"))
     heard = f"last contact {ago(until - at)} ago" if at else "no contact yet"
-    if data.get("reachable") is not True:
-        raise NotShown(heard, _reason(data.get("reason"), until))
+    why = _reason(data.get("reason"), until)
+    # a refused batch or document leaves weside reachable: it answers, with an old state of this machine
+    if data.get("reachable") is not True or why:
+        raise NotShown(heard, why)
     if at is None or until - at >= FRESH:
-        raise NotShown(heard, "carrier not running, start `weside crew serve`")
+        raise NotShown(heard, "sync not running, start `weside crew serve`")
     if not collector:
         raise NotShown(heard, "collector not running, weside gets nothing new from here")
     return at

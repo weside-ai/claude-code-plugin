@@ -466,11 +466,11 @@ HEARD = "last contact 12 min ago"
         (cut("E_NEW", text="Traceback"), HEARD),
         (cut(["network"]), HEARD),
         (
-            cut("other_machine", since=at(90)),
+            cut("other_machine", moved_at=at(90)),
             f"{HEARD} · board on another machine since 10:30 UTC, `weside crew move` brings it here",
         ),
         (
-            cut("other_machine", since=at(24 * 60)),
+            cut("other_machine", moved_at=at(24 * 60)),
             f"{HEARD} · board on another machine since 2026-03-31 12:00 UTC, "
             "`weside crew move` brings it here",
         ),
@@ -480,13 +480,17 @@ HEARD = "last contact 12 min ago"
         ),
         (
             {"read_at": at(3)},
-            "last contact 3 min ago · carrier not running, start `weside crew serve`",
+            "last contact 3 min ago · sync not running, start `weside crew serve`",
+        ),
+        (
+            {"reason": {"code": "refused", "text": "422"}},  # weside answers, and takes nothing
+            "last contact 20 s ago · weside did not take the data",
         ),
         (
             {"schema_version": 2},
             "plugin and CLI do not fit (version 2 and 1), update the plugin",
         ),
-        ({"state": {"board": {}, "items": ["x"]}}, "the carrier's file cannot be read"),
+        ({"state": {"board": {}, "items": ["x"]}}, "the file from weside cannot be read"),
     ],
 )
 def test_out_of_contact_the_machine_is_shown_with_the_reason(seen, more, why):
@@ -499,7 +503,7 @@ def test_out_of_contact_the_machine_is_shown_with_the_reason(seen, more, why):
 def test_the_processes_that_are_missing(seen):
     """No file yet, no collector, and neither: a machine that takes no part sees what it saw."""
     assert zbuild(seen)["weside"]["line"].endswith(
-        "no contact yet · carrier not running, start `weside crew serve`"
+        "no contact yet · sync not running, start `weside crew serve`"
     )
     fcntl.flock(seen["lock"], fcntl.LOCK_UN)
     assert zbuild(seen)["weside"] is None
