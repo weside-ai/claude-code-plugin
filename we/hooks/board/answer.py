@@ -1,62 +1,103 @@
 #!/usr/bin/env python3
-"""Appends one answer (a news ack, or Refresh's `rebuild` request) of the /board pane to the answers file, as one JSON line.
+"""The one place where an answer to a board question takes effect, and the one writer of its line.
 
 Usage: answer.py <file> <id> <accept|deny|followup|update|withdraw|read|rebuild> <ts> [<session>]
 
-Opens the file for appending only (O_APPEND) and writes the line in one write: two panes clicking
-at once each add a whole line, and nothing already in the file is rewritten. Never writes
-board.json. A pane's line carries no `via`; `append` takes one only from `board.py answer` (the
-one writer of a chat answer, `chat`) and `board.py signals` (a reply read from a ticket,
-`ticket`), and the command line here refuses it.
+`apply` serves the /board pane (this command line), `board.py answer`, a reply `board.py signals`
+reads from a ticket, and the machine's side of weside. Its order, and why:
+
+1. For an Accept on a `merge-go`, one `gh` call reads the change request's head and state, before
+   any lock: the call may hang for 30 s, and every writer of the board waits 10 s for its lock.
+2. The board's lock.
+3. The question is open, and is the one the answer was given to (`key`: a number restarts with an
+   empty state directory). An entry that came before is found by its `entry_id` and works once.
+4. A change request already merged closes the question as done (`pr_merged`, `detail:
+   already_merged`): nothing to arm, nothing to ask again. One with another head than the question's
+   takes no yes: the line is `stale_head`, which closes nothing and tells the asker to ask again.
+5. Control characters and escape sequences leave the owner's words.
+6. One line, O_APPEND, in one write. It is effect and record at once, so there is no gap between.
+
+The comparison in 4 is seconds old when the line is written, up to the wait for the lock, and the
+head may move right after it: it spares a yes that is already void, it does not bind one. What binds
+is the head that travels with the go (`head` in the line, named in the delivered text): the asking
+session compares it when it arms, and `arm_pr.sh` arms the head it reads then. Never drop the head
+from the text because "answer.py checked it".
+
+A head that cannot be read lets a click through as before (the text still names the head to compare)
+and holds an answer from weside back (`head_unread`): its caller tries again.
 
 An Accept on a one-way `merge-go` question that carries a skipped Codex finding (`ask
---codex-finding`) also posts one PR comment through `gh` (`post_go`, both answer paths call it):
-first line exactly `<!-- board-go Q<n> head=<the question's 40-hex head> -->`, then the human's
+--codex-finding`) also posts one PR comment through `gh` (`post_go`): first line exactly
+`<!-- board-go Q<n> head=<the question's 40-hex head> -->`, then the human's
 answer quoted, the finding (a `#a-#b` range spelled out, `expand_ranges`) and the asking session's reason. A CI job counts that marker on the
 PR's current head as the skip. Each post leaves one `go-comment` line in <stem>-questions.jsonl;
-a question with a posted comment is not posted again. A failed post exits 3 after the answer
-line is written, its reason on stderr.
+a question with a posted comment is not posted again, and the same Accept once more retries one
+that failed.
 
-A press on a question close-merged's `pr_merged`/`pr_closed` closed (a hand merge the card did not
-show yet) writes nothing and exits 4 with the note `Qn is already settled: PR merged` on stderr,
-which the pane shows. A press after an earlier Accept, Deny or Withdraw is written as before:
-board.py reads it as a duplicate, and a repeated Accept retries a go comment that failed to post.
+The command line's exits: 0 written, or a press after an earlier Accept, Deny or Withdraw (a
+`duplicate-answer` line in <stem>-questions.jsonl); 3 the line is written but the go comment failed;
+4 with a note on stderr, which the pane shows, when the press did not count (settled before, or the
+head moved); 1 nothing written. A pane's line carries no `via`, and the command line refuses one.
+Read and Refresh (`read`, `rebuild`) answer no question and are only appended.
 """
 
+import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
 from datetime import datetime, timezone
+from pathlib import Path
 
 GH_TIMEOUT_S = 30
 HEAD = re.compile(r"[0-9a-f]{40}")
+_SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 
 PANE = ("accept", "deny", "followup", "update", "withdraw", "read", "rebuild")
 # board.py close-merged's answers on a merge-go question whose PR merged or closed; never a press.
 PR_DONE = {"pr_merged": "PR merged", "pr_closed": "PR closed"}
-ANSWERS = (*PANE, *PR_DONE)
+# An Accept that found another head than the question's; closes nothing.
+STALE_HEAD = "stale_head"
+ANSWERS = (*PANE, *PR_DONE, STALE_HEAD)
 # The presses that answer a question; Read and Refresh do not.
 QUESTION_PRESSES = ("accept", "deny", "followup", "update", "withdraw")
 
 
-def append(
-    path, qid, answer, ts, session, via=None, quote=None, ask=None, recommendation=None, pr=None
-):
+# What a line may carry beside its five fields, in this order; an empty one is left out.
+MORE = (
+    "via",
+    "quote",
+    "ask",
+    "recommendation",
+    "pr",
+    "head",
+    "head_now",
+    "detail",
+    "entry_id",
+    "answered_at",
+)
+_CONTROL = re.compile(
+    r"(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)?"  # OSC with its payload
+    r"|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"  # CSI
+    r"|\x1b[ -/]*[0-~]"  # the other escapes
+    r"|[\x00-\x08\x0b-\x1f\x7f-\x9f]"  # every other control but tab and newline
+)
+
+
+def clean(text):
+    """The owner's words without control characters and escape sequences; line breaks and tabs stay."""
+    return _CONTROL.sub("", re.sub(r"\r\n?", "\n", text or ""))
+
+
+def append(path, qid, answer, ts, session, **more):
     if answer not in ANSWERS:
         raise ValueError(f"answer must be one of {', '.join(ANSWERS)}")
+    unknown = set(more) - set(MORE)
+    if unknown:
+        raise ValueError(f"unknown field(s): {', '.join(sorted(unknown))}")
     record = {"id": qid, "answer": answer, "ts": ts, "session": session or None}
-    if via:
-        record["via"] = via
-    if quote:
-        record["quote"] = quote
-    if ask:
-        record["ask"] = ask
-    if recommendation:
-        record["recommendation"] = recommendation
-    if pr:
-        record["pr"] = pr
+    record.update({field: more[field] for field in MORE if more.get(field)})
     line = json.dumps(record, ensure_ascii=False) + "\n"
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
@@ -91,18 +132,150 @@ def _log_lines(path):
     return [r for r in rows if isinstance(r, dict)]
 
 
-def closed_note(answers_path, qid, answer):
-    """The pane's note for a press on a question close-merged closed (a hand merge the card did not
-    show yet), else None. An earlier Accept, Deny or Withdraw gets None: that press is written."""
-    if answer not in QUESTION_PRESSES:
+def _gh_reason(done):
+    why = (done.stderr or "").strip().splitlines()
+    return why[-1] if why else f"gh exit {done.returncode}"
+
+
+def _view(pr, run):
+    """(state, head) of a change request, None when it cannot be read now."""
+    try:
+        done = run(
+            ["gh", "pr", "view", pr, "--json", "state,headRefOid"],
+            capture_output=True,
+            text=True,
+            timeout=GH_TIMEOUT_S,
+            check=False,
+        )
+        if done.returncode != 0:
+            return None
+        got = json.loads(done.stdout)
+        state, head = got["state"], got["headRefOid"]
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
         return None
-    closer = next(
-        (r for r in _log_lines(answers_path) if r.get("id") == qid and r.get("answer") in PR_DONE),
-        None,
-    )
-    if closer is None:
+    return (state, head) if isinstance(head, str) and HEAD.fullmatch(head) else None
+
+
+def _merge_pr(item, answer):
+    """The change request an answer lets go: an Accept on a `merge-go`, else None."""
+    if answer != "accept" or not item or item.get("cause") != "merge-go":
         return None
-    return f"{qid} is already settled: {PR_DONE[closer['answer']]}"
+    return str(item.get("pr_url") or "") or None
+
+
+def _question_key(qid, lines, item):
+    """The key weside knows the question by; `crew_document.py` owns it, loaded only for an answer
+    that names one."""
+    folder = str(_SCRIPTS / "command_center")
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    import crew_document  # noqa: PLC0415
+
+    asked = next((x for x in lines if x.get("outcome") == "posted"), {})
+    return crew_document.question_key(qid, asked, {**asked, **(item or {})})
+
+
+def _standing(state, qid, key):
+    """(None, item) for an open question or news item, else (the outcome that refuses, None)."""
+    status, item, lines, _answers = state.status(qid)
+    on_board = item is not None or qid in state.ids()
+    known = status is not None or on_board
+    if not known or (key and _question_key(qid, lines, item) != key):
+        return {"outcome": "unknown"}, None
+    closer = state.closing_answer(qid)
+    gone = any(x.get("outcome") in ("withdrawn", "superseded") for x in lines)
+    if closer is None and on_board and not gone:
+        return None, item
+    return {"outcome": "closed", "status": status, "closer": closer, "on_board": on_board}, None
+
+
+def _taken(line):
+    """What a line that is written already did."""
+    kind = line.get("answer")
+    if kind == STALE_HEAD:
+        return STALE_HEAD
+    return "already_merged" if line.get("detail") == "already_merged" else "applied"
+
+
+def apply(
+    state,
+    qid,
+    answer,
+    session,
+    ts=None,
+    via=None,
+    quote=None,
+    key=None,
+    entry_id=None,
+    answered_at=None,
+    run=None,
+    now=None,
+):
+    """One answer of the owner on the board of `state` (`board.py` `StateDir`), in the order of the
+    module docstring. Returns `outcome`, with the `line` it wrote and `go` (`post_go`) where it did:
+
+    `applied` · `already_merged` · `stale_head` · `closed` (something else came first: its `status`
+    and `closer`) · `unknown` (no such question here) · `head_unread` (only `via: weside`; nothing
+    written). A repeated `entry_id` gives its first outcome again and retries a failed go comment.
+    `ts` is the press of a click; without it the time of writing, which the deliverer needs for an
+    answer that is a day old (`answered_at`), since it skips lines older than its own start."""
+    run = run or subprocess.run
+    quote = clean(quote)
+    pr = seen = None
+    refused, item = _standing(state, qid, None)
+    if refused is None:
+        pr = _merge_pr(item, answer)
+        seen = _view(pr, run) if pr else None
+    with state.locked():
+        line = entry_id and next(
+            (a for a in state.answers() if a.get("entry_id") == entry_id), None
+        )
+        if not line:
+            refused, item = _standing(state, qid, key)
+            if refused is not None:
+                closer = refused.get("closer")
+                if closer is not None and refused["on_board"]:
+                    _log_duplicate(state, qid, answer, session, closer, entry_id, now)
+            else:
+                about = _merge_pr(item, answer)
+                if about and about != pr:
+                    seen = None  # another question took the number meanwhile: its head is not read
+                if about and seen is None and via == "weside":
+                    return {"outcome": "head_unread"}
+                more = {"quote": quote, "via": via, "entry_id": entry_id}
+                more["answered_at"] = answered_at
+                kind = answer
+                if about:
+                    more["head"] = asked = item.get("head")
+                    if seen and seen[0] == "MERGED":
+                        kind = "pr_merged"
+                        more.update(pr=about, detail="already_merged")
+                    elif seen and asked and seen[1] != asked:
+                        kind = STALE_HEAD
+                        more.update(pr=about, head_now=seen[1])
+                line = state.append_answer(qid, kind, session, ts=ts, **more)
+    if line:
+        go = post_go(str(state.answers_path), line, run=run, now=now)
+        return {"outcome": _taken(line), "line": line, "go": go}
+    closer = refused.get("closer")
+    if answer == "accept" and closer and closer.get("answer") == "accept" and not entry_id:
+        again = {**closer, "quote": quote or closer.get("quote")}
+        refused["go"] = post_go(str(state.answers_path), again, run=run, now=now)
+    return refused
+
+
+def _log_duplicate(state, qid, answer, session, closer, entry_id, now):
+    if entry_id and any(x.get("entry_id") == entry_id for x in state.questions()):
+        return
+    line = {
+        "id": qid,
+        "ts": (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "outcome": "duplicate-answer",
+        "answer": answer,
+        "session": session,
+        "closed_by": closer.get("answer"),
+    }
+    state.append_question({**line, "entry_id": entry_id} if entry_id else line)
 
 
 _FINDING_RANGE = re.compile(r"#(\d+)\s*[-\u2013\u2014]\s*#?(\d+)")
@@ -126,22 +299,23 @@ def go_body(item, record):
     """The comment that carries the human's yes on a one-way PR as the skip of its Codex finding."""
     qid = item["id"]
     said = (record.get("quote") or "").strip() or "Go (Accept on the board)"
-    where = (
-        f"in the chat of {record.get('session')}"
-        if record.get("via") == "chat"
-        else f"on the board pane in {record.get('session') or 'a session'}"
-    )
+    where = {
+        "chat": f"in the chat of {record.get('session')}",
+        "ticket": f"on {record.get('session')}",
+        "weside": "in weside",
+    }.get(record.get("via"), f"on the board pane in {record.get('session') or 'a session'}")
+    when = record.get("answered_at") or record.get("ts")
     quoted = "\n".join(f"> {line}" for line in said.splitlines())
     return (
         f"<!-- board-go {qid} head={item['head']} -->\n"
         f"{quoted}\n"
-        f"— the human's answer to {qid}, {record.get('ts')}, {where}\n\n"
+        f"— the human's answer to {qid}, {when}, {where}\n\n"
         f"Codex finding skipped on this yes: {expand_ranges(item['codex_finding'])}\n"
         f"Reason of the asking session: {expand_ranges(item['codex_reason'])}\n"
     )
 
 
-def post_go(answers_path, record, run=subprocess.run, now=None):
+def post_go(answers_path, record, run=None, now=None):
     """None when the answer carries no go to post; else (True, comment url or note) or
     (False, the reason the post failed). One `go-comment` line in <stem>-questions.jsonl."""
     if record.get("answer") != "accept":
@@ -177,7 +351,7 @@ def post_go(answers_path, record, run=subprocess.run, now=None):
         ok, text = False, f"{item['id']} has no PR or no 40-hex head sha to bind the go to"
     else:
         try:
-            done = run(
+            done = (run or subprocess.run)(
                 ["gh", "pr", "comment", pr, "--body-file", "-"],
                 input=go_body(item, record),
                 capture_output=True,
@@ -186,9 +360,8 @@ def post_go(answers_path, record, run=subprocess.run, now=None):
                 check=False,
             )
             out = (done.stdout or "").strip()
-            why = (done.stderr or "").strip().splitlines()
             ok = done.returncode == 0
-            text = out or "posted" if ok else (why[-1] if why else f"gh exit {done.returncode}")
+            text = out or "posted" if ok else _gh_reason(done)
         except FileNotFoundError:
             ok, text = False, "gh not found"
         except subprocess.TimeoutExpired:
@@ -223,6 +396,55 @@ def go_failure(record, result):
     )
 
 
+def _boardlib():
+    """board.py, by path: the board's lock, its logs and the one definition of an open question."""
+    spec = importlib.util.spec_from_file_location("we_board", _SCRIPTS / "board.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _note(qid, got):
+    """Why a press did not count, for the pane; None for one that did, or that repeats an answer."""
+    if got["outcome"] == STALE_HEAD:
+        return (
+            f"{qid}: the PR has changed since the question was asked, so this yes does not count; "
+            "it will be asked again"
+        )
+    settled = got["line"] if got["outcome"] == "already_merged" else got.get("closer")
+    if settled:
+        done = PR_DONE.get(settled["answer"])
+        return f"{qid} is already settled: {done}" if done else None
+    if got["outcome"] == "closed":
+        return f"{qid} is already settled: {got['status']}"
+    return None
+
+
+def _press(path, qid, answer, ts, session):
+    board_path = _stem_path(path, ".json")
+    if board_path is None:
+        print(f"answer.py: {path} is no <board>-answers.jsonl", file=sys.stderr)
+        return 1
+    boardlib = _boardlib()
+    try:
+        got = apply(boardlib.StateDir(board_path), qid, answer, session, ts=ts)
+    except (boardlib.BoardError, OSError, ValueError) as err:
+        print(f"answer.py: {err}", file=sys.stderr)
+        return 1
+    if got["outcome"] == "unknown":
+        print(f"answer.py: {qid} is not on {board_path}", file=sys.stderr)
+        return 1
+    note = _note(qid, got)
+    if note:
+        print(note, file=sys.stderr)
+        return 4
+    failed = go_failure({"id": qid}, got.get("go"))
+    if failed:
+        print(f"answer.py: {failed}", file=sys.stderr)
+        return 3
+    return 0
+
+
 def main(argv):
     if any(arg.startswith("--") for arg in argv[1:]):
         print(
@@ -236,15 +458,10 @@ def main(argv):
     if argv[3] not in PANE:
         print(f"answer.py: answer must be one of {', '.join(PANE)}", file=sys.stderr)
         return 2
-    note = closed_note(argv[1], argv[2], argv[3])
-    if note:
-        print(note, file=sys.stderr)
-        return 4
-    record = append(argv[1], argv[2], argv[3], argv[4], argv[5] if len(argv) == 6 else None)
-    failed = go_failure(record, post_go(argv[1], record))
-    if failed:
-        print(f"answer.py: {failed}", file=sys.stderr)
-        return 3
+    session = argv[5] if len(argv) == 6 else None
+    if argv[3] in QUESTION_PRESSES:
+        return _press(*argv[1:5], session)
+    append(*argv[1:5], session)
     return 0
 
 

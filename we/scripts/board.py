@@ -58,7 +58,10 @@ answer   writes back an answer the owner gave in a session's chat: one line in
          `owner_queue` nor `news` of the board file and a kind outside the five; a refused write
          writes nothing. A second answer on an id an Accept or Deny already closed is a duplicate:
          it writes no answer line (nothing is carried again), records one `duplicate-answer` line
-         in board-questions.jsonl, says so and exits 0. It opens board.json read-only. An Accept
+         in board-questions.jsonl, says so and exits 0. An Accept on a merge question whose PR has
+         a new head does not count (line `stale_head`, the question stays open: ask again), one whose
+         PR is merged closes it as done (`pr_merged`); both exit 0 and say so on stderr
+         (hooks/board/answer.py `apply`). It opens board.json read-only. An Accept
          on a one-way question with a Codex finding posts the go comment (docs/board.md § Answers
          given in a chat); a failed post exits 3, and the same Accept again posts it.
 delivered records that the coordinator carried a question's newest answer itself (`--by wake`: it
@@ -325,6 +328,8 @@ KINDS = ("accept", "deny", "followup", "update", "withdraw")
 PR_DONE = {"MERGED": "pr_merged", "CLOSED": "pr_closed"}
 # withdraw: the asker's human takes back an `ask --to`
 CLOSING = ("accept", "deny", "withdraw", *PR_DONE.values())
+# An Accept whose PR had a new head (answer.py `apply`): delivered, closes nothing.
+STALE_HEAD = "stale_head"
 # The one owner of the session state values; docs/board.md's `sessions[].state` row and the
 # pane's SESSION_LAMPS (hooks/board/board.ts) mirror it.
 SESSION_STATES = ("build", "ci", "active", "wait-owner", "idle", "parked", "done")
@@ -360,7 +365,7 @@ UNCHANGED = object()  # a `write_board` mutation returning this leaves board.jso
 # Pruning (docs/board.md § Pruning): a closed question waits until its asker is carried, since the
 # deliverer finds the asker only on the board; returned items and bundles go PRUNE_AFTER_H after
 # their ts.
-DELIVERED_KINDS = (*KINDS, *PR_DONE.values())  # the kinds the deliverer carries; `read` is not one
+DELIVERED_KINDS = (*KINDS, *PR_DONE.values(), STALE_HEAD)  # what the deliverer carries; not `read`
 PRUNE_AFTER_H = 24
 # board-questions.jsonl outcomes that take a question off the board for good
 GONE = ("withdrawn", "superseded")
@@ -388,7 +393,8 @@ class BoardError(Exception):
 
 
 def _answer_module():
-    """answer.py, by path: the one writer of the answers file's line format and of the go comment."""
+    """answer.py, by path: the one place an answer takes effect (`apply`), the one writer of the
+    answers file's line format and of the go comment."""
     path = Path(__file__).resolve().parent.parent / "hooks" / "board" / "answer.py"
     spec = importlib.util.spec_from_file_location("we_board_answer", path)
     module = importlib.util.module_from_spec(spec)
@@ -553,9 +559,14 @@ class StateDir:
             (a for a in self.answers() if a.get("id") == qid and a.get("answer") in CLOSING), None
         )
 
-    def append_answer(self, qid, kind, session, via=None, quote=None, ts=None, pr=None):
-        """One answer line; it quotes the question's `ask` and `recommendation` from the open item,
-        so the line reads without the board."""
+    def status(self, qid):
+        """`question_status` of one question on this board."""
+        return question_status(self, qid)
+
+    def append_answer(self, qid, kind, session, ts=None, **more):
+        """One answer line without any check: `close-merged` and answer.py `apply` write through it,
+        an answer of the owner goes through `apply`. `more`: answer.py `MORE`. The line quotes the
+        question's `ask` and `recommendation` from the open item, so it reads without the board."""
         stamp = ts or _now().isoformat(timespec="milliseconds").replace("+00:00", "Z")
         item = next(
             (
@@ -571,11 +582,9 @@ class StateDir:
             kind,
             stamp,
             session,
-            via=via,
-            quote=quote,
-            ask=item.get("ask") or None,
-            recommendation=item.get("recommendation") or None,
-            pr=pr,
+            ask=item.get("ask"),
+            recommendation=item.get("recommendation"),
+            **more,
         )
 
     def questions(self):
@@ -1477,49 +1486,45 @@ def _clear_blocked(state, args, crew, now):
     return 0
 
 
-def _go_comment(state, line, now):
-    """answer.py's `post_go` for one answer line (the one poster of the go comment); 3 and the
-    reason on stderr when the post failed, else 0."""
+def cmd_answer(state, args, crew, now):
+    """answer.py `apply` decides and writes; this verb only words what came out. board.py carries no
+    risk rule for that reason: a line written here would take effect without the head check."""
+    _text_file(args, "quote", "answer")
     module = _answer_module()
-    failed = module.go_failure(line, module.post_go(str(state.answers_path), line, now=now))
+    got = module.apply(
+        state, args.id, args.kind, args.session, via=args.via, quote=args.quote, now=now
+    )
+    failed = module.go_failure({"id": args.id}, got.get("go"))
+    closer = got.get("closer")
+    if got.get("line"):
+        print(json.dumps(got["line"], ensure_ascii=False))
     if failed:
         print(f"board.py answer: {failed}", file=sys.stderr)
         return 3
-    return 0
-
-
-def cmd_answer(state, args, crew, now):
-    _text_file(args, "quote", "answer")
-    closed = state.closing_answer(args.id)
-    again = closed is not None and closed.get("answer") == "accept" and args.kind == "accept"
-    if again and _go_comment(state, {**closed, "quote": args.quote or closed.get("quote")}, now):
-        return 3  # the same yes again posts a go comment that failed; nothing else runs again
-    if again and args.id not in state.ids():
+    if got["outcome"] == "stale_head":
+        print(
+            f"board.py answer: {args.id}: the PR has changed since the question was asked, so this "
+            f"yes does not count; ask again for the new head {got['line']['head_now']}",
+            file=sys.stderr,
+        )
+    elif got["outcome"] == "already_merged":
+        print(
+            f"board.py answer: {args.id}: the PR is merged already; the question is closed, "
+            "nothing to arm and nothing to ask again",
+            file=sys.stderr,
+        )
+    elif closer and closer.get("answer") == args.kind == "accept" and not got["on_board"]:
         print(f"board.py answer: {args.id} is accepted and off the board; nothing runs again")
-        return 0
-    if closed is None and args.id not in state.ids():
+    elif closer:
+        print(
+            f"board.py answer: {args.id} is closed by {closer.get('answer')}; recorded as a "
+            "duplicate, nothing runs again (a new question takes a new id)"
+        )
+    elif not got.get("line"):
         raise BoardError(
             f"board.py answer: {args.id} is in neither owner_queue nor news of {state.board_path}"
         )
-    if closed is not None:
-        state.append_question(
-            {
-                "id": args.id,
-                "ts": _iso(now),
-                "outcome": "duplicate-answer",
-                "answer": args.kind,
-                "session": args.session,
-                "closed_by": closed.get("answer"),
-            }
-        )
-        print(
-            f"board.py answer: {args.id} is closed by {closed.get('answer')}; recorded as a "
-            "duplicate, nothing runs again (a new question takes a new id)"
-        )
-        return 0
-    line = state.append_answer(args.id, args.kind, args.session, via=args.via, quote=args.quote)
-    print(json.dumps(line, ensure_ascii=False))
-    return _go_comment(state, line, now)
+    return 0
 
 
 def _deliveries_module():
@@ -2548,9 +2553,9 @@ def _read_back(state, q, ticket, every, seen, now, crew):
         if rid in seen:
             continue
         seen.add(rid)
-        _answer_from_ticket(state, q, reply["kind"], reply["quote"], reply["by"], now)
+        got = _answer_from_ticket(state, q, reply["kind"], reply["quote"], reply["by"], now)
         _append_jsonl(state.signals_path, {"id": rid, "kind": "answer", "ts": _iso(now)})
-        out.append(f"answer {q['id']}: {reply['kind']} from {reply['by']} on {q['key']}")
+        out.append(f"answer {q['id']}: {got} from {reply['by']} on {q['key']}")
     rid = f"{q['id']}:label-off"
     label = q.get("label")
     labels = ticket.get("labels")  # None: the read gave no labels, so none counts as removed
@@ -2570,10 +2575,13 @@ def _read_back(state, q, ticket, every, seen, now, crew):
 
 
 def _answer_from_ticket(state, q, kind, quote, human, now):
+    """The kind that took effect: the reply's own, or what answer.py `apply` made of a yes."""
     stamp = now.isoformat(timespec="milliseconds").replace("+00:00", "Z")
-    state.append_answer(
-        q["id"], kind, f"ticket {q['key']} ({human})", via="ticket", quote=quote, ts=stamp
+    who = f"ticket {q['key']} ({human})"
+    got = _answer_module().apply(
+        state, q["id"], kind, who, ts=stamp, via="ticket", quote=quote, now=now
     )
+    return (got.get("line") or {}).get("answer") or f"{kind} ({got['outcome']})"
 
 
 def cmd_withdraw(state, args, crew, now):

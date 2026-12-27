@@ -56,7 +56,16 @@ LOG_ENTRIES = 3
 LOG_CAP = 600
 ANSWER_DAYS = 7
 # answer kinds that settle or reopen a question; a Read or a rebuild request decides nothing
-DECIDING = ("accept", "deny", "followup", "update", "withdraw", "pr_merged", "pr_closed")
+DECIDING = (
+    "accept",
+    "deny",
+    "followup",
+    "update",
+    "withdraw",
+    "pr_merged",
+    "pr_closed",
+    "stale_head",
+)
 FLAG_DIR = "epic-age"
 MEMORY = (
     "Before your next step, read your own memory file with open commitments (the task list via "

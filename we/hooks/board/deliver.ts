@@ -29,7 +29,7 @@
 import type { BoardAcceptVariant, BoardAnswer, BoardAnswerKind, BoardDeliveredKind, BoardDelivery, BoardDeliveryRole, BoardPromptKind } from '../../types'
 import { CLOSING, answerKindOf, answerPrompt } from './board'
 
-const DELIVERED: readonly BoardDeliveredKind[] = ['accept', 'deny', 'followup', 'update', 'withdraw', 'rebuild', 'pr_merged', 'pr_closed']
+const DELIVERED: readonly BoardDeliveredKind[] = ['accept', 'deny', 'followup', 'update', 'withdraw', 'rebuild', 'pr_merged', 'pr_closed', 'stale_head']
 
 // How long a pane waits for any ledger row of an answer before it marks the coordinator not running.
 export const MARK_AFTER_MS = 60_000
@@ -53,6 +53,12 @@ export type AnswerLine = {
   recommendation?: string
   // The PR a `pr_merged`/`pr_closed` line closed its question on (`board.py close-merged`).
   pr?: string
+  // On a yes to a merge question the head it approves; on `stale_head` the one it was asked for.
+  head?: string
+  // `already_merged`: the PR was merged before the yes (answer.py `apply`).
+  detail?: string
+  // The id weside gave the answer (`via: weside`).
+  entryId?: string
 }
 
 const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined)
@@ -86,6 +92,9 @@ export const answerLines = (text: string): AnswerLine[] => {
       ...(str(a.ask) ? { ask: str(a.ask) } : {}),
       ...(str(a.recommendation) ? { recommendation: str(a.recommendation) } : {}),
       ...(str(a.pr) ? { pr: str(a.pr) } : {}),
+      ...(str(a.head) ? { head: str(a.head) } : {}),
+      ...(str(a.detail) ? { detail: str(a.detail) } : {}),
+      ...(str(a.entry_id) ? { entryId: str(a.entry_id) } : {}),
     })
   }
   return out
@@ -252,13 +261,26 @@ const questionOf = (line: AnswerLine) =>
   `${line.ask ? `\nThe question: "${line.ask}"` : ''}${
     line.recommendation ? `\n${REC[line.answer] ?? 'The recommendation'}: "${line.recommendation}"` : ''
   }`
-const quoteOf = (line: AnswerLine) => `${questionOf(line)}${line.quote ? `\nThe owner's words: "${line.quote}"` : ''}`
+// The head a yes approved travels with it: answer.py compared it seconds before it wrote the line, and
+// `arm_pr.sh` arms the head it reads, so only the arming session can tell that both are this one.
+const headOf = (line: AnswerLine) =>
+  line.answer === 'accept' && line.head
+    ? `\nThe approved head: ${line.head}. Compare it with the PR before arming, and with the head the arming names; if either differs, disarm and ask again.`
+    : ''
+// A deliverer that dies between sending and its ledger row sends once more. A go on a PR is safe by its head;
+// any other answer from weside says how to tell a repetition.
+const repeatOf = (line: AnswerLine) =>
+  line.entryId && !line.head ? '\nAn entry id you have seen before is a repetition, not a new go.' : ''
+const quoteOf = (line: AnswerLine) =>
+  `${questionOf(line)}${line.quote ? `\nThe owner's words: "${line.quote}"` : ''}${headOf(line)}${repeatOf(line)}`
 
 // Where the answer was written: the session that wrote the line (a chat answer says so), the ticket a
-// reply was read from (`board.py signals`, `via: ticket`), else the pane.
+// reply was read from (`board.py signals`, `via: ticket`), weside with its entry, else the pane.
 const WRITTEN = { chat: 'in the chat of', ticket: 'on' } as Record<string, string>
 export const writerNote = (line: AnswerLine) =>
-  line.answer === 'pr_merged' || line.answer === 'pr_closed'
+  line.via === 'weside'
+    ? ` (answered in weside${line.entryId ? `, entry ${line.entryId}` : ''})`
+    : (line.answer === 'pr_merged' || line.answer === 'pr_closed') && !line.detail
     ? ' (closed by board.py close-merged)'
     : line.answer === 'rebuild'
     ? ` (Refresh pressed on the board pane in ${line.session ?? 'a session without a name'})`
@@ -351,7 +373,7 @@ export const rebuildWaits = (lines: readonly AnswerLine[], ledger: Ledger, now: 
 // How long a pressed answer may wait without any delivered row before the pane says so.
 export const STUCK_MS = 300_000
 
-// The ids whose newest pane press (no `via`: a chat line was answered in its chat) has no verdict
+// The ids whose newest press in a pane (no `via`: a chat line was answered in its chat) or in weside has no verdict
 // after STUCK_MS: no recipient delivered or refused (a refusal shows on its card already). Before the ledger's epoch nothing is ever sent, so
 // such a line counts only while the deliverer has not started yet (no epoch).
 export const stuckAnswers = (
@@ -361,7 +383,7 @@ export const stuckAnswers = (
   now: number,
 ): string[] =>
   Object.values(given)
-    .filter(a => DELIVERED.includes(a.answer as BoardDeliveredKind) && !a.via)
+    .filter(a => DELIVERED.includes(a.answer as BoardDeliveredKind) && (!a.via || a.via === 'weside'))
     .filter(a => now - Date.parse(a.ts) >= STUCK_MS && (!epoch || after(a.ts, epoch)))
     .filter(a => !ROLES.some(role => isFinal(rows[keyOf(a.id, a.ts, role)])))
     .map(a => a.id)

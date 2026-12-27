@@ -795,14 +795,15 @@ test('a board without updated_by in a crew without a coordinator role shows a re
   await ui.unmount()
 })
 
-test('a pane press nobody delivered for five minutes shows a red line; a chat line does not count', async ($, on) => {
+test('a press nobody delivered for five minutes, in a pane or in weside, shows a red line; a chat line does not count', async ($, on) => {
   const { clock, h, ui } = await paneIn($, on, {})
   await h.click({ id: 'Q1', answer: 'accept', ts: iso(T0 + 1_000), session: 'foxy' })
   await h.click({ id: 'Q2', answer: 'accept', ts: iso(T0 + 1_000), session: 'foxy', via: 'chat' })
+  await h.click({ id: 'Q3', answer: 'accept', ts: iso(T0 + 1_000), session: null, via: 'weside' })
   await clock.advance(120_000)
   expect(await ui.find({ type: 'Text', text: /undelivered/ })).toBeUndefined()
   await clock.advance(240_000)
-  const line = await ui.find({ type: 'Text', text: /1 answer undelivered for 5\+ min \(Q1\): is coord running\?/ })
+  const line = await ui.find({ type: 'Text', text: /2 answers undelivered for 5\+ min \(Q1, Q3\): is coord running\?/ })
   expect(line).toBeDefined()
   await ui.unmount()
 })
@@ -846,6 +847,62 @@ test('a reply read from a ticket names the ticket as where it was written', asyn
   expect(writerNote({ ...line, via: 'ticket' })).toBe(' (answered on ticket PROJ-12 (bob))')
   expect(writerNote({ ...line, via: 'chat' })).toBe(' (answered in the chat of ticket PROJ-12 (bob))')
   expect(writerNote(line)).toBe(' (answered from the board pane in ticket PROJ-12 (bob))')
+})
+
+const HEAD = 'a'.repeat(40)
+const HEAD_NOTE = `\nThe approved head: ${HEAD}. Compare it with the PR before arming, and with the head the arming names; if either differs, disarm and ask again.`
+
+// The session acts on what it reads: an answer from weside that read otherwise than a click would be
+// taken for something less than the owner's word.
+for (const cause of ['prod', 'window-go', 'access-click', 'merge-go'] as const) {
+  test(`an answer from weside reads as a click but for the place, the entry and the message (${cause})`, async ($, on) => {
+    const merge = cause === 'merge-go'
+    const q = (id: string) => ({ id, session: 'asker', cause, ask: 'Go?', recommendation: 'yes', ...(merge ? { pr_url: 'https://github.com/o/r/pull/5', one_way: 'money', head: HEAD } : {}) })
+    const { clock, h } = await coordinator($, on, { board: boardOf({ owner_queue: [q('Q1'), q('Q2')] }) })
+    const head = merge ? { head: HEAD } : {}
+    await h.click({ id: 'Q1', answer: 'accept', ts: iso(T0 + 1_000), session: 'foxy', ...head })
+    await h.click({ id: 'Q2', answer: 'accept', ts: iso(T0 + 1_000), session: null, via: 'weside', entry_id: 'e-9', quote: 'after lunch', answered_at: iso(T0 - 86_400_000), ...head })
+    await clock.advance(3_000)
+    const [click, app] = h.sent.map(s => s.text)
+    expect(click).toContain(merge ? "Q1: the owner's go on" : 'Q1: proposal accepted')
+    expect(click!.endsWith(HEAD_NOTE)).toBe(merge)
+    expect(app).toBe(
+      click!
+        .replaceAll('Q1', 'Q2')
+        .replace('answered from the board pane in foxy', 'answered in weside, entry e-9')
+        .replace(HEAD_NOTE, '') +
+        '\nThe owner\'s words: "after lunch"' +
+        (merge ? HEAD_NOTE : '\nAn entry id you have seen before is a repetition, not a new go.'),
+    )
+  })
+}
+
+// The board's own texts replace the defaults without a diff in the repo: the head must not go with them.
+test('the approved head stands in the delivered text whatever answer_prompts says, and comes from the line alone', async ($, on) => {
+  const q = (id: string) => ({ id, session: 'asker', cause: 'merge-go', pr_url: 'https://github.com/o/r/pull/5', one_way: 'money', head: 'b'.repeat(40) })
+  const board = boardOf({ owner_queue: [q('Q1'), q('Q2')], answer_prompts: { accept_hand: '{id}: go', deny: '{id}: no' } })
+  const { clock, h } = await coordinator($, on, { board })
+  await h.click({ id: 'Q1', answer: 'accept', ts: iso(T0 + 1_000), session: 'foxy', head: HEAD })
+  await h.click({ id: 'Q2', answer: 'deny', ts: iso(T0 + 1_000), session: 'foxy' })
+  await clock.advance(3_000)
+  const note = '(answered from the board pane in foxy)'
+  expect(h.sent.map(s => s.text)).toEqual([`Q1: go ${note}${HEAD_NOTE}`, `Q2: no ${note}`])
+  expect(h.submitted).toEqual(h.sent.map(s => s.text))
+})
+
+test('a yes on a moved head tells the asker to ask again and leaves the question open; one on a merged PR does not', async ($, on) => {
+  const { clock, h } = await coordinator($, on)
+  const pr = 'https://github.com/o/r/pull/5'
+  await h.click({ id: 'Q1', answer: 'stale_head', ts: iso(T0 + 1_000), session: 'foxy', pr, head: HEAD, head_now: 'b'.repeat(40) })
+  await h.click({ id: 'Q2', answer: 'pr_merged', ts: iso(T0 + 1_000), session: 'foxy', pr, detail: 'already_merged', head: HEAD })
+  await clock.advance(3_000)
+  const [stale, merged] = h.sent.map(s => s.text)
+  expect(stale).toBe(`Q1: the owner said yes, but ${pr} has changed since the question was asked, so the yes does not count. Ask again for its new head. (answered from the board pane in foxy)`)
+  expect(merged).toBe(`Q2: the PR was merged by hand; the question is settled (${pr}) (answered from the board pane in foxy)`)
+  // stale_head closes nothing: the next line on the id is carried
+  await h.click({ id: 'Q1', answer: 'deny', ts: iso(T0 + 4_000), session: 'foxy' })
+  await clock.advance(3_000)
+  expect(h.sent).toHaveLength(3)
 })
 
 test('a one-way Go tells coordinator and asker the asking session arms on the go, never "proposal accepted"', async ($, on) => {

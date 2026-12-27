@@ -12,6 +12,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import answer
 
 
+@pytest.fixture
+def path(tmp_path):
+    """The answers file beside a board that holds the questions the presses name."""
+    queue = [{"id": f"Q{n}", "session": "asker"} for n in range(1, 8)]
+    (tmp_path / "board.json").write_text(json.dumps({"owner_queue": queue}))
+    return tmp_path / "board-answers.jsonl"
+
+
 def test_append_keeps_what_the_file_holds(tmp_path):
     path = tmp_path / "we-state" / "board-answers.jsonl"
     answer.append(str(path), "Q1", "accept", "2026-10-30T18:12:00.000Z", "Orchestrator")
@@ -35,8 +43,7 @@ def test_an_unknown_answer_writes_nothing(tmp_path):
     assert not path.exists()
 
 
-def test_main_takes_the_session_as_optional_last_argument(tmp_path):
-    path = tmp_path / "a.jsonl"
+def test_main_takes_the_session_as_optional_last_argument(path):
     assert answer.main(["answer.py", str(path), "Q2", "followup", "t"]) == 0
     assert json.loads(path.read_text())["session"] is None
     assert answer.main(["answer.py", str(path)]) == 2
@@ -52,8 +59,7 @@ def test_deny_and_read_are_answers_too(tmp_path):
     ]
 
 
-def test_update_is_an_answer(tmp_path):
-    path = tmp_path / "board-answers.jsonl"
+def test_update_is_an_answer(path):
     assert answer.main(["answer.py", str(path), "Q4", "update", "t", "lead"]) == 0
     assert json.loads(path.read_text()) == {
         "id": "Q4",
@@ -74,8 +80,7 @@ def test_refresh_writes_a_rebuild_line_for_the_coordinator(tmp_path):
     }
 
 
-def test_a_pane_line_carries_no_via_and_the_command_line_refuses_one(tmp_path, capsys):
-    path = tmp_path / "board-answers.jsonl"
+def test_a_pane_line_carries_no_via_and_the_command_line_refuses_one(path, capsys):
     assert answer.main(["answer.py", str(path), "Q1", "accept", "t", "lead", "--via", "chat"]) == 2
     assert "board.py answer" in capsys.readouterr().err
     assert not path.exists()
@@ -108,11 +113,10 @@ def test_append_takes_via_and_quote_from_board_py(tmp_path):
     ],
 )
 def test_a_press_on_a_merge_closed_question_writes_nothing_and_names_why(
-    tmp_path, capsys, closer, note
+    path, capsys, closer, note
 ):
     """Red arm (24.11.): a press on a card close-merged closed after the render was appended and
     lost silently; now the pane gets exit 4 and the note to show."""
-    path = tmp_path / "board-answers.jsonl"
     answer.append(str(path), "Q7", closer, "2026-11-24T21:06:08Z", "close-merged")
     before = path.read_text()
     assert (
@@ -131,11 +135,11 @@ def test_the_pane_cannot_write_close_merged_kinds(tmp_path):
 
 
 @pytest.mark.parametrize("closer", ["accept", "deny", "withdraw"])
-def test_a_press_after_an_earlier_answer_is_still_written(tmp_path, closer):
-    """board.py reads it as a duplicate; a repeated Accept retries a failed go comment."""
-    path = tmp_path / "board-answers.jsonl"
+def test_a_press_after_an_earlier_answer_is_a_recorded_duplicate(path, closer):
+    """As in `board.py answer`; a repeated Accept retries a failed go comment."""
     answer.append(str(path), "Q7", closer, "2026-11-24T21:06:08Z", "foxy")
-    assert (
-        answer.main(["answer.py", str(path), "Q7", "accept", "2026-11-24T21:07:00Z", "foxy"]) == 0
-    )
-    assert len(path.read_text().splitlines()) == 2
+    press = ["answer.py", str(path), "Q7", "accept", "2026-11-24T21:07:00Z", "foxy"]
+    assert answer.main(press) == 0
+    assert [json.loads(x)["answer"] for x in path.read_text().splitlines()] == [closer]
+    [dup] = (path.parent / "board-questions.jsonl").read_text().splitlines()
+    assert json.loads(dup)["outcome"] == "duplicate-answer"

@@ -87,6 +87,8 @@ export type BoardQueueItem = {
   // The open PR a merge question is about, and its one-way class: Accept reads Go beside the link.
   pr_url?: string | null
   one_way?: string | null
+  // The PR's 40-hex head when the question was asked: the one an Accept approves.
+  head?: string | null
   // `task` (`board.py ask --kind task`): the pane offers Taken instead of Accept.
   kind?: string | null
   // Where the ask's fact comes from (`--source`), shown under the ask.
@@ -256,8 +258,9 @@ export type BoardView = {
 // Withdraw (a question sent to another human) on a question, of Read on a news item, or Refresh's
 // request to the coordinator to rebuild the board (`rebuild`, id `rebuild`), or `board.py close-merged`'s
 // close of a merge-go question whose PR merged (`pr_merged`, the owner's hand merge) or closed (`pr_closed`).
-export type BoardAnswerKind = 'accept' | 'deny' | 'followup' | 'update' | 'withdraw' | 'read' | 'rebuild' | 'pr_merged' | 'pr_closed'
+export type BoardAnswerKind = 'accept' | 'deny' | 'followup' | 'update' | 'withdraw' | 'read' | 'rebuild' | 'pr_merged' | 'pr_closed' | 'stale_head'
 // The answers the deliverer carries; Read only appends its line.
+// `stale_head` is an Accept whose PR had another head than the question (answer.py `apply`): it closes nothing.
 export type BoardDeliveredKind = Exclude<BoardAnswerKind, 'read'>
 // The texts a delivery sends, each overridable by the board's `answer_prompts`: one per delivered kind
 // for the orchestrator (and the asker), `update_asker`, what Update asks of the asking session, and the
@@ -273,7 +276,8 @@ export type BoardAnswer = {
   answer: BoardAnswerKind
   ts: string
   session?: string | null
-  // `chat` for a line `board.py answer` wrote back from a chat; a pane press has none. Older hand
+  // `chat` for a line `board.py answer` wrote back from a chat, `ticket` for a reply read there, `weside`
+  // for an answer given in weside; a pane press has none. Older hand
   // lines may carry free text here.
   via?: string | null
   // The owner's own words, when `board.py answer --quote` gave them.

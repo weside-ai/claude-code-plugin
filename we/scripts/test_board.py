@@ -70,6 +70,22 @@ class TestAnswer:
         assert line["ts"].endswith("Z") and len(line["ts"]) == len("2026-11-03T16:00:00.000Z")
         assert json.loads(capsys.readouterr().out) == line
 
+    def test_board_py_answer_writes_no_line_of_its_own(self, state_dir, monkeypatch):
+        """board.py carries no risk rule because answer.py `apply` decides and writes: with `apply`
+        taken away, nothing reaches the log."""
+        module, seen = board._answer_module(), []
+        module.apply = lambda _state, qid, kind, *_a, **_k: (
+            seen.append((qid, kind))
+            or {
+                "outcome": "applied",
+                "line": {"id": qid},
+            }
+        )
+        monkeypatch.setattr(board, "_answer_module", lambda: module)
+        assert run(state_dir, "answer", "Q1", "accept", "--session", "c", "--via", "chat") == 0
+        assert seen == [("Q1", "accept")]
+        assert lines(state_dir) == []
+
     def test_the_line_quotes_the_question_and_its_recommendation(self, state_dir):
         assert run(state_dir, "answer", "Q1", "accept", "--session", "c", "--via", "chat") == 0
         assert run(state_dir, "answer", "N1", "followup", "--session", "c", "--via", "chat") == 0
@@ -1254,6 +1270,40 @@ class TestOneWayGo:
             if x.get("outcome") == "go-comment"
         ]
         assert [x["ok"] for x in logged] == [False, True]
+
+    @pytest.mark.parametrize(
+        "pr_state, head, wrote, status",
+        [
+            ("OPEN", HEAD_B, "stale_head", "open"),
+            ("MERGED", HEAD_B, "pr_merged", "answered: pr_merged"),
+        ],
+    )
+    def test_a_yes_in_the_chat_that_does_not_count_says_so(
+        self, crewless, merge_gh, capsys, pr_state, head, wrote, status
+    ):
+        qid = self.ask_with_finding(crewless, capsys)
+        merge_gh(pr_state, head=head)
+        argv = ("answer", qid, "accept", "--session", "foxy", "--via", "chat")
+        assert go(crewless, *argv) == 0
+        out = capsys.readouterr()
+        assert json.loads(out.out)["answer"] == wrote
+        assert (HEAD_B in out.err) == (wrote == "stale_head")
+        assert self.comments(crewless) == []
+        go(crewless, "show", qid)
+        assert json.loads(capsys.readouterr().out)["status"] == status
+
+    @pytest.mark.parametrize("cause", ["prod", "window-go", "merge-go"])
+    def test_an_answer_from_weside_gives_the_status_of_a_click(self, crewless, capsys, cause):
+        def status(**how):
+            item = {"id": "Q7", "session": "asker", "cause": cause, "pr_url": PR_URL}
+            (crewless / "board.json").write_text(json.dumps({"owner_queue": [item]}))
+            (crewless / "board-answers.jsonl").unlink(missing_ok=True)
+            state = board.StateDir(crewless / "board.json")
+            board._answer_module().apply(state, "Q7", "accept", None, **how)
+            go(crewless, "show", "Q7")
+            return json.loads(capsys.readouterr().out)["status"]
+
+        assert status(via="weside", entry_id="e1") == status() == "answered: accept"
 
     @pytest.mark.parametrize("kind", ["deny", "accept"])
     def test_no_comment_without_a_finding_or_on_a_deny(self, crewless, capsys, kind):

@@ -81,6 +81,7 @@ const ANSWER: Record<BoardAnswerKind, { label: string; color: string }> = {
   rebuild: { label: 'rebuild asked', color: 'inactive' },
   pr_merged: { label: 'PR merged', color: 'success' },
   pr_closed: { label: 'PR closed', color: 'inactive' },
+  stale_head: { label: 'PR has changed, will be asked again', color: 'warning' },
 }
 
 const NEWS: Record<BoardNewsKind, { glyph: string; color: string }> = {
@@ -201,13 +202,13 @@ async function answerQuestion($: $, file: string, id: string, answer: BoardAnswe
     const ts = new Date(await $.clock.now()).toISOString()
     const run = await $.process.run(
       ['python3', '-I', `${$.plugin.root}/hooks/board/answer.py`, path, id, answer, ts, ...(me ? [me] : [])],
-      // Longer than answer.py's own wait on the go comment (GH_TIMEOUT_S): a kill mid-post would
-      // toast a saved answer as lost and could post the comment twice.
-      { timeoutMs: 45_000 },
+      // Longer than answer.py's own waits (the PR's head and the go comment, GH_TIMEOUT_S each, and the
+      // board's lock): a kill mid-post would toast a saved answer as lost and could post the comment twice.
+      { timeoutMs: 80_000 },
     )
     // Exit 3: the line is saved, but the go comment a skipped Codex finding needs failed to post (answer.py).
     if (run.exitCode === 3) $.ui.toast(`board: ${run.stderr.trim() || `${id}: the go comment on the PR failed`}`)
-    // Exit 4: an earlier line closed the question (a hand merge the card did not show yet); nothing written.
+    // Exit 4: the press did not count (the question was settled before, or its PR has changed); the note says why.
     else if (run.exitCode === 4) $.ui.toast(`board: ${run.stderr.trim() || `${id} is already settled`}`)
     else if (run.exitCode !== 0) throw new Error(run.stderr.trim() || `answer.py exit ${run.exitCode}`)
     await loadAnswers($, file, true)
