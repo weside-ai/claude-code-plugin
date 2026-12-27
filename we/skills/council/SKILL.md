@@ -23,11 +23,11 @@ Wanted stop: the synthesis. Every other status note goes with the next tool call
 - **Question.** None given: ask for one.
 - **Seats**, three to five; the whole crew only on the user's word. Start from `--council=`, else
   `.weside/config.json` `council.default`, else `product_owner`, `architect`, `scrum_master`. Without
-  `--council=`, swap or add a role whose field the question touches and say so. Fewer than two seats: ask for more.
+  `--council=`, swap or add a role whose field the question touches. Fewer than three left after the helper, for
+  whatever reason, `--council=` included: fill up to three with such a role, through the helper too.
 - **Decider**, one person: the owner of the question's field where the crew has one and that session
   runs, else the user. Never an agent, never you.
-- `orchestrator` is you: drop it unless `--council=` names it, and fill up to three seats with a role the
-  question touches.
+- `orchestrator` is you: drop it unless `--council=` names it.
 - Resolve the roles with the helper, one per line on stdin, never inside the command (a role is user text):
 
   ```bash
@@ -40,7 +40,8 @@ Wanted stop: the synthesis. Every other status note goes with the next tool call
   Per role it prints `name`, `shell`, `skip_reason`, `companion`, `card`, `lens_source`, `lens_line`.
   `shell: skip` is not seated; name it with its `skip_reason`. Lens lines go into a brief verbatim
   from here, never from the crew file; `lens_source: table` means the row in the brief's § Lens lines.
-- Tell the user question, seats and decider in one line, and go on.
+- Tell the user question, seats (with each role you swapped, added or filled up) and decider in one
+  line, and go on.
 
 ## 2. Who sits
 
@@ -101,5 +102,6 @@ notes from `weside-members.md`.
 ## 7. Teardown
 
 Also on a failure path: `TaskStop` every agent seat by name (one that already ended is fine), because
-a leftover agent holds its name for the next council. Session seats keep running; send each the
+a leftover agent holds its name for the next council. In tmux, kill an idle pane an agent seat left
+(`tmux list-panes -a`), never your own. Session seats keep running; send each the
 result in one line.

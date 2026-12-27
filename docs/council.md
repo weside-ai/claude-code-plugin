@@ -28,7 +28,8 @@ its lens from the member's `title`, else the role name; `we/scripts/council_lens
 ## Rosters
 
 `/we:setup` writes the roster into `.weside/config.json` under `council.default`; the lead may swap or
-add a role whose field the question touches. `--council=role,role` fixes it for one call. The whole crew
+add a role whose field the question touches. `--council=role,role` sets it for one call.
+With fewer than three seats the lead fills up to three and names the added role at the start. The whole crew
 sits only when you say so.
 
 ## Seats from the crew

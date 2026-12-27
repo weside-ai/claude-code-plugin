@@ -33,8 +33,8 @@ echo. A flaw the source already names about itself counts only if you add someth
 The lead may come back once with another seat's opposing passage; otherwise you are done.
 ```
 
-The skeptic's lens line: `Lens: you are outside this crew and owe it nothing. Attack the thesis,
-recompute the numbers, name what is missing and what would prove the idea wrong.`
+The skeptic's lens line: `Lens: outside this crew, owes it nothing; answers for whether the thesis
+holds, the numbers add up, what is missing, and what would prove the idea wrong.`
 
 ## Lens lines
 
