@@ -35,8 +35,9 @@ Usage:
   crew.py human [--from DIR]                this session's human (``current_human``):
                                             "<slug>\t<name>\t<runs, comma-separated>", exit 1 when
                                             the crew cannot tell (the reason on stderr)
-  crew.py deliverer [--from DIR]            the name of the session that delivers the board's answers
-                                            on this machine (``deliverer``), exit 1 when none
+  crew.py deliverer [--from DIR]            the sessions that deliver the board's answers on this
+                                            machine, one name per line in the order they step in
+                                            (``deliverers``), exit 1 when none
   crew.py name ROLE [--from DIR]            the display name of ROLE (a role key or a member slug)
                                             for this session's human (``display_name``)
   crew.py zone [--from DIR] [--system]      the time zone calendar dates are written in
@@ -1555,27 +1556,29 @@ def deciding_human(crew: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     return slug, every[slug]
 
 
-def deliverer(crew: dict[str, Any], env: Any = None) -> str | None:
-    """The session that delivers the board's answers on this machine (``hooks/board/deliver.ts``):
-    the coordinator when this session's human runs it (or the crew cannot tell the human), else
-    the first role key, then member, this human runs; its name for this human. None unbound."""
+def deliverers(crew: dict[str, Any], env: Any = None) -> list[str]:
+    """The sessions that deliver the board's answers on this machine, in the order they step in
+    (``hooks/board/lease.ts``), each by its name for this human and once: the coordinator, then the
+    members in file order. In a crew of several humans only what this human runs: the coordinator
+    where it is among them (or the crew cannot tell the human), then the role keys, then the
+    members. Empty unbound."""
     try:
         found = current_human(crew, env)
     except CrewError:
         found = None
-    mine = found[1]["runs"] if found and several_humans(crew) else ["coordinator"]
-    order = (
-        ["coordinator"]
-        if "coordinator" in mine
-        else [r for r in ROLE_KEYS if r in mine] + [r for r in mine if r not in ROLE_KEYS]
-    )
-    for role in order:
-        if role == MASTERS:
-            continue
-        name = display_name(crew, role, found[0] if found else None)
-        if name:
-            return name
-    return None
+    if several_humans(crew):
+        mine = found[1]["runs"] if found else ["coordinator"]
+        order = [r for r in ("coordinator", *ROLE_KEYS) if r in mine]
+        order += [r for r in mine if r != MASTERS]
+    else:
+        order = ["coordinator", *members(crew)] if holder(crew, "coordinator") else []
+    names = [display_name(crew, role, found[0] if found else None) for role in order]
+    return list(dict.fromkeys(name for name in names if name))
+
+
+def deliverer(crew: dict[str, Any], env: Any = None) -> str | None:
+    """The session that delivers while nobody has to step in (``deliverers``); None unbound."""
+    return next(iter(deliverers(crew, env)), None)
 
 
 def holder(crew: dict[str, Any], role: str) -> dict[str, Any] | None:
@@ -2065,11 +2068,11 @@ def _name_cli(argv: list[str], _crew_path: Path, crew: dict[str, Any]) -> int:
 
 
 def _deliverer_cli(_argv: list[str], _crew_path: Path, crew: dict[str, Any]) -> int:
-    name = deliverer(crew)
-    if not name:
+    names = deliverers(crew)
+    if not names:
         print("crew: no role on this machine delivers the board's answers", file=sys.stderr)
         return 1
-    print(name)
+    print("\n".join(names))
     return 0
 
 

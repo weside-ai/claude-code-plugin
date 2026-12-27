@@ -209,7 +209,7 @@ this host (`scripts/command_center/crewd.py probe`). `we-crewd` serves the same 
 flow page read-only, for a browser or a phone behind the network's own gate; its docstring owns the
 bind rule, the field allowlist, the redaction and the headers, and a launcher of the host starts it
 with `crewd.py serve --bind "$(crewd.py pod-ip)"`. Until `/board` runs in a session the pane polls
-nothing; the deliverer (§ Answers) checks the board file every three seconds in every session, pane or not, and acts only in the orchestrator's. Once open, the pane checks the file's modification time every three seconds and re-reads it
+nothing; the deliverer (§ Answers) checks the board file every three seconds in every session, pane or not, and acts only in the one that holds the mark (§ Who delivers). Once open, the pane checks the file's modification time every three seconds and re-reads it
 when it moved; every minute it re-reads the file and the live column whatever happened.
 
 The option `boardAutoOpen` (`/plugin` → we → Configure) opens it at session start: `off` (default),
@@ -365,12 +365,9 @@ ticket and say so in one comment there`. **Read** sends nothing: the item leaves
 ### Delivery
 
 The pane sends nothing itself. Questions are posted by their asker; the coordinator delivers and
-tidies, it is no post office. One deliverer carries every answer line: the board module in the
-orchestrator's session, the one whose name equals `updated_by`, or, while that field is empty (a
-`board.py` write never sets it), the crew's coordinator (`roles.coordinator` in the crew file of the
-session's repo, read once at session start, and only when the board is that crew's `board.file`); found by matching its session id against
-`claude agents --json`. It runs from session start, pane open or not, every three seconds, and at
-once after a press in that session. The pane says it in red above the queue when neither names a
+tidies, it is no post office. One deliverer at a time carries every answer line: the board module in
+the coordinator's session, or in its deputy's while the coordinator is gone (§ Who delivers). It runs
+from session start, pane open or not, every three seconds, and at once after a press in that session. The pane says it in red above the queue when neither names a
 coordinator, when a press (a line without `via`, or one from weside) has had no verdict from any recipient for five
 minutes, and as `delivery broken since <time> (<reason>)` from the second delivery in a row that
 failed (`owner` copies aside); the event poller pushes that once per outage (`delivery_broken`). Per line it writes one row per recipient to
@@ -428,6 +425,35 @@ than that; older lines, hand-written ones included, are never sent. Lines with a
 five (older hand-written lines with `decided` or a sentence) are read without error and never sent;
 the pane shows the last known answer instead. A failed ledger write is logged and the line is
 carried again on the next pass.
+
+### Who delivers
+
+The coordinator is the session whose name equals `updated_by`, or, while that field is empty (a
+`board.py` write never sets it), the first name `crew.py deliverer` prints. That command lists the
+sessions that may deliver on this machine in the order they step in: the coordinator, then the crew's
+other members in file order; in a crew of several humans only what this human runs. Each session reads
+the list once at its start, only for the crew's own `board.file`, and finds its own name by matching
+its session id against `claude agents --json`. A board without a crew has one deliverer.
+
+The mark says whose turn it is: `<stem>-deliverer.json` beside the board, `{"holder": "<session id>",
+"since", "expires"}`, good for 60 s and renewed every 20 s, written under the board's lock
+(`deliveries.py mark`). Only its holder sends.
+
+| What happens | Who delivers |
+|---|---|
+| the coordinator runs | the coordinator, which takes the mark as soon as it is free |
+| the coordinator is gone, or hangs without renewing | the first deputy that runs, within two minutes: each place in the list waits five seconds longer for the expired mark |
+| a session cannot send (a background job has no `$.session.send`) | the next one: that session hands the mark back, writes no refusal and takes no turn again until it restarts |
+| a deputy has held the mark for ten minutes | the coordinator if it runs, else a deputy takes a new turn |
+
+A deputy carries a line once it is ten seconds old. The coordinator's own copy travels from it as a
+message; while the coordinator is not reachable that copy stays owed (`coordinator not running`), and
+the coordinator carries it once it is back.
+
+Before each send the holder reads the mark and the ledger again: a session that lost its turn meanwhile
+sends nothing, and a key with a verdict is not sent twice. A deliverer that dies between a send and its
+ledger row leaves one answer the next holder sends again; the text says how to tell (§ Where an answer
+takes effect).
 
 ### Answers given in a chat
 

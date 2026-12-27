@@ -1,10 +1,13 @@
 // Delivery of the board's answers (docs/board.md § Answers), the pure half: which answer lines still
 // owe whom a message, how the ledger folds, which notice means a hold. register.tsx wires the events.
 //
-// One deliverer, in the coordinator's session (its live name is the board's `updated_by`, while that is
-// empty the session `crew.py deliverer` names for this machine: the coordinator, or on a machine of a
-// crew with several humans that runs none, the first role its human runs), carries
-// each answer line to up to three recipients and writes one ledger row per recipient:
+// One deliverer at a time, the session that holds the mark (lease.ts): the coordinator (its live name is
+// the board's `updated_by`, while that is empty the first name `crew.py deliverer` prints for this
+// machine), and while it is gone or cannot send the next companion session of that list, its deputy. It
+// carries each answer line to up to three recipients and writes one ledger row per recipient; before each
+// send it reads mark and ledger again. What goes to the deliverer's own session is a prompt, what goes to
+// another a message, whatever the role: from a deputy the coordinator's copy travels by `$.session.send`,
+// and one it does not take stays owed (`coordinator not running`) until the coordinator is back.
 //   coordinator  `$.prompt.submit` as the person; delivered once its user row is stored. No row after 30 s idle since the submit: submit once more,
 //                row `resubmitted`; still none: `delivered: false`. A turn that ends meanwhile is no
 //                miss: the prompt may wait in the queue behind it, and a resubmit then lands twice.
@@ -290,14 +293,20 @@ export const writerNote = (line: AnswerLine) =>
 // "proposal accepted", which a coordinator would read as a go to merge or to do the task.
 const kindOf = (line: AnswerLine, accept?: AcceptAs): BoardPromptKind => (line.answer === 'accept' && accept ? accept.as : line.answer)
 
+// `pr_merged` says "merged by hand", the owner's yes; a yes that came after the merge has its own sentence.
+const sentenceOf = (kind: BoardPromptKind, line: AnswerLine, prompts: Prompts, accept?: AcceptAs) =>
+  line.detail === 'already_merged'
+    ? `${line.id}: the PR is already merged; the question is settled, nothing to arm or ask again.${line.pr ? ` (${line.pr})` : ''}`
+    : answerPrompt(kind, line.id, prompts, accept?.pr ?? line.pr)
+
 // The prompt the coordinator receives: today's text per kind, the owner's words when the owner gave them.
 export const coordinatorText = (line: AnswerLine, prompts: Prompts, accept?: AcceptAs) =>
-  `${answerPrompt(kindOf(line, accept), line.id, prompts, accept?.pr ?? line.pr)}${writerNote(line)}${quoteOf(line)}`
+  `${sentenceOf(kindOf(line, accept), line, prompts, accept)}${writerNote(line)}${quoteOf(line)}`
 
 // The peer message to the asker: the same answer; for Update, the request to check the question.
 const askerKind = (line: AnswerLine, accept?: AcceptAs): BoardPromptKind => (line.answer === 'update' ? 'update_asker' : kindOf(line, accept))
 export const askerText = (line: AnswerLine, prompts: Prompts, accept?: AcceptAs) =>
-  `${answerPrompt(askerKind(line, accept), line.id, prompts, accept?.pr ?? line.pr)}${writerNote(line)}${quoteOf(line)}`
+  `${sentenceOf(askerKind(line, accept), line, prompts, accept)}${writerNote(line)}${quoteOf(line)}`
 
 // The peer message to a gone asker's starter: the asker's text, marked as such.
 export const starterText = (line: AnswerLine, asker: string, prompts: Prompts, accept?: AcceptAs) =>
@@ -317,9 +326,15 @@ const oneLine = (reason: string) => reason.replace(/\s+/g, ' ').trim()
 export const routeText = (line: AnswerLine, asker: string, reason: string) =>
   `${line.id}: the owner's answer (${line.answer}) did not reach ${asker} (${oneLine(reason)}); wake that session or route the answer`
 
-// The text a coordinator-side delivery submits: the answer itself, or the routing line.
-export const promptTextOf = (d: Delivery, prompts: Prompts) =>
-  d.role === 'route'
+// The text of one delivery, by its recipient's role; to the coordinator the answer itself, or the routing line.
+export const textOf = (d: Delivery, prompts: Prompts) =>
+  d.role === 'asker'
+    ? askerText(d.line, prompts, d.accept)
+    : d.role === 'starter'
+    ? starterText(d.line, d.asker ?? '?', prompts, d.accept)
+    : d.role === 'owner'
+    ? ownerText(d.line, prompts, d.accept)
+    : d.role === 'route'
     ? d.about?.delivered
       ? followupRouteText(d.line, d.about.to, prompts, d.window)
       : routeText(d.line, d.about?.to ?? '?', d.about?.reason ?? 'not delivered')
@@ -494,7 +509,7 @@ export const deliveryLine = (
   const withCoordinator = (reason: string | undefined) => ({ text: `not delivered, with ${coordinator ?? 'the orchestrator'} (${shortReason(reason)})`, isDelivered: false })
   if (asker && !asker.delivered && isFinal(asker) && starter?.delivered) return { text: `→ delivered to ${starter.to} ${hhmm(starter.ts)} (${asker.to} gone)`, isDelivered: true }
   if (asker && !asker.delivered && isFinal(asker)) return withCoordinator(starter && isFinal(starter) ? starter.reason : asker.reason)
-  if (own && !own.delivered && own.reason === NOT_RUNNING) return withCoordinator('not running')
+  if (own && !own.delivered && own.reason === NOT_RUNNING && !asker?.delivered) return withCoordinator('not running')
   if (own && !own.delivered && isFinal(own)) return withCoordinator(own.reason)
   const reached = asker?.delivered ? asker : own?.delivered ? own : undefined
   return reached ? { text: `→ delivered to ${reached.to} ${hhmm(reached.ts)}`, isDelivered: true } : undefined

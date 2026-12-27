@@ -3,6 +3,7 @@ import type { TestBody } from 'claude-code/testing'
 
 import { answerLines, askerName, askerText, brokenDelivery, BUSY_MAX_MS, deliveryLine, isFinal, keyOf, ledgerState, markerRows, noticeMatches, rebuildWaits, transcriptVerdict, versionAtLeast, writerNote } from './deliver'
 import type { Awaiting } from './deliver'
+import { markOf, nextStep } from './lease'
 
 type T$ = Parameters<TestBody>[0]
 type TOn = Parameters<TestBody>[1]
@@ -32,6 +33,8 @@ const RUN = (stdout: string, exitCode = 0, stderr = '') => ({
 
 type Opts = {
   self: { sessionId: string; name: string }
+  // The mock clock's time, for the mark.
+  now: () => number
   live?: { name: string; sessionId: string; pid: number | null; status: string }[]
   board?: string
   answers?: string
@@ -64,6 +67,7 @@ function home($: T$, on: TOn, o: Opts) {
   const boardPath = o.crew?.board ?? BOARD_PATH
   const ANSWERS = boardPath.replace(/\.json$/, '-answers.jsonl')
   const LEDGER = boardPath.replace(/\.json$/, '-deliveries.jsonl')
+  const MARK = boardPath.replace(/\.json$/, '-deliverer.json')
   const files = new Map<string, string>([[boardPath, o.board ?? boardOf()]])
   if (o.answers !== undefined) files.set(ANSWERS, o.answers)
   if (o.ledger !== undefined) files.set(LEDGER, o.ledger)
@@ -103,6 +107,20 @@ function home($: T$, on: TOn, o: Opts) {
       const [path, id, answer, ts, session] = e.argv.slice(3)
       files.set(path!, `${files.get(path!) ?? ''}${JSON.stringify({ id, answer, ts, session: session ?? null })}\n`)
       touch(path!)
+      return RUN('')
+    }
+    if (script.endsWith('/deliveries.py') && e.argv[3] === 'mark') {
+      // deliveries.py `mark` (test_deliveries.py holds the real one to this): take unless another holds it
+      const [verb, path, holder] = e.argv.slice(4)
+      expect(path).toBe(boardPath)
+      const now = o.now()
+      const was = JSON.parse(files.get(MARK) ?? 'null') as { holder: string | null; since: string; expires: string } | null
+      const isMine = was?.holder === holder
+      if (verb === 'take' && was?.holder && !isMine && Date.parse(was.expires) > now) return RUN('', 3)
+      if (verb === 'drop' && !isMine) return RUN('', 3)
+      const at = new Date(now).toISOString()
+      const next = verb === 'drop' ? { holder: null, since: at, expires: at } : { holder, since: isMine ? was!.since : at, expires: new Date(now + 60_000).toISOString() }
+      files.set(MARK, JSON.stringify(next))
       return RUN('')
     }
     if (script.endsWith('/deliveries.py')) {
@@ -182,7 +200,7 @@ function home($: T$, on: TOn, o: Opts) {
   // A row the engine stores while our session.append hook is skipped (another plugin's hook ran first).
   const aside = (role: string, text: string) => transcript.push({ role, text, toolUses: [] })
   const rows = (id: string, role?: string) => ledger().filter(r => r.id === id && (!role || r.role === role))
-  return { files, submitted, sent, toasts, logs, ledger, rows, click, store, aside, answersPath: ANSWERS }
+  return { files, submitted, sent, toasts, logs, ledger, rows, click, store, aside, answersPath: ANSWERS, markPath: MARK }
 }
 
 const turn = async ($: T$, id: string) => {
@@ -198,7 +216,7 @@ const pane = ($: T$) =>
 test('a coordinator prompt that is never stored is submitted once more after 30 s idle (Q189)', async ($, on) => {
   const clock = mock.clock(on, { now: T0 })
   mock.store(on)
-  const h = home($, on, { self: { sessionId: 's-coord', name: 'coord' }, ledger: EPOCH, stores: (_text, n) => n > 1 })
+  const h = home($, on, { now: clock.now, self: { sessionId: 's-coord', name: 'coord' }, ledger: EPOCH, stores: (_text, n) => n > 1 })
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await $.command.run({ command: 'board', args: '', origin: { kind: 'composer' } } as never)
@@ -222,7 +240,7 @@ const NOTICE_TEXT =
 async function coordinator($: T$, on: TOn, o: Partial<Opts> = {}) {
   const clock = mock.clock(on, { now: T0 })
   mock.store(on)
-  const h = home($, on, { self: { sessionId: 's-coord', name: 'coord' }, ledger: EPOCH, ...o })
+  const h = home($, on, { now: clock.now, self: { sessionId: 's-coord', name: 'coord' }, ledger: EPOCH, ...o })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await clock.settle()
   return { clock, h }
@@ -556,7 +574,7 @@ test('a failed ledger write is logged and the line is carried again on the next 
 test('a pane in any other session appends the line and delivers nothing', async ($, on) => {
   const clock = mock.clock(on, { now: T0 })
   mock.store(on)
-  const h = home($, on, { self: { sessionId: 's-foxy', name: 'foxy' }, ledger: EPOCH })
+  const h = home($, on, { now: clock.now, self: { sessionId: 's-foxy', name: 'foxy' }, ledger: EPOCH })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await $.command.run({ command: 'board', args: '', origin: { kind: 'composer' } } as never)
   await clock.settle()
@@ -572,7 +590,7 @@ test('without a running coordinator a pane marks an answer a minute old, once', 
   const clock = mock.clock(on, { now: T0 })
   mock.store(on)
   const live = [{ name: 'foxy', sessionId: 's-foxy', pid: 3, status: 'idle' }]
-  const h = home($, on, { self: { sessionId: 's-foxy', name: 'foxy' }, ledger: EPOCH, live })
+  const h = home($, on, { now: clock.now, self: { sessionId: 's-foxy', name: 'foxy' }, ledger: EPOCH, live })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await $.command.run({ command: 'board', args: '', origin: { kind: 'composer' } } as never)
   await clock.settle()
@@ -669,6 +687,8 @@ test('deliveryLine: delivered to the asker, else to the coordinator; a refusal o
   expect(line(r('asker', 'asker', false, stopped))?.text).toBe('not delivered, with coord (gone)')
   expect(line(r('asker', 'asker', false, 'x'.repeat(60)))?.text).toBe(`not delivered, with coord (${'x'.repeat(39)}…)`)
   expect(line(r('coordinator', 'coord', false, 'coordinator not running', T0 + 60_000))?.text).toBe('not delivered, with coord (not running)')
+  // a deputy reached the asker while the coordinator was gone
+  expect(line(r('asker', 'asker', true), r('coordinator', 'coord', false, 'coordinator not running', T0 + 60_000))?.text).toBe('→ delivered to asker 16:00 UTC')
   expect(line(r('asker', 'asker', true), r('coordinator', 'coord', false, 'resubmitted'))?.text).toBe('→ delivered to asker 16:00 UTC')
   expect(line(r('coordinator', 'coord', false, 'not stored after a resubmit'))?.text).toBe('not delivered, with coord (not stored after a resubmit)')
 })
@@ -713,7 +733,7 @@ const acmeBoard = (extra: Record<string, unknown> = {}) =>
 async function crewSession($: T$, on: TOn, name: string, o: Partial<Opts>) {
   const clock = mock.clock(on, { now: T0 })
   mock.store(on)
-  const h = home($, on, { self: { sessionId: `s-${name}`, name }, ledger: EPOCH, ...o })
+  const h = home($, on, { now: clock.now, self: { sessionId: `s-${name}`, name }, ledger: EPOCH, ...o })
   await $.session.start({ cwd: '/work/acme', surface: 'terminal', isInteractive: true })
   await clock.settle()
   return { clock, h }
@@ -781,7 +801,7 @@ async function paneIn($: T$, on: TOn, o: Partial<Opts>) {
   const clock = mock.clock(on, { now: T0 })
   mock.store(on)
   const live = [{ name: 'foxy', sessionId: 's-foxy', pid: 3, status: 'idle' }]
-  const h = home($, on, { self: { sessionId: 's-foxy', name: 'foxy' }, ledger: EPOCH, live, ...o })
+  const h = home($, on, { now: clock.now, self: { sessionId: 's-foxy', name: 'foxy' }, ledger: EPOCH, live, ...o })
   await $.session.start({ cwd: '/work/acme', surface: 'terminal', isInteractive: true })
   await $.command.run({ command: 'board', args: '', origin: { kind: 'composer' } } as never)
   await clock.settle()
@@ -898,7 +918,7 @@ test('a yes on a moved head tells the asker to ask again and leaves the question
   await clock.advance(3_000)
   const [stale, merged] = h.sent.map(s => s.text)
   expect(stale).toBe(`Q1: the owner said yes, but ${pr} has changed since the question was asked, so the yes does not count. Ask again for its new head. (answered from the board pane in foxy)`)
-  expect(merged).toBe(`Q2: the PR was merged by hand; the question is settled (${pr}) (answered from the board pane in foxy)`)
+  expect(merged).toBe(`Q2: the PR is already merged; the question is settled, nothing to arm or ask again. (${pr}) (answered from the board pane in foxy)`)
   // stale_head closes nothing: the next line on the id is carried
   await h.click({ id: 'Q1', answer: 'deny', ts: iso(T0 + 4_000), session: 'foxy' })
   await clock.advance(3_000)
@@ -964,7 +984,7 @@ test('Refresh in the coordinator session submits the rebuild request there, once
 test('Refresh in another session appends the rebuild line; a second press waits while it is not stored', async ($, on) => {
   const clock = mock.clock(on, { now: T0 })
   mock.store(on)
-  const h = home($, on, { self: { sessionId: 's-foxy', name: 'foxy' }, ledger: EPOCH })
+  const h = home($, on, { now: clock.now, self: { sessionId: 's-foxy', name: 'foxy' }, ledger: EPOCH })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await $.command.run({ command: 'board', args: '', origin: { kind: 'composer' } } as never)
   await clock.settle()
@@ -1149,4 +1169,121 @@ test('a question close-merged closed on a hand merge reaches its asker with the 
   expect(lines.map(l => `${l.id} ${l.answer}`)).toEqual(['Q7 pr_merged', 'Q8 pr_closed'])
   expect(askerText(lines[0], undefined)).toBe(`Q7: the PR was merged by hand; the question is settled (${pr}) (closed by board.py close-merged)`)
   expect(askerText(lines[1], undefined)).toBe(`Q8: the PR was closed; the question is settled (${pr}) (closed by board.py close-merged)`)
+})
+
+// ── The mark (lease.ts): who delivers when the coordinator is gone, stalled or cannot send ──
+
+const markText = (holder: string | null, since: number, expires: number) => JSON.stringify({ holder, since: iso(since), expires: iso(expires) })
+const NO_SEND = 'we: $.session.send is not available in this mode: no session is bound in this process'
+const unreachable = (to: string) => ({ isDelivered: false as const, reason: `No agent named '${to}' is reachable.` })
+
+// Bea's session in a crew whose coordinator is Ada; `mark` is what the file holds when Bea starts.
+async function deputy($: T$, on: TOn, o: Partial<Opts> & { mark?: string }) {
+  const queue = [{ id: 'Q7', session: 'Tess', answer_to: 'asker' }, { id: 'Q8', session: 'Tess', answer_to: 'asker' }]
+  const s = await crewSession($, on, 'Bea', { crew: acmeCrew(), board: acmeBoard({ owner_queue: queue }), deliverer: 'Ada\nBea', ...o })
+  return s
+}
+
+test('nextStep: the coordinator first, each place five seconds later, a deputy ten minutes at most', () => {
+  const [ada, bea, cy] = [0, 1, 2].map(place => ({ id: `s-${place}`, place, unmarkedSince: T0 }))
+  const free = markOf(markText('s-0', T0 - 60_000, T0))
+  expect([ada, bea, cy].map(s => nextStep(free, s!, T0))).toEqual(['take', 'wait', 'wait'])
+  expect([bea, cy].map(s => nextStep(free, s!, T0 + 5_000))).toEqual(['take', 'wait'])
+  expect(nextStep(undefined, cy!, T0 + 10_000)).toBe('take')
+  // The last of a large crew is still inside the two minutes: one of the mark, one for the places.
+  expect(nextStep(free, { id: 's-40', place: 40, unmarkedSince: T0 }, T0 + 50_000)).toBe('take')
+  const bySecond = (since: number, expires: number) => markOf(markText('s-1', since, expires))
+  expect(nextStep(bySecond(T0, T0 + 60_000), bea!, T0 + 1_000)).toBe('deliver')
+  expect(nextStep(bySecond(T0, T0 + 60_000), bea!, T0 + 20_000)).toBe('take')
+  expect(nextStep(bySecond(T0, T0 + 660_000), bea!, T0 + 600_000)).toBe('giveBack')
+  expect(nextStep(markOf(markText('s-0', T0, T0 + 660_000)), ada!, T0 + 601_000)).toBe('deliver')
+  expect(nextStep(markOf('{"holder": "s-0", "expi'), ada!, T0)).toBe('take')
+})
+
+test('a gone coordinator: the deputy waits for the mark, delivers once within two minutes, and leaves the coordinator its copy', async ($, on) => {
+  const { clock, h } = await deputy($, on, { send: to => (to === 'Ada' ? unreachable('Ada') : { isDelivered: true }) })
+  h.files.set(h.markPath, markText('s-Ada', T0 - 300_000, T0 + 40_000))
+  await h.click({ id: 'Q7', answer: 'accept', ts: iso(T0 + 1_000), session: 'foxy' })
+  await h.click({ id: 'rebuild', answer: 'rebuild', ts: iso(T0 + 1_000), session: 'foxy' })
+  await clock.advance(39_000)
+  expect(h.sent).toEqual([])
+  await clock.advance(81_000)
+  expect(h.sent.filter(s => s.to === 'Tess')).toHaveLength(1)
+  expect(h.rows('Q7').map(r => [r.role, r.to, r.delivered])).toEqual([['asker', 'Tess', true]])
+  // No verdict on the coordinator's copy: it carries the line itself once it is back.
+  expect(h.rows('rebuild').map(r => r.reason)).toEqual(['coordinator not running'])
+  expect(h.submitted).toEqual([])
+})
+
+test('two deliverers, one mark: the one that did not get it sends nothing', async ($, on) => {
+  const { clock, h } = await deputy($, on, {})
+  h.files.set(h.markPath, markText('s-Cy', T0, T0 + 3_600_000))
+  await h.click({ id: 'Q7', answer: 'accept', ts: iso(T0 + 1_000), session: 'foxy' })
+  await clock.advance(180_000)
+  expect([h.sent, h.rows('Q7')]).toEqual([[], []])
+})
+
+// The holder lives but did not renew: a deputy took over between its last tick and its send.
+test('a holder that lost the mark between two sends does not send the second', async ($, on) => {
+  let files: Map<string, string> | undefined
+  let mark = ''
+  const { clock, h } = await crewSession($, on, 'Ada', {
+    crew: acmeCrew(),
+    board: acmeBoard({ owner_queue: ['Q7', 'Q8'].map(id => ({ id, session: 'Tess', answer_to: 'asker' })) }),
+    deliverer: 'Ada\nBea',
+    send: () => {
+      files!.set(mark, markText('s-Bea', T0, T0 + 3_600_000))
+      return { isDelivered: true }
+    },
+  })
+  files = h.files
+  mark = h.markPath
+  for (const id of ['Q7', 'Q8']) await h.click({ id, answer: 'accept', ts: iso(T0 + 1_000), session: 'foxy' })
+  await clock.advance(30_000)
+  expect(h.sent.map(s => s.text.slice(0, 2))).toEqual(['Q7'])
+  expect(h.rows('Q8')).toEqual([])
+})
+
+test('a line another deliverer wrote into the ledger meanwhile is not sent again', async ($, on) => {
+  const row = { id: 'Q8', answer_ts: iso(T0 + 1_000), to: 'Tess', role: 'asker', click_ts: iso(T0 + 1_000), ts: iso(T0 + 2_000), delivered: true }
+  let other = () => {}
+  const { clock, h } = await deputy($, on, {
+    send: () => {
+      other()
+      return { isDelivered: true }
+    },
+  })
+  const path = h.answersPath.replace('-answers', '-deliveries')
+  other = () => void h.files.set(path, `${h.files.get(path)}${JSON.stringify(row)}\n`)
+  for (const id of ['Q7', 'Q8']) await h.click({ id, answer: 'accept', ts: iso(T0 + 1_000), session: 'foxy' })
+  await clock.advance(30_000)
+  expect(h.sent.map(s => s.text.slice(0, 2))).toEqual(['Q7'])
+})
+
+// 21.12.: twelve answers were refused one by one because the session that delivers had no way to send.
+test('a session that cannot send gives the mark back, writes no refusal and stays out', async ($, on) => {
+  const { clock, h } = await crewSession($, on, 'Ada', {
+    crew: acmeCrew(),
+    board: acmeBoard({ owner_queue: [{ id: 'Q7', session: 'Tess', answer_to: 'asker' }] }),
+    deliverer: 'Ada\nBea',
+    send: () => ({ isDelivered: false, reason: NO_SEND }),
+  })
+  await h.click({ id: 'Q7', answer: 'accept', ts: iso(T0 + 1_000), session: 'foxy' })
+  await clock.advance(3_000)
+  expect(markOf(h.files.get(h.markPath))?.holder).toBeNull()
+  await clock.advance(120_000)
+  expect(h.sent).toHaveLength(1)
+  expect([h.rows('Q7'), h.submitted]).toEqual([[], []])
+  expect(markOf(h.files.get(h.markPath))?.holder).toBeNull()
+})
+
+test('a deputy that asked the question itself gets the answer as a prompt; a young line waits for the coordinator', async ($, on) => {
+  const { clock, h } = await deputy($, on, { board: acmeBoard({ owner_queue: [{ id: 'Q7', session: 'Bea', answer_to: 'asker' }] }) })
+  await clock.advance(9_000)
+  await h.click({ id: 'Q7', answer: 'accept', ts: iso(T0 + 9_000), session: 'foxy' })
+  await clock.advance(9_000)
+  expect(h.submitted).toEqual([])
+  await clock.advance(6_000)
+  expect(h.submitted).toEqual(['Q7: proposal accepted (answered from the board pane in foxy)'])
+  expect([h.sent, h.rows('Q7').map(r => [r.role, r.delivered])]).toEqual([[], [['asker', true]]])
 })

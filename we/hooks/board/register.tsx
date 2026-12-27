@@ -1,7 +1,7 @@
 // /board: a pane with the workspace board an orchestrator session keeps (~/.claude/we-state/board.json;
 // the crew's resolved board, else option boardFile), the live state of each session and a start-mode lamp. Never writes the board file; a
 // question's Accept, Deny, Follow-up or Update, and a news item's Read, append one line to the answers file beside it (<stem>-answers.jsonl).
-// In the orchestrator's own session the module is also the deliverer of those lines (deliver.ts), pane open or not.
+// In the orchestrator's own session, or a deputy's, the module is also the deliverer of those lines (deliver.ts, lease.ts), pane open or not.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, PluginOptions, Register, RenderChildren } from 'claude-code'
 
@@ -18,10 +18,11 @@ import {
 } from './board'
 import type { Lamp, Liveness, SessionGroup, StartMode } from './board'
 import {
-  NOTICE, REBUILD_ID, RESUBMITTED, STUCK_MS, answerLines, askerName, brokenDelivery, stuckAnswers, askerText, ownerText, starterText, deliveryLine, isMissed, keyOf, ledgerState, markerRows, noticeMatches, pendingLines, promptTextOf, rebuildWaits, rowOf,
+  NOTICE, NOT_RUNNING, REBUILD_ID, RESUBMITTED, STUCK_MS, answerLines, askerName, brokenDelivery, stuckAnswers, deliveryLine, isMissed, keyOf, ledgerState, markerRows, isFinal, noticeMatches, pendingLines, rebuildWaits, rowOf, textOf,
   storedHits, transcriptVerdict, versionAtLeast,
 } from './deliver'
 import type { Awaiting, Delivery, Ledger, Seen } from './deliver'
+import { DEPUTY_WAITS_MS, cannotSend, isHeldBy, markOf, markPathOf, nextStep } from './lease'
 import { buildWork, groupKeys, layoutWork, storiesInScope, storyKey, storyPhase, widthOf, workOf } from './work'
 import type { Part } from './work'
 import { matchesKey } from '../flow/phase'
@@ -275,14 +276,14 @@ async function limitsOnce($: $, force: boolean) {
 }
 
 // ── The deliverer (deliver.ts) ───────────────────────────────────────────────────────────────────
-// Runs in every session from session.start on the floor build and acts only in the one whose live
-// name is the board's `updated_by`, when that is empty the crew's coordinator (coordinatorFor). Its state
+// Runs in every session from session.start on the floor build and acts only in the one that holds the
+// mark (lease.ts): the coordinator (coordinatorFor), else one of the crew's other sessions. Its state
 // lives with the module: a restart forgets what waits, and the ledger names again what is still owed.
 const FLOOR = '2.1.312'
 // A session whose name the live column does not know is probed again at most this often.
 const NAME_PROBE_MS = 300_000
-
-type Prompts = Parameters<typeof askerText>[1]
+// How long a deputy leaves a coordinator that did not take its copy alone.
+const COPY_RETRY_MS = 60_000
 
 const delivery = {
   isOn: false,
@@ -294,6 +295,11 @@ const delivery = {
   // The main loop's turns: when the running one started, when the last one ended.
   runningSince: undefined as number | undefined,
   lastEndedAt: undefined as number | undefined,
+  // When this session first saw no mark; whether the engine gave it no way to send (it stays out then);
+  // when a deputy may try the coordinator again, per key.
+  unmarkedSince: undefined as number | undefined,
+  isMute: false,
+  retryAt: new Map<string, number>(),
 }
 
 const isoOf = (ms: number) => new Date(ms).toISOString()
@@ -327,8 +333,22 @@ async function appendRows($: $, path: string, rows: readonly (BoardDelivery | { 
   return false
 }
 
-// This session as the coordinator: the board, its name and the two files; undefined in any other session.
-async function coordinatorOf($: $, file: string) {
+type Deliverer = {
+  board: NonNullable<BoardView['board']>
+  id: string
+  name: string
+  coordinator: string
+  // 0 is the coordinator, then the crew's other sessions in the order they step in.
+  place: number
+  boardPath: string
+  ledgerPath: string
+  answersPath: string
+}
+
+// This session as one that may deliver: undefined in a worker's, in one of another crew, and in one that
+// cannot send.
+async function delivererOf($: $, file: string): Promise<Deliverer | undefined> {
+  if (delivery.isMute) return undefined
   await loadBoard($, file)
   const v = await read($, view)
   const board = v?.board
@@ -342,11 +362,48 @@ async function coordinatorOf($: $, file: string) {
     await probe($)
     me = ownName((await read($, live))?.sessions ?? [], id)
   }
-  if (!me || me !== coordinator) return undefined
-  return { board, name: me, ledgerPath: deliveriesPathOf(v.path), answersPath: answersPathOf(v.path) }
+  if (!me) return undefined
+  const place = [coordinator, ...deputiesOf(coordinator)].indexOf(me)
+  if (place < 0) return undefined
+  return { board, id, name: me, coordinator, place, boardPath: v.path, ledgerPath: deliveriesPathOf(v.path), answersPath: answersPathOf(v.path) }
 }
 
-// Submits a coordinator-side prompt and waits for its row; registered first, as the row may be stored
+// deliveries.py `mark` under the board's lock; false when another session holds it, or on a failure.
+async function moveMark($: $, c: Deliverer, verb: 'take' | 'drop'): Promise<boolean> {
+  try {
+    const run = await $.process.run(['python3', '-I', `${$.plugin.root}/hooks/board/deliveries.py`, 'mark', verb, c.boardPath, c.id], { timeoutMs: 15_000 })
+    if (run.exitCode === 0) return true
+    if (run.exitCode !== 3) $.ui.log(`board: mark: ${run.stderr.trim() || `deliveries.py exit ${run.exitCode}`}`)
+  } catch (err) {
+    $.ui.log(`board: mark: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  return false
+}
+
+// Whether this session delivers in this tick, taking, renewing or handing back the mark on the way.
+async function holdsMark($: $, c: Deliverer): Promise<boolean> {
+  const now = await $.clock.now()
+  const mark = markOf(await readText($, markPathOf(c.ledgerPath)))
+  delivery.unmarkedSince = mark ? undefined : (delivery.unmarkedSince ?? now)
+  const step = nextStep(mark, { id: c.id, place: c.place, unmarkedSince: delivery.unmarkedSince ?? now }, now)
+  if (step === 'wait' || step === 'deliver') return step === 'deliver'
+  // What this session still waits to see stored would be sent again by the next holder.
+  if (step === 'giveBack' && !delivery.awaiting.length) {
+    await moveMark($, c, 'drop')
+    return false
+  }
+  return moveMark($, c, 'take')
+}
+
+// The last look before a send: the mark is still this session's and no verdict on the key was written
+// meanwhile. A session that stalled past its mark finds here that another one has taken over.
+async function maySend($: $, ledgerPath: string, key: string): Promise<boolean> {
+  const mark = markOf(await readText($, markPathOf(ledgerPath)))
+  if (!isHeldBy(mark, await $.session.id(), await $.clock.now())) return false
+  return !isFinal(ledgerState((await readText($, ledgerPath)) ?? '').rows[key])
+}
+
+// Submits a prompt to this session and waits for its row; registered first, as the row may be stored
 // before the submit resolves.
 async function submitAwaited($: $, ledgerPath: string, d: Delivery, text: string, tries: number) {
   const key = keyOf(d.line.id, d.line.ts, d.role)
@@ -359,39 +416,51 @@ async function submitAwaited($: $, ledgerPath: string, d: Delivery, text: string
   }
 }
 
-// One recipient of one line: the asker by peer message, a refusal answered with the routing line to
-// the coordinator; the coordinator and the routing line by prompt.
-async function deliverOne($: $, ledgerPath: string, coordinator: string, d: Delivery, prompts: Prompts) {
-  if (d.role !== 'asker' && d.role !== 'owner' && d.role !== 'starter') return submitAwaited($, ledgerPath, d, promptTextOf(d, prompts), 1)
+// One recipient of one line: this session by prompt, any other by peer message; a refusal is a row, and
+// the asker's is answered with the routing line to the coordinator.
+async function deliverOne($: $, c: Deliverer, d: Delivery) {
   const key = keyOf(d.line.id, d.line.ts, d.role)
+  if (isInFlight(key) || !(await maySend($, c.ledgerPath, key))) return
+  const text = textOf(d, c.board.answerPrompts)
+  if (d.to === c.name) return submitAwaited($, c.ledgerPath, d, text, 1)
+  // From a deputy the coordinator's copy is a message, and only its delivery is a verdict.
+  const isCopy = d.role === 'coordinator' || d.role === 'route'
+  if (isCopy && (delivery.retryAt.get(key) ?? 0) > (await $.clock.now())) return
   delivery.sending.add(key)
   try {
     let sent: { isDelivered: boolean; reason?: string }
     try {
-      const text =
-        d.role === 'owner'
-          ? ownerText(d.line, prompts, d.accept)
-          : d.role === 'starter'
-            ? starterText(d.line, d.asker ?? '?', prompts, d.accept)
-            : askerText(d.line, prompts, d.accept)
       sent = await $.session.send({ to: d.to, text })
     } catch (err) {
       sent = { isDelivered: false, reason: err instanceof Error ? err.message : String(err) }
     }
-    const row = rowOf(d, isoOf(await $.clock.now()), sent.isDelivered, sent.isDelivered ? undefined : sent.reason || 'not delivered')
-    if (!(await appendRows($, ledgerPath, [row])) || row.delivered || d.role === 'owner') return
+    const now = await $.clock.now()
+    if (!sent.isDelivered && cannotSend(sent.reason) && deputiesOf(c.coordinator).length) {
+      delivery.isMute = true
+      $.ui.log(`board: this session cannot send, the answers go out through another one: ${sent.reason}`)
+      await moveMark($, c, 'drop')
+      return
+    }
+    if (isCopy && !sent.isDelivered) {
+      const isFirst = !delivery.retryAt.has(key)
+      delivery.retryAt.set(key, now + COPY_RETRY_MS)
+      if (isFirst) await appendRows($, c.ledgerPath, [rowOf(d, isoOf(now), false, NOT_RUNNING)])
+      return
+    }
+    const row = rowOf(d, isoOf(now), sent.isDelivered, sent.isDelivered ? undefined : sent.reason || 'not delivered')
+    if (!(await appendRows($, c.ledgerPath, [row])) || row.delivered || d.role === 'owner') return
     // A refused asker with a starter waits for the starter's turn (pendingLines) before any route.
     if (d.role === 'asker' && d.hasStarter) return
-    const route: Delivery = { role: 'route', to: coordinator, line: d.line, about: row }
-    if (!isInFlight(keyOf(d.line.id, d.line.ts, 'route'))) await submitAwaited($, ledgerPath, route, promptTextOf(route, prompts), 1)
+    await deliverOne($, c, { role: 'route', to: c.coordinator, line: d.line, about: row })
   } finally {
     delivery.sending.delete(key)
   }
 }
 
 // A prompt counted lost: submitted once more with a `resubmitted` row, or after the second time a
-// refusal row and a toast in this session.
+// refusal row and a toast in this session. Without the mark it is the new holder's to send.
 async function settleMissed($: $, a: Awaiting) {
+  if (!(await maySend($, a.ledgerPath, a.key))) return
   const now = await $.clock.now()
   if (a.tries < 2) {
     if (await appendRows($, a.ledgerPath, [rowOf(a.delivery, isoOf(now), false, RESUBMITTED)])) {
@@ -438,8 +507,8 @@ async function deliverTick($: $, file: string) {
   if (delivery.isBusy) return
   delivery.isBusy = true
   try {
-    const c = await coordinatorOf($, file)
-    if (!c) return
+    const c = await delivererOf($, file)
+    if (!c || !(await holdsMark($, c))) return
     const ledger: Ledger = ledgerState((await readText($, c.ledgerPath)) ?? '')
     if (!ledger.epoch) {
       // A first start (or a ledger with no start row): nothing older than now is ever sent.
@@ -474,8 +543,9 @@ async function deliverTick($: $, file: string) {
       const as = acceptVariantOf(q)
       return as ? { as, ...(q?.pr_url ? { pr: q.pr_url } : {}) } : undefined
     }
-    for (const d of pendingLines(lines, ledger, c.name, askerOf, ownerOf, await $.clock.now(), acceptOf, routeOf)) {
-      if (!isInFlight(keyOf(d.line.id, d.line.ts, d.role))) await deliverOne($, c.ledgerPath, c.name, d, c.board.answerPrompts)
+    const now = await $.clock.now()
+    for (const d of pendingLines(lines, ledger, c.coordinator, askerOf, ownerOf, now, acceptOf, routeOf)) {
+      if (c.place === 0 || now - Date.parse(d.line.ts) >= DEPUTY_WAITS_MS) await deliverOne($, c, d)
     }
     await checkAwaiting($)
   } catch (err) {
@@ -485,21 +555,17 @@ async function deliverTick($: $, file: string) {
   }
 }
 
-// A held notice for one of our asker messages: that row turns `held`, and the coordinator gets the routing line.
+// A held notice for one of our asker messages: that row turns `held`, and the next pass gives the answer
+// to the asker's starter, else the coordinator its routing line (deliver.ts pendingLines).
 async function heldNotice($: $, file: string, text: string) {
-  const c = await coordinatorOf($, file)
+  const c = await delivererOf($, file)
   if (!c) return
   const ledger = ledgerState((await readText($, c.ledgerPath)) ?? '')
   const hit = noticeMatches(text, ledger)
   const line = hit && answerLines((await readText($, c.answersPath)) ?? '').find(l => l.id === hit.id && l.ts === hit.answer_ts)
   if (!hit || !line) return
   const row: BoardDelivery = { ...hit, ts: isoOf(await $.clock.now()), delivered: false, reason: 'held' }
-  if (!(await appendRows($, c.ledgerPath, [row]))) return
-  // The asker's starter takes a held answer first on the next pass (deliver.ts pendingLines).
-  const q = c.board.queue.find(x => x.id === line.id)
-  if (q?.answer_to === 'asker' && q.starter && q.starter !== c.name && q.starter !== q.session) return
-  const route: Delivery = { role: 'route', to: c.name, line, about: row }
-  if (!isInFlight(keyOf(line.id, line.ts, 'route'))) await submitAwaited($, c.ledgerPath, route, promptTextOf(route, c.board.answerPrompts), 1)
+  if (await appendRows($, c.ledgerPath, [row])) $.clock.after(0, () => void deliverTick($, file))
 }
 
 // The engine's version against the floor: below it (or unreadable) a toast and a log line, no deliverer.
@@ -622,11 +688,13 @@ let crewBoard: string | undefined
 // The crew file of the session's repo (crew.py path, once at session start): the live column lists only
 // this crew's sessions (probe.py --crew), so the deliverer's name match never reaches another crew.
 let crewFile: string | undefined
-// The crew's deliverer by name (crew.py deliverer, once at session start). It names the delivering session
-// when the board's `updated_by` is empty (a board.py write never sets that field), and only on the crew's
-// own board: a crewless fallback board keeps one deliverer.
-let crewCoordinator: string | undefined
-const coordinatorFor = (board: { updatedBy?: string } | undefined) => board?.updatedBy || (crewBoard ? crewCoordinator : undefined)
+// The crew's sessions that deliver on this machine, in the order they step in (crew.py deliverer, once at
+// session start). The first is the coordinator when the board's `updated_by` is empty (a board.py write
+// never sets that field), and all count only on the crew's own board: a crewless fallback board keeps one
+// deliverer, the session `updated_by` names.
+let crewDeliverers: readonly string[] = []
+const coordinatorFor = (board: { updatedBy?: string } | undefined) => board?.updatedBy || (crewBoard ? crewDeliverers[0] : undefined)
+const deputiesOf = (coordinator: string) => (crewBoard ? crewDeliverers.filter(name => name !== coordinator) : [])
 const fileOf = (options: PluginOptions) => crewBoard ?? option(options, 'boardFile') ?? DEFAULT_FILE
 
 // One absolute path printed by a plugin script, else undefined.
@@ -651,15 +719,13 @@ async function crewBoardOf($: $): Promise<string | undefined> {
   return pathFrom($, ['python3', '-I', `${$.plugin.root}/scripts/board.py`, 'path'])
 }
 
-// crew.py deliverer prints the session that delivers on this machine (the coordinator, or where a crew with
-// several humans runs none, the first role this human runs) and exits 1 without one.
-async function crewCoordinatorOf($: $): Promise<string | undefined> {
+// crew.py deliverer prints one name per line and exits 1 without one.
+async function crewDeliverersOf($: $): Promise<string[]> {
   try {
     const run = await $.process.run(['python3', '-I', `${$.plugin.root}/scripts/crew.py`, 'deliverer'], { timeoutMs: 10_000 })
-    const name = run.stdout.trim()
-    return run.exitCode === 0 && name && !name.includes('\n') ? name : undefined
+    return run.exitCode === 0 ? textLines(run.stdout) : []
   } catch {
-    return undefined
+    return []
   }
 }
 
@@ -720,7 +786,7 @@ export async function openBoard($: $, options: PluginOptions, withFlow = true): 
 export async function startBoard($: $, options: PluginOptions) {
   crewFile = await crewFileOf($)
   crewBoard = await crewBoardOf($)
-  crewCoordinator = await crewCoordinatorOf($)
+  crewDeliverers = await crewDeliverersOf($)
   const file = fileOf(options)
   await $.command.register({ name: 'board', description: 'Workspace board: who works on what and what waits for the owner' })
   // The deliverer runs from here, pane or not; the pane's own timers read only once /board was opened.

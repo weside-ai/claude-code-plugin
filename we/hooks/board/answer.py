@@ -41,7 +41,6 @@ head moved); 1 nothing written. A pane's line carries no `via`, and the command 
 Read and Refresh (`read`, `rebuild`) answer no question and are only appended.
 """
 
-import importlib.util
 import json
 import os
 import re
@@ -397,20 +396,19 @@ def go_failure(record, result):
 
 
 def _boardlib():
-    """board.py, by path: the board's lock, its logs and the one definition of an open question."""
-    spec = importlib.util.spec_from_file_location("we_board", _SCRIPTS / "board.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    """board.py: the board's lock, its logs and the one definition of an open question. Loaded for a
+    press on a question only."""
+    if str(_SCRIPTS) not in sys.path:
+        sys.path.insert(0, str(_SCRIPTS))
+    import board  # noqa: PLC0415
+
+    return board
 
 
 def _note(qid, got):
     """Why a press did not count, for the pane; None for one that did, or that repeats an answer."""
     if got["outcome"] == STALE_HEAD:
-        return (
-            f"{qid}: the PR has changed since the question was asked, so this yes does not count; "
-            "it will be asked again"
-        )
+        return f"{qid}: your yes doesn't count, the PR has changed since. You'll be asked again."
     settled = got["line"] if got["outcome"] == "already_merged" else got.get("closer")
     if settled:
         done = PR_DONE.get(settled["answer"])
