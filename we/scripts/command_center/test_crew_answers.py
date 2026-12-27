@@ -33,17 +33,24 @@ class World:
         self.posts = True
         self.applier = ca.Applier(tmp / "crew", self.lines.append, self.gh, lambda: self.now)
         self.queue: list = []
+        self.looks = 0  # how often a head was read
+        self.keys: dict = {5: []}  # circle → the questions its document holds
 
     def gh(self, argv, **kw):
         if argv[2] == "comment":
             self.comments.append(kw["input"])
             return subprocess.CompletedProcess(argv, 0 if self.posts else 1, "", "no net")
+        self.looks += 1
         if self.pr is None:
             return subprocess.CompletedProcess(argv, 1, "", "no net")
         out = json.dumps({"state": self.pr[0], "headRefOid": self.pr[1]})
         return subprocess.CompletedProcess(argv, 0, out, "")
 
-    def ask(self, qid, uid, **more):
+    def ask(self, qid, uid, circle=5, **more):
+        self.keys.setdefault(circle, []).append(uid)
+        items = [{"kind": "question", "key": k} for k in self.keys[circle]]
+        doc = self.entries.with_name(f"{circle}.json")
+        doc.write_text(json.dumps({"items": [{"kind": "session", "key": "s1"}, *items]}))
         row = {"id": qid, "session": "Ada", "ask": "Which?", "since": "2026-01-01T09:00Z", **more}
         self.queue.append(row)
         self.board.write_text(json.dumps({"owner_queue": self.queue}))
@@ -145,6 +152,18 @@ def test_applied_waits_for_the_go_comment(world):
     assert len(world.answers()) == 1 and "in weside" in world.comments[-1]
 
 
+def test_the_wait_for_a_head_takes_no_try_from_the_go_comment(world):
+    world.ask("Q8", "u8", head=ASKED, codex_finding="#3 a race", codex_reason="no", **MERGE)
+    world.pr, world.posts, file = None, False, world.lay("u8")
+    for _ in range(10):
+        world.turn(60)
+    world.pr = ("OPEN", ASKED)
+    world.turn(60)
+    assert result(file) is None and len(world.comments) == 1
+    world.turn(60)
+    assert len(world.comments) == 2  # after one minute, as after any first failure
+
+
 def test_a_go_comment_that_never_posts_ends_after_an_hour(world):
     """The answer took effect long ago: a removed change request must not hide that for good."""
     world.ask("Q8", "u8", head=ASKED, codex_finding="#3 a race", codex_reason="no", **MERGE)
@@ -171,6 +190,9 @@ def test_the_terminal_was_first(world, answer):
     ("change", "said"),
     [
         ({"kind": "command"}, "kind 'command'"),
+        ({"kind": {"text": SECRET}}, "kind is a dict"),
+        ({"text": "yes \ud800"}, "field text"),
+        ({"target": {"kind": "question", "key": "s1"}}, "question is not known"),
         ({"shell": SECRET}, "field 'shell'"),
         ({"answer": "withdraw"}, "field answer"),
         ({"answer": ["accept"]}, "field answer"),
@@ -211,6 +233,57 @@ def test_entries_that_are_not_this_machines_are_left_alone(world):
     broken.write_text('{"kind": "ans')
     world.turn()
     assert [result(f) for f in (*left, broken)] == [None] * 5 and world.answers() == []
+
+
+def test_a_file_too_deep_to_read_ends_and_stops_nobody(world):
+    deep, good = world.lay("u1"), world.lay("u7")
+    deep.write_text('{"kind": ' + "[" * 200_000 + "]" * 200_000 + "}")
+    world.turn()
+    assert result(deep) == ("refused", "unreadable") and result(good) == ("applied", None)
+
+
+@pytest.mark.parametrize("uid", ["u6", "u0"])
+def test_an_entry_answers_only_what_its_own_circle_was_told(world, uid):
+    world.ask("Q6", "u6", circle=6)  # of another circle
+    world.ask("Q0", "u0", circle=0)  # in no circle's document
+    world.entries.with_name("0.json").unlink()
+    file = world.lay(uid)
+    world.turn()
+    assert result(file) == ("refused", "question_unknown") and world.answers() == []
+    right = world.lay("u6", folder=world.entries.with_name("6.entries"))
+    world.turn()
+    assert result(right) == ("applied", None)
+
+
+@pytest.mark.parametrize("gone", ["board.json", "board-questions.jsonl", "crew/5.json"])
+def test_while_the_board_is_away_the_answer_waits(world, gone):
+    file, path = world.lay("u1"), world.board.parent / gone
+    if gone == "board-questions.jsonl":  # else the board alone tells the question's key
+        world.board.write_text("{}")
+    kept = path.read_bytes()
+    path.unlink()
+    world.turn()
+    assert result(file) is None and world.answers() == []
+    path.write_bytes(kept)
+    world.board.write_text(json.dumps({"owner_queue": world.queue}))
+    world.turn(60)
+    assert result(file) == ("applied", None)
+
+
+def test_one_change_request_is_asked_per_turn_and_a_plain_answer_does_not_wait_behind(world):
+    world.pr = None
+    merges = []
+    for n in range(2, 5):
+        world.ask(f"Q{n}", f"u{n}", head=ASKED, **MERGE)
+        merges.append(world.lay(f"u{n}", created_at=f"2026-01-01T10:0{n}:00Z"))
+    world.turn()
+    assert world.looks == 1
+    for _ in range(2):
+        world.turn(31)  # a `gh` that hangs: the first is due again before the last was tried
+    assert world.looks == 3
+    plain = world.lay("u1", created_at="2026-01-01T11:00:00Z")
+    world.turn(31)
+    assert result(plain) == ("applied", None) and [result(m) for m in merges] == [None] * 3
 
 
 def test_what_fails_here_is_no_refusal(world, monkeypatch):

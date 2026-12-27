@@ -1131,10 +1131,10 @@ names and no other:
 | `applied` | null, or `already_merged` | it took effect; the change request was merged before, nothing is left to do |
 | `stale_head` | null | the change request has another head than the question; the asker is told to ask again |
 | `superseded` | null | the question was closed first |
-| `refused` | `question_unknown`, `unreadable` | no question here has that key; an unknown kind, name or value, or a longer text. Nothing changed; stderr of the collector names the kind or the name |
+| `refused` | `question_unknown`, `unreadable` | the document of the entry's own circle holds no question with that key; an unknown kind, name or value, or a longer text. Nothing changed; stderr of the collector names the kind or the name |
 
-No result yet: the head of the change request cannot be read, or the go comment it owes is not posted.
-Both are tried again after a minute, the comment after ever longer waits; after about an hour the
+No result yet: the board, its question log or the circle's document cannot be read, the head of the
+change request cannot, or the go comment it owes is not posted. Each is tried again after a minute, the comment after ever longer waits; after about an hour the
 result goes out without it, since the answer took effect at the first try.
 
 **The carrier's file** `<circle id>.weside.json`, which `weside_view.py` reads for the Zentrale:

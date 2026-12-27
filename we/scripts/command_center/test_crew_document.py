@@ -20,6 +20,7 @@ import pytest
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
+import crew_answers  # noqa: E402
 import crew_circle  # noqa: E402
 import crew_document as cd  # noqa: E402
 from test_open_ends import UNTIL, at, ctx, jsonl, pr  # noqa: E402
@@ -889,7 +890,16 @@ def test_one_collector_and_it_ends_when_the_plugin_changes(world, monkeypatch, c
     world.ask("Q1", uid="u1", checkout=str(world.app))
     world.lay()
     wait_for(lambda: '"u1"' in (world.folder / "5.json").read_text())
-    # an answer from weside takes effect here, and the document tells it
+    # an answer from weside takes effect here, and the document tells it; a turn that fails ends nothing
+    turn, failed = crew_answers.Applier.turn, []
+
+    def fails_once(self, board):
+        if not failed:
+            failed.append(1)
+            raise RecursionError
+        turn(self, board)
+
+    monkeypatch.setattr(crew_answers.Applier, "turn", fails_once)
     entries, eid = world.folder / "5.entries", str(uuid.uuid4())
     entries.mkdir()
     machine = json.loads((world.folder / "5.json").read_text())["document_id"]

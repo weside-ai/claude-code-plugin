@@ -1477,7 +1477,10 @@ def loop(cwd: Path) -> int:
             log.turn()
             while time.monotonic() - at < EVERY_S and _installed() == begun:
                 time.sleep(POLL_S)
-                applier.turn(watch[0])
+                try:
+                    applier.turn(watch[0])
+                except Exception as exc:  # nor may one bad entry; its content is in no message
+                    log(f"entries: {type(exc).__name__}")
                 if time.monotonic() - at >= SETTLE_S and _marks(*watch) != seen:
                     break
     print("crew_document: the installed plugin changed, ending", file=sys.stderr)

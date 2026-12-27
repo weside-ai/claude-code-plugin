@@ -13,15 +13,20 @@ means. Whether the answer takes effect is `hooks/board/answer.py` `apply`'s, as 
 - **Not ours, not touched.** An entry under another `document_id` (the board moved), one in `stopped/`
   and one whose file names no machine get no result: the carrier decides about them.
 - **The question is found by its key**, computed over the question log, never by its number: numbers
-  start again with an empty state directory.
+  start again with an empty state directory. Only a question the document of the entry's own circle
+  holds counts: a mistake in weside must not carry an answer into another circle, or to a question
+  that never left the machine.
 - **At least once in, once applied.** The answer line is effect and record in one, and it holds the
   entry's id: an entry seen again, after a crash between line and result too, gives its first
   result. A result is written only while its entry is there.
-- **No result yet** while the change request's head cannot be read, or while a go that must stand on
+- **No result yet** while the board, its question log or the circle's document is away or unreadable,
+  while the change request's head cannot be read, or while a go that must stand on
   the change request is not posted: tried again after a minute, a failed go comment after 1, 2, 4 …
   minutes, since each try leaves a line in the question log. After `GO_TRIES`, about an hour, the result
   goes out without it: the answer took effect at the first try, and a change request that is gone would
   hide that for good. The CI job then still waits for the go, which `board.py answer` posts again.
+- **`gh` holds nobody up.** A turn ends after the first entry that asked `gh`, which may hang for a
+  minute, so the documents keep going out; entries not tried yet come before those that wait.
 - **One bad entry stops no other.** What fails on this machine (a lock, a disk) is tried again in a
   minute; it is never the entry's fault and gives no result.
 """
@@ -32,6 +37,7 @@ import contextlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -80,10 +86,26 @@ def _named(name) -> str:
     return ascii(str(name)[:40])
 
 
+class AwayError(Exception):
+    """What an entry needs here cannot be read right now; it says nothing about the entry."""
+
+
+def _writable(text: str) -> bool:
+    """Whether the answer log can hold it: a lone surrogate has no UTF-8."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def read_entry(entry: dict, entry_id: str) -> dict:
     """The entry's answer, or `RefusedError`."""
-    if entry.get("kind") != KIND:
-        raise RefusedError(f"kind {_named(entry.get('kind'))} is not known")
+    kind = entry.get("kind")
+    if not isinstance(kind, str):
+        raise RefusedError(f"kind is a {type(kind).__name__}")
+    if kind != KIND:
+        raise RefusedError(f"kind {_named(kind)} is not known")
     unknown = sorted(set(entry) - FIELDS)
     if unknown:
         raise RefusedError(f"field {_named(unknown[0])} is not known")
@@ -98,7 +120,8 @@ def read_entry(entry: dict, entry_id: str) -> dict:
         "answer": entry.get("answer") in ANSWERS,
         "answered_from": entry.get("answered_from") in ANSWERED_FROM,
         "client_answer_id": isinstance(entry.get("client_answer_id"), str),
-        "text": text is None or (isinstance(text, str) and len(text) <= TEXT_CHARS),
+        "text": text is None
+        or (isinstance(text, str) and len(text) <= TEXT_CHARS and _writable(text)),
         "created_at": cd.stamp(entry.get("created_at")) is not None,
         "expires_at": entry.get("expires_at") is None,  # an answer counts a day late too
     }
@@ -108,12 +131,26 @@ def read_entry(entry: dict, entry_id: str) -> dict:
     return entry
 
 
+def in_circle(file: Path, key: str) -> bool:
+    """Whether the document of the entry's circle, `<circle>.json` beside its folder, has the question."""
+    path = file.parent.with_name(f"{file.parent.name.split('.')[0]}.json")
+    try:
+        items = json.loads(path.read_text(encoding="utf-8"))["items"]
+        return any(i["kind"] == "question" and i["key"] == key for i in items)
+    except (OSError, ValueError, KeyError, TypeError):
+        raise AwayError(f"{path.name} is not read") from None
+
+
 def find_question(state, key: str) -> tuple:
     """(number, key as the log gives it) of the question weside calls `key`, else (None, None)."""
+    if not state.board_path.is_file():
+        raise AwayError("the board is not there")
     for qid, asked, q in cd.asked_questions(state.questions(), state.board()):
         raw = cd.question_key(qid, asked, q)
         if cd.item_key(raw) == key:
             return qid, raw
+    if not state.log_path("questions").is_file():
+        raise AwayError("the question log is not there")
     return None, None
 
 
@@ -122,7 +159,9 @@ class Applier:
 
     def __init__(self, folder: Path, log, run=None, clock=time.monotonic):
         self.folder, self.log, self.run, self.clock = folder, log, run, clock
-        self.later: dict = {}  # entry id → (not before, tries)
+        self.later: dict = {}  # entry id → not before
+        self.go_tries: dict = {}  # entry id → how often its go comment failed
+        self.asked_gh = False
 
     def waiting(self) -> list:
         """The entry files without a result."""
@@ -137,10 +176,13 @@ class Applier:
         return out
 
     def turn(self, board: Path) -> None:
-        """Every entry that is due, the oldest first."""
+        """The entries that are due, those not tried yet first, then the oldest; up to the first that
+        asked `gh`."""
         files = self.waiting()
-        self.later = {k: v for k, v in self.later.items() if k in {f.stem for f in files}}
-        due = [f for f in files if self.later.get(f.stem, (0,))[0] <= self.clock()]
+        ids = {f.stem for f in files}
+        self.later = {k: v for k, v in self.later.items() if k in ids}
+        self.go_tries = {k: v for k, v in self.go_tries.items() if k in ids}
+        due = [f for f in files if self.later.get(f.stem, 0) <= self.clock()]
         if not due:
             return
         try:
@@ -150,12 +192,27 @@ class Applier:
             return
         read = [(f, self.read(f)) for f in due]
         mine = [(f, e) for f, e in read if e is not None and e["document_id"] == machine]
-        for file, entry in sorted(mine, key=lambda x: (str(x[1].get("created_at")), x[0].stem)):
+        self.asked_gh = False
+        for file, entry in sorted(mine, key=self.rank):
+            if self.asked_gh:
+                break
             try:
                 self.one(boardlib.StateDir(board), file, entry)
+            except AwayError as exc:
+                self.log(f"entry {file.stem}: waits, {exc}")
+                self.wait(file.stem, RETRY_S)
             except Exception as exc:  # this machine's fault, not the entry's: again in a minute
                 self.log(f"entry {file.stem}: not applied yet ({type(exc).__name__})")
                 self.wait(file.stem, RETRY_S)
+
+    def rank(self, found: tuple) -> tuple:
+        file, entry = found
+        created = entry.get("created_at")
+        return self.later.get(file.stem, 0), created if isinstance(created, str) else "", file.stem
+
+    def gh(self, *args, **kwargs):
+        self.asked_gh = True
+        return (self.run or subprocess.run)(*args, **kwargs)
 
     def read(self, file: Path) -> dict | None:
         """The file's object; None for one that names no machine, which nobody can call ours."""
@@ -163,6 +220,12 @@ class Applier:
             entry = json.loads(file.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return None  # finished or stopped since the folder was listed
+        except (
+            RecursionError
+        ):  # whose it is cannot be read either; a foreign one's result is never sent
+            self.log(f"entry {file.stem}: refused, nested too deeply")
+            self.lay(file, "refused", RefusedError.detail)
+            return None
         except (OSError, ValueError):
             entry = None
         if isinstance(entry, dict) and isinstance(entry.get("document_id"), str):
@@ -177,7 +240,8 @@ class Applier:
             self.log(f"entry {file.stem}: refused, {exc}")
             self.lay(file, "refused", exc.detail)
             return
-        qid, key = find_question(state, asked["target"]["key"])
+        target = asked["target"]["key"]
+        qid, key = find_question(state, target) if in_circle(file, target) else (None, None)
         if qid is None:
             self.log(f"entry {file.stem}: refused, its question is not known here")
             self.lay(file, *RESULTS["unknown"])
@@ -192,7 +256,7 @@ class Applier:
             key=key,
             entry_id=file.stem,
             answered_at=cd.stamp(asked["created_at"]),
-            run=self.run,
+            run=self.gh,
         )
         if got["outcome"] not in RESULTS:
             self.log(f"entry {file.stem}: {qid} waits, the head of its change request is not read")
@@ -200,17 +264,16 @@ class Applier:
             return
         go = got.get("go")
         if go and not go[0]:
-            tries = self.later.get(file.stem, (0, 0))[1]
-            if tries + 1 < GO_TRIES:
+            tries = self.go_tries[file.stem] = self.go_tries.get(file.stem, 0) + 1
+            if tries < GO_TRIES:
                 self.log(f"entry {file.stem}: {qid} is applied, its go comment is not posted yet")
-                self.wait(file.stem, RETRY_S * 2**tries)
+                self.wait(file.stem, RETRY_S * 2 ** (tries - 1))
                 return
             self.log(f"entry {file.stem}: {qid} is applied, its go comment could not be posted")
         self.lay(file, *RESULTS[got["outcome"]], at=(got.get("line") or {}).get("ts"))
 
     def wait(self, entry_id: str, seconds: int) -> None:
-        tries = self.later.get(entry_id, (0, 0))[1]
-        self.later[entry_id] = self.clock() + seconds, tries + 1
+        self.later[entry_id] = self.clock() + seconds
 
     def lay(self, file: Path, result: str, detail: str | None, at: str | None = None) -> None:
         """The result beside its entry, whole and mode 600; none for an entry a move took away."""
