@@ -92,7 +92,9 @@ in its carry, e.g. the owner's release label once the story is Selected; ``answe
 (null: the default) or ``coordinator``, who receives a board answer, over the repo's own value;
 ``limits_command``: a command line (split like a shell's, no shell runs it; a relative first word
 counts from the crew's repo) that prints the capacity readings the /board header shows
-(``hooks/board/limits.py``), null = the header shows none), ``sla``, ``limits``, ``naming``, ``launch`` (``worker``: the command template that
+(``hooks/board/limits.py``), null = the header shows none; ``work_item_url``: null or the ``https`` address
+of a ticket with ``{key}`` in it once, and ``change_word``: null or the crew's word for a change request,
+1 to ``CHANGE_WORD_CHARS`` letters; both go out with the crew document), ``sla``, ``limits``, ``naming``, ``launch`` (``worker``: the command template that
 starts a process worker, the one owner of it in a repo with a crew (``worker_launch.backend``);
 ``subagent_fallback``; ``allow_bypass``: true makes ``wclaude``, ``pin.sh`` and ``we-worker`` add
 ``--allow-dangerously-skip-permissions``, so bypass is one Shift+Tab away while the start mode stays
@@ -123,7 +125,9 @@ first line are the default branch's verdict: exit 0 green, else red; the command
 ``command_center/ci_state.py`` runs it); ``tickets_stale_min`` (minutes after which the ticket snapshot
 ``command_center/ticket_snapshot.py`` writes counts as stale); ``tickets_jql`` (null or the JQL
 ``command_center/ticket_fetch.py`` takes that snapshot's stories with); ``epics_jql`` (null or the JQL
-of the open epics it adds with their status; null fetches no epics); ``repos`` (``owner/name`` GitHub slugs the
+of the open epics it adds with their status; null fetches no epics); ``board_jql`` (null or the JQL of
+the parked stories and the lately finished ones; they fill a section of their own that only the crew
+document reads, ``command_center/crew_document.py``); ``repos`` (``owner/name`` GitHub slugs the
 command centre reads beside the crew repo's ``origin``, without loading them into a session like
 ``extra_repos``; ``command_center/gh_source.py`` ``repos_of`` reads it); ``flow_log.py`` owns the line format), ``worker_rights`` (what a
 process worker runs without asking and what it never does: ``branch_rc``
@@ -224,6 +228,7 @@ VERSION_1 = (
 LOCAL_RULES_MAX = 10
 LOCAL_RULE_CHARS = 160
 LABEL_CHARS = 40
+CHANGE_WORD_CHARS = 12
 CADENCES = ("rc_train", "replenishment", "process_inbox", "goal_file")
 STATES = ("on_hold", "backlog", "selected", "in_progress", "in_review", "in_test", "done")
 # from here on a story runs: a move out of one of these by another human becomes a question
@@ -335,6 +340,8 @@ DEFAULTS: dict[str, Any] = {
         "select_unlabel": [],
         "answer_to": None,  # ``asker`` (the default when null) or ``coordinator`` (board.py ask)
         "limits_command": None,  # the /board header's capacity readings (hooks/board/limits.py)
+        "work_item_url": None,  # https, `{key}` once; opened on the reader's device
+        "change_word": None,
     },
     "sla": {"hours": 4, "daytime": "08-20", "tz": "UTC", "t2_second_reviewer": None},
     "limits": {
@@ -388,6 +395,7 @@ DEFAULTS: dict[str, Any] = {
         "tickets_stale_min": 45,
         "tickets_jql": None,
         "epics_jql": None,
+        "board_jql": None,
         "repos": [],
     },
     "worker_rights": {
@@ -831,6 +839,24 @@ def _validate_board_lists(path, data):
             raise _fail(path, f"{section}.{key} must be a list of {what} strings")
 
 
+def _validate_board_words(path, data):
+    """`board.work_item_url` and `board.change_word`, or null: a device opens the first and prints
+    the second, so a pattern of another scheme or a word that is markup is refused here."""
+    block = data.get("board") if isinstance(data.get("board"), dict) else {}
+    url = block.get("work_item_url")
+    if url is not None and not (
+        isinstance(url, str)
+        and re.fullmatch(r"https://[A-Za-z0-9.-]+(?::\d+)?/[^\s<>\"'\\]*", url)
+        and url.count("{key}") == 1
+    ):
+        raise _fail(path, "board.work_item_url must be an https URL with {key} in its path once")
+    word = block.get("change_word")
+    if word is not None and not (
+        isinstance(word, str) and word.isalpha() and len(word) <= CHANGE_WORD_CHARS
+    ):
+        raise _fail(path, f"board.change_word must be 1 to {CHANGE_WORD_CHARS} letters")
+
+
 def _validate_zentrale(path, data):
     """`zentrale.web_url` an https URL or null; `zentrale.link_hosts` hosts with an optional path
     (`github.com/acme`), no scheme; `zentrale.peers` IP networks (`10.0.0.0/16`)."""
@@ -871,6 +897,7 @@ def _validate(path: Path, data: dict[str, Any], *, paths: bool) -> None:
         _validate_humans(path, data, slugs)
     _validate_board_lists(path, data)
     _validate_zentrale(path, data)
+    _validate_board_words(path, data)
     for key, value in data.items():
         if key in ("lenses", "fallback") or key not in DEFAULTS:
             continue

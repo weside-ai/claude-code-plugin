@@ -721,6 +721,7 @@ def test_the_flow_block_defaults_merges_and_is_typed(tmp_path):
         "tickets_stale_min": 45,
         "tickets_jql": None,
         "epics_jql": None,
+        "board_jql": None,
         "repos": [],
     }
     bound = with_(flow__log_dir="~/flow", flow__urgent_commands=["gh secret", r"eas build"])
@@ -1217,6 +1218,37 @@ def test_zentrale_block_is_validated_where_the_crew_loads(tmp_path):
         bad, _ = workspace(tmp_path / name, {**CREW, "zentrale": block})
         out = run(bad, "validate")
         assert out.returncode == 1 and says in out.stderr, out.stderr
+
+
+def test_the_words_a_device_shows_are_validated_where_the_crew_loads(tmp_path):
+    """`board.work_item_url` is `https` with `{key}` once, `board.change_word` 1 to 12 letters."""
+    link = "https://tickets.example.org/browse/{key}?from=board"
+    good, _ = workspace(
+        tmp_path / "g",
+        {
+            **CREW,
+            "board": {"work_item_url": link, "change_word": "Änderung"},
+            "flow": {"board_jql": "x"},
+        },
+    )
+    assert run(good, "validate", "--strict").returncode == 0
+    url, word = "board.work_item_url must be an https", "board.change_word must be 1 to 12 letters"
+    for i, (key, value, says) in enumerate(
+        (
+            ("work_item_url", "http://tickets.example.org/{key}", url),
+            ("work_item_url", "javascript:alert('{key}')", url),
+            ("work_item_url", "https://{key}.example.org/", url),
+            ("work_item_url", "https://tickets.example.org/browse/", url),
+            ("work_item_url", "https://tickets.example.org/{key}/{key}", url),
+            ("change_word", "", word),
+            ("change_word", "abcdefghijklm", word),
+            ("change_word", "PR 2", word),
+            ("change_word", "<b>", word),
+        )
+    ):
+        bad, _ = workspace(tmp_path / str(i), {**CREW, "board": {key: value}})
+        out = run(bad, "validate")
+        assert out.returncode == 1 and says in out.stderr, (value, out.stderr)
 
 
 def test_merge_rev_reads_the_crew_the_commit_has_through_its_pointer(tmp_path):

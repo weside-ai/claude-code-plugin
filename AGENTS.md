@@ -47,7 +47,8 @@ we/                               plugin root
     timing and telemetry          subagent_timing (SubagentStart/Stop, Stop, InstructionsLoaded, UserPromptExpansion, Skill)
     attention                     tmux_attention (window title white while the session waits, grey at rest)
   scripts/
-    crew                          crew.py (the one reader of .weside/crew.json), render_process.py, start.py,
+    crew                          crew.py (the one reader of .weside/crew.json), crew_circle.py (which weside circle a
+                                  directory belongs to), render_process.py, start.py,
                                   state_move.py, council_lens.py
     board                         board.py, board_humans.py, board_staging.py, cold_reader.py,
                                   accept.py, ticket_adapter.py, epic_state.py

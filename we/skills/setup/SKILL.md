@@ -1,7 +1,7 @@
 ---
 name: setup
 description: >
-  Project setup: detects stack, ticketing and tools, asks up to eight skippable questions,
+  Project setup: detects stack, ticketing and tools, asks up to nine skippable questions,
   writes .weside/config.json, optionally rosters and crew. Triggers: "/we:setup", "configure
   project", "initialize repo", "first time".
 ---
@@ -63,6 +63,29 @@ never commit yourself.
    `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/crew.py zone --system` prints (skip keeps it) →
    `time.zone`; a date the human reads (a plan's log line, a question's day, a report's file name)
    is that day where the human lives, not in UTC.
+9. **Circle**, asked only when `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/crew_circle.py ask` prints
+   `"ask": true` (the collector runs on this machine and the `weside` CLI is logged in; its `why`
+   otherwise goes into the closing block, nothing is asked). Ask in the user's language, a German
+   sentence says „Zone“:
+
+   English:
+
+   > Do you want to see this repo's crew in the weside app? Then what this repo's sessions are doing
+   > goes to one of your circles: sessions, open questions, tickets and pull requests, never code or
+   > paths. Only you can see it. Choose a circle, or create a new one named "Crew": it starts empty,
+   > without the rooms and companions of your other circles. Skip: nothing leaves this machine.
+
+   German:
+
+   > Möchtest du die Crew dieses Repos in der weside-App sehen? Dann geht, was die Sessions dieses
+   > Repos tun, in eine deiner Zonen: Sessions, offene Fragen, Tickets und Pull Requests, nie Code
+   > oder Pfade. Nur du siehst es. Wähle eine Zone oder lege eine neue namens „Crew“ an: Sie
+   > startet leer, ohne die Räume und Companions deiner anderen Zonen. Überspringen: Nichts verlässt
+   > diesen Rechner.
+
+   Offer the entries of `circles` by name; `current` is the set one. A new one:
+   `weside circles create Crew --json`, its `id` is the number. Write `weside.circle_id`; a skip
+   writes nothing.
 
 Review gates are detected, not asked: a Claude or Codex review workflow in `.github/workflows/`, a
 CodeRabbit or Greptile app. The ids go to `review.available`; `/we:ci-review` collects threads from
@@ -101,7 +124,8 @@ Written always, also when step 4 is declined. Only keys a verb reads:
   "checkout_pull": true,
   "time": { "zone": "<IANA zone, e.g. Europe/Berlin>" },
   "acceptance": { "receipts_workflow": "<workflow path whose RC run uploads accept.json, or null>",
-                  "rc_tag_glob": "<RC tag glob, e.g. v*-rc.*>" }
+                  "rc_tag_glob": "<RC tag glob, e.g. v*-rc.*>" },
+  "weside": { "circle_id": 1234 }
 }
 ```
 
@@ -109,6 +133,11 @@ The Done-row sample sits beside them but in the crew file's `acceptance` block (
 `board.py` reads: `acceptance.done_sample` (default 5, `null` = off) samples every n-th Done by
 receipt for the acceptance keeper; `lenses.acceptance.sample` stays the lens sampler's
 (`${CLAUDE_PLUGIN_ROOT}/docs/board.md` § Acceptance).
+
+`weside.circle_id` (a number, only from question 9; absent otherwise) names the circle the repo's
+crew is shown in. It is no secret and opens nothing: only the circle's creator can write there. It
+counts from the repo's main checkout, so it takes effect once it is on the branch checked out there
+(`${CLAUDE_PLUGIN_ROOT}/scripts/crew_circle.py`).
 
 `checkout_pull` (default `true`): every session start fast-forwards a checkout without tracked changes on the default
 branch to `origin`; `false` turns it off (`hooks/checkout_pull_on_start.py`).
@@ -161,7 +190,7 @@ schema in `${CLAUDE_PLUGIN_ROOT}/scripts/command_center/event_routes.py`, with i
 block (a chat webhook) and `sessions` source (open prompts) (`${CLAUDE_PLUGIN_ROOT}/docs/board.md` § Event lines).
 
 A re-run re-detects `tools` and overwrites only that block. Print what was configured in a short
-block (stack, ticketing, goals, test discipline, verification, review gates, worker cap, plan landing, time zone, missing tools).
+block (stack, ticketing, goals, test discipline, verification, review gates, worker cap, plan landing, time zone, circle, missing tools).
 
 ## 4. Council (optional, ask once)
 
