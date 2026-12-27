@@ -1138,3 +1138,15 @@ def test_a_git_hooks_variables_place_nothing(world, monkeypatch):
     seen = []
     monkeypatch.setattr(cd, "once", lambda _cwd: seen.append(os.environ.get("GIT_DIR")) or 0)
     assert cd.main(["once", "--from", str(world.app)]) == 0 and seen == [None]
+
+
+def test_a_circle_given_later_takes_no_question_from_a_place_without_one(world):
+    """Its log line says where it was asked, or that nobody knew; only an older one says nothing."""
+    name(world.app, None)
+    world.ask("Q1", uid="u1", checkout=str(world.plain))
+    world.ask("Q2", uid="u2", checkout=None)
+    world.ask("Q3")
+    assert not any(items(d, "question") for d in world.write().values())
+    name(world.app, 5)
+    got = items(world.write(1)[5], "question").values()
+    assert [i["facts"]["question_id"] for i in got] == ["Q3"]

@@ -45,7 +45,9 @@ command centre's one reader left in its cache (`zentrale.load_slow`).
 A file that cannot be read is an error naming it, never a reason for a new id: weside would refuse
 the new one until someone moves the board.
 
-The loop ends by itself (exit 0) when the installed plugin changed; its launcher starts the new one.
+The plugin starts no collector: a launcher of the operator's own does, and starts it again after the
+loop ended by itself (exit 0) because the installed plugin changed. While none runs, `/we:setup` asks
+for no circle and nothing leaves the machine.
 """
 
 from __future__ import annotations

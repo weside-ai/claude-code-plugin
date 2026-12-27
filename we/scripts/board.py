@@ -2177,31 +2177,39 @@ def _repeat_of(state, fields, now):
 _project_config = crew_mod.project_config
 
 
-def _log_place(state):
+def _listed():
+    """The sessions `claude agents` lists; none when it does not answer, which stops no question."""
+    try:
+        return _agent_rows("ask")
+    except BoardError:
+        return []
+
+
+def _log_place(state, rows):
     """What only the `posted` line of a question carries, for the crew document. `uid`: the numbers
     restart on an empty state directory, an answer must not find the old Q7. `checkout` outlives
     the asker, decides the question's circle and stays on the machine; where it is not known,
     `asked_in` lets a later listing tell it."""
     own = {
         "uid": uuid.uuid4().hex,
-        "checkout": crew_circle.asker_checkout(state.board().get("sessions") or []),
+        "checkout": crew_circle.asker_checkout(rows, state.board().get("sessions") or []),
     }
     if own["checkout"] is None:
         own["asked_in"] = os.environ.get("CLAUDE_CODE_SESSION_ID")
     return own
 
 
-def _asker_stamp(session, env=None, cwd=None, crew=None):
+def _asker_stamp(session, env=None, cwd=None, crew=None, rows=None):
     """Who receives the answer (docs/board.md § Delivery): `asker_id` (the asking session's id),
     `starter` (the launcher marker's, so a gone worker's answer reaches its starter), both only
     when `session` is the caller itself (a coordinator asking for another session stamps
     neither), and `answer_to: asker` unless `board.answer_to` is `coordinator`. The crew's value
     beats the asking repo's `.weside/config.json`, so a companion asks the same way from any repo;
-    an unknown value warns and keeps the default, `asker`."""
+    an unknown value warns and keeps the default, `asker`. `rows`: `own_session_name`."""
     env = os.environ if env is None else env
     stamp = {}
     try:
-        own = own_session_name(env, verb="ask")[0]
+        own = own_session_name(env, verb="ask", rows=rows)[0]
     except BoardError:
         own = None
     if own is not None and _same_session(own, session):
@@ -2318,7 +2326,8 @@ def cmd_ask(state, args, crew, now):
         fields["ask"] = f"{fields['ask']}\n{fields['checks']}"
     if fields.get("codex_finding"):
         fields["ask"] = f"{fields['ask']}\n{_codex_line(fields)}"
-    fields.update(_asker_stamp(fields["session"], crew=crew))
+    # one listing for both: who asks, and where
+    fields.update(_asker_stamp(fields["session"], crew=crew, rows=(rows := _listed())))
     base = {"ts": _iso(now), **fields}
     reader, reason = _cold_read(state, base, asked, fields, crew)
     session = fields["session"]
@@ -2348,9 +2357,7 @@ def cmd_ask(state, args, crew, now):
         raise BoardError(f"board.py ask: {text}{_mangled(asked, fields['recommendation'])}")
 
     replaced = []
-    own = _log_place(
-        state
-    )  # not under the board's lock: a listing may outlast another writer's wait
+    own = _log_place(state, rows)
 
     def posted(board):
         for line in asker_lines(board):

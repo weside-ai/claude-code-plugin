@@ -1012,9 +1012,12 @@ Optional, and off until a repo names a circle (`.weside/config.json` `weside.cir
 `/we:setup`; `scripts/crew_circle.py` owns which circle a directory belongs to). Then two processes
 without a model keep the crew on the weside board of that circle: the plugin's **collector**
 (`scripts/command_center/crew_document.py loop`) writes one document per circle, and the
-**carrier** of the `weside` CLI sends it and brings weside's board and its entries back. Neither
-calls the other's code: these files are the seam. All lie in `<state dir>/crew/`, mode 600, each
-replaced whole through a temp file and a rename, so a reader never sees half of one.
+**carrier** of the `weside` CLI sends it and brings weside's board and its entries back. The plugin
+starts neither: a launcher of the operator's own runs both, and again when one ended after an update;
+a launcher for everyone is still to come. While no collector runs, `/we:setup` asks for no circle and
+nothing leaves the machine. Neither calls the other's code: these files are the seam. All lie in
+`<state dir>/crew/`, mode 600, each replaced whole through a temp file and a rename, so a reader
+never sees half of one.
 
 | File | Written by | Holds |
 |---|---|---|

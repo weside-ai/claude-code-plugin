@@ -44,7 +44,6 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import crew as crew_mod  # noqa: E402
-import worker_launch  # noqa: E402
 
 CONFIG = Path(".weside") / "config.json"
 FOLDER = "crew"  # below the crew's state directory: every file plugin and CLI share
@@ -72,7 +71,8 @@ def checkout_of(cwd: str | Path) -> Path:
 
 def _repo(folder: Path) -> tuple:
     """(root, whether it is a linked worktree, its git dir) of the checkout `folder` lies in; the
-    root is None in no repo. A mark that cannot be read or leads nowhere counts as linked, to a git dir of None."""
+    root is None in no repo. A mark that cannot be read or leads nowhere counts as linked, to a git
+    dir of None."""
     for root in (folder, *folder.parents):
         mark = root / ".git"
         if mark.is_dir():
@@ -103,18 +103,14 @@ def carries(old: str | None, new: str | None) -> bool:
         return False
 
 
-def asker_checkout(lines: list, env=None) -> str | None:
+def asker_checkout(rows: list, lines: list, env=None) -> str | None:
     """The main checkout the asking session works in, for `board.py ask`: from the directory
-    `claude agents --json` lists for it, else its board line's (`lines`); the shell may stand in
+    `claude agents --json` lists for it (`rows`), else its board line's (`lines`); the shell may stand in
     another repo. None when neither names the session: the crew document then waits for a listing
     that does. Without a session (a person's own shell) the shell's directory counts."""
     sid = (os.environ if env is None else env).get("CLAUDE_CODE_SESSION_ID")
     if not sid:
         return str(checkout_of(Path.cwd()))
-    try:
-        rows = worker_launch.sessions()
-    except worker_launch.LaunchError:
-        rows = []
     places = [r.get("cwd") for r in rows if isinstance(r, dict) and r.get("sessionId") == sid]
     places += [x.get("cwd") for x in lines if isinstance(x, dict) and x.get("session_id") == sid]
     place = next((p for p in places if isinstance(p, str) and p), None)
