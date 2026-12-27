@@ -174,6 +174,35 @@ def test_glob_grammar_and_order(repo: Path) -> None:
     assert "pay.py\tmoney: path **/pay.py" in lines
 
 
+@pytest.mark.parametrize(
+    ("rel", "neighbour"),
+    [
+        ("we/scripts/crew_circle.py", "we/scripts/sampler_age.py"),
+        ("we/scripts/command_center/crew_document.py", "we/scripts/command_center/ci_state.py"),
+    ],
+)
+def test_what_leaves_the_machine_is_t2_by_its_own_line(
+    repo: Path, rel: str, neighbour: str
+) -> None:
+    """One line grades each file: without it the change is T0; a neighbour is T0 with both in."""
+    write(repo, neighbour, "# changed\n")
+    commit(repo, "neighbour")
+    assert classify(repo).stdout.splitlines()[0] == "T0"
+    write(repo, rel, "# changed\n")
+    commit(repo, "touch")
+    assert classify(repo).stdout.splitlines() == [
+        "T2",
+        "review: standard",
+        f"{rel}\tt2: path {rel}",
+    ]
+    rules = RULES.read_text()
+    assert rules.count(f"path {rel}\n") == 1
+    _mains_rules(repo, rules.replace(f"path {rel}\n", ""))
+    write(repo, rel, "# changed\n")
+    commit(repo, "touch without the line")
+    assert classify(repo).stdout.splitlines()[0] == "T0"
+
+
 def test_star_stays_in_one_directory(repo: Path) -> None:
     _mains_rules(repo, "[money]\npath src/*.py\n")
     write(repo, "src/deep/x.py", "x\n")

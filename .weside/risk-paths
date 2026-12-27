@@ -34,3 +34,7 @@ path we/scripts/command_center/crewd.py
 path we/scripts/command_center/event_tail.py
 path we/scripts/command_center/event_routes.py
 path we/scripts/redaction.py
+# What leaves the machine, and for which circle: without these lines a later change to either is
+# graded T0 and merges without a second reader.
+path we/scripts/crew_circle.py
+path we/scripts/command_center/crew_document.py
