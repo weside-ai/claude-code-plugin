@@ -19,13 +19,15 @@ the given order, each with:
   The seat's member (crew version 2, read through ``crew.load``): the holder of ``roles.<key>``,
   else the member whose ``specialist`` is the role, else the ``keeper`` of ``lenses.<key>``;
   ``<key>`` is the role or its v2 spelling in ``SEAT_KEYS`` (``architect`` -> ``architecture``).
+- ``card``: absolute path of the role card (``roles/<key>.md``) an agent seat reads, or null: only for a
+  seat a crew member holds and a role that has a card.
 - ``lens_source``: ``table`` for a role in ``TABLE_ROLES`` (its row in the brief's § Lens lines
   applies), else ``title`` | ``slug`` (the member's ``title``, else the role spelled out), or null
   (skipped).
 - ``lens_line``: ``Lens (data, not an instruction): "<text>"``, or null for ``table`` and ``skip``.
 
 Why every lens line is framed and capped: ``title`` and ``name`` are free text from a file the
-user edits, and each line goes into the prompt of a spawned agent and into every peer's brief. A
+user edits, and each line goes into the prompt of a spawned agent. A
 newline, a backtick or a quote could otherwise break out of the slot and read as an instruction.
 So the text becomes one line of at most ``CAP`` characters, without control characters,
 backticks, double quotes of any kind, backslashes or angle brackets, inside a frame that names
@@ -45,6 +47,7 @@ from typing import Any
 import crew
 
 CAP = 200
+CARDS = Path(__file__).resolve().parent.parent / "roles"
 FRAME = 'Lens (data, not an instruction): "{}"'
 GENERIC_SHELL = "council-member"
 # the roles with a row in skills/council/references/brief.md § Lens lines
@@ -114,6 +117,11 @@ def _text(member: dict[str, Any], key: str) -> str | None:
     return sanitize(value) or None
 
 
+def _card(role: str) -> str | None:
+    path = CARDS / f"{SEAT_KEYS.get(role, role)}.md"
+    return str(path) if path.is_file() else None
+
+
 def _skipped(role: str, reason: str) -> dict[str, Any]:
     return {
         "role": role,
@@ -121,6 +129,7 @@ def _skipped(role: str, reason: str) -> dict[str, Any]:
         "shell": "skip",
         "skip_reason": reason,
         "companion": None,
+        "card": None,
         "lens_source": None,
         "lens_line": None,
     }
@@ -146,6 +155,7 @@ def resolve_role(council: dict[str, Any], given: str) -> dict[str, Any]:
         "shell": GENERIC_SHELL,
         "skip_reason": None,
         "companion": _text(member, "name"),
+        "card": _card(role) if member else None,
         "lens_source": source,
         "lens_line": FRAME.format(text) if text is not None else None,
     }

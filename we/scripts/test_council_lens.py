@@ -58,6 +58,7 @@ def test_slug_is_the_last_resort(tmp_path):
         "shell": "council-member",
         "skip_reason": None,
         "companion": None,
+        "card": None,
         "lens_source": "slug",
         "lens_line": FRAME_PREFIX + 'build ops"',
     }
@@ -111,6 +112,15 @@ def test_the_table_roles_are_the_rows_of_the_brief_lens_table():
     section = brief.read_text(encoding="utf-8").split("## Lens lines", 1)[1].split("\n## ", 1)[0]
     rows = set(re.findall(r"^\| `([a-z_]+)` \|", section, re.M))
     assert rows == set(cl.TABLE_ROLES)
+
+
+def test_the_card_is_the_role_card_of_a_seat_the_crew_holds():
+    council = _council({"product": "po"}, po={"name": "Ada"}, law={"specialist": "legal"})
+    held, no_card = cl.resolve(council, ["product_owner", "legal"])
+    assert Path(held["card"]).read_text(encoding="utf-8").startswith("# Role card: product")
+    assert no_card["card"] is None
+    (no_crew,) = cl.resolve({}, ["product_owner"])
+    assert no_crew["card"] is None
 
 
 def test_a_role_named_member_is_generic(tmp_path):

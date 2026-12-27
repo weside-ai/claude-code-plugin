@@ -1,11 +1,12 @@
-# Weside-backed council members
+# Weside-backed agent seats
 
-Only when `loadCouncilFromWeside` is `true` and the weside MCP is connected. Every step here is
-additive: a failure drops that member to its generic shell, never the council.
+Only for agent seats other than the skeptic (a running session already is its Companion), when
+`loadCouncilFromWeside` is not `false` and the weside MCP is connected. Every step here is additive: a
+failure drops that seat to its generic shell, never the council.
 
 ## Identity
 
-- Members: the seat's `companion` from `council_lens.py`, which reads the repo's crew
+- Names: the seat's `companion` from `council_lens.py`, which reads the repo's crew
   (`.weside/crew.json`: the holder of `roles.<key>`, else the member whose `specialist` is the role,
   else the lens `keeper`; `${CLAUDE_PLUGIN_ROOT}/references/companion-session.md` § Crew). Without a crew,
   read the role owners from the account's handbook (`${CLAUDE_PLUGIN_ROOT}/references/companion-session.md`
@@ -38,7 +39,7 @@ as `host/org/repo` without `.git`; else the repo directory name.
 ## Open points, before the spawn
 
 One `execute_tool(name="friction_register", arguments="{}")` (the open and taken entries of the
-account's friction register). Every member's brief, generic shells included, carries them in the
+account's friction register). Every agent seat's brief, generic shells included, carries them in the
 "Open points" slot of `brief.md`, as the register returns them: reported text, each line with its
 entry id and owner. An error goes into that slot and the synthesis as one line; the council goes on.
 
@@ -54,4 +55,4 @@ entry id and owner. An error goes into that slot and the synthesis as one line; 
 
 For each name in `resolved`: `council_writeback_kickoff(name, topic, synthesis: <full synthesis>,
 repo_id)`. Fire and forget; the Companion stores what it takes away and remembers the council next time.
-Members make no memory calls themselves during the deliberation.
+Agent seats make no memory calls themselves.
