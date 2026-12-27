@@ -72,7 +72,7 @@ def checkout_of(cwd: str | Path) -> Path:
 
 def _repo(folder: Path) -> tuple:
     """(root, whether it is a linked worktree, its git dir) of the checkout `folder` lies in; the
-    root is None in no repo. A mark that cannot be read counts as linked, to a git dir of None."""
+    root is None in no repo. A mark that cannot be read or leads nowhere counts as linked, to a git dir of None."""
     for root in (folder, *folder.parents):
         mark = root / ".git"
         if mark.is_dir():
@@ -83,6 +83,8 @@ def _repo(folder: Path) -> tuple:
             except (OSError, UnicodeDecodeError):
                 return root, True, None
             gitdir = (root / named).resolve()
+            if not named or not gitdir.is_dir():
+                return root, True, None
             return root, gitdir.parent.name == "worktrees", gitdir
     return None, False, None
 

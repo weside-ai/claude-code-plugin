@@ -108,6 +108,18 @@ def test_a_worktree_of_a_submodule_or_a_bare_repo_is_a_doubt(tmp_path):
     assert crew_circle.checkout_of(base / "hub-tree") == (base / "hub").resolve()
 
 
+@pytest.mark.parametrize("named", ["../own/.git/worktrees/pruned", "../gone/.git/modules/x", ""])
+def test_a_mark_that_leads_nowhere_is_a_doubt(tmp_path, named):
+    """A pruned worktree, a submodule whose repo moved: not the circle of what the path spells, nor
+    of the folder above."""
+    config(tmp_path, 5)
+    repo(tmp_path / "own", 7)
+    (tmp_path / "tree").mkdir()
+    (tmp_path / "tree" / ".git").write_text(f"gitdir: {named}\n")
+    with pytest.raises(crew_circle.CircleUnreadableError):
+        crew_circle.circle_of(tmp_path / "tree")
+
+
 def test_an_inherited_git_dir_decides_nothing(tmp_path, monkeypatch):
     """Set in every git hook."""
     own, plain = repo(tmp_path / "own", 7), tmp_path / "plain" / "deep"
