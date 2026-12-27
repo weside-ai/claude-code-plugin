@@ -1088,6 +1088,7 @@ error's own words (stderr of the collector), and the title of anything labelled 
   | `second_factor` | the account's second factor stands in the way | |
   | `no_circle` | the circle is gone, not this person's, or the default one, which takes no board | |
   | `other_machine` | the board belongs to another machine | `moved_at`: when it moved, UTC, or null |
+  | `no_document` | there is no crew document of this circle: never written, or deleted. The carrier sends nothing, closes its stream and takes no entry until there is one | |
   | `refused` | weside refused a batch for its content | |
   | `version` | a crew document of a version the carrier does not know | `found`, `known`: numbers |
 

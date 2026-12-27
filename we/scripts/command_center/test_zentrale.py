@@ -493,6 +493,11 @@ APART = f"not in sync with weside · {HERE_LINE}"
             "board moved to another machine · `weside crew move` brings it back",
         ),
         (
+            cut("no_document"),
+            f"{APART} · {HEARD}",
+            "no crew document for this circle here · the collector writes one",
+        ),
+        (
             cut("version", found=2, known=1),
             f"{APART} · {HEARD}",
             "weside CLI is too old · update it",
@@ -538,6 +543,9 @@ def test_the_processes_that_are_missing(seen):
     assert dead["weside"]["line"] == f"this machine sends nothing new to weside · {HERE_LINE}"
     assert dead["weside"]["detail"] == "collector isn't running"
     assert [r["item"] for r in dead["sections"]["owner"]] == ["Q4"]
+    # without a document either: the collector is what is missing
+    gone = {"reachable": False, "reason": {"code": "no_document", "text": "x"}}
+    assert seen["put"](**gone)["weside"] == dead["weside"]
     (seen["repo"] / ".weside" / "config.json").unlink()
     assert seen["put"]()["weside"] is None
 

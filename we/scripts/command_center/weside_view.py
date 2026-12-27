@@ -57,6 +57,7 @@ OWN_LINE = {
     "second_factor": "your account uses a second factor · the weside CLI doesn't support it yet",
     "no_circle": "circle not found · check `weside.circle_id` in .weside/config.json",
     "other_machine": "board moved to another machine{moved} · `weside crew move` brings it back",
+    "no_document": "no crew document for this circle here · the collector writes one",
     "version": CLI_OLD,
 }
 
@@ -134,6 +135,8 @@ def _contact(data: dict, until: datetime, collector: bool) -> datetime:
     at = fi.parse_ts(data.get("read_at"))
     heard = f"last contact {ago(until - at)} ago" if at else "no contact yet"
     code, end, detail = _reason(data.get("reason"), until)
+    if code == "no_document" and not collector:
+        raise NotShown(SENDS_NOTHING, detail=COLLECTOR_DOWN)  # why there is none
     # a refused batch or document leaves weside reachable: it answers, with an old state of this machine
     if data.get("reachable") is not True or code:
         lead = NOT_REACHABLE if code in ("network", "no_answer", "server") else NOT_IN_SYNC
