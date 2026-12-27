@@ -172,16 +172,6 @@ ACTIVITIES = (
     "idle-after-end",
     "parked",
 )
-# open_ends' kinds in the contract's words; an unknown one refuses the whole batch in weside
-END_KINDS = {
-    "question": "question",
-    "wait": "session",
-    "escalation": "escalation",
-    "story": "work_item",
-    "pr": "change_request",
-    "worker": "worker",
-    "main": "main",
-}
 CHECKS = {"pass": "green", "fail": "red", "pending": "running"}
 SECURITY = ticket_snapshot.SECURITY
 EVERY_S = 60
@@ -982,7 +972,7 @@ class Run:
             name = name.replace(" (no session)", "")
             return name if self.circle_of_session.get(name, circle) == circle else None
 
-        end = END_KINDS[row["kind"]]
+        end = open_ends.END_KINDS[row["kind"]]
         facts = {
             "section": section,
             "end_kind": end,

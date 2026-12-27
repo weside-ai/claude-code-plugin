@@ -1,7 +1,8 @@
 // The Zentrale pane, opened by the /board pane's Zentrale button: what lies with the owner, what is
 // red, who waits on what, who works on what, CI and the accounts; Swimlanes draws who waited on whom
 // over the last 8 h or 24 h. It renders what `scripts/command_center/zentrale.py --json` and
-// `scripts/flow_intervals.py --json` print (those scripts own every rule) and reads nothing else.
+// `scripts/flow_intervals.py --json` print (those scripts own every rule) and reads nothing else. In a repo that names a weside circle the
+// document says where it comes from (`weside`), and carries the lanes itself while weside is shown.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
@@ -45,8 +46,9 @@ async function readDoc($: $, board: string | undefined, fast: boolean) {
     const doc = JSON.parse(run.stdout || '{}') as ZentraleDoc
     await update($, view, v => {
       const base = v ?? empty()
-      // a fast read never replaces a full one that already arrived
-      if (fast && base.doc && !base.doc.fast && base.at > at) return base
+      // a fast read never replaces a full one that already arrived, nor weside's board: it knows only
+      // the machine, and the pane would show the other source for a moment
+      if (fast && base.doc && !base.doc.fast && (base.at > at || base.doc.weside?.from === 'weside')) return base
       return run.exitCode !== 0 || !doc.sections
         ? { ...base, ...(board ? { board } : {}), error: `zentrale.py exit ${run.exitCode}` }
         : { ...base, ...(board ? { board } : {}), doc, at, error: undefined }
@@ -75,6 +77,12 @@ async function readLanes($: $, board: string | undefined) {
   } finally {
     zentrale.lanesLoading = false
   }
+}
+
+// The machine's own intervals, unless the document brings weside's.
+async function needLanes($: $) {
+  const v = await read($, view)
+  if (!v?.doc?.weside?.lanes) await readLanes($, v?.board)
 }
 
 // The web view's line: `crewd.py probe` owns the port, the host's address and the configured URL
@@ -116,7 +124,7 @@ export async function startZentrale($: $) {
       if (!open || zentrale.drawnAt < zentrale.loadedAt) return
       const v = await read($, view)
       await Promise.all([readDoc($, v?.board, false), readWeb($)])
-      if (v?.face === 'lanes') await readLanes($, v.board)
+      if (v?.face === 'lanes') await needLanes($)
     })
   })
 }
@@ -124,7 +132,7 @@ export async function startZentrale($: $) {
 const face = async ($: $, next: Partial<Pick<ZentraleView, 'face' | 'hours'>>) => {
   await update($, view, v => ({ ...(v ?? empty()), ...next }))
   const v = await read($, view)
-  if (v?.face === 'lanes' && !v.lanes) await readLanes($, v.board)
+  if (v?.face === 'lanes' && !v.lanes) await needLanes($)
 }
 
 export const registerZentrale = (on: On) => {
@@ -156,21 +164,24 @@ export const registerZentrale = (on: On) => {
     const head = [
       <Text key="title" bold>{clip(`Zentrale · ${doc?.project ?? '?'}`, width)}</Text>,
       ...(v.web ? [<Text key="web" color={v.web.alive ? undefined : 'warning'}>{clip(webLine(v.web), width)}</Text>] : []),
+      ...(doc?.weside ? [<Text key="weside" color={doc.weside.ok ? undefined : 'warning'}>{clip(`${doc.weside.ok ? '' : '⚠ '}${doc.weside.line}`, width)}</Text>] : []),
       ...(v.error ? [<Text key="error" color="error">{clip(`⚠ ${v.error}`, width)}</Text>] : []),
       ...(doc?.gaps ?? []).map((g, i) => <Text key={`gap-${i}`} color="warning">{clip(`⚠ ${g}`, width)}</Text>),
     ]
     if (v.face === 'lanes') {
-      const names = (v.lanes?.intervals ?? []).map(i => i.who)
+      const theirs = doc?.weside?.lanes
+      const intervals = theirs ?? v.lanes?.intervals ?? []
+      const names = intervals.map(i => i.who)
       const nameWidth = Math.min(18, Math.max(4, ...names.map(n => n.length)))
       const cols = Math.max(10, width - nameWidth - 1)
-      const drawn = lanes(v.lanes?.intervals ?? [], now, v.hours, cols)
+      const drawn = lanes(intervals, now, v.hours, cols)
       return (
         <Box flexDirection="column">
           {head}
           <Text bold>{clip(`Swimlanes · last ${v.hours} h`, width)}</Text>
-          {v.lanes?.error && <Text color="error">{clip(`⚠ ${v.lanes.error}`, width)}</Text>}
-          {!v.lanes && <Text dimColor>Reading the intervals…</Text>}
-          {v.lanes && !drawn.length && <Text dimColor>nothing</Text>}
+          {!theirs && v.lanes?.error && <Text color="error">{clip(`⚠ ${v.lanes.error}`, width)}</Text>}
+          {!theirs && !v.lanes && <Text dimColor>Reading the intervals…</Text>}
+          {(theirs || v.lanes) && !drawn.length && <Text dimColor>nothing</Text>}
           {drawn.map(lane => {
             const runs: { glyph: string; color?: string }[] = []
             for (const c of lane.cells) {

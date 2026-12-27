@@ -15,6 +15,9 @@ export const SECTIONS = [
   ['accounts', 'Accounts'],
 ] as const
 
+// Among weside's rows the machine's own say so, so a local value never reads as weside's.
+const mark = (r: { local?: boolean }) => (r.local ? ['this machine'] : [])
+
 // `Q4 · owner · for ABC-12-fix (alpha-7) · 0h50 · title`
 export const rowLine = (r: ZentraleRow) =>
   [
@@ -24,6 +27,7 @@ export const rowLine = (r: ZentraleRow) =>
     r.since === 'unknown' ? 'since ?' : `${r.age ?? '?'}${r.since_note ? ` ${r.since_note}` : ''}`,
     ...(r.classes.length ? [r.classes.join(', ')] : []),
     ...(r.title ? [r.title] : []),
+    ...mark(r),
   ].join(' · ')
 
 // `samu · coordinator · Q-Triage PROJ-31 · since 0h12 · waits: human · 9.14.0`
@@ -36,6 +40,7 @@ export const crewLine = (e: CrewEntry) =>
     ...(e.waits ? [`waits: ${e.waiting_on ?? '?'}${e.blocked_kind ? ` (${e.blocked_kind})` : ''}`] : []),
     e.plugin,
     ...(e.model ? [e.model] : []),
+    ...mark(e),
   ].join(' · ')
 
 const pct = (v: number | null) => (v === null ? '?' : `${Math.round(v)} %`)

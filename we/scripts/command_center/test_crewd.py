@@ -543,8 +543,8 @@ def test_limits_and_the_background_refresh(tmp_path):
     crewd.refresh_once(st, None, fast=True, cache=tmp_path / "c.json", runner=runner)
     crewd.refresh_once(st, None, fast=False, cache=tmp_path / "c.json", runner=runner)
     assert [c[0][1:] for c in calls] == [
-        (str(crewd.ZENTRALE), "--json", "--fast"),
-        (str(crewd.ZENTRALE), "--json"),
+        (str(crewd.ZENTRALE), "--json", "--local", "--fast"),
+        (str(crewd.ZENTRALE), "--json", "--local"),
         (str(crewd.FLOW), "--page-data", "--since", "1d"),
     ]
     assert all(c[0][0] == "-I" and 0 < c[1] <= 120 for c in calls)

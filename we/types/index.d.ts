@@ -338,6 +338,7 @@ export type CrewEntry = {
   starter: string | null
   group: string | null
   waits: boolean
+  local?: boolean // the machine's own line among weside's (`command_center/weside_view.py`)
 }
 
 // One open end of `command_center/open_ends.py` (its docstring owns the row contract), schema 1.
@@ -355,6 +356,7 @@ export type ZentraleRow = {
   source: string
   classes: string[]
   red: boolean
+  local?: boolean // the machine's own row among weside's (`weside_view.py`)
 }
 
 export type ZentraleAccount = {
@@ -378,6 +380,8 @@ export type ZentraleDoc = {
   built_at: string
   fast: boolean
   header: string[]
+  // null: a repo without a weside circle, or a read of the machine alone (`weside_view.py`)
+  weside?: { from: 'weside' | 'machine'; ok: boolean; line: string; lanes?: { who: string; kind: string; start: string; end: string }[] } | null
   gaps: string[]
   sources: Record<string, { fetched_at: string | null; gap: string | null }>
   sections: {

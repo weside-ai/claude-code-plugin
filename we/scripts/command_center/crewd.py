@@ -637,7 +637,7 @@ def refresh_once(
     snap = flow = None
     try:
         doc = runner(
-            [*py, str(ZENTRALE), "--json", *(["--fast"] if fast else [])],
+            [*py, str(ZENTRALE), "--json", "--local", *(["--fast"] if fast else [])],
             FAST_TIMEOUT_S if fast else FULL_TIMEOUT_S,
             cwd,
         )

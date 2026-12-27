@@ -198,7 +198,9 @@ read from the last snapshot of `scripts/flow_intervals.py --snapshot` with its a
 older than 5 min starts one refresh in the background. Below it come the story lights for what this
 session works on, when the session names a key. The board's **Zentrale** button opens the
 command centre in six sections: **With the owner**, **Red**, **Waiting**, **Working**, **CI** and
-**Accounts**. It renders `scripts/command_center/zentrale.py --json`; that script's docstring owns
+**Accounts**. In a repo that names a weside circle its head says whether rows and lanes come from
+weside or from this machine, and why (§ The crew in weside; `weside_view.py`). It renders
+`scripts/command_center/zentrale.py --json`; that script's docstring owns
 what each section holds, its sources, thresholds and `schema_version`, and `open_ends.py` owns the
 row contract. **Swimlanes** draws `scripts/flow_intervals.py --json` as one lane per session (keys
 `1` and `2`: 8 h and 24 h); **Sections** returns. Below the title the pane names the web view: the
@@ -1043,7 +1045,7 @@ replaced whole through a temp file and a rename, so a reader never sees half of 
 What stays on the machine: paths, host names, a session's directory, model and plugin version, an
 error's own words (stderr of the collector), and the title of anything labelled `security`.
 
-**The carrier's file** `<circle id>.weside.json`, which `zentrale.py` reads:
+**The carrier's file** `<circle id>.weside.json`, which `weside_view.py` reads for the Zentrale:
 
 ```json
 {
@@ -1063,11 +1065,12 @@ error's own words (stderr of the collector), and the title of anything labelled 
 - `reason`: null, or `{"code": …, "text": …}`. Codes: `network`, `login` (revoked), `second_factor`,
   `no_circle`, `other_machine`, `refused` (weside refused the content), `version` (a document of a
   version the carrier does not know). `text` is one sentence for the terminal, without a token, a
-  path or an answer's body; a reader that does not know a code shows the text.
+  path or an answer's body; the Zentrale shows it, whatever the code, cut at 200 characters.
 - `state`: the body of `GET /api/v2/crew/{circle_id}/state` as it came, brought up to date with the
   changes after it. `board: null` in it means that nothing was sent to this circle yet.
 - `changes`: the rows of kind `session` and `carrier` of the last 24 hours as `GET
-  …/changes` gives them, oldest first: the terminal draws its lanes from them.
+  …/changes` gives them, oldest first: the terminal draws its lanes from `key`, `before`, `after`, `written_at`
+  and, for a silence (kind `carrier`), `after.silent_from` and `after.silent_until`.
 - Every text in it comes from outside: a reader strips control characters before it prints one. A
   reader that meets another `schema_version` shows the local state and says so.
 

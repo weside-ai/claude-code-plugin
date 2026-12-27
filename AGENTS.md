@@ -86,6 +86,8 @@ we/                               plugin root
                                   poller's one webhook post to the human),
                                   crew_document.py (what one weside circle sees of this machine: the collector, one
                                   file per circle, nothing without one),
+                                  weside_view.py (the Zentrale's rows, sessions and lanes from the file the
+                                  weside carrier keeps, or why the machine's own are shown),
                                   transcript.py (a session's last tool call: the one a prompt waits on)
                                   command_center/crewd.py (we-crewd: the Zentrale as a read-only web page, bound
                                   to the host's own address, its port and the pane's probe), redaction.py (the one

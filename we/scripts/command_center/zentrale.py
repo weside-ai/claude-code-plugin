@@ -3,9 +3,10 @@
 works on what, what CI and the accounts do, in one read-only document.
 
 Usage:
-  zentrale.py [--json] [--fast] [--board FILE] [--tickets FILE] [--until UTC]
+  zentrale.py [--json] [--fast] [--local] [--board FILE] [--tickets FILE] [--until UTC]
 
-Document: `{schema_version, project, built_at, fast, header, gaps, sources, sections}`;
+Document: `{schema_version, project, built_at, fast, header, weside, gaps,
+sources, sections}`;
 `sections` in display order: `owner` (rows whose holder is the human), `red` (the main verdict,
 red PRs, dead or limited workers, red accounts), `waiting` (every other open end), `working`
 (`crew_view.py`'s sessions, unchanged), `ci` (per repo the running checks and the default head's
@@ -20,6 +21,10 @@ are slow. A full build reads all and keeps the slow answers in `ci_source`'s cac
 (`zentrale-slow-<project>.json`); `--fast` reads only the fast sources and takes the slow parts
 from that file with their `fetched_at`, so a pane draws at once and the full build follows.
 Before any full build the slow sources are `loading` gaps.
+
+`weside`: null, or where the rows, sessions and lanes come from in a repo that names a weside circle
+(`weside_view.py`): weside's board as the carrier keeps it in a local file, or the machine with the
+reason. `--fast` and `--local` read the machine alone.
 
 `sources`: per source its `fetched_at`, or its gap. Every unread source is one `gaps` line; the
 build goes on and exits 0. Nothing is written but the cache directory.
@@ -46,6 +51,7 @@ import flow_intervals as fi  # noqa: E402
 import flow_log  # noqa: E402
 import gh_source  # noqa: E402
 import open_ends  # noqa: E402
+import weside_view  # noqa: E402
 import worker_launch  # noqa: E402
 import worker_supervisor  # noqa: E402
 
@@ -150,6 +156,7 @@ def _sessions(agents, board_path, until, gaps: list, sources: dict) -> tuple:
 def build(
     *,
     fast: bool = False,
+    local: bool = False,
     until: datetime | None = None,
     cwd: Path | None = None,
     board: str | None = None,
@@ -222,7 +229,17 @@ def build(
 
     accounts = (slow.get("accounts") or {}).get("accounts") or []
 
-    for item in [*owner, *red, *waiting, *working, *(c for r in ci["repos"] for c in r["checks"])]:
+    sections = {
+        "owner": owner,
+        "red": red,
+        "waiting": waiting,
+        "working": working,
+        "ci": ci,
+        "accounts": accounts,
+    }
+    weside = None if fast or local else weside_view.apply(crew_path, crew, cwd, sections, until)
+    lists = [sections[k] for k in ("owner", "red", "waiting", "working")]
+    for item in [i for part in [*lists, *(r["checks"] for r in ci["repos"])] for i in part]:
         item["age"] = crew_view.age_text(item.get("age_s"))  # the one age format, TS prints it
     header = list(opened["header"]) + ([opened["attribution"]] if opened["attribution"] else [])
     return open_ends.clean(
@@ -232,16 +249,10 @@ def build(
             "built_at": open_ends.iso(until),
             "fast": fast,
             "header": header,
+            "weside": weside,
             "gaps": gaps,
             "sources": sources,
-            "sections": {
-                "owner": owner,
-                "red": red,
-                "waiting": waiting,
-                "working": working,
-                "ci": ci,
-                "accounts": accounts,
-            },
+            "sections": sections,
         }
     )
 
@@ -264,16 +275,23 @@ def _row(kind, item, title, source, until) -> dict:
 
 
 def text(doc: dict) -> str:
-    out = [*doc["header"], *doc["gaps"]]
+    weside = doc["weside"]
+    out = [*([weside["line"]] if weside else []), *doc["header"], *doc["gaps"]]
+
+    def mark(entry: dict) -> str:
+        return " · this machine" if entry.get("local") else ""
+
     labels = {"owner": "With the owner", "red": "Red", "waiting": "Waiting"}
     for key, label in labels.items():
         out.append(f"{label}:")
         rows = doc["sections"][key]
-        out += [f"  {r['item']} · {r['holder']} · {r['title']}" for r in rows] or ["  nothing"]
+        out += [f"  {r['item']} · {r['holder']} · {r['title']}{mark(r)}" for r in rows] or [
+            "  nothing"
+        ]
     out.append("Working:")
-    out += [f"  {crew_view.text_line(e).strip()}" for e in doc["sections"]["working"]] or [
-        "  nothing"
-    ]
+    out += [
+        f"  {crew_view.text_line(e).strip()}{mark(e)}" for e in doc["sections"]["working"]
+    ] or ["  nothing"]
     out.append("CI:")
     for repo in doc["sections"]["ci"]["repos"]:
         out.append(f"  {repo['repo']}: {repo['default_head']}")
@@ -293,12 +311,14 @@ def main(argv=None) -> int:
     p.add_argument(
         "--fast", action="store_true", help="fast sources only, slow ones from the last build"
     )
+    p.add_argument("--local", action="store_true", help="the machine's own state, never weside's")
     p.add_argument("--board")
     p.add_argument("--tickets")
     p.add_argument("--until")
     args = p.parse_args(argv)
     doc = build(
         fast=args.fast,
+        local=args.local,
         until=fi.parse_ts(args.until) if args.until else None,
         board=args.board,
         tickets=args.tickets,

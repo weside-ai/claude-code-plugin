@@ -77,6 +77,16 @@ ROW_FIELDS = (
     "classes",
     "red",
 )
+# a row's kind in the words of weside's contract, whose list is closed: an unknown one refuses the batch
+END_KINDS = {
+    "question": "question",
+    "wait": "session",
+    "escalation": "escalation",
+    "story": "work_item",
+    "pr": "change_request",
+    "worker": "worker",
+    "main": "main",
+}
 _CONTROL = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-_]|[\x00-\x1f\x7f-\x9f]")
 _USER_MERGE = re.compile(r"^\s*user merge:", re.IGNORECASE | re.MULTILINE)
 ISO = "%Y-%m-%dT%H:%M:%SZ"
