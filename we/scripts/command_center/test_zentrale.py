@@ -494,8 +494,8 @@ APART = f"not in sync with weside · {HERE_LINE}"
         ),
         (
             cut("no_document"),
-            f"{APART} · {HEARD}",
-            "no crew document for this circle here · the collector writes one",
+            f"{APART} · {HEARD} · nothing to send for this circle yet",
+            None,
         ),
         (
             cut("version", found=2, known=1),

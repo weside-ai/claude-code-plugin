@@ -50,6 +50,7 @@ AT_THE_END = {
     "network": "no network",
     "no_answer": "no answer",
     "server": "server error",
+    "no_document": "nothing to send for this circle yet",
     "refused": "weside rejected the data, see log",
 }
 OWN_LINE = {
@@ -57,7 +58,6 @@ OWN_LINE = {
     "second_factor": "your account uses a second factor · the weside CLI doesn't support it yet",
     "no_circle": "circle not found · check `weside.circle_id` in .weside/config.json",
     "other_machine": "board moved to another machine{moved} · `weside crew move` brings it back",
-    "no_document": "no crew document for this circle here · the collector writes one",
     "version": CLI_OLD,
 }
 
