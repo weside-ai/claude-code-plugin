@@ -38,3 +38,9 @@ path we/scripts/redaction.py
 # graded T0 and merges without a second reader.
 path we/scripts/crew_circle.py
 path we/scripts/command_center/crew_document.py
+# What makes the owner's answer take effect: without these lines a later change that lets a yes count
+# for another head, or lets something else than an answer in, merges as T0 without a second reader.
+path we/hooks/board/answer.py
+path we/hooks/board/deliver.ts
+# Not here yet: a later PR adds the file under exactly this name and shows the hit.
+path we/scripts/command_center/crew_answers.py
