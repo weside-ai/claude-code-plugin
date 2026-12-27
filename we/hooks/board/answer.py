@@ -14,7 +14,7 @@ reads from a ticket, and the machine's side of weside. Its order, and why:
 4. A change request already merged closes the question as done (`pr_merged`, `detail:
    already_merged`): nothing to arm, nothing to ask again. One with another head than the question's
    takes no yes: the line is `stale_head`, which closes nothing and tells the asker to ask again.
-5. Control characters and escape sequences leave the owner's words.
+5. Control characters, escape sequences and invisible characters leave the owner's words.
 6. One line, O_APPEND, in one write. It is effect and record at once, so there is no gap between.
 
 The comparison in 4 is seconds old when the line is written, up to the wait for the lock, and the
@@ -46,7 +46,7 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 GH_TIMEOUT_S = 30
@@ -77,16 +77,41 @@ MORE = (
     "answered_at",
 )
 _CONTROL = re.compile(
-    r"(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)?"  # OSC with its payload
+    r"(?:\x1b\]|\x9d)[^\x07\x1b\x9c\n]*(?:\x07|\x1b\\|\x9c)"  # OSC with its payload; one that never
+    # ends on its line loses only its start below, so it takes none of the owner's words with it
     r"|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"  # CSI
     r"|\x1b[ -/]*[0-~]"  # the other escapes
     r"|[\x00-\x08\x0b-\x1f\x7f-\x9f]"  # every other control but tab and newline
+    r"|[\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]"  # direction marks, invisible ones
+    r"|[\U000e0000-\U000e007f]"  # invisible tags; the joiners stay, scripts and emoji need them
 )
 
 
 def clean(text):
     """The owner's words without control characters and escape sequences; line breaks and tabs stay."""
-    return _CONTROL.sub("", re.sub(r"\r\n?", "\n", text or ""))
+    return _CONTROL.sub("", re.sub(r"\r\n?|[\x85\u2028\u2029]", "\n", text or ""))
+
+
+def _one_line(text):
+    return " ".join(clean(text).split())
+
+
+def _free_time(answers, qid, ts):
+    """`ts` (default now), a millisecond later for each line on the question that has it already: the
+    ledger knows a delivery by id, `ts` and role, and would take the second line for delivered."""
+    ts = ts or _iso_ms(datetime.now(timezone.utc))
+    taken = {a.get("ts") for a in answers if a.get("id") == qid}
+    while ts in taken:
+        try:
+            at = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        except ValueError:
+            at = datetime.now(timezone.utc)
+        ts = _iso_ms(at + timedelta(milliseconds=1))
+    return ts
+
+
+def _iso_ms(at):
+    return at.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def append(path, qid, answer, ts, session, **more):
@@ -219,21 +244,21 @@ def apply(
     `ts` is the press of a click; without it the time of writing, which the deliverer needs for an
     answer that is a day old (`answered_at`), since it skips lines older than its own start."""
     run = run or subprocess.run
-    quote = clean(quote)
+    quote, entry_id, answered_at = clean(quote), _one_line(entry_id), _one_line(answered_at)
     pr = seen = None
     refused, item = _standing(state, qid, None)
     if refused is None:
         pr = _merge_pr(item, answer)
         seen = _view(pr, run) if pr else None
     with state.locked():
-        line = entry_id and next(
-            (a for a in state.answers() if a.get("entry_id") == entry_id), None
-        )
+        written = state.answers()
+        line = entry_id and next((a for a in written if a.get("entry_id") == entry_id), None)
         if not line:
             refused, item = _standing(state, qid, key)
             if refused is not None:
                 closer = refused.get("closer")
-                if closer is not None and refused["on_board"]:
+                again = closer is not None and closer.get("answer") == answer == "accept"
+                if closer is not None and (refused["on_board"] or not again):
                     _log_duplicate(state, qid, answer, session, closer, entry_id, now)
             else:
                 about = _merge_pr(item, answer)
@@ -245,14 +270,17 @@ def apply(
                 more["answered_at"] = answered_at
                 kind = answer
                 if about:
-                    more["head"] = asked = item.get("head")
+                    more["pr"], asked = about, item.get("head")
+                    more["head"] = asked
                     if seen and seen[0] == "MERGED":
                         kind = "pr_merged"
-                        more.update(pr=about, detail="already_merged")
+                        more["detail"] = "already_merged"
                     elif seen and asked and seen[1] != asked:
                         kind = STALE_HEAD
-                        more.update(pr=about, head_now=seen[1])
-                line = state.append_answer(qid, kind, session, ts=ts, **more)
+                        more["head_now"] = seen[1]
+                line = state.append_answer(
+                    qid, kind, session, ts=_free_time(written, qid, ts), **more
+                )
     if line:
         go = post_go(str(state.answers_path), line, run=run, now=now)
         return {"outcome": _taken(line), "line": line, "go": go}

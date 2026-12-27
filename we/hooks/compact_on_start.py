@@ -232,8 +232,11 @@ def key_block(data: dict[str, Any], cap: int, answers: int) -> str:
     )
     for a in shown:
         quote = f' · "{fmt(a["quote"], cap)}"' if a.get("quote") else ""
+        # A yes on a merge question counts for one head; answer.py writes `pr` on each such line.
+        head = f" · approved head {a['head']}" if a.get("head") else " · no approved head known"
         out.append(
             f"- {a.get('id')} {a['key']} {a.get('answer')} {str(a.get('ts', ''))[:16]}Z"
+            f"{head if a.get('answer') == 'accept' and (a.get('head') or a.get('pr')) else ''}"
             f"{quote} · ask: {fmt(a['ask'], cap)}"
         )
     return "\n".join(out)

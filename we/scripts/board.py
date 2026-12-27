@@ -2576,11 +2576,8 @@ def _read_back(state, q, ticket, every, seen, now, crew):
 
 def _answer_from_ticket(state, q, kind, quote, human, now):
     """The kind that took effect: the reply's own, or what answer.py `apply` made of a yes."""
-    stamp = now.isoformat(timespec="milliseconds").replace("+00:00", "Z")
     who = f"ticket {q['key']} ({human})"
-    got = _answer_module().apply(
-        state, q["id"], kind, who, ts=stamp, via="ticket", quote=quote, now=now
-    )
+    got = _answer_module().apply(state, q["id"], kind, who, via="ticket", quote=quote, now=now)
     return (got.get("line") or {}).get("answer") or f"{kind} ({got['outcome']})"
 
 

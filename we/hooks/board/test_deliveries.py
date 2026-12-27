@@ -135,6 +135,14 @@ def test_the_mark_is_renewed_by_its_holder_and_taken_once_expired(tmp_path):
     assert held(board)["since"] == "2026-11-03T16:01:22.000Z"
 
 
+def test_a_mark_that_ends_further_ahead_than_one_lasts_is_none(tmp_path):
+    """The clock was an hour ahead when it was written, and the holder ended."""
+    board = tmp_path / "board.json"
+    assert deliveries.mark("take", board, "a", NOW + timedelta(hours=1))
+    assert deliveries.mark("take", board, "b", NOW)
+    assert held(board)["expires"] == "2026-11-03T16:01:00.000Z"
+
+
 def test_a_torn_mark_is_replaced(tmp_path):
     (tmp_path / "board-deliverer.json").write_text('{"holder": "a", "exp')
     assert deliveries.mark("take", tmp_path / "board.json", "b", NOW)

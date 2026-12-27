@@ -13,7 +13,8 @@ the file is rewritten. Never touches board.json or the answers file.
 
 The mark is `<stem>-deliverer.json` beside the board: `holder` (a session id, null once handed back),
 `since` and `expires`, MARK_S after the last `take`. `take` writes it, for the first time or again,
-unless another holder's has not expired; `drop` ends the holder's own. Both run under the board's
+unless another holder's has not expired (one that ends further ahead than MARK_S was written by a
+clock since set back, and is none); `drop` ends the holder's own. Both run under the board's
 lock, so of two sessions that take it at once one gets it. Exit 3: it is another session's. When to
 take it is hooks/board/lease.ts's.
 """
@@ -73,7 +74,7 @@ def _read_mark(path):
         return None, None, None
 
 
-def mark(verb, board_file, holder, now):
+def mark(verb, board_file, holder, now=None):
     """Take (or renew) or drop the mark for `holder`; False when it is another session's."""
     folder = str(Path(__file__).resolve().parents[2] / "scripts")
     if folder not in sys.path:
@@ -87,8 +88,12 @@ def mark(verb, board_file, holder, now):
         return ts.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
     with state.locked():
+        # Read here: against a time from before the wait, the mark just written would lie too far ahead.
+        now = now or datetime.now(timezone.utc)
         had, since, expires = _read_mark(path)
-        if had != holder and (verb == "drop" or (had and expires > now)):
+        if had != holder and (
+            verb == "drop" or (had and now < expires <= now + timedelta(seconds=MARK_S))
+        ):
             return False
         if verb == "drop":
             new = {"holder": None, "since": iso(now), "expires": iso(now)}
@@ -108,7 +113,7 @@ def mark(verb, board_file, holder, now):
 
 def main(argv):
     if len(argv) == 5 and argv[1] == "mark" and argv[2] in ("take", "drop"):
-        return 0 if mark(*argv[2:], datetime.now(timezone.utc)) else 3
+        return 0 if mark(*argv[2:]) else 3
     if len(argv) < 4 or argv[1] != "append":
         print("\n".join(__doc__.strip().splitlines()[3:5]), file=sys.stderr)
         return 2

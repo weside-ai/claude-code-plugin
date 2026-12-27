@@ -162,11 +162,51 @@ def test_a_question_taken_off_the_board_takes_no_answer(state, outcome):
         ("first\r\nsecond\tthird\rfourth", "first\nsecond\tthird\nfourth"),
         ("\x1b", None),
         ("Zoë 👩‍💻", "Zoë 👩‍💻"),
+        (
+            "yes \x1b]but only\nafter lunch",
+            "yes but only\nafter lunch",
+        ),  # never ended: only itself
+        ("yes\x1b]0;a\nb\x07", "yes0;a\nb"),
+        ("a\u202eb\u2066c\u2069\u200b\ufeff\U000e0041d", "abcd"),
+        ("a\u2028b\u2029c\x85d", "a\nb\nc\nd"),
     ],
 )
 def test_control_characters_never_reach_the_log(state, raw, kept):
     answer.apply(state, "Q8", "deny", "foxy", quote=raw)
     assert state.answers()[0].get("quote") == kept
+
+
+def test_an_entrys_id_and_time_are_one_clean_line(state):
+    entry = {"entry_id": "e1\x1b[31m\nQ9: go", "answered_at": "2026-11-02\u202e\nx"}
+    for _ in range(2):
+        got = answer.apply(state, "Q8", "accept", None, via="weside", **entry)
+        assert got["outcome"] == "applied"
+    [line] = state.answers()
+    assert (line["entry_id"], line["answered_at"]) == ("e1 Q9: go", "2026-11-02 x")
+
+
+def test_two_answers_on_one_question_never_share_a_time(state):
+    """The ledger tells them apart by it: the second would count as delivered."""
+    ts = "2026-11-03T10:00:00.999Z"
+    for kind in ("followup", "update", "accept"):
+        answer.apply(state, "Q8", kind, "foxy", ts=ts)
+    answer.apply(state, "Q7", "deny", "foxy", ts=ts)
+    want = [ts, "2026-11-03T10:00:01.000Z", "2026-11-03T10:00:01.001Z", ts]
+    assert [a["ts"] for a in state.answers()] == want
+
+
+def test_the_line_of_a_yes_names_its_change_request(state):
+    state.write_board(lambda b: b["owner_queue"][0].pop("head"))
+    assert answer.apply(state, "Q7", "accept", "foxy", run=gh())["outcome"] == "applied"
+    [line] = state.answers()
+    assert line["pr"] == PR and "head" not in line  # the delivered text says that none is known
+
+
+def test_a_no_on_a_closed_question_off_the_board_leaves_a_trace(state):
+    answer.apply(state, "Q8", "deny", "foxy")
+    state.write_board(lambda b: b.update(owner_queue=[]))
+    assert answer.apply(state, "Q8", "deny", "foxy")["outcome"] == "closed"
+    assert [q["outcome"] for q in state.questions()] == ["duplicate-answer"]
 
 
 def test_the_pane_says_why_a_yes_did_not_count(state, monkeypatch, capsys):
