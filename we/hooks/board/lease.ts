@@ -16,7 +16,8 @@ export const PLACE_MS = 5_000
 export const PLACE_MAX_MS = 50_000
 export const DEPUTY_MAX_MS = 600_000
 // A deputy leaves a line this young alone. A coordinator still running a plugin version without the mark
-// delivers within one tick and holds none, so the two would send the same line.
+// delivers within one tick and holds none, so the two would send the same line. This wait goes once no
+// session of the crew has such a version loaded (`session_refresh.py list`).
 export const DEPUTY_WAITS_MS = 10_000
 
 export type Mark = { holder: string | null; since: string; expires: string }
