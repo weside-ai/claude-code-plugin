@@ -71,7 +71,7 @@ class NotShown(Exception):  # noqa: N818 (a state of the view, not an error of t
 
 
 class NoBoardError(Exception):
-    """Nothing is wrong: weside has no board of this circle yet."""
+    """Nothing is wrong, weside has nothing of this circle yet; the message begins the line."""
 
 
 def ago(delta: timedelta) -> str:
@@ -131,12 +131,14 @@ def load(path: Path) -> dict:
 
 
 def _contact(data: dict, until: datetime, collector: bool) -> datetime:
-    """When weside was last heard; raises `NotShown` unless it is in contact."""
+    """When weside was last heard; raises unless it is in contact."""
     at = fi.parse_ts(data.get("read_at"))
     heard = f"last contact {ago(until - at)} ago" if at else "no contact yet"
     code, end, detail = _reason(data.get("reason"), until)
     if code == "no_document" and not collector:
         raise NotShown(SENDS_NOTHING, detail=COLLECTOR_DOWN)  # why there is none
+    if code == "no_document" and at is None:
+        raise NoBoardError("first sync with weside pending")
     # a refused batch or document leaves weside reachable: it answers, with an old state of this machine
     if data.get("reachable") is not True or code:
         lead = NOT_REACHABLE if code in ("network", "no_answer", "server") else NOT_IN_SYNC
@@ -311,15 +313,15 @@ def apply(crew_path, crew, cwd: Path, sections: dict, until: datetime) -> dict |
         at = _contact(data, until, collector)
         state = data.get("state")
         if not isinstance(state, dict) or state.get("board") is None:
-            raise NoBoardError
+            raise NoBoardError("weside has no board for this circle yet")
         try:
             shown = {**rows(state, sections, until)}
             shown["working"] = sessions(state, sections["working"], until)
             drawn = lanes(state, data.get("changes") or [], at)
         except (AttributeError, KeyError, TypeError, ValueError):
             raise NotShown(NOT_IN_SYNC, UNREADABLE) from None
-    except NoBoardError:
-        line = f"weside has no board for this circle yet · {here}"
+    except NoBoardError as exc:
+        line = f"{exc} · {here}"
         return {"from": "machine", "ok": True, "line": line, "detail": None}
     except NotShown as exc:
         line = " · ".join([exc.lead, here, *exc.end])

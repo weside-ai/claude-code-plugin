@@ -557,6 +557,14 @@ def test_a_circle_without_a_board_is_no_fault(seen):
         "line": "weside has no board for this circle yet · showing this machine only, 12:00 UTC",
         "detail": None,
     }
+    # nor is the time before the first contact, while there is no document to send
+    waits = {"reachable": False, "read_at": None, "reason": {"code": "no_document", "text": "x"}}
+    assert seen["put"](**waits)["weside"] == {
+        "from": "machine",
+        "ok": True,
+        "line": "first sync with weside pending · showing this machine only, 12:00 UTC",
+        "detail": None,
+    }
 
 
 def test_lanes_come_from_the_changes_and_a_silence_stays_empty(seen):
