@@ -1062,10 +1062,22 @@ error's own words (stderr of the collector), and the title of anything labelled 
   UTC. The carrier writes the file with every heartbeat, so an old `read_at` means that it is gone.
 - `reachable`: whether the last contact worked. `false` keeps `read_at`, `state` and `changes` of the
   last good one.
-- `reason`: null, or `{"code": …, "text": …}`. Codes: `network`, `login` (revoked), `second_factor`,
-  `no_circle`, `other_machine`, `refused` (weside refused the content), `version` (a document of a
-  version the carrier does not know). `text` is one sentence for the terminal, without a token, a
-  path or an answer's body; the Zentrale shows it, whatever the code, cut at 200 characters.
+- `reason`: null while `reachable`, else `{"code": …}` with a code of the closed list below. The
+  carrier sends no words: the Zentrale has them (`weside_view.py` `REASONS`) and takes a code it does
+  not know as no reason. No error text of its own goes in, only the named facts.
+
+  | Code | When | Further fields |
+  |---|---|---|
+  | `network` | no connection: name, route, TLS | |
+  | `no_answer` | connected, no answer in time | |
+  | `server_error` | a 5xx, or a 429 | |
+  | `login` | the login is revoked or missing | |
+  | `second_factor` | the account's second factor stands in the way | |
+  | `no_circle` | the circle is gone or not this person's | |
+  | `other_machine` | the board belongs to another machine | `since`: when it moved, UTC, or null |
+  | `refused` | weside refused a batch for its content | |
+  | `version` | a crew document of a version the carrier does not know | `found`, `known`: numbers |
+
 - `state`: the body of `GET /api/v2/crew/{circle_id}/state` as it came, brought up to date with the
   changes after it. `board: null` in it means that nothing was sent to this circle yet.
 - `changes`: the rows of kind `session` and `carrier` of the last 24 hours as `GET

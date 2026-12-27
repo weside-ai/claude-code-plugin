@@ -32,18 +32,35 @@ import flow_intervals as fi  # noqa: E402
 import open_ends  # noqa: E402
 
 SCHEMA_VERSION = 1
+UNREADABLE = "the carrier's file cannot be read"
 FRESH = timedelta(minutes=3)
 LANES = timedelta(hours=24)
 SECTIONS = ("owner", "red", "waiting")
-REASON_CHARS = 200
+# the carrier's reason codes in words (board.md § The crew in weside owns the list); a code that is not
+# here is unknown and gets no words. `{…}`: a fact of the reason, empty without it.
+REASONS = {
+    "network": "no network",
+    "no_answer": "no answer",
+    "server_error": "server error",
+    "login": "sign-in rejected, run `weside auth login`",
+    "second_factor": "the account has a second factor, the carrier cannot sign in with it",
+    "no_circle": "circle not found, check `weside.circle_id` in .weside/config.json",
+    "other_machine": "board on another machine{since}, `weside crew move` brings it here",
+    "refused": "weside did not take the data, update the `weside` CLI",
+    "version": "plugin and CLI do not fit{versions}, update {older}",
+}
 
 
 class NotShown(Exception):  # noqa: N818 (a state of the view, not an error of the program)
-    """Why the machine's own state is shown; `ok` when nothing is wrong."""
+    """Why the machine's own state is shown, in the parts of the head's line."""
 
-    def __init__(self, why: str = "", *, ok: bool = False):
-        super().__init__(why)
-        self.why, self.ok = why, ok
+    def __init__(self, *parts: str | None):
+        super().__init__(*parts)
+        self.parts = [p for p in parts if p]
+
+
+class NoBoardError(Exception):
+    """Nothing is wrong: weside has no board of this circle yet."""
 
 
 def ago(delta: timedelta) -> str:
@@ -51,6 +68,30 @@ def ago(delta: timedelta) -> str:
     if seconds < 60:
         return f"{seconds} s"
     return f"{seconds // 60} min" if seconds < 3600 else crew_view.age_text(seconds)
+
+
+def _versions(found, known, writer: str, reader: str) -> str:
+    """What to update when `reader` does not know the version `writer` wrote."""
+    both = isinstance(found, int) and isinstance(known, int)
+    words = f" (version {found} and {known})" if both else ""
+    older = reader if both and found > known else writer
+    return REASONS["version"].format(versions=words, older=older)
+
+
+def _reason(reason, until: datetime) -> str | None:
+    """The carrier's reason in words, None for none or an unknown code."""
+    reason = reason if isinstance(reason, dict) else {}
+    code = reason.get("code")
+    if code == "version":
+        return _versions(
+            reason.get("found"), reason.get("known"), "the plugin", "the `weside` CLI"
+        )
+    words = REASONS.get(code) if isinstance(code, str) else None
+    if words is None:
+        return None
+    at = fi.parse_ts(reason.get("since"))
+    day = "" if at and at.date() == until.date() else "%Y-%m-%d "
+    return words.format(since=f" since {at.strftime(day + '%H:%M')} UTC" if at else "")
 
 
 def _file(crew_path, crew, cwd: Path) -> tuple:
@@ -70,19 +111,17 @@ def load(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        raise NotShown("the carrier (`weside crew serve`) has not written yet") from None
+        raise NotShown(
+            "no contact yet", "carrier not running, start `weside crew serve`"
+        ) from None
     except (OSError, ValueError):
-        raise NotShown("the carrier's file cannot be read") from None
+        raise NotShown(UNREADABLE) from None
     data = open_ends.clean(data)
     if not isinstance(data, dict):
-        raise NotShown("the carrier's file cannot be read")
+        raise NotShown(UNREADABLE)
     version = data.get("schema_version")
     if version != SCHEMA_VERSION:
-        old = "the plugin" if isinstance(version, int) and version > SCHEMA_VERSION else "the CLI"
-        raise NotShown(
-            f"the carrier's file has version {str(version)[:20]}, this plugin reads "
-            f"{SCHEMA_VERSION}: update {old}"
-        )
+        raise NotShown(_versions(version, SCHEMA_VERSION, "the `weside` CLI", "the plugin"))
     return data
 
 
@@ -91,13 +130,11 @@ def _contact(data: dict, until: datetime, collector: bool) -> datetime:
     at = fi.parse_ts(data.get("read_at"))
     heard = f"last contact {ago(until - at)} ago" if at else "no contact yet"
     if data.get("reachable") is not True:
-        reason = data.get("reason")
-        why = reason.get("text") if isinstance(reason, dict) else None
-        raise NotShown(f"{str(why)[:REASON_CHARS]}; {heard}" if why else heard)
+        raise NotShown(heard, _reason(data.get("reason"), until))
     if at is None or until - at >= FRESH:
-        raise NotShown(f"the carrier (`weside crew serve`) does not run; {heard}")
+        raise NotShown(heard, "carrier not running, start `weside crew serve`")
     if not collector:
-        raise NotShown("the collector does not run, weside gets nothing new from here")
+        raise NotShown(heard, "collector not running, weside gets nothing new from here")
     return at
 
 
@@ -258,24 +295,25 @@ def apply(crew_path, crew, cwd: Path, sections: dict, until: datetime) -> dict |
     path, collector = _file(crew_path, crew, cwd)
     if path is None or not (collector or path.is_file()):
         return None
+    here = f"showing this machine only, {until:%H:%M} UTC"
     try:
         data = load(path)
         at = _contact(data, until, collector)
         state = data.get("state")
         if not isinstance(state, dict) or state.get("board") is None:
-            raise NotShown("weside has no board of this circle yet", ok=True)
+            raise NoBoardError
         try:
             shown = {**rows(state, sections, until)}
             shown["working"] = sessions(state, sections["working"], until)
             drawn = lanes(state, data.get("changes") or [], at)
         except (AttributeError, KeyError, TypeError, ValueError):
-            raise NotShown("the carrier's file cannot be read") from None
+            raise NotShown(UNREADABLE) from None
+    except NoBoardError:
+        line = f"weside has no board for this circle yet · {here}"
+        return {"from": "machine", "ok": True, "line": line}
     except NotShown as exc:
-        here = f"state of this machine as of {until:%H:%M} UTC"
-        if exc.ok:
-            return {"from": "machine", "ok": True, "line": f"{exc.why}, {here}"}
-        why = f" ({exc.why})" if exc.why else ""
-        return {"from": "machine", "ok": False, "line": f"weside not reachable, {here}{why}"}
+        line = " · ".join(["weside not reachable", here, *exc.parts])
+        return {"from": "machine", "ok": False, "line": line}
     sections.update(shown)
-    line = f"from weside, {ago(until - at)} ago"
+    line = f"from weside · {ago(until - at)} ago"
     return {"from": "weside", "ok": True, "line": line, "lanes": drawn}

@@ -7,6 +7,7 @@ import functools
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import timedelta
@@ -410,7 +411,7 @@ def test_rows_and_sessions_come_from_weside_and_a_local_one_is_marked(seen, monk
     )
     weside = doc["weside"]
     assert (weside["from"], weside["ok"]) == ("weside", True)
-    assert weside["line"] == "from weside, 20 s ago"
+    assert weside["line"] == "from weside · 20 s ago"
     owner = {r["item"]: r for r in doc["sections"]["owner"]}
     assert owner["Q3"]["title"] == "from weside" and owner["Q3"]["age"] == "1h30"
     # weside is sent no title of a security ticket: the machine's own stands in the row
@@ -429,7 +430,7 @@ def test_rows_and_sessions_come_from_weside_and_a_local_one_is_marked(seen, monk
     assert rows["older"]["waiting_on"] == "newer" and rows["older"]["plugin"] == "9.1.0"
     assert rows["worker-1"]["starter"] == rows["worker-1"]["group"] == "older"
     shown = zentrale.text(doc)
-    assert shown.startswith("from weside, 20 s ago") and shown.count("this machine") == 5
+    assert shown.startswith("from weside · 20 s ago") and shown.count("this machine") == 5
     # `--fast` and `--local` never read the file
     for how in ({"fast": True}, {"local": True}):
         alone = seen["put"]([end("owner", "question", "Q3")], build=how)
@@ -443,49 +444,67 @@ def test_no_control_character_of_weside_reaches_the_terminal(seen):
     drawn = json.dumps([doc["sections"], doc["weside"]], ensure_ascii=False)
     assert "abcd" in drawn and not zentrale.open_ends._CONTROL.search(drawn)
     assert "\\u001b" not in drawn and "\\n" not in drawn
-    refused = seen["put"](reachable=False, reason={"code": "refused", "text": bad})
-    assert "\x1b" not in refused["weside"]["line"] and "abcd" in refused["weside"]["line"]
 
 
-def cut(text, code="network"):
-    return {"reachable": False, "read_at": at(12), "reason": {"code": code, "text": text}}
+def cut(code, **facts):
+    return {"reachable": False, "read_at": at(12), "reason": {"code": code, **facts}}
 
 
-HERE_LINE = "weside not reachable, state of this machine as of 12:00 UTC"
+HERE_LINE = "weside not reachable · showing this machine only, 12:00 UTC"
+HEARD = "last contact 12 min ago"
 
 
 @pytest.mark.parametrize(
     "more, why",
     [
-        (cut("no network"), "no network; last contact 12 min ago"),
-        (cut("a code nobody knows", "new"), "a code nobody knows; last contact 12 min ago"),
-        ({**cut("log in again"), "read_at": None}, "log in again; no contact yet"),
-        ({"reachable": False, "read_at": at(200)}, "last contact 3h20 ago"),
+        (cut("network"), f"{HEARD} · no network"),
+        (
+            cut("login", text="E401 \x1b[2J"),
+            f"{HEARD} · sign-in rejected, run `weside auth login`",
+        ),
+        ({**cut("no_answer"), "read_at": None}, "no contact yet · no answer"),
+        (cut("E_NEW", text="Traceback"), HEARD),
+        (cut(["network"]), HEARD),
+        (
+            cut("other_machine", since=at(90)),
+            f"{HEARD} · board on another machine since 10:30 UTC, `weside crew move` brings it here",
+        ),
+        (
+            cut("other_machine", since=at(24 * 60)),
+            f"{HEARD} · board on another machine since 2026-03-31 12:00 UTC, "
+            "`weside crew move` brings it here",
+        ),
+        (
+            cut("version", found=2, known=1),
+            f"{HEARD} · plugin and CLI do not fit (version 2 and 1), update the `weside` CLI",
+        ),
         (
             {"read_at": at(3)},
-            "the carrier (`weside crew serve`) does not run; last contact 3 min ago",
+            "last contact 3 min ago · carrier not running, start `weside crew serve`",
         ),
         (
             {"schema_version": 2},
-            "the carrier's file has version 2, this plugin reads 1: update the plugin",
+            "plugin and CLI do not fit (version 2 and 1), update the plugin",
         ),
         ({"state": {"board": {}, "items": ["x"]}}, "the carrier's file cannot be read"),
     ],
 )
 def test_out_of_contact_the_machine_is_shown_with_the_reason(seen, more, why):
     got = seen["put"]([end("owner", "question", "Q9")], **more)
-    assert got["weside"] == {"from": "machine", "ok": False, "line": f"{HERE_LINE} ({why})"}
+    assert got["weside"] == {"from": "machine", "ok": False, "line": f"{HERE_LINE} · {why}"}
     assert [r["item"] for r in got["sections"]["owner"]] == ["Q4"]
     assert "local" not in got["sections"]["owner"][0]
 
 
 def test_the_processes_that_are_missing(seen):
     """No file yet, no collector, and neither: a machine that takes no part sees what it saw."""
-    assert "has not written yet" in zbuild(seen)["weside"]["line"]
+    assert zbuild(seen)["weside"]["line"].endswith(
+        "no contact yet · carrier not running, start `weside crew serve`"
+    )
     fcntl.flock(seen["lock"], fcntl.LOCK_UN)
     assert zbuild(seen)["weside"] is None
     dead = seen["put"]([end("owner", "question", "Q9")])
-    assert "the collector does not run" in dead["weside"]["line"]
+    assert "collector not running" in dead["weside"]["line"]
     assert [r["item"] for r in dead["sections"]["owner"]] == ["Q4"]
     (seen["repo"] / ".weside" / "config.json").unlink()
     assert seen["put"]()["weside"] is None
@@ -495,7 +514,7 @@ def test_a_circle_without_a_board_is_no_fault(seen):
     assert seen["put"](state={"board": None, "items": []})["weside"] == {
         "from": "machine",
         "ok": True,
-        "line": "weside has no board of this circle yet, state of this machine as of 12:00 UTC",
+        "line": "weside has no board for this circle yet · showing this machine only, 12:00 UTC",
     }
 
 
@@ -534,3 +553,10 @@ def test_lanes_come_from_the_changes_and_a_silence_stays_empty(seen):
         ("d", "parked", at(120), now),
     }
     assert weside_view.lanes({}, [], UNTIL) == []
+
+
+def test_every_reason_of_the_contract_has_its_words():
+    """board.md's table is what the carrier is built against."""
+    contract = (HERE.parents[1] / "docs" / "board.md").read_text(encoding="utf-8")
+    table = contract.split("| Code | When |")[1].split("\n\n")[0]
+    assert set(re.findall(r"^\s*\| `(\w+)` \|", table, re.M)) == set(weside_view.REASONS)
