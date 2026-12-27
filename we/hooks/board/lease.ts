@@ -13,9 +13,9 @@ export const MARK_MS = 60_000
 export const RENEW_MS = 20_000
 export const PLACE_MS = 5_000
 // The last places wait no longer than this: an expired mark is taken within two minutes in a crew of any size.
-export const PLACE_MAX_MS = 50_000
+export const PLACE_MAX_MS = 45_000
 export const DEPUTY_MAX_MS = 600_000
-// A deputy leaves a line this young alone. A coordinator still running a plugin version without the mark
+// A deputy leaves a line alone until it has seen it this long. A coordinator still running a plugin version without the mark
 // delivers within one tick and holds none, so the two would send the same line. This wait goes once no
 // session of the crew has such a version loaded (`session_refresh.py list`).
 export const DEPUTY_WAITS_MS = 10_000
@@ -24,11 +24,12 @@ export type Mark = { holder: string | null; since: string; expires: string }
 
 export const markPathOf = (deliveriesPath: string) => deliveriesPath.replace(/-deliveries\.jsonl$/, '-deliverer.json')
 
-// A file that does not parse is no mark: the next `take` replaces it.
-export const markOf = (text: string | undefined): Mark | undefined => {
+// A file that does not parse is no mark, nor is one that ends further ahead than a mark lasts (the clock was
+// set back since): the next `take` replaces it.
+export const markOf = (text: string | undefined, now: number): Mark | undefined => {
   try {
     const m = JSON.parse(text ?? '') as Partial<Mark> | null
-    if (!m || typeof m.since !== 'string' || typeof m.expires !== 'string' || Number.isNaN(Date.parse(m.expires))) return undefined
+    if (!m || typeof m.since !== 'string' || typeof m.expires !== 'string' || !(Date.parse(m.expires) <= now + MARK_MS)) return undefined
     return { holder: typeof m.holder === 'string' ? m.holder : null, since: m.since, expires: m.expires }
   } catch {
     return undefined

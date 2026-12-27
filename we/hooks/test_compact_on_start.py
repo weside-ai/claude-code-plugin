@@ -236,6 +236,7 @@ def keyed_board(state: Path) -> dict:
         },
         {"id": "Q4", "outcome": "posted", "session": "x", "key": "OTHER-1", "ask": "Not mine?"},
         {"id": "Q5", "outcome": "posted", "session": "proj-7", "key": "PROJ-8", "ask": "Old one?"},
+        *({"id": q, "outcome": "posted", "key": "PROJ-8", "ask": "Merge?"} for q in ("Q6", "Q7")),
     ]
     (state / "board-questions.jsonl").write_text("".join(json.dumps(r) + "\n" for r in log))
     answers = [
@@ -243,6 +244,8 @@ def keyed_board(state: Path) -> dict:
         {"id": "Q4", "answer": "deny", "ts": "2026-12-02T10:00:00.000Z"},
         {"id": "Q5", "answer": "deny", "ts": "2026-11-20T10:00:00.000Z"},
         {"id": "Q3", "answer": "read", "ts": "2026-12-02T11:00:00.000Z"},
+        {"id": "Q6", "answer": "accept", "ts": "2026-12-02T12:00:00.000Z", "head": "a" * 40},
+        {"id": "Q7", "answer": "accept", "ts": "2026-12-02T12:00:00.000Z", "pr": "u/1"},
     ]
     (state / "board-answers.jsonl").write_text("".join(json.dumps(r) + "\n" for r in answers))
     return {
@@ -263,6 +266,8 @@ def test_every_key_gets_its_open_questions_and_the_answers_of_seven_days(tmp_pat
     assert "Board questions on your keys (PROJ-8, PROJ-9):" in text
     assert "- Q2 PROJ-9 (pia) · Cut AC 3?" in text
     assert '- Q3 PROJ-8 accept 2026-12-02T10:00Z · "ja, skip" · ask: Skip lint?' in text
+    assert f"- Q6 PROJ-8 accept 2026-12-02T12:00Z · approved head {'a' * 40} · ask" in text
+    assert "- Q7 PROJ-8 accept 2026-12-02T12:00Z · no approved head known · ask" in text
     assert "Q4" not in text and "Q5" not in text  # another key; older than seven days
     assert "Q3 PROJ-8 read" not in text  # a Read decides nothing
 

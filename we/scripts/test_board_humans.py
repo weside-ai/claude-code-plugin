@@ -365,6 +365,21 @@ class TestAskTo:
         assert act(crewed, "signals", adapter=adapter, now=later) == 0
         assert len(jsonl(crewed / "board-answers.jsonl")) == 1
 
+    def test_two_replies_of_one_read_are_two_answers(self, crewed, monkeypatch):
+        """Red arm: both lines had the time of the read, and the ledger took them for one."""
+        self.asked(crewed, monkeypatch, ticket_adapter.FakeAdapter())
+        later = NOW + timedelta(hours=1)
+        replies = [
+            {"author": "bob@example.com", "body": body, "created": (later + wait).isoformat()}
+            for body, wait in (("one moment", timedelta()), ("deny", timedelta(minutes=1)))
+        ]
+        ticket = {"labels": ["ask-bob"], "comments": replies}
+        adapter = ticket_adapter.FakeAdapter(tickets={"PROJ-12": ticket})
+        assert act(crewed, "signals", adapter=adapter, now=later + timedelta(hours=1)) == 0
+        lines = jsonl(crewed / "board-answers.jsonl")
+        assert [x["answer"] for x in lines] == ["followup", "deny"]
+        assert lines[0]["ts"] < lines[1]["ts"]
+
     def test_a_signed_reply_and_a_removed_label(self, crewed, monkeypatch):
         """A signed reply counts from an explicitly shared account; from a stranger or from
         another human's own account (red arm: alice signing for bob) it never does."""

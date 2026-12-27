@@ -325,6 +325,7 @@ and its status, the read before any session repeats it or writes the same answer
 | `session` | the name of the session the line was written in, as `claude agents` lists it; `null` when the live column does not know it |
 | `ask`, `recommendation` | the open question's ask and recommendation, verbatim, on a line `board.py` wrote; a pane line takes them from the board item when it is delivered |
 | `via`, `quote` | only on a line `board.py answer` wrote (`chat`, and the owner's own words when given), `board.py signals` read from a ticket (`ticket`, and the reply; § Several humans) or weside sent (`weside`, and the message) |
+| `pr` | also on every Accept of a `merge-go`: the PR it lets go |
 | `head`, `head_now` | on an Accept of a `merge-go` the head the question was asked for, the one the yes approves; on `stale_head` also the PR's head then |
 | `entry_id`, `answered_at` | on a line from weside: the answer's id there, by which a repeat is found, and when it was given; `ts` is when it took effect here |
 
@@ -344,12 +345,13 @@ and the reasons. What a reader of the board sees of it:
 | an Accept on a `merge-go` whose PR has another head than the question | one line `stale_head`: the question stays open and reads `PR has changed, will be asked again`; its asker is told to ask again for the new head |
 | an Accept on a `merge-go` whose PR is merged | the question closes as `pr_merged`; nothing is armed and nobody is told to ask again |
 | the head cannot be read (`gh` down or slow) | a click counts as before; an answer from weside waits and is tried again |
-| any answer on a question that is closed | no answer line; a `duplicate-answer` line in `board-questions.jsonl` |
+| any answer on a question that an answer closed | no answer line; a `duplicate-answer` line in `board-questions.jsonl` (none for a second Accept once the question is off the board) |
 
 The head is read before the board's lock is taken, so a hanging `gh` holds nobody up, and the
 comparison is seconds old when the line is written. It spares a yes that is void already; it binds
 none. The approved head therefore stands in the delivered text, whatever `answer_prompts` says, and
-the session that arms compares it.
+the session that arms compares it. A merge question asked without a head says there that none is
+known.
 
 **Accept**, **Deny** and **Withdraw** close the question at once: the card stays dim with the question struck
 through, no buttons, the stamp and the delivery line under it, below the open questions for ten minutes
@@ -443,10 +445,10 @@ The mark says whose turn it is: `<stem>-deliverer.json` beside the board, `{"hol
 |---|---|
 | the coordinator runs | the coordinator, which takes the mark as soon as it is free |
 | the coordinator is gone, or hangs without renewing | the first deputy that runs, within two minutes: each place in the list waits five seconds longer for the expired mark |
-| a session cannot send (a background job has no `$.session.send`) | the next one: that session hands the mark back, writes no refusal and takes no turn again until it restarts |
+| a session cannot send (a background job has no `$.session.send`) | the next one: that session hands the mark back once no prompt of its own waits, writes no refusal and takes no turn again until it restarts |
 | a deputy has held the mark for ten minutes | the coordinator if it runs, else a deputy takes a new turn |
 
-A deputy carries a line once it is ten seconds old. The coordinator's own copy travels from it as a
+A deputy carries a line once it has seen it for ten seconds. The coordinator's own copy travels from it as a
 message; while the coordinator is not reachable that copy stays owed (`coordinator not running`), and
 the coordinator carries it once it is back.
 

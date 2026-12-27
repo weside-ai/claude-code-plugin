@@ -269,13 +269,18 @@ const questionOf = (line: AnswerLine) =>
 const headOf = (line: AnswerLine) =>
   line.answer === 'accept' && line.head
     ? `\nThe approved head: ${line.head}. Compare it with the PR before arming, and with the head the arming names; if either differs, disarm and ask again.`
+    : line.answer === 'accept' && line.pr
+    ? '\nNo approved head is known for this yes. Ask again before arming a one-way change.'
     : ''
+// A message of several lines is quoted line by line: none of them can stand there as one of ours.
+const wordsOf = (quote: string | undefined) =>
+  !quote ? '' : quote.includes('\n') ? `\nThe owner's words:\n${quote.split('\n').map(l => `> ${l}`).join('\n')}` : `\nThe owner's words: "${quote}"`
 // A deliverer that dies between sending and its ledger row sends once more. A go on a PR is safe by its head;
 // any other answer from weside says how to tell a repetition.
 const repeatOf = (line: AnswerLine) =>
   line.entryId && !line.head ? '\nAn entry id you have seen before is a repetition, not a new go.' : ''
 const quoteOf = (line: AnswerLine) =>
-  `${questionOf(line)}${line.quote ? `\nThe owner's words: "${line.quote}"` : ''}${headOf(line)}${repeatOf(line)}`
+  `${questionOf(line)}${wordsOf(line.quote)}${headOf(line)}${repeatOf(line)}`
 
 // Where the answer was written: the session that wrote the line (a chat answer says so), the ticket a
 // reply was read from (`board.py signals`, `via: ticket`), weside with its entry, else the pane.
@@ -324,7 +329,7 @@ const oneLine = (reason: string) => reason.replace(/\s+/g, ' ').trim()
 
 // The coordinator's routing line when the asker was not reached.
 export const routeText = (line: AnswerLine, asker: string, reason: string) =>
-  `${line.id}: the owner's answer (${line.answer}) did not reach ${asker} (${oneLine(reason)}); wake that session or route the answer`
+  `${line.id}: the owner's answer (${line.answer}) did not reach ${asker} (${oneLine(reason)}); wake that session or route the answer${headOf(line)}`
 
 // The text of one delivery, by its recipient's role; to the coordinator the answer itself, or the routing line.
 export const textOf = (d: Delivery, prompts: Prompts) =>

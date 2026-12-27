@@ -295,11 +295,14 @@ const delivery = {
   // The main loop's turns: when the running one started, when the last one ended.
   runningSince: undefined as number | undefined,
   lastEndedAt: undefined as number | undefined,
-  // When this session first saw no mark; whether the engine gave it no way to send (it stays out then);
+  // When this session first saw no mark; whether the engine gave it no way to send, and whether it is out
+  // for that (only once no prompt of its own waits); when a deputy first saw a line, per line;
   // when a deputy may try the coordinator again, per key.
   unmarkedSince: undefined as number | undefined,
   isMute: false,
+  isOut: false,
   retryAt: new Map<string, number>(),
+  seenAt: new Map<string, number>(),
 }
 
 const isoOf = (ms: number) => new Date(ms).toISOString()
@@ -348,7 +351,7 @@ type Deliverer = {
 // This session as one that may deliver: undefined in a worker's, in one of another crew, and in one that
 // cannot send.
 async function delivererOf($: $, file: string): Promise<Deliverer | undefined> {
-  if (delivery.isMute) return undefined
+  if (delivery.isOut) return undefined
   await loadBoard($, file)
   const v = await read($, view)
   const board = v?.board
@@ -382,8 +385,14 @@ async function moveMark($: $, c: Deliverer, verb: 'take' | 'drop'): Promise<bool
 
 // Whether this session delivers in this tick, taking, renewing or handing back the mark on the way.
 async function holdsMark($: $, c: Deliverer): Promise<boolean> {
+  const text = await readText($, markPathOf(c.ledgerPath))
   const now = await $.clock.now()
-  const mark = markOf(await readText($, markPathOf(c.ledgerPath)))
+  const mark = markOf(text, now)
+  if (delivery.isMute && !delivery.awaiting.length) {
+    delivery.isOut = true
+    if (isHeldBy(mark, c.id, now)) await moveMark($, c, 'drop')
+    return false
+  }
   delivery.unmarkedSince = mark ? undefined : (delivery.unmarkedSince ?? now)
   const step = nextStep(mark, { id: c.id, place: c.place, unmarkedSince: delivery.unmarkedSince ?? now }, now)
   if (step === 'wait' || step === 'deliver') return step === 'deliver'
@@ -398,8 +407,9 @@ async function holdsMark($: $, c: Deliverer): Promise<boolean> {
 // The last look before a send: the mark is still this session's and no verdict on the key was written
 // meanwhile. A session that stalled past its mark finds here that another one has taken over.
 async function maySend($: $, ledgerPath: string, key: string): Promise<boolean> {
-  const mark = markOf(await readText($, markPathOf(ledgerPath)))
-  if (!isHeldBy(mark, await $.session.id(), await $.clock.now())) return false
+  const text = await readText($, markPathOf(ledgerPath))
+  const now = await $.clock.now()
+  if (!isHeldBy(markOf(text, now), await $.session.id(), now)) return false
   return !isFinal(ledgerState((await readText($, ledgerPath)) ?? '').rows[key])
 }
 
@@ -420,7 +430,7 @@ async function submitAwaited($: $, ledgerPath: string, d: Delivery, text: string
 // the asker's is answered with the routing line to the coordinator.
 async function deliverOne($: $, c: Deliverer, d: Delivery) {
   const key = keyOf(d.line.id, d.line.ts, d.role)
-  if (isInFlight(key) || !(await maySend($, c.ledgerPath, key))) return
+  if (delivery.isMute || isInFlight(key) || !(await maySend($, c.ledgerPath, key))) return
   const text = textOf(d, c.board.answerPrompts)
   if (d.to === c.name) return submitAwaited($, c.ledgerPath, d, text, 1)
   // From a deputy the coordinator's copy is a message, and only its delivery is a verdict.
@@ -436,9 +446,11 @@ async function deliverOne($: $, c: Deliverer, d: Delivery) {
     }
     const now = await $.clock.now()
     if (!sent.isDelivered && cannotSend(sent.reason) && deputiesOf(c.coordinator).length) {
+      // The mark goes back at once, or once no prompt of this session waits: the ledger says nothing of
+      // one that does, and the next holder would send it again.
       delivery.isMute = true
       $.ui.log(`board: this session cannot send, the answers go out through another one: ${sent.reason}`)
-      await moveMark($, c, 'drop')
+      await holdsMark($, c)
       return
     }
     if (isCopy && !sent.isDelivered) {
@@ -545,7 +557,9 @@ async function deliverTick($: $, file: string) {
     }
     const now = await $.clock.now()
     for (const d of pendingLines(lines, ledger, c.coordinator, askerOf, ownerOf, now, acceptOf, routeOf)) {
-      if (c.place === 0 || now - Date.parse(d.line.ts) >= DEPUTY_WAITS_MS) await deliverOne($, c, d)
+      const line = keyOf(d.line.id, d.line.ts, '')
+      if (!delivery.seenAt.has(line)) delivery.seenAt.set(line, now)
+      if (c.place === 0 || now - delivery.seenAt.get(line)! >= DEPUTY_WAITS_MS) await deliverOne($, c, d)
     }
     await checkAwaiting($)
   } catch (err) {
