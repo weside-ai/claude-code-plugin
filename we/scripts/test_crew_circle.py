@@ -11,7 +11,6 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import context_load
 import crew_circle
 import worker_launch
 
@@ -73,8 +72,8 @@ def test_only_a_positive_number_is_a_circle(tmp_path, value):
     assert crew_circle.circle_of(tmp_path) is None
 
 
-def test_a_doubt_is_no_answer(tmp_path, monkeypatch):
-    """A half-written config, and a worktree whose repo git does not name, never fall through to
+def test_a_doubt_is_no_answer(tmp_path):
+    """A half-written config, and a worktree whose repo is gone, never fall through to
     the folder above."""
     config(tmp_path, 5)
     own = repo(tmp_path / "own", 7)
@@ -82,7 +81,7 @@ def test_a_doubt_is_no_answer(tmp_path, monkeypatch):
     (own / ".weside" / "config.json").write_text('{"weside": {"circle_id": 7')
     with pytest.raises(crew_circle.CircleUnreadableError):
         crew_circle.circle_of(own)
-    monkeypatch.setattr(context_load, "main_worktree", lambda path: path)  # git timed out
+    (own / ".git").rename(own / "gone")
     with pytest.raises(crew_circle.CircleUnreadableError):
         crew_circle.circle_of(tmp_path / "tree")
 
@@ -107,6 +106,40 @@ def test_a_worktree_of_a_submodule_or_a_bare_repo_is_a_doubt(tmp_path):
             with pytest.raises(crew_circle.CircleUnreadableError):
                 crew_circle.circle_of(place)
     assert crew_circle.checkout_of(base / "hub-tree") == (base / "hub").resolve()
+
+
+def test_an_inherited_git_dir_decides_nothing(tmp_path, monkeypatch):
+    """Set in every git hook."""
+    own, plain = repo(tmp_path / "own", 7), tmp_path / "plain" / "deep"
+    plain.mkdir(parents=True)
+    git(own, "worktree", "add", "-q", str(tmp_path / "tree"), "-b", "b")
+    monkeypatch.setenv("GIT_DIR", str(own / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(own))
+    assert crew_circle.circle_of(plain) is None and crew_circle.checkout_of(plain) == plain
+    assert crew_circle.circle_of(tmp_path / "tree") == 7
+
+
+def test_a_line_carries_on_within_one_circle(tmp_path):
+    one, same = repo(tmp_path / "one", 7), repo(tmp_path / "same", 7)
+    other, plain, bare = repo(tmp_path / "other", 8), tmp_path / "plain", tmp_path / "bare"
+    plain.mkdir()
+    bare.mkdir()
+    gone = tmp_path / "gone"
+    cases = {
+        (one, same): True,
+        (one, other): False,
+        (one, plain): False,
+        (plain, one): False,
+        (plain, bare): True,
+        (gone, one): False,
+        (gone, plain): True,  # where no circle is named, nothing changes
+        (None, one): False,
+        (None, plain): True,
+    }
+    for (old, new), told in cases.items():
+        assert crew_circle.carries(old and str(old), str(new)) is told, (old, new)
+    (one / ".weside" / "config.json").write_text("{")
+    assert crew_circle.carries(str(one), str(same)) is False
 
 
 CIRCLES = {

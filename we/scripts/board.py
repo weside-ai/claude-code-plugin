@@ -1089,7 +1089,9 @@ def cmd_set(state, args, crew, now):
     ended = []
 
     def mutate(board):
-        line = _session_line(board, name, session_id, rows)
+        left = []
+        line = _session_line(board, name, session_id, rows, cwd=own_cwd, left=left)
+        ended.extend(_wait_row(x, crew, now) for x in left if x.get("waiting_on"))
         if own_cwd and line.get("session_id") == session_id:
             line["cwd"] = own_cwd
             # every start (wclaude, its --resume, start.py launch behind we-wake, we-worker) sets
@@ -1205,14 +1207,15 @@ def cmd_remove(state, args, crew, now):
     return 0
 
 
-def _session_line(board, name, session_id, rows=(), verb="set"):
+def _session_line(board, name, session_id, rows=(), verb="set", cwd=None, left=None):
     """The board line named `name` (it takes the caller's `session_id`, new after /clear or a
     resume, unless `rows` of `claude agents --json` list its id under this name with a living
     process (`claude agents` keeps a dead worker's row, so liveness is `_pid_lives`): then two
     sessions share the name, the line keeps its id and stderr says so), else the one with
     `session_id` (a renamed session: it takes the new name), else a new line with both. Any other
     line with the line's `session_id` folds into it (its fields only where the line has none), so
-    one session keeps one line."""
+    one session keeps one line. A line written in another weside circle than the session's `cwd`
+    is begun anew, and what it said is appended to `left` (`crew_circle.carries`)."""
     sessions = board.setdefault("sessions", [])
     lines = [s for s in sessions if isinstance(s, dict)]
     line = next((s for s in lines if s.get("name") == name), None)
@@ -1240,12 +1243,24 @@ def _session_line(board, name, session_id, rows=(), verb="set"):
         if session_id:
             line["session_id"] = session_id
         sessions.append(line)
-    for other in [s for s in lines if s is not line and s.get("session_id")]:
-        if other["session_id"] == line.get("session_id"):
+    cwd = cwd if line.get("session_id") == session_id else None
+    if cwd and not crew_circle.carries(line.get("cwd"), cwd):
+        if left is not None:
+            left.append(dict(line))
+        line.clear()
+        line.update(name=name, session_id=session_id)
+    _fold_lines(sessions, line, cwd)
+    return line
+
+
+def _fold_lines(sessions, line, cwd):
+    sid = line.get("session_id")
+    lines = [s for s in sessions if isinstance(s, dict) and s is not line]
+    for other in [s for s in lines if sid and s.get("session_id") == sid]:
+        if not cwd or crew_circle.carries(other.get("cwd"), cwd):
             for key, value in other.items():
                 line.setdefault(key, value)
-            sessions.remove(other)
-    return line
+        sessions.remove(other)
 
 
 def _log_waits(state, rows):
@@ -1356,7 +1371,11 @@ def cmd_blocked(state, args, crew, now):
     ended = []
 
     def mutate(board):
-        line = _session_line(board, args.name, row.get("sessionId"), rows, "blocked")
+        cwd, left = row.get("cwd"), []
+        line = _session_line(board, args.name, row.get("sessionId"), rows, "blocked", cwd, left)
+        ended.extend(_wait_row(x, crew, now) for x in left if x.get("waiting_on"))
+        if cwd and line.get("session_id") == row.get("sessionId"):
+            line["cwd"] = cwd
         old = line.get("blocked") if isinstance(line.get("blocked"), dict) else None
         blocked = dict(fresh)
         if old and old.get("kind") == args.kind and old.get("since"):
@@ -2158,30 +2177,15 @@ def _repeat_of(state, fields, now):
 _project_config = crew_mod.project_config
 
 
-def _asker_checkout(state, env=None):
-    """The main checkout the asking session works in (`crew_circle.checkout_of`), from the directory
-    `claude agents --json` lists for it, else its board line's; the shell may stand in another
-    repo. None when neither names the session: the crew document then waits for a listing that does. Without a session (a person's own shell) the shell's directory counts."""
-    sid = (os.environ if env is None else env).get("CLAUDE_CODE_SESSION_ID")
-    if not sid:
-        return str(crew_circle.checkout_of(Path.cwd()))
-    try:
-        rows = _agent_rows("ask")
-    except BoardError:
-        rows = []
-    places = [r.get("cwd") for r in rows if isinstance(r, dict) and r.get("sessionId") == sid]
-    lines = state.board().get("sessions") or []
-    places += [x.get("cwd") for x in lines if isinstance(x, dict) and x.get("session_id") == sid]
-    place = next((p for p in places if isinstance(p, str) and p), None)
-    return str(crew_circle.checkout_of(place)) if place else None
-
-
 def _log_place(state):
     """What only the `posted` line of a question carries, for the crew document. `uid`: the numbers
     restart on an empty state directory, an answer must not find the old Q7. `checkout` outlives
     the asker, decides the question's circle and stays on the machine; where it is not known,
     `asked_in` lets a later listing tell it."""
-    own = {"uid": uuid.uuid4().hex, "checkout": _asker_checkout(state)}
+    own = {
+        "uid": uuid.uuid4().hex,
+        "checkout": crew_circle.asker_checkout(state.board().get("sessions") or []),
+    }
     if own["checkout"] is None:
         own["asked_in"] = os.environ.get("CLAUDE_CODE_SESSION_ID")
     return own

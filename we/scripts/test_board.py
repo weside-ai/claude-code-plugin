@@ -4824,6 +4824,36 @@ def test_set_takes_the_line_from_a_dead_row_sharing_the_name(crewless, capsys, m
     assert "/rename" not in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("verb", ["set", "blocked"])
+@pytest.mark.parametrize("circles", [(5, 6), (5, 5), (None, None)])
+def test_a_line_takes_no_text_into_another_circle(crewed, tmp_path, verb, circles):
+    """A namesake takes over an ended session's line; a second line of its own id folds in."""
+    places = []
+    for n, circle in enumerate(circles):
+        place = tmp_path / f"place-{n}"
+        (place / ".weside").mkdir(parents=True)
+        block = {"circle_id": circle} if circle else {}
+        (place / ".weside" / "config.json").write_text(json.dumps({"weside": block}))
+        places.append(str(place))
+    who, sid = ("lead-12", "sid-12") if verb == "set" else (WORKER, BLOCKED_ROW["sessionId"])
+    data = board_of(crewed)
+    old = {"cwd": places[0], "keys": ["PROJ-7"], "waiting_on": "coordinator"}
+    old["since"] = "2026-11-01T09:00Z"
+    second = {"name": "before", "session_id": sid, "cwd": places[0], "topic": "old topic"}
+    data["sessions"] = [{"name": who, "session_id": "ended", "now": "old", **old}, second]
+    (crewed / "board.json").write_text(json.dumps(data), encoding="utf-8")
+    row = {**BLOCKED_ROW, "name": who, "sessionId": sid, "cwd": places[1]}
+    (crewed / "agents.json").write_text(json.dumps([row]), encoding="utf-8")
+    argv = ("set", "wake=later") if verb == "set" else ("blocked", who, "--kind", "permission")
+    assert go(crewed, *argv) == 0
+    [line] = board_of(crewed)["sessions"]
+    assert (line["session_id"], line["cwd"]) == (sid, places[1])
+    same = circles[0] == circles[1]
+    assert ("keys" in line, "topic" in line, line.get("now") == "old") == (same,) * 3
+    if not same:  # the wait it carried has ended, and the log says so
+        assert jsonl(crewed / "board-waits.jsonl")[-1]["waiting_on"] == "coordinator"
+
+
 def test_blocked_keeps_the_id_of_a_live_session_sharing_the_name(crewed, capsys):
     data = board_of(crewed)
     data["sessions"] = [{"name": WORKER, "session_id": "sid-a"}]

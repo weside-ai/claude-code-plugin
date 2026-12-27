@@ -6,6 +6,7 @@ circle 5 too, and a folder without a circle, on a machine of its own (`HOME`, st
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -98,7 +99,8 @@ class World:
             }
         )
         if line is not None:
-            self.lines.append({"name": who, "session_id": sid, "updated_at": at(180), **line})
+            self.lines.append({"name": who, "session_id": sid, "cwd": str(cwd)})
+            self.lines[-1].update(updated_at=at(180), **line)
         return sid
 
     def ask(self, qid, minutes=30, item=None, **line):
@@ -989,7 +991,7 @@ def test_another_users_cache_is_not_read(world, monkeypatch):
 def test_a_question_without_a_place_waits_for_its_session(world, capsys):
     """The listing failed while it was asked: in no document until one names the asker, then for
     good, also when the session moves on or ends."""
-    world.ask("Q1", uid="u1", checkout=None, asked_in="sid-late")
+    world.ask("Q1", minutes=1, uid="u1", checkout=None, asked_in="sid-late")
 
     def where(minutes):
         docs = world.write(minutes)
@@ -1005,7 +1007,7 @@ def test_a_question_without_a_place_waits_for_its_session(world, capsys):
     world.agents[0]["cwd"] = str(world.app)
     assert where(2) == {6}
     world.agents.clear()
-    assert where(3) == {6}
+    assert where(9) == {6}
 
 
 # --- one bad source, one bad run --------------------------------------------------------------------
@@ -1074,3 +1076,65 @@ def test_a_look_at_the_lock_does_not_stop_a_collector(world):
     threading.Timer(0.3, look.close).start()
     with cd.lock(world.folder):
         pass
+
+
+@pytest.mark.parametrize(
+    "line", [{"cwd": "site"}, {"cwd": "plain"}, {"cwd": "gone"}, {"cwd": None}]
+)
+def test_a_line_that_changed_hands_says_nothing_of_the_old_circle(world, line):
+    """The new session's id stands on it already; only the directory tells who wrote it."""
+    where = {"gone": world.app.parent / "removed", None: None}
+    cwd = where[line["cwd"]] if line["cwd"] in where else getattr(world, line["cwd"])
+    world.session("chat", world.app, {"now": "secret", "keys": ["SEC-1"], "cwd": cwd and str(cwd)})
+    world.lines[0].update(waiting_on="human", since=at(9), topic="secret")
+    docs = world.write()
+    assert "secret" not in json.dumps(docs) and "SEC-1" not in json.dumps(docs)
+    assert items(docs[5], "session")["sid-chat"]["facts"]["waiting_on"] is None
+    assert not any(items(d, "open_end") for d in docs.values())
+
+
+def test_a_line_that_says_no_place_is_nobodys(world):
+    world.session("chat", world.app)
+    world.lines.append({"name": "chat", "now": "secret", "waiting_on": "human", "since": at(9)})
+    doc = world.write()[5]
+    assert "secret" not in json.dumps(doc) and not items(doc, "open_end")
+    assert names(doc) == {"chat"}
+
+
+def test_a_late_listing_places_no_question(world):
+    """A session resumed the next day may stand in another repo."""
+    world.ask("Q1", minutes=6, uid="u1", checkout=None, asked_in="sid-late")
+    world.ask("Q2", minutes=4, uid="u2", checkout=None, asked_in="sid-late")
+    world.session("late", world.site)
+    docs = world.write()
+    assert set(items(docs[6], "question")) == {"u2"} and not items(docs[5], "question")
+
+
+def test_a_question_leaves_with_its_repos_circle(world):
+    world.ask("Q1", minutes=4, uid="u1", checkout=None, asked_in="sid-late")
+    world.session("late", world.site)
+    assert items(world.write()[6], "question")
+    name(world.site, None)
+    assert not any(items(d, "question") for d in world.write(1).values())
+
+
+def test_a_repo_nobody_can_place_adds_nothing(world):
+    """Its checkout moved, maybe out of the circle: what was read stays, a new PR does not go."""
+    world.github[1] = world.repo_doc("acme/site", pr(1, [ctx("test")], title="old"))
+    first = items(world.write()[6], "change_request")
+    world.site.rename(world.site.parent / "moved")
+    both = [pr(n, [ctx("test")], title=t) for n, t in ((1, "new"), (2, "new"))]
+    world.github[1] = world.repo_doc("acme/site", *both)
+    docs = world.write(1)
+    assert items(docs[6], "change_request") == first and len(first) == 1
+    assert docs[6]["sources"]["github acme/site"]["gap"] == "failed"
+    assert "acme/site#2" not in json.dumps(docs)
+
+
+def test_a_git_hooks_variables_place_nothing(world, monkeypatch):
+    """`GIT_DIR` makes every repo git is asked about answer for the one it names."""
+    world.lay()
+    monkeypatch.setenv("GIT_DIR", str(world.site / ".git"))
+    seen = []
+    monkeypatch.setattr(cd, "once", lambda _cwd: seen.append(os.environ.get("GIT_DIR")) or 0)
+    assert cd.main(["once", "--from", str(world.app)]) == 0 and seen == [None]

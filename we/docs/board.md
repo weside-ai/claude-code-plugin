@@ -535,12 +535,13 @@ the asker, in the commit it makes anyway: the board is pruned, the code stays.
 Every `ask` past the field check appends one line to `board-questions.jsonl`:
 `{id?, ts, session, key, key_title, ask, recommendation, cause, outcome, reason?, reader?}`, with
 `outcome` `posted` (only then `id`), `returned`, `duplicate` (with `of`), `replaced` (with `by`), `repeat` (with the first `id`), `closed` (`close-merged`) or `pruned` (§ Pruning), and `reader` the reader's raw
-`decides`, `on_yes`, `form`. A `posted` line alone also carries `uid` (an id of the question's own, since the
-numbers restart on an empty state directory) and `checkout` (the main checkout the asker works in, null when nobody could tell: then
-`asked_in` holds the session's id, and the question is in no document until a listing names that
-session; the Zentrale marks it `this machine`);
-the crew document reads both (§ The crew in weside), the board shows neither. A duplicate answer adds a `duplicate-answer` line (§ Answers given in a
-chat). The line keeps the question's text after it leaves `owner_queue` (§ Pruning, `close-merged`), so
+`decides`, `on_yes`, `form`. A `posted` line alone also carries `uid` (an id of the question's own,
+since the numbers restart on an empty state directory) and `checkout` (the main checkout the asker
+works in, null when nobody could tell: then `asked_in` holds the session's id, and the question is
+in no document until a listing names that session within five minutes; after that it stays out, and
+the Zentrale marks it `this machine`); the crew document reads them (§ The crew in weside), the
+board shows none. A duplicate answer adds a `duplicate-answer` line (§ Answers given in a chat). The
+line keeps the question's text after it leaves `owner_queue` (§ Pruning, `close-merged`), so
 questions per day and answer times come from this log joined with `board-answers.jsonl` by `id`.
 `--urgent` adds `urgent: true` to the item and to its log line; the urgency changes only the order
 in `bundle`, never whether the question goes out.

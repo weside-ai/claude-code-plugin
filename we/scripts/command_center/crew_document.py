@@ -183,6 +183,7 @@ EVERY_S = 60
 POLL_S = 2
 SETTLE_S = 5  # a burst of board writes is one document
 LOCK_TRIES = 10
+LATE_PLACE = timedelta(minutes=5)  # how long after it was asked a listing may place a question
 CLOSED_DAYS = 30
 FAREWELL_S = 86400
 ACTIVITY_WINDOW = timedelta(hours=2)
@@ -456,6 +457,10 @@ class Run:
         self.board: dict = {}
         self.view: list = []
         self.rows: list = []
+        self.roots: list = []
+        self.session_gap = None
+        self.repo_circle: dict = {}
+        self.doubted: set = set()  # the circles of repos that cannot be placed right now
         # session id or name → every circle a session of it is in (None: none, UNKNOWN: not told)
         self.where: dict = {}
         self.live_in: set = set()
@@ -468,18 +473,28 @@ class Run:
     def place(self, folder, kind: str, key: str):
         """The circle of `folder`; where it cannot be told, the one the item had."""
         circle = self.places.of(folder)
-        if circle is UNKNOWN:
-            return next((c for c in self.prior if self.before(c, kind, key)), None)
-        return circle
+        return self.had(kind, key) if circle is UNKNOWN else circle
+
+    def named(self) -> set:
+        """The circles a repo of the crew or a live session names, or may name still."""
+        return self.members_of | self.live_in | set(self.repo_circle.values()) | self.doubted
+
+    def had(self, kind: str, key: str):
+        """The circle whose last document has the item, while it is still named (`named`) or
+        nobody can tell whether it is."""
+        named = self.named()
+        sure = not self.session_gap and UNKNOWN not in map(self.places.of, map(str, self.roots))
+        found = (c for c in self.prior if self.before(c, kind, key))
+        return next((c for c in found if c in named or not sure), None)
 
     def seen(self, who, circle) -> bool:
         """Whether every session `who` can mean is in `circle`. Not found is no: a name nobody can
         place stays here."""
-        return circle is not None and self.where.get(who) == {circle}
+        return bool(who) and circle is not None and self.where.get(who) == {circle}
 
     def only_place(self, who):
         """The one circle of `who`; None when there is none, or a doubt."""
-        found = self.where.get(who) or {None}
+        found = (self.where.get(who) if who else None) or {None}
         circle = next(iter(found))
         return circle if len(found) == 1 and circle is not UNKNOWN else None
 
@@ -622,10 +637,15 @@ class Run:
         self.prs, self.repos, self.repo_circle, self.repo_gap = {}, [], {}, False
         for repo in gh_source.repos_of(self.crew_path, self.crew):
             name = github(repo)
-            circle = self.repo_place(repo, name)
+            circle = self.repo_place(repo)
             doc = cached.get(repo)
             if circle is UNKNOWN:
-                self.log(f"{name}: no checkout on this machine, circle not known; left out")
+                self.log(f"{name}: no checkout here tells its circle; nothing new leaves")
+                for had in self.prior:  # what was read before stays, marked as not read
+                    if name in self.prior[had]["sources"]:
+                        self.source(had, name, None, "failed", every_s)
+                        self.repo_gap = True
+                        self.doubted.add(had)
                 continue
             gap, at = None, None
             if doc is None:
@@ -649,10 +669,9 @@ class Run:
                     self.change_request(circle, name, doc, number, pr)
         self.read_main(slow.get("main"), limit, every_s)
 
-    def repo_place(self, repo: str, source: str):
+    def repo_place(self, repo: str):
         """The circle of the repo's checkout here: one of the crew's, else the folder of its name
-        beside the crew's repo or the one around it. UNKNOWN without one, unless the last document
-        had the source."""
+        beside the crew's repo or the one around it; UNKNOWN without one."""
         around = self.roots[0].parent
         for root in [*self.roots, around / repo.split("/", 1)[1], around]:
             if not root.is_dir():
@@ -661,7 +680,7 @@ class Run:
                 circle = self.places.of(str(root))
                 if circle is not UNKNOWN:
                     return circle
-        return next((c for c in self.prior if source in self.prior[c]["sources"]), UNKNOWN)
+        return UNKNOWN
 
     def change_request(self, circle, source: str, doc: dict, number: int, pr: dict) -> None:
         checks = fr.head_contexts(pr)
@@ -741,7 +760,8 @@ class Run:
             if sid in doubts:
                 self.keep("session", sid)
             elif circle is not None:
-                mine = self.line_of(lines, sid, e["name"], circle)
+                line = crew_view._line_for(lines, sid, e["name"])
+                mine = not line or self.line_in(line, circle)
                 self.session(circle, e if mine else without, pids, launched, activity)
         return None
 
@@ -777,12 +797,12 @@ class Run:
                     self.where.setdefault(r.get("name"), set()).add(circle)
         return doubts
 
-    def line_place(self, line: dict):
-        """The circle a board line was written from, by its session, else its directory; UNKNOWN."""
-        found = self.where.get(line.get("session_id") or "")
-        if found:
-            return next(iter(found))
-        return self.places.of(line["cwd"]) if line.get("cwd") else UNKNOWN
+    def line_places(self, line: dict) -> set:
+        """The circles that can stand behind a board line's name: its session's and the one its
+        directory is in; UNKNOWN where neither tells."""
+        found = set(self.where.get(line.get("session_id") or "", ()))
+        cwd = self.places.of(line["cwd"]) if line.get("cwd") else UNKNOWN
+        return found | {cwd} if cwd is not UNKNOWN or not found else found
 
     def place_lines(self, lines: list) -> None:
         """A line outlives its session and keeps an old name: its place counts for that name. One
@@ -791,17 +811,15 @@ class Run:
             name = line.get("name")
             tells = line.get("session_id") or line.get("cwd")
             if isinstance(name, str) and (tells or name not in self.where):
-                self.where.setdefault(name, set()).add(self.line_place(line))
+                self.where.setdefault(name, set()).update(self.line_places(line))
 
-    def line_of(self, lines: list, sid: str, name: str, circle: int) -> bool:
-        """Whether the board line the crew view gives a session may leave with it. One found by the
-        name alone may be a namesake's from another circle."""
-        line = crew_view._line_for(lines, sid, name)
-        if not line or line.get("session_id") == sid:
-            return True
-        if line.get("session_id") or line.get("cwd"):
-            return self.line_place(line) == circle
-        return self.seen(name, circle)
+    def line_in(self, line: dict, circle) -> bool:
+        """Whether what a board line says may leave to `circle`. A line goes over to the next
+        session of its name, so an id is not enough: the directory it was written in decides, and a
+        session the listing has must not stand elsewhere."""
+        if circle is None or not line.get("cwd") or self.places.of(line["cwd"]) != circle:
+            return False
+        return self.where.get(line.get("session_id") or "", {circle}) == {circle}
 
     def other_crew(self, cwd) -> bool:
         """A session in another crew's repo is not one of ours that lacks a circle."""
@@ -969,7 +987,7 @@ class Run:
             text = {"state_text": data["text"]}
             self.add(circle, _item("member_state", slug, "member_states", facts, text, at))
             if circle is not None:  # written for another circle since: this one keeps its text
-                named = self.members_of | self.live_in
+                named = self.named()
                 others = [c for c in self.prior if c != circle and c in named]
                 self.keep("member_state", slug, others)
         return None
@@ -1011,11 +1029,13 @@ class Run:
 
     def question_circle(self, asked: dict, key: str):
         """The circle of the checkout it was asked in. A null one means that no listing named the
-        asker then: its session places it as soon as one does, and that first answer stays."""
+        asker then: one shortly after places it by its session, and that answer stays. Later the
+        session may have been resumed elsewhere, so it tells nothing any more."""
         if asked["checkout"] is not None:
             return self.place(asked["checkout"], "question", key)
-        had = next((c for c in self.prior if self.before(c, "question", key)), None)
-        return had if had is not None else self.only_place(asked.get("asked_in"))
+        had, at = self.had("question", key), fi.parse_ts(asked.get("ts"))
+        late = at is None or self.until - at > LATE_PLACE
+        return had if had is not None or late else self.only_place(asked.get("asked_in"))
 
     def question_state(self, qid, lines: list, answers: list) -> tuple:
         """(the contract's state, when it closed)."""
@@ -1089,6 +1109,9 @@ class Run:
                 row = {**row, "for": asker if row["for"] else None}
             elif kind == "wait":
                 circle = self.only_place(item)
+                lines = self.board.get("sessions") or []
+                said = [x for x in lines if isinstance(x, dict) and x.get("name") == item]
+                circle = circle if all(self.line_in(x, circle) for x in said) else None
             elif kind == "escalation":
                 rec = self.escalations.get(item) or {}
                 rule = {"rule": titles.named(rec.get("key"), row["title"])}
@@ -1405,6 +1428,8 @@ def main(argv=None) -> int:
     p.add_argument("--from", dest="start", default=".")
     args = p.parse_args(argv)
     cwd = Path(args.start).resolve()
+    for name in [n for n in os.environ if n.startswith("GIT_")]:
+        del os.environ[name]  # started from a git hook, every repo asked would answer for that one
     try:
         return once(cwd) if args.verb == "once" else loop(cwd)
     except DocumentError as exc:

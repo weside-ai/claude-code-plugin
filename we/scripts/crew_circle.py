@@ -12,14 +12,15 @@ another. Every doubt therefore ends in "no circle", which sends nothing.
 
 The rule. The repo names its circle in `.weside/config.json`, `weside.circle_id`, a bare number. It
 opens nothing: only the circle's creator may write to its board. What counts is the repo's **main
-checkout** (`context_load.main_worktree`), never the worktree a session stands in: a branch cut
+checkout** (`checkout_of`), never the worktree a session stands in: a branch cut
 before the key was set would lose it. A `.weside/config.json` there ends the search, with the key or
 without it. Only a checkout without that file, or a folder that is no repo, takes the nearest one
 above. A file that cannot be read ends the search too and raises `CircleUnreadableError`: a caller
 that keeps a document must not read a half-written file as "this repo left its circle".
 
-`checkout_of` is what `board.py` writes beside a question: both outlive their session, so the place
-they were written in is kept, not the session.
+`asker_checkout` is what `board.py` writes beside a question: both outlive their session, so the
+place they were written in is kept, not the session. `carries` keeps a board line, which goes over
+to the next session of its name, from taking one circle's text into another.
 
 `ask`. A question whose answer nothing would ever fill is not asked: the collector has to run on
 this machine (its lock is held), the `weside` CLI has to be there, and its login has to list the
@@ -42,8 +43,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
-import context_load  # noqa: E402  (owns `main_worktree`)
 import crew as crew_mod  # noqa: E402
+import worker_launch  # noqa: E402
 
 CONFIG = Path(".weside") / "config.json"
 FOLDER = "crew"  # below the crew's state directory: every file plugin and CLI share
@@ -57,32 +58,65 @@ class CircleUnreadableError(Exception):
 
 
 def checkout_of(cwd: str | Path) -> Path:
-    """The main checkout of the repo `cwd` lies in; `cwd` itself where there is no repo. A linked
-    worktree whose main checkout git does not name (a submodule's, a bare repo's, a git that failed)
+    """The main checkout of the repo `cwd` lies in; `cwd` itself where there is no repo. Read from
+    the `.git` marks and not asked of git, whose answer an inherited `GIT_DIR` bends. A linked
+    worktree that no main checkout stands behind (a submodule's, a bare repo's, a removed one's)
     answers with its own root, which `circle_of` then refuses to place."""
     here = Path(cwd).expanduser().resolve()
-    tree, gitdir = _linked(here)
-    main = context_load.main_worktree(here).resolve()
-    if tree and (gitdir is None or gitdir.parent.parent != (main / ".git").resolve()):
-        return tree
-    return main
+    root, linked, gitdir = _repo(here)
+    if not linked:
+        return root or here
+    common = gitdir.parent.parent if gitdir else None
+    return common.parent if common and common.name == ".git" and common.is_dir() else root
 
 
-def _linked(folder: Path) -> tuple:
-    """(root, git dir) of the linked worktree `folder` lies in, read without git; (None, None) in
-    a main checkout, a submodule's own one or no repo. A git dir that cannot be read is None."""
+def _repo(folder: Path) -> tuple:
+    """(root, whether it is a linked worktree, its git dir) of the checkout `folder` lies in; the
+    root is None in no repo. A mark that cannot be read counts as linked, to a git dir of None."""
     for root in (folder, *folder.parents):
         mark = root / ".git"
         if mark.is_dir():
-            return None, None
+            return root, False, mark
         if mark.is_file():
             try:
                 named = mark.read_text(encoding="utf-8").partition("gitdir:")[2].strip()
             except (OSError, UnicodeDecodeError):
-                return root, None
+                return root, True, None
             gitdir = (root / named).resolve()
-            return (root, gitdir) if gitdir.parent.name == "worktrees" else (None, None)
-    return None, None
+            return root, gitdir.parent.name == "worktrees", gitdir
+    return None, False, None
+
+
+def carries(old: str | None, new: str | None) -> bool:
+    """Whether what a session wrote in the folder `old` may go on under its name in `new`: only
+    within one circle. An `old` nobody can place carries on only where no circle is named."""
+    if old == new:
+        return True
+    try:
+        here = circle_of(new) if new and Path(new).is_dir() else None
+        if not old or not Path(old).is_dir():
+            return here is None
+        return circle_of(old) == here
+    except CircleUnreadableError:
+        return False
+
+
+def asker_checkout(lines: list, env=None) -> str | None:
+    """The main checkout the asking session works in, for `board.py ask`: from the directory
+    `claude agents --json` lists for it, else its board line's (`lines`); the shell may stand in
+    another repo. None when neither names the session: the crew document then waits for a listing
+    that does. Without a session (a person's own shell) the shell's directory counts."""
+    sid = (os.environ if env is None else env).get("CLAUDE_CODE_SESSION_ID")
+    if not sid:
+        return str(checkout_of(Path.cwd()))
+    try:
+        rows = worker_launch.sessions()
+    except worker_launch.LaunchError:
+        rows = []
+    places = [r.get("cwd") for r in rows if isinstance(r, dict) and r.get("sessionId") == sid]
+    places += [x.get("cwd") for x in lines if isinstance(x, dict) and x.get("session_id") == sid]
+    place = next((p for p in places if isinstance(p, str) and p), None)
+    return str(checkout_of(place)) if place else None
 
 
 def circle_of(cwd: str | Path | None) -> int | None:
@@ -93,11 +127,9 @@ def circle_of(cwd: str | Path | None) -> int | None:
     if not here.is_absolute() or not here.is_dir():
         return None  # a removed worktree says nothing about its repo any more
     start = checkout_of(here)
-    if _linked(start)[0]:
-        raise CircleUnreadableError(f"{start}: git does not name its main checkout")
+    if _repo(start)[1]:
+        raise CircleUnreadableError(f"{start}: a worktree without a main checkout")
     if not (start / CONFIG).is_file():
-        # git answers from a subfolder too: the checkout's own file comes first, then the folders
-        # above it. A submodule's `main_worktree` is the folder itself, so its root comes by the walk.
         start = next((d for d in start.parents if (d / CONFIG).is_file()), None)
         if start is None:
             return None
