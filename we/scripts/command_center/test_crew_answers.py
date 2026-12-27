@@ -145,6 +145,19 @@ def test_applied_waits_for_the_go_comment(world):
     assert len(world.answers()) == 1 and "in weside" in world.comments[-1]
 
 
+def test_a_go_comment_that_never_posts_ends_after_an_hour(world):
+    """The answer took effect long ago: a removed change request must not hide that for good."""
+    world.ask("Q8", "u8", head=ASKED, codex_finding="#3 a race", codex_reason="no", **MERGE)
+    world.posts, file = False, world.lay("u8")
+    for _ in range(62):
+        world.turn(60)
+    assert result(file) is None
+    for _ in range(3 * 60):
+        world.turn(60)
+    assert result(file) == ("applied", None) and len(world.comments) == ca.GO_TRIES
+    assert "go comment" in world.lines[-1]
+
+
 @pytest.mark.parametrize("answer", ["accept", "followup", "update"])
 def test_the_terminal_was_first(world, answer):
     ca.answerlib.apply(ca.boardlib.StateDir(world.board), "Q1", "deny", "Ada")

@@ -83,7 +83,7 @@ _CONTROL = re.compile(
     r"|\x1b[ -/]*[0-~]"  # the other escapes
     r"|[\x00-\x08\x0b-\x1f\x7f-\x9f]"  # every other control but tab and newline
     r"|[\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]"  # direction marks, invisible ones
-    r"|[\U000e0000-\U000e007f]"  # invisible tags; the joiners stay, scripts and emoji need them
+    r"|[\U000e0000-\U000e007f]"  # invisible tags (three flags turn black); the joiners stay
 )
 
 

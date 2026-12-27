@@ -746,11 +746,20 @@ def replied(world, qid, **more) -> dict:
 def test_a_question_brings_its_answer_whoever_wrote_it(world, answer, via):
     world.ask("Q1", checkout=str(world.app), uid="u1")
     more = {"answered_at": at(700)} if via == "weside" else {}
+    if answer == "pr_merged" and via:
+        more["detail"] = "already_merged"
     got = replied(world, "Q1", answer=answer, via=via, quote=f"with {TOKEN}", **more)
-    assert (got["answer"], got["answered_via"]) == (answer, via or "board")
-    assert got["answered_at"] == (at(700) if more else at(10))
+    by = None if answer == "pr_merged" else "board"  # `board.py close-merged`: nobody answered
+    assert (got["answer"], got["answered_via"]) == (answer, via or by)
+    assert got["answered_at"] == (at(700) if via == "weside" else at(10))
     assert got["answer_text"] == "with [REDACTED]"
     assert (got["delivered_to"], got["delivered_as"], got["delivered_at"]) == (None, None, None)
+
+
+def test_a_press_on_a_merged_change_request_was_made_on_the_board(world):
+    world.ask("Q1", checkout=str(world.app), uid="u1")
+    got = replied(world, "Q1", answer="pr_merged", detail="already_merged")
+    assert got["answered_via"] == "board"
 
 
 def test_the_answer_that_closed_it_stands_not_the_last_line(world):

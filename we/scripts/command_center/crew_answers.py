@@ -18,8 +18,10 @@ means. Whether the answer takes effect is `hooks/board/answer.py` `apply`'s, as 
   entry's id: an entry seen again, after a crash between line and result too, gives its first
   result. A result is written only while its entry is there.
 - **No result yet** while the change request's head cannot be read, or while a go that must stand on
-  the change request is not posted: tried again after a minute, a failed go comment after ever longer
-  waits up to an hour, since each try leaves a line in the question log.
+  the change request is not posted: tried again after a minute, a failed go comment after 1, 2, 4 …
+  minutes, since each try leaves a line in the question log. After `GO_TRIES`, about an hour, the result
+  goes out without it: the answer took effect at the first try, and a change request that is gone would
+  hide that for good. The CI job then still waits for the go, which `board.py answer` posts again.
 - **One bad entry stops no other.** What fails on this machine (a lock, a disk) is tried again in a
   minute; it is never the entry's fault and gives no result.
 """
@@ -56,7 +58,7 @@ KIND = "answer"
 ANSWERS = ("accept", "deny", "followup", "update")
 ANSWERED_FROM = ("app", "cli")
 TEXT_CHARS = 4000
-RETRY_S, RETRY_MAX_S = 60, 3600
+RETRY_S, GO_TRIES = 60, 7
 # `apply`'s outcomes as the contract's (result, detail); the others give no result yet
 RESULTS = {
     "applied": ("applied", None),
@@ -198,10 +200,12 @@ class Applier:
             return
         go = got.get("go")
         if go and not go[0]:
-            self.log(f"entry {file.stem}: {qid} is applied, its go comment is not posted yet")
             tries = self.later.get(file.stem, (0, 0))[1]
-            self.wait(file.stem, min(RETRY_S * 2**tries, RETRY_MAX_S))
-            return
+            if tries + 1 < GO_TRIES:
+                self.log(f"entry {file.stem}: {qid} is applied, its go comment is not posted yet")
+                self.wait(file.stem, RETRY_S * 2**tries)
+                return
+            self.log(f"entry {file.stem}: {qid} is applied, its go comment could not be posted")
         self.lay(file, *RESULTS[got["outcome"]], at=(got.get("line") or {}).get("ts"))
 
     def wait(self, entry_id: str, seconds: int) -> None:

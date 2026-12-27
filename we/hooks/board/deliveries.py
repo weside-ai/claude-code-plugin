@@ -99,9 +99,10 @@ def mark(verb, board_file, holder, now=None):
             new = {"holder": None, "since": iso(now), "expires": iso(now)}
         else:
             until = iso(now + timedelta(seconds=MARK_S))
+            # a start that lies ahead is from before the clock was set back, and counts as now
             new = {
                 "holder": holder,
-                "since": since if had == holder else iso(now),
+                "since": min(since, iso(now)) if had == holder else iso(now),
                 "expires": until,
             }
         fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")

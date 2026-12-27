@@ -3,7 +3,7 @@ import type { TestBody } from 'claude-code/testing'
 
 import { answerLines, askerName, askerText, brokenDelivery, BUSY_MAX_MS, deliveryLine, isFinal, keyOf, ledgerState, markerRows, noticeMatches, rebuildWaits, transcriptVerdict, versionAtLeast, writerNote } from './deliver'
 import type { Awaiting } from './deliver'
-import { markOf, nextStep } from './lease'
+import { firstSeen, markOf, nextStep } from './lease'
 
 type T$ = Parameters<TestBody>[0]
 type TOn = Parameters<TestBody>[1]
@@ -1224,6 +1224,8 @@ test('nextStep: the coordinator first, each place five seconds later, a deputy t
   expect(markOf('{"holder": "s-0", "expi', T0)).toBeUndefined()
   // The clock was set back: a mark that ends further ahead than one lasts holds nobody up.
   expect(at('s-0', T0, T0 + 60_001, T0)).toBeUndefined()
+  // Nor does a line first seen by the clock of before: it counts from now, not from after the jump.
+  expect([firstSeen(undefined, T0), firstSeen(T0 - 9_000, T0), firstSeen(T0 + 3_600_000, T0)]).toEqual([T0, T0 - 9_000, T0])
 })
 
 test('a gone coordinator: the deputy waits for the mark, delivers once within two minutes, and leaves the coordinator its copy', async ($, on) => {

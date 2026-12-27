@@ -1098,7 +1098,8 @@ never sees half of one.
   and no address is part of it.
 - A question also says what became of its answer, from weside or the terminal alike: `answer` (the one
   that closed it, else the last: `accept`, `deny`, `followup`, `update`, `withdraw`, `pr_merged`,
-  `pr_closed`, `stale_head`), `answered_at`, `answered_via` (`board`, `chat`, `ticket`, `weside`), the
+  `pr_closed`, `stale_head`), `answered_at`, `answered_via` (`board`, `chat`, `ticket`, `weside`; null
+  where `board.py close-merged` closed it and nobody answered), the
   owner's words as `answer_text`, and the session that has it: `delivered_to` (null where that session's
   name stays on the machine), `delivered_as` (`asker`, `starter`, `route`), `delivered_at`.
 - `members`: `key` and `name` of each member of the crew file; missing when that file could not be
@@ -1121,7 +1122,8 @@ names and no other:
 | `answer` | `accept`, `deny`, `followup` or `update` |
 | `text` | the owner's message, at most 4,000 characters, or null |
 | `answered_from`, `client_answer_id` | `app` or `cli`; weside's own string |
-| `author`, `expires_at` | not read; always null, an answer counts a day late too |
+| `author` | not read |
+| `expires_at` | null: an answer counts a day late too; any other value refuses the entry |
 | `document_id`, `moved_at` | from the carrier; an entry under another `document_id` is left alone |
 
 | `result` | `detail` | When |
@@ -1132,7 +1134,8 @@ names and no other:
 | `refused` | `question_unknown`, `unreadable` | no question here has that key; an unknown kind, name or value, or a longer text. Nothing changed; stderr of the collector names the kind or the name |
 
 No result yet: the head of the change request cannot be read, or the go comment it owes is not posted.
-Both are tried again after a minute, the comment after ever longer waits up to an hour.
+Both are tried again after a minute, the comment after ever longer waits; after about an hour the
+result goes out without it, since the answer took effect at the first try.
 
 **The carrier's file** `<circle id>.weside.json`, which `weside_view.py` reads for the Zentrale:
 

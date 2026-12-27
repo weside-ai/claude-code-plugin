@@ -20,6 +20,9 @@ export const DEPUTY_MAX_MS = 600_000
 // session of the crew has such a version loaded (`session_refresh.py list`).
 export const DEPUTY_WAITS_MS = 10_000
 
+// When a line was first seen; a time that lies ahead is from before the clock was set back.
+export const firstSeen = (seen: number | undefined, now: number) => Math.min(seen ?? now, now)
+
 export type Mark = { holder: string | null; since: string; expires: string }
 
 export const markPathOf = (deliveriesPath: string) => deliveriesPath.replace(/-deliveries\.jsonl$/, '-deliverer.json')

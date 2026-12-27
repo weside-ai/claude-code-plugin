@@ -188,7 +188,7 @@ ACTIVITIES = (
     "parked",
 )
 CHECKS = {"pass": "green", "fail": "red", "pending": "running"}
-# a line's `via` in the contract's words; the pane and `board.py close-merged` write none
+# a line's `via` in the contract's words; the pane writes none
 VIA = {None: "board", "chat": "chat", "ticket": "ticket", "weside": "weside"}
 SECURITY = "security"
 LABELS_PAGE = 100  # what the PR query asks for: a full page may hide a label
@@ -1129,10 +1129,13 @@ class Run:
         line = closing[0] if closing else known[-1] if known else None
         if line is None:
             return
+        # `board.py close-merged` wrote it: the change request ended, nobody answered. A yes that found
+        # it merged has the `detail`.
+        ended = line["answer"] in boardlib.PR_DONE.values() and not line.get("detail")
         facts = {
             "answer": line["answer"],
             "answered_at": stamp(line.get("answered_at") or line.get("ts")),
-            "answered_via": VIA.get(line.get("via")),
+            "answered_via": None if ended else VIA.get(line.get("via")),
         }
         got = self.delivery(line, asker)
         if got:
