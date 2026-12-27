@@ -3992,6 +3992,56 @@ class TestUrgent:
         assert board_of(crewless)["owner_queue"][-1]["urgent"] is True
         assert jsonl(crewless / "board-questions.jsonl")[-1]["urgent"] is True
 
+    def test_the_log_alone_says_where_a_question_was_asked(self, crewless, monkeypatch):
+        """an id of its own, and the main checkout of the asker's directory, not
+        of the shell's; the board the terminal shows carries neither. The listing that says who
+        asks says where, too: no second one."""
+        repo = crewless / "elsewhere"
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        (repo / "src").mkdir()
+        row = {"sessionId": "sid-12", "name": "lead-12", "cwd": str(repo / "src")}
+        (crewless / "agents.json").write_text(json.dumps([row]), encoding="utf-8")
+        answer_with(crewless, CLEAR)
+        listed, listing = [], board.wl.sessions
+        monkeypatch.setattr(board.wl, "sessions", lambda: listed.append(1) or listing())
+        assert go(crewless, *ask_argv()) == 0
+        assert len(listed) == 1
+        first = jsonl(crewless / "board-questions.jsonl")[-1]
+        assert first["checkout"] == str(repo.resolve())
+        assert not {"uid", "checkout"} & set(board_of(crewless)["owner_queue"][-1])
+        # an empty state directory gives the number out again, never the id
+        (crewless / "board-questions.jsonl").unlink()
+        (crewless / "board.json").write_text(json.dumps(LIVE), encoding="utf-8")
+        assert go(crewless, *ask_argv()) == 0
+        again = jsonl(crewless / "board-questions.jsonl")[-1]
+        assert again["id"] == first["id"] and again["uid"] != first["uid"]
+
+    def test_an_asker_nobody_can_place_is_not_placed_by_the_shell(self, crewless, monkeypatch):
+        """Without a listing its board line tells; without that the place is null, never a guess."""
+        held = []
+        state = board.StateDir(crewless / "board.json")
+
+        def listing(_verb):
+            held.append(state)  # another writer takes the lock meanwhile
+            state.write_board(lambda _b: None)
+            raise board.BoardError("claude agents: timeout")
+
+        monkeypatch.setattr(board, "_agent_rows", listing)
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sid-12")
+        answer_with(crewless, CLEAR)
+        assert go(crewless, *ask_argv()) == 0 and held
+        unplaced = jsonl(crewless / "board-questions.jsonl")[-1]
+        assert (unplaced["checkout"], unplaced["asked_in"]) == (None, "sid-12")
+        place = crewless / "elsewhere"
+        place.mkdir()
+        line = {"name": "lead-12", "session_id": "sid-12", "cwd": str(place)}
+        state.write_board(lambda b: b.update(sessions=[line]))
+        assert (
+            go(crewless, *ask_argv(**{"--key": "PROJ-13", "--ask": "Should the banner go too?"}))
+            == 0
+        )
+        assert jsonl(crewless / "board-questions.jsonl")[-1]["checkout"] == str(place.resolve())
+
     def test_a_plain_ask_carries_no_urgent_field(self, crewless):
         answer_with(crewless, CLEAR)
         go(crewless, *ask_argv())
@@ -4776,6 +4826,36 @@ def test_set_takes_the_line_from_a_dead_row_sharing_the_name(crewless, capsys, m
     assert go(crewless, "set", "now=x") == 0
     assert line_of(crewless, "lead-12")["session_id"] == "sid-12"
     assert "/rename" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("verb", ["set", "blocked"])
+@pytest.mark.parametrize("circles", [(5, 6), (5, 5), (None, None)])
+def test_a_line_takes_no_text_into_another_circle(crewed, tmp_path, verb, circles):
+    """A namesake takes over an ended session's line; a second line of its own id folds in."""
+    places = []
+    for n, circle in enumerate(circles):
+        place = tmp_path / f"place-{n}"
+        (place / ".weside").mkdir(parents=True)
+        block = {"circle_id": circle} if circle else {}
+        (place / ".weside" / "config.json").write_text(json.dumps({"weside": block}))
+        places.append(str(place))
+    who, sid = ("lead-12", "sid-12") if verb == "set" else (WORKER, BLOCKED_ROW["sessionId"])
+    data = board_of(crewed)
+    old = {"cwd": places[0], "keys": ["PROJ-7"], "waiting_on": "coordinator"}
+    old["since"] = "2026-11-01T09:00Z"
+    second = {"name": "before", "session_id": sid, "cwd": places[0], "topic": "old topic"}
+    data["sessions"] = [{"name": who, "session_id": "ended", "now": "old", **old}, second]
+    (crewed / "board.json").write_text(json.dumps(data), encoding="utf-8")
+    row = {**BLOCKED_ROW, "name": who, "sessionId": sid, "cwd": places[1]}
+    (crewed / "agents.json").write_text(json.dumps([row]), encoding="utf-8")
+    argv = ("set", "wake=later") if verb == "set" else ("blocked", who, "--kind", "permission")
+    assert go(crewed, *argv) == 0
+    [line] = board_of(crewed)["sessions"]
+    assert (line["session_id"], line["cwd"]) == (sid, places[1])
+    same = circles[0] == circles[1]
+    assert ("keys" in line, "topic" in line, line.get("now") == "old") == (same,) * 3
+    if not same:  # the wait it carried has ended, and the log says so
+        assert jsonl(crewed / "board-waits.jsonl")[-1]["waiting_on"] == "coordinator"
 
 
 def test_blocked_keeps_the_id_of_a_live_session_sharing_the_name(crewed, capsys):

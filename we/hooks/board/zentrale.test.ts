@@ -271,3 +271,71 @@ test('Swimlanes, then 2 and 1, switch the window (AC13)', async ($, on) => {
   await ui.unmount()
   expect(lines).toContain('Swimlanes · last 8 h')
 })
+
+// --- weside's board ---------------------------------------------------------------------------
+
+const LANE = [{ who: 'far-1', kind: 'blocked', start: iso(6), end: iso(0) }]
+const FROM_WESIDE = { from: 'weside', ok: true, line: 'from weside · 20 s ago', detail: null, lanes: LANE }
+const CUT = { from: 'machine', ok: false, line: 'weside not reachable · showing this machine only, 21:10 UTC · last contact 12 min ago · no network', detail: null }
+
+test("Zentrale: weside's board says so with its age, a local row is marked, the lanes need no second read", async ($, on) => {
+  let weside: unknown = FROM_WESIDE
+  const full = () => RUN(JSON.stringify({ ...doc(false, { owner: [row('Q3'), row('Q4', { local: true })], working: [session('lead', { local: true })] }), weside }))
+  const { clock, ran } = world(on, full)
+  await openFromBoard($, clock)
+  await clock.settle()
+  let { ui, lines } = await draw($)
+  expect(lines[2]).toBe('from weside · 20 s ago')
+  expect(lines).toContain('  Q3 · owner · for ABC-12-fix (alpha-7) · 0h50 · title Q3')
+  expect(lines).toContain('  Q4 · owner · for ABC-12-fix (alpha-7) · 0h50 · title Q4 · this machine')
+  expect(lines).toContain('  lead · master · epic PROJ-1 · since 2h10 · 9.17.0 · this machine')
+  await ui.press({ key: 'lanes' })
+  await clock.settle()
+  await ui.unmount()
+  const intervals = () => ran.filter(a => String(a[2] ?? '').endsWith('/flow_intervals.py')).length
+  ;({ ui, lines } = await draw($))
+  expect(lines[2]).toBe('from weside · 20 s ago')
+  expect(lines.some(l => l.startsWith('far-1 ') && l.includes('▚'))).toBe(true)
+  expect(intervals()).toBe(0)
+  // the contact breaks: the next refresh says why and draws the machine's own lanes
+  weside = CUT
+  await clock.advance(30_000)
+  await clock.settle()
+  await ui.unmount()
+  ;({ ui, lines } = await draw($))
+  await ui.unmount()
+  expect(lines[2]).toBe(`⚠ ${CUT.line}`)
+  const narrow = await draw($, 80)
+  await narrow.ui.unmount()
+  expect(narrow.lines.slice(2, 4)).toEqual(['⚠ weside not reachable · showing this machine only, 21:10 UTC', '  last contact 12 min ago · no network'])
+  weside = { ...CUT, line: 'not in sync with weside · showing this machine only, 21:10 UTC · last contact 12 min ago', detail: 'sign-in rejected · run `weside auth login`' }
+  await clock.advance(30_000)
+  await clock.settle()
+  const told = await draw($, 80)
+  await told.ui.unmount()
+  expect(told.lines[2]).toContain('⚠ not in sync with weside · showing this machine only, 21:10 UTC')
+  expect(told.lines[3]).toBe('  sign-in rejected · run `weside auth login`')
+  expect(told.lines[4]).toBe('Swimlanes · last 8 h')
+  expect(intervals()).toBe(2) // one read per refresh out of contact
+  expect(lines.some(l => l.startsWith('alpha-7 ') && l.includes('▓'))).toBe(true)
+  expect(lines.some(l => l.startsWith('far-1'))).toBe(false)
+})
+
+test("Zentrale: Refresh keeps weside's board until the full read is there", async ($, on) => {
+  let hang = false
+  let release: (v: unknown) => void = () => undefined
+  const answer = () => RUN(JSON.stringify({ ...doc(false), weside: FROM_WESIDE }))
+  const { clock } = world(on, () => (hang ? new Promise(resolve => { release = resolve }) : answer()))
+  await openFromBoard($, clock)
+  await clock.settle()
+  hang = true
+  const first = await draw($)
+  await first.ui.press({ key: 'refresh' })
+  await clock.settle()
+  await first.ui.unmount()
+  const { ui, lines } = await draw($)
+  await ui.unmount()
+  expect(lines[2]).toBe('from weside · 20 s ago')
+  release(answer())
+  await clock.settle()
+})

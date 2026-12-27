@@ -27,7 +27,7 @@ their own machines. It works with Jira, GitHub Issues or no tracker, and needs n
 /we:setup
 ```
 
-`/we:setup` runs once per repo. It detects stack and ticketing, asks up to eight skippable questions
+`/we:setup` runs once per repo. It detects stack and ticketing, asks up to nine skippable questions
 and writes `.weside/config.json`. Then `/we:epic` shapes your first epic and `/we:master <epic>`
 builds it. Step by step: [docs/getting-started.md](docs/getting-started.md).
 
