@@ -1783,6 +1783,35 @@ def ci_doc(cwd: Path, since: datetime, until: datetime) -> dict:
     )
 
 
+def running_ci(repos: list, until: datetime, fetched_at: str | None = None) -> dict:
+    """The CI source's document (the part `_ci_waits` reads) from the open PRs another reader left
+    in the cache (`command_center/gh_source.py`): each head with a pending required check waits
+    since its oldest one. No GitHub call; the queue and run times of `ci_source` are not in it."""
+    import ci_source  # noqa: PLC0415
+
+    fr, prs = ci_source.fr, []
+    for repo in repos:
+        for number, pr in sorted((repo.get("prs") or {}).items()):
+            checks = fr.head_contexts(pr)
+            required = (repo.get("required") or {}).get(pr.get("baseRefName") or "", [])
+            names = set(fr.pending_required(checks, required))
+            since = [c["since"] for c in checks if c["name"] in names and c["since"]]
+            if not since:
+                continue
+            ref = f"{repo['repo']}#{number}"  # no bare number: `by_key` would match any repo's PR
+            head = {"pr": ref, "start": min(since), "end": iso(until)}
+            head.update(queue_s=None, run_s=None, checks=[])
+            prs.append(
+                {
+                    "number": ref,
+                    "title": pr.get("title"),
+                    "branch": pr.get("headRefName"),
+                    "heads": [head],
+                }
+            )
+    return {"state": "cache", "fetched_at": fetched_at, "prs": prs}
+
+
 def report_sources(built: dict, out=None) -> None:
     out = out or sys.stderr
     for name, c in sorted(built["counts"].items()):

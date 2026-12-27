@@ -26,6 +26,8 @@ Per session (`sessions[]`, flat, in display order):
 - `starter`: the starter's name for a worker, null otherwise; `group`: the name of the session it
   is listed under: its own for a non-worker, its starter's for a worker whose starter is live,
   `NO_STARTER` for a worker without a live starter (never hidden, never guessed)
+- `starter_id`: the live starter's session id, null without one; `cwd`: the directory the session runs
+  in; `said_at`: when its board line was last written (`updated_at`), ISO UTC or null
 - `waits`: true when `waiting_on` or `blocked_kind` is set, or the row is blocked
 
 Order: groups whose head waits first, then the oldest head; inside a group the head, then its
@@ -54,7 +56,7 @@ import session_refresh  # noqa: E402
 import worker_launch  # noqa: E402
 import worker_supervisor  # noqa: E402
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 NO_STARTER = "(no starter)"
 FIELDS = (
     "name",
@@ -73,6 +75,9 @@ FIELDS = (
     "starter",
     "group",
     "waits",
+    "starter_id",
+    "cwd",
+    "said_at",
 )
 
 
@@ -138,7 +143,9 @@ def entries(rows: list[dict], roll: list[dict], lines: list[dict], now: float) -
     by_name = {r["name"]: r for r in roll}
     starter_of = {w: s for r in roll for s in [r["name"]] for w in r.get("workers") or []}
     out = []
-    for row in live_rows(rows):
+    live = live_rows(rows)
+    ids = {str(r.get("name")): str(r["sessionId"]) for r in live if r.get("sessionId")}
+    for row in live:
         sid = str(row.get("sessionId") or "")
         name = str(row.get("name") or sid or row.get("pid"))
         rc = by_name.get(name, {})
@@ -149,6 +156,7 @@ def entries(rows: list[dict], roll: list[dict], lines: list[dict], now: float) -
         waiting_on = line.get("waiting_on") or None
         waits = bool(waiting_on or kind)
         at = _since(line, row, blocked, waits)
+        said = _ts(line.get("updated_at"))
         keys = [k for k in line.get("keys") or [] if isinstance(k, str)]
         role = rc.get("role") or "?"
         if role == "?" and line.get("role"):
@@ -172,6 +180,9 @@ def entries(rows: list[dict], roll: list[dict], lines: list[dict], now: float) -
                 "starter": starter,
                 "group": None,
                 "waits": waits,
+                "starter_id": ids.get(starter) if starter else None,
+                "cwd": row.get("cwd") or None,
+                "said_at": _iso(said) if said is not None else None,
             }
         )
     return out

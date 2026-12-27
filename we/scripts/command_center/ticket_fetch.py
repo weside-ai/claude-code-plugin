@@ -10,7 +10,9 @@ Reads `JIRA_BASE_URL` (https only), `JIRA_EMAIL` and `JIRA_SNAPSHOT_TOKEN` from 
 token reaches the process only through the environment (a secret runner such as `wsec run --only`),
 never as an argument or in a URL. The stories' JQL is `--jql`, else the crew's `flow.tickets_jql`
 (`crew.py`); without one nothing is fetched. The open epics' JQL is `--epics-jql`, else
-`flow.epics_jql`; without one no epics are fetched. Each query pages through Jira Cloud's `POST
+`flow.epics_jql`; without one no epics are fetched. `flow.board_jql` (the parked and lately finished
+stories, for the crew document alone) is a third query; when it fails, one stderr line names it, the
+section is left out and the snapshot is written as before: no reader of today loses its stories. Each query pages through Jira Cloud's `POST
 /rest/api/3/search/jql` (`fields`: `FIELDS`, `nextPageToken` until the answer carries none or
 `isLast`); the issues map to their records (`ticket_snapshot.records`): every issue of the epics
 query is an epic, one of the stories query only with the `Epic` issuetype; they go to `ticket_snapshot.write` for the board (`--board`, else the crew's), the
@@ -201,7 +203,18 @@ def run(args, env, opener=urllib.request.urlopen) -> tuple:
         epics.update({**found, **more})
     except ValueError as exc:
         raise FetchError(EXIT_REFUSED, f"answer refused ({exc})") from None
-    target = ts.write(board, stories, datetime.now(timezone.utc), epics)
+    parked = None
+    board_jql = ((crew or {}).get("flow") or {}).get("board_jql")
+    if board_jql:
+        try:
+            found, more = ts.records(
+                {"issues": fetch(base, email, token, board_jql, opener, args.timeout)}
+            )
+            parked = {**found, **{k: {**v, "is_epic": True} for k, v in more.items()}}
+        except (FetchError, ValueError) as exc:
+            why = f"{CLASS[exc.code]}: {exc.line}" if isinstance(exc, FetchError) else str(exc)
+            print(f"ticket_fetch: flow.board_jql: {why}; section left out", file=sys.stderr)
+    target = ts.write(board, stories, datetime.now(timezone.utc), epics, parked)
     return target, len(stories), len(epics)
 
 

@@ -298,6 +298,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -310,6 +311,7 @@ import board_humans  # noqa: E402
 import board_staging  # noqa: E402
 import cold_reader  # noqa: E402
 import crew as crew_mod  # noqa: E402
+import crew_circle  # noqa: E402
 import flow_log  # noqa: E402  (the one writer of the flow log)
 import lens_verdict  # noqa: E402
 import plan_tier  # noqa: E402
@@ -1087,7 +1089,9 @@ def cmd_set(state, args, crew, now):
     ended = []
 
     def mutate(board):
-        line = _session_line(board, name, session_id, rows)
+        left = []
+        line = _session_line(board, name, session_id, rows, cwd=own_cwd, left=left)
+        ended.extend(_wait_row(x, crew, now) for x in left if x.get("waiting_on"))
         if own_cwd and line.get("session_id") == session_id:
             line["cwd"] = own_cwd
             # every start (wclaude, its --resume, start.py launch behind we-wake, we-worker) sets
@@ -1203,14 +1207,15 @@ def cmd_remove(state, args, crew, now):
     return 0
 
 
-def _session_line(board, name, session_id, rows=(), verb="set"):
+def _session_line(board, name, session_id, rows=(), verb="set", cwd=None, left=None):
     """The board line named `name` (it takes the caller's `session_id`, new after /clear or a
     resume, unless `rows` of `claude agents --json` list its id under this name with a living
     process (`claude agents` keeps a dead worker's row, so liveness is `_pid_lives`): then two
     sessions share the name, the line keeps its id and stderr says so), else the one with
     `session_id` (a renamed session: it takes the new name), else a new line with both. Any other
     line with the line's `session_id` folds into it (its fields only where the line has none), so
-    one session keeps one line."""
+    one session keeps one line. A line written in another weside circle than the session's `cwd`
+    is begun anew, and what it said is appended to `left` (`crew_circle.carries`)."""
     sessions = board.setdefault("sessions", [])
     lines = [s for s in sessions if isinstance(s, dict)]
     line = next((s for s in lines if s.get("name") == name), None)
@@ -1238,12 +1243,24 @@ def _session_line(board, name, session_id, rows=(), verb="set"):
         if session_id:
             line["session_id"] = session_id
         sessions.append(line)
-    for other in [s for s in lines if s is not line and s.get("session_id")]:
-        if other["session_id"] == line.get("session_id"):
+    cwd = cwd if line.get("session_id") == session_id else None
+    if cwd and not crew_circle.carries(line.get("cwd"), cwd):
+        if left is not None:
+            left.append(dict(line))
+        line.clear()
+        line.update(name=name, session_id=session_id)
+    _fold_lines(sessions, line, cwd)
+    return line
+
+
+def _fold_lines(sessions, line, cwd):
+    sid = line.get("session_id")
+    lines = [s for s in sessions if isinstance(s, dict) and s is not line]
+    for other in [s for s in lines if sid and s.get("session_id") == sid]:
+        if not cwd or crew_circle.carries(other.get("cwd"), cwd):
             for key, value in other.items():
                 line.setdefault(key, value)
-            sessions.remove(other)
-    return line
+        sessions.remove(other)
 
 
 def _log_waits(state, rows):
@@ -1354,7 +1371,11 @@ def cmd_blocked(state, args, crew, now):
     ended = []
 
     def mutate(board):
-        line = _session_line(board, args.name, row.get("sessionId"), rows, "blocked")
+        cwd, left = row.get("cwd"), []
+        line = _session_line(board, args.name, row.get("sessionId"), rows, "blocked", cwd, left)
+        ended.extend(_wait_row(x, crew, now) for x in left if x.get("waiting_on"))
+        if cwd and line.get("session_id") == row.get("sessionId"):
+            line["cwd"] = cwd
         old = line.get("blocked") if isinstance(line.get("blocked"), dict) else None
         blocked = dict(fresh)
         if old and old.get("kind") == args.kind and old.get("since"):
@@ -2156,17 +2177,39 @@ def _repeat_of(state, fields, now):
 _project_config = crew_mod.project_config
 
 
-def _asker_stamp(session, env=None, cwd=None, crew=None):
+def _listed():
+    """The sessions `claude agents` lists; none when it does not answer, which stops no question."""
+    try:
+        return _agent_rows("ask")
+    except BoardError:
+        return []
+
+
+def _log_place(state, rows):
+    """What only the `posted` line of a question carries, for the crew document. `uid`: the numbers
+    restart on an empty state directory, an answer must not find the old Q7. `checkout` outlives
+    the asker, decides the question's circle and stays on the machine; where it is not known,
+    `asked_in` lets a later listing tell it."""
+    own = {
+        "uid": uuid.uuid4().hex,
+        "checkout": crew_circle.asker_checkout(rows, state.board().get("sessions") or []),
+    }
+    if own["checkout"] is None:
+        own["asked_in"] = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    return own
+
+
+def _asker_stamp(session, env=None, cwd=None, crew=None, rows=None):
     """Who receives the answer (docs/board.md § Delivery): `asker_id` (the asking session's id),
     `starter` (the launcher marker's, so a gone worker's answer reaches its starter), both only
     when `session` is the caller itself (a coordinator asking for another session stamps
     neither), and `answer_to: asker` unless `board.answer_to` is `coordinator`. The crew's value
     beats the asking repo's `.weside/config.json`, so a companion asks the same way from any repo;
-    an unknown value warns and keeps the default, `asker`."""
+    an unknown value warns and keeps the default, `asker`. `rows`: `own_session_name`."""
     env = os.environ if env is None else env
     stamp = {}
     try:
-        own = own_session_name(env, verb="ask")[0]
+        own = own_session_name(env, verb="ask", rows=rows)[0]
     except BoardError:
         own = None
     if own is not None and _same_session(own, session):
@@ -2283,7 +2326,8 @@ def cmd_ask(state, args, crew, now):
         fields["ask"] = f"{fields['ask']}\n{fields['checks']}"
     if fields.get("codex_finding"):
         fields["ask"] = f"{fields['ask']}\n{_codex_line(fields)}"
-    fields.update(_asker_stamp(fields["session"], crew=crew))
+    # one listing for both: who asks, and where
+    fields.update(_asker_stamp(fields["session"], crew=crew, rows=(rows := _listed())))
     base = {"ts": _iso(now), **fields}
     reader, reason = _cold_read(state, base, asked, fields, crew)
     session = fields["session"]
@@ -2313,6 +2357,7 @@ def cmd_ask(state, args, crew, now):
         raise BoardError(f"board.py ask: {text}{_mangled(asked, fields['recommendation'])}")
 
     replaced = []
+    own = _log_place(state, rows)
 
     def posted(board):
         for line in asker_lines(board):
@@ -2334,7 +2379,7 @@ def cmd_ask(state, args, crew, now):
         for old in replaced:
             state.append_question({"id": old, "ts": base["ts"], "outcome": "replaced", "by": qid})
         _log_superseded(state, superseded, {**base, "id": qid})
-        state.append_question({"id": qid, **base, "outcome": "posted", "reader": reader})
+        state.append_question({"id": qid, **base, "outcome": "posted", "reader": reader, **own})
 
     qid = state.write_board(posted, after=log_posted)
     _print_ask(qid, "posted", _remote_ops(args, crew, fields))

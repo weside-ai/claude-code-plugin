@@ -72,6 +72,14 @@ def test_record_keeps_fix_version_names():
     assert "versions" not in ts._record({"key": "A-1", "fields": {"status": {"name": "Backlog"}}})
 
 
+def test_record_keeps_the_labels_or_says_nothing():
+    def of(**fields):
+        return ts._record({"key": "A-1", "fields": {"status": {"name": "x"}, **fields}})
+
+    assert of(labels=["backend", "Security"])["labels"] == ["backend", "Security"]
+    assert of(labels=[])["labels"] == [] and "labels" not in of()
+
+
 def test_write_is_atomic_with_its_fields(tmp_path, monkeypatch):
     board = tmp_path / "board.json"
     out = run_write(board, json.dumps(SEARCH))
@@ -88,6 +96,7 @@ def test_write_is_atomic_with_its_fields(tmp_path, monkeypatch):
             "epic": "ABC-1",
             "components": ["Platform"],
             "owners": ["owner-ada"],
+            "labels": ["backend", "owner-ada"],
             "priority": "High",
             "updated": "2026-11-21T09:00:00Z",
         },

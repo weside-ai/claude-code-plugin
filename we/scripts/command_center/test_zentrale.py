@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import fcntl
 import functools
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import timedelta
@@ -20,8 +22,9 @@ import accounts  # noqa: E402
 import ci_state  # noqa: E402
 import gh_source  # noqa: E402
 import open_ends  # noqa: E402
+import weside_view  # noqa: E402
 import zentrale  # noqa: E402
-from test_open_ends import UNTIL, ctx, make_board, pr, question  # noqa: E402
+from test_open_ends import UNTIL, at, ctx, make_board, pr, question  # noqa: E402
 
 FAKE_GH = r"""#!/usr/bin/env python3
 import json, os, sys
@@ -257,6 +260,7 @@ SNAPSHOT = {
         "built_at",
         "fast",
         "header",
+        "weside",
         "gaps",
         "sources",
         "sections",
@@ -339,3 +343,286 @@ def test_no_reader_has_a_writing_verb():
         text = path.read_text()
         for word in banned:
             assert word not in text, f"{path.name}: {word}"
+
+
+# --- weside's board ---------------------------------------------------------------------------
+
+
+def end(section, end_kind, item, minutes=10, title="from weside", **facts):
+    base = {"section": section, "end_kind": end_kind, "item": item, "holder": "owner", "for": None}
+    base.update(since=at(minutes), red=section == "red", title_withheld=title is None, **facts)
+    key = f"{section}:{end_kind}:{item}"
+    return {
+        "kind": "open_end",
+        "key": key,
+        "source": "board",
+        "facts": base,
+        "text": {"title": title},
+    }
+
+
+def seat(key, name, doing="from weside", **facts):
+    base = {"name": name, "role": "master", "state": "busy", "activity": "working", "keys": []}
+    base.update(waiting_on=None, blocked_kind=None, since=at(30), said_at=at(30), started_by=None)
+    item = {"kind": "session", "key": key, "source": "sessions", "text": {"doing": doing}}
+    return {**item, "facts": {**base, **facts}}
+
+
+@pytest.fixture
+def seen(world):
+    """The world in a repo that names circle 5, a running collector, and `put(...)`, which lays the
+    carrier's file and returns the document."""
+    (world["repo"] / ".weside" / "config.json").write_text('{"weside": {"circle_id": 5}}')
+    folder = world["state"] / "crew"
+    folder.mkdir()
+    held = (folder / "collector.lock").open("w")
+    fcntl.flock(held, fcntl.LOCK_EX)
+
+    def put(items=(), changes=(), build=None, **more):
+        board = {"owned_by": "here"}
+        doc = {"schema_version": 1, "read_at": at(20 / 60), "reachable": True, "reason": None}
+        doc.update(state={"board": board, "items": list(items)}, changes=list(changes))
+        doc.update(more)
+        (folder / "5.weside.json").write_text(json.dumps(doc))
+        return zbuild(world, **(build or {}))
+
+    yield {**world, "put": put, "lock": held, "file": folder / "5.weside.json"}
+    held.close()
+
+
+def test_rows_and_sessions_come_from_weside_and_a_local_one_is_marked(seen, monkeypatch):
+    """The machine's value stands for weside's only where it is newer or weside has none, and says so."""
+    mine = [
+        {"name": name, "session_id": f"s-{name}", "said_at": at(minutes), "doing": "from here"}
+        for name, minutes in (("older", 40), ("newer", 5), ("new", 1))
+    ]
+    entry = {**dict.fromkeys(zentrale.crew_view.FIELDS), "role": "master", "plugin": "9.1.0"}
+    working = [{**entry, "keys": [], "waits": False, "age_s": 60, **m} for m in mine]
+    monkeypatch.setattr(zentrale, "_sessions", lambda *_a: ([], working))
+    doc = seen["put"](
+        [
+            end("owner", "question", "Q3", 90),
+            end("owner", "question", "Q4", title=None),
+            end("waiting", "session", "far", holder=None),
+            seat("s-older", "older", waiting_on="s-newer", activity="waiting:role"),
+            seat("s-newer", "newer"),
+            seat("s-gone", "worker-1", role="worker", started_by="s-older", said_at=None),
+        ]
+    )
+    weside = doc["weside"]
+    assert (weside["from"], weside["ok"]) == ("weside", True)
+    assert weside["line"] == "from weside · 20 s ago"
+    owner = {r["item"]: r for r in doc["sections"]["owner"]}
+    assert owner["Q3"]["title"] == "from weside" and owner["Q3"]["age"] == "1h30"
+    # weside is sent no title of a security ticket: the machine's own stands in the row
+    assert owner["Q4"]["title"] == "title" and "local" not in owner["Q4"]
+    waiting = {r["item"]: r for r in doc["sections"]["waiting"]}
+    assert waiting["far"]["holder"] == "no holder" and waiting["alpha-7"]["local"] is True
+    assert [r["local"] for r in doc["sections"]["red"]] == [True]  # the PR weside has not got yet
+    work = {e["name"]: (e["doing"], e.get("local", False)) for e in doc["sections"]["working"]}
+    assert work == {
+        "older": ("from weside", False),
+        "newer": ("from here", True),
+        "new": ("from here", True),
+        "worker-1": ("from weside", False),
+    }
+    rows = {e["name"]: e for e in doc["sections"]["working"]}
+    assert rows["older"]["waiting_on"] == "newer" and rows["older"]["plugin"] == "9.1.0"
+    assert rows["worker-1"]["starter"] == rows["worker-1"]["group"] == "older"
+    shown = zentrale.text(doc)
+    assert shown.startswith("from weside · 20 s ago") and shown.count("this machine") == 5
+    # `--fast` and `--local` never read the file
+    for how in ({"fast": True}, {"local": True}):
+        alone = seen["put"]([end("owner", "question", "Q3")], build=how)
+        assert alone["weside"] is None
+        assert [r["item"] for r in alone["sections"]["owner"]] == ["Q4"]
+
+
+def test_no_control_character_of_weside_reaches_the_terminal(seen):
+    bad = "a\x1b[2Jb\x9bc\x07d\x1b]0;x\n"
+    doc = seen["put"]([end("owner", "question", "Q1", title=bad), seat("s", bad, bad)])
+    drawn = json.dumps([doc["sections"], doc["weside"]], ensure_ascii=False)
+    assert "abcd" in drawn and not zentrale.open_ends._CONTROL.search(drawn)
+    assert "\\u001b" not in drawn and "\\n" not in drawn
+
+
+def cut(code, **facts):
+    return {"reachable": False, "read_at": at(12), "reason": {"code": code, **facts}}
+
+
+HERE_LINE = "showing this machine only, 12:00 UTC"
+HEARD = "last contact 12 min ago"
+GONE = f"weside not reachable · {HERE_LINE} · "
+APART = f"not in sync with weside · {HERE_LINE}"
+
+
+@pytest.mark.parametrize(
+    "more, line, detail",
+    [
+        (cut("network"), f"{GONE}{HEARD} · no network", None),
+        (cut("server"), f"{GONE}{HEARD} · server error", None),
+        ({**cut("no_answer"), "read_at": None}, f"{GONE}no contact yet · no answer", None),
+        (
+            cut("login", text="E401 \x1b[2J"),
+            f"{APART} · {HEARD}",
+            "sign-in rejected · run `weside auth login`",
+        ),
+        (
+            cut("second_factor"),
+            f"{APART} · {HEARD}",
+            "your account uses a second factor · the weside CLI doesn't support it yet",
+        ),
+        (
+            cut("no_circle"),
+            f"{APART} · {HEARD}",
+            "circle not found · check `weside.circle_id` in .weside/config.json",
+        ),
+        (
+            cut("other_machine", moved_at=at(90)),
+            f"{APART} · {HEARD}",
+            "board moved to another machine, 10:30 UTC · `weside crew move` brings it back",
+        ),
+        (
+            cut("other_machine", moved_at=at(24 * 60)),
+            f"{APART} · {HEARD}",
+            "board moved to another machine, 31 Mar · `weside crew move` brings it back",
+        ),
+        (
+            cut("other_machine", moved_at=None),
+            f"{APART} · {HEARD}",
+            "board moved to another machine · `weside crew move` brings it back",
+        ),
+        (
+            cut("no_document"),
+            f"{APART} · {HEARD} · nothing to send for this circle yet",
+            None,
+        ),
+        (
+            cut("version", found=2, known=1),
+            f"{APART} · {HEARD}",
+            "weside CLI is too old · update it",
+        ),
+        (cut("version", found=1, known=2), f"{APART} · {HEARD}", "plugin is too old · update it"),
+        (
+            {"reason": {"code": "refused", "text": "422"}},  # weside answers, and takes nothing
+            f"{APART} · last contact 20 s ago · weside rejected the data, see log",
+            None,
+        ),
+        (cut("E_NEW", text="Traceback"), f"{APART} · {HEARD}", None),
+        (cut(["network"]), f"{APART} · {HEARD}", None),
+        (
+            {"read_at": at(3)},
+            f"{APART} · last contact 3 min ago",
+            "sync isn't running · start it with `weside crew serve`",
+        ),
+        ({"schema_version": 2}, APART, "plugin is too old · update it"),
+        ({"schema_version": 0}, APART, "weside CLI is too old · update it"),
+        (
+            {"state": {"board": {}, "items": ["x"]}},
+            f"{APART} · can't read the data from weside",
+            None,
+        ),
+    ],
+)
+def test_out_of_contact_the_machine_is_shown_with_the_reason(seen, more, line, detail):
+    got = seen["put"]([end("owner", "question", "Q9")], **more)
+    assert got["weside"] == {"from": "machine", "ok": False, "line": line, "detail": detail}
+    assert len(f"  {detail or ''}") <= 80  # the pane's second line, unclipped at 80 columns
+    assert [r["item"] for r in got["sections"]["owner"]] == ["Q4"]
+    assert "local" not in got["sections"]["owner"][0]
+
+
+def test_the_processes_that_are_missing(seen):
+    """No file yet, no collector, and neither: a machine that takes no part sees what it saw."""
+    waits = zbuild(seen)["weside"]
+    assert waits["line"] == f"{APART} · no contact yet"
+    assert waits["detail"] == "sync isn't running · start it with `weside crew serve`"
+    fcntl.flock(seen["lock"], fcntl.LOCK_UN)
+    assert zbuild(seen)["weside"] is None
+    dead = seen["put"]([end("owner", "question", "Q9")])
+    assert dead["weside"]["line"] == f"this machine sends nothing new to weside · {HERE_LINE}"
+    assert dead["weside"]["detail"] == "collector isn't running"
+    assert [r["item"] for r in dead["sections"]["owner"]] == ["Q4"]
+    # without a document either: the collector is what is missing
+    gone = {"reachable": False, "reason": {"code": "no_document", "text": "x"}}
+    assert seen["put"](**gone)["weside"] == dead["weside"]
+    (seen["repo"] / ".weside" / "config.json").unlink()
+    assert seen["put"]()["weside"] is None
+
+
+def test_a_circle_without_a_board_is_no_fault(seen):
+    assert seen["put"](state={"board": None, "items": []})["weside"] == {
+        "from": "machine",
+        "ok": True,
+        "line": "weside has no board for this circle yet · showing this machine only, 12:00 UTC",
+        "detail": None,
+    }
+    # nor is the time before the first contact, while there is no document to send
+    waits = {"reachable": False, "read_at": None, "reason": {"code": "no_document", "text": "x"}}
+    assert seen["put"](**waits)["weside"] == {
+        "from": "machine",
+        "ok": True,
+        "line": "first sync with weside pending · showing this machine only, 12:00 UTC",
+        "detail": None,
+    }
+
+
+def test_lanes_come_from_the_changes_and_a_silence_stays_empty(seen):
+    def change(key, hours, before, after, op="changed", **more):
+        row = {"kind": "session", "key": key, "op": op, "before": before, "after": after}
+        return {**row, "written_at": at(60 * hours), "logged_at": at(0), **more}
+
+    def was(name, activity, on=None):
+        return {"name": name, "activity": activity, "waiting_on": on}
+
+    silent = {"silent_from": at(180), "silent_until": at(120)}
+    changes = [
+        change("s-a", 10, was("a", "working"), was("a", "waiting:role", "s-b")),
+        change("s-c", 8, None, was("c", "idle"), "added"),
+        change("s-a", 6, was("a", "waiting:role", "s-b"), was("a", "working")),
+        change("s-a", 5, was("a", "working"), {**was("a", "working"), "keys": ["K-1"]}),
+        change("s-c", 4, was("c", "idle"), None, "removed"),
+        {"kind": "carrier", "key": "carrier", "op": "changed", "before": None, "after": silent},
+    ]
+    state = [
+        seat("s-a", "a"),
+        seat("s-b", "b", activity=None),
+        seat("s-d", "d", activity="parked"),
+    ]
+    lanes = seen["put"](state, changes)["weside"]["lanes"]
+    got = {(i["who"], i["kind"], i["start"], i["end"]) for i in lanes}
+    begin, now = at(24 * 60 + 20 / 60), at(20 / 60)
+    assert got == {
+        ("a", "working", begin, at(600)),
+        ("a", "waiting:b", at(600), at(360)),
+        ("a", "working", at(360), at(180)),
+        ("a", "working", at(120), now),
+        ("c", "idle", at(480), at(240)),
+        ("d", "parked", begin, at(180)),
+        ("d", "parked", at(120), now),
+    }
+    assert weside_view.lanes({}, [], UNTIL) == []
+
+
+def test_every_reason_of_the_contract_has_its_words():
+    """board.md's table is what the carrier is built against."""
+    contract = (HERE.parents[1] / "docs" / "board.md").read_text(encoding="utf-8")
+    table = contract.split("| Code | When |")[1].split("\n\n")[0]
+    assert set(re.findall(r"^\s*\| `(\w+)` \|", table, re.M)) == {
+        *weside_view.AT_THE_END,
+        *weside_view.OWN_LINE,
+    }
+
+
+def test_another_time_or_another_board_is_the_machines_own(seen, monkeypatch, capsys):
+    """weside knows the crew's own board, and it knows it now."""
+    seen["put"]([end("owner", "question", "Q3")])
+    own, other = seen["state"] / "board.json", seen["state"] / "other.json"
+    other.write_text(own.read_text())
+    assert zbuild(seen, board=str(own))["weside"]["from"] == "weside"
+    assert zbuild(seen, board=str(other))["weside"] is None
+    asked = []
+    monkeypatch.setattr(zentrale, "build", lambda **kw: asked.append(kw["local"]) or {})
+    zentrale.main(["--json", "--until", "2026-04-01T12:00:00Z"])
+    zentrale.main(["--json"])
+    assert asked == [True, False]
