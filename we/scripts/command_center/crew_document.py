@@ -4,11 +4,13 @@
 Usage:
   crew_document.py once [--from DIR]     write the documents now (3: another collector holds the lock)
   crew_document.py loop [--from DIR]     the collector: every minute, and within seconds of a change of
-                                         the board file or of a member's state text
+                                         the board file, an answer, a delivery or a member's state
+                                         text; between two documents it applies the owner's answers
+                                         from weside (`crew_answers.py`)
 
 It serves the crew of `--from` (default the cwd) and writes `<state dir>/crew/<circle id>.json`, whole
-and mode 600 (docs/board.md § The crew in weside: the files and their fields). It sends nothing and
-asks no network: the `weside` CLI carries the file out. Until a repo of the crew or of a live session
+and mode 600 (docs/board.md § The crew in weside: the files and their fields). It sends nothing, and
+the documents ask no network: the `weside` CLI carries the file out. Until a repo of the crew or of a live session
 names a circle (`crew_circle.py`) nothing is written, not even the machine's id.
 
 What may leave the machine is decided here, twice, and nowhere else:
@@ -142,6 +144,12 @@ FACTS = {
         "asked_at",
         "closed_at",
         "title_withheld",
+        "answer",
+        "answered_at",
+        "answered_via",
+        "delivered_to",
+        "delivered_as",
+        "delivered_at",
     ),
 }
 TEXT = {
@@ -156,6 +164,7 @@ TEXT = {
         "key_title",
         "skipped_finding",
         "skipped_finding_reason",
+        "answer_text",
     ),
 }
 # what `title_withheld` empties, per kind
@@ -179,6 +188,8 @@ ACTIVITIES = (
     "parked",
 )
 CHECKS = {"pass": "green", "fail": "red", "pending": "running"}
+# a line's `via` in the contract's words; the pane and `board.py close-merged` write none
+VIA = {None: "board", "chat": "chat", "ticket": "ticket", "weside": "weside"}
 SECURITY = "security"
 LABELS_PAGE = 100  # what the PR query asks for: a full page may hide a label
 EVERY_S = 60
@@ -288,7 +299,7 @@ def _clean(value, chars: int):
     return redact(str(value))[:chars]
 
 
-def _item_key(key: str) -> str:
+def item_key(key: str) -> str:
     """Redacted like every other string; what that takes away stays distinct by a hash."""
     clean = UNSTORABLE.sub("", redact(key))
     if clean == key and len(key) <= KEY_CHARS:
@@ -309,6 +320,23 @@ def question_key(qid: str, asked: dict, q: dict) -> str:
     return asked.get("uid") or hashlib.sha256(f"{qid} {when}".encode()).hexdigest()[:32]
 
 
+def asked_questions(lines: list, board: dict):
+    """(number, its `posted` line, its fields) of every question of the log, then of those only the
+    board has: what a key is computed over."""
+    asked: dict = {}
+    for x in lines:
+        if x.get("outcome") == "posted":
+            asked.setdefault(x.get("id"), x)
+    queue = {
+        q["id"]: q
+        for q in board.get("owner_queue") or []
+        if isinstance(q, dict) and isinstance(q.get("id"), str)
+    }
+    for qid in dict.fromkeys([*asked, *queue]):
+        line = asked.get(qid, {})
+        yield qid, line, {**line, **queue.get(qid, {})}
+
+
 def security(labels) -> bool | None:
     """Whether the label that holds a title back is among them; None when they are not known."""
     if not isinstance(labels, list) or not all(isinstance(x, str) for x in labels):
@@ -321,7 +349,7 @@ def _item(kind: str, key: str, source: str, facts: dict, text: dict, at=None) ->
     replaced by `_dated`."""
     return {
         "kind": kind,
-        "key": _item_key(str(key)),
+        "key": item_key(str(key)),
         "source": source,
         "written_at": at,
         "facts": {f: _clean(facts.get(f), FACT_CHARS) for f in FACTS[kind]},
@@ -558,6 +586,7 @@ class Run:
         self.board_path = crew_mod.board_file(self.crew_path, self.crew)
         self.state = boardlib.StateDir(self.board_path)
         self.transitions, self.questions, self.answers, self.escalations = {}, [], [], {}
+        self.deliveries, self.delivered = [], {}
         if not self.board_path.is_file():
             self.log(f"board: not found ({self.board_path})")
             return "missing"
@@ -565,6 +594,7 @@ class Run:
             self.board = self.state.board()
             self.transitions = self.state.last_rows()
             self.questions, self.answers = self.state.questions(), self.state.answers()
+            self.deliveries = self.state.deliveries()
             self.escalations = boardlib.fold_escalations(self.state.escalations())
         except (boardlib.BoardError, OSError, ValueError) as exc:
             self.log(f"board: not read ({exc})")
@@ -1001,20 +1031,14 @@ class Run:
             lines.setdefault(x.get("id"), []).append(x)
         for x in self.answers:
             answers.setdefault(x.get("id"), []).append(x)
-        queue = {
-            q["id"]: q
-            for q in self.board.get("owner_queue") or []
-            if isinstance(q, dict) and isinstance(q.get("id"), str)
-        }
         oldest = iso(self.until - timedelta(days=CLOSED_DAYS))
         self.question_place: dict = {}  # number → (circle, its asker's name as shown)
-        posted = [
-            qid for qid, xs in lines.items() if any(x.get("outcome") == "posted" for x in xs)
-        ]
-        for qid in dict.fromkeys([*posted, *queue]):
+        for row in sorted(
+            self.deliveries, key=lambda r: str(r.get("ts"))
+        ):  # the newest one counts
+            self.delivered[row.get("id"), row.get("answer_ts"), row.get("role")] = row
+        for qid, asked, q in asked_questions(self.questions, self.board):
             mine = lines.get(qid, [])
-            asked = next((x for x in mine if x.get("outcome") == "posted"), {})
-            q = {**asked, **queue.get(qid, {})}
             state, closed_at = self.question_state(qid, mine, answers.get(qid, []))
             asked_at = stamp(asked.get("ts") or q.get("ts") or q.get("since"))
             if state != "open" and (closed_at or asked_at or "") < oldest:
@@ -1026,6 +1050,7 @@ class Run:
                 if circle is None and state == "open" and asked["checkout"] is None:
                     self.log(f"{qid}: nobody can tell where it was asked; in no circle")
             item = self.question(qid, key, q, state, asked_at, closed_at, circle)
+            self.answered(item, answers.get(qid, []), q.get("session"), circle)
             self.question_place[qid] = circle, item["facts"]["session_name"]
             self.add(circle, item)
 
@@ -1096,6 +1121,44 @@ class Run:
             "skipped_finding_reason": q.get("codex_reason"),
         }
         return _item("question", key, "board", facts, text, closed_at or asked_at)
+
+    def answered(self, item: dict, answers: list, asker, circle) -> None:
+        """What became of the question's answer, whoever wrote it: the one that closed it, else the last."""
+        known = [a for a in answers if a.get("answer") in boardlib.DELIVERED_KINDS]
+        closing = [a for a in known if a["answer"] in boardlib.CLOSING]
+        line = closing[0] if closing else known[-1] if known else None
+        if line is None:
+            return
+        facts = {
+            "answer": line["answer"],
+            "answered_at": stamp(line.get("answered_at") or line.get("ts")),
+            "answered_via": VIA.get(line.get("via")),
+        }
+        got = self.delivery(line, asker)
+        if got:
+            to, facts["delivered_as"], facts["delivered_at"] = got
+            before = self.before(circle, *_key(item))
+            was = before["facts"] if before else {}
+            if was.get("delivered_at") == facts["delivered_at"] and "delivered_to" in was:
+                facts["delivered_to"] = was["delivered_to"]  # it may have ended since
+            elif to == asker:
+                facts["delivered_to"] = item["facts"]["session_name"]
+            else:
+                facts["delivered_to"] = to if self.seen(to, circle) else None
+        item["facts"].update({f: _clean(v, FACT_CHARS) for f, v in facts.items()})
+        item["text"]["answer_text"] = _clean(line.get("quote"), TEXT_CHARS)
+
+    def delivery(self, line: dict, asker) -> tuple | None:
+        """(session, as whom, when) the answer reached a session that can act on it. The coordinator's
+        or an owner's copy of an answer is no such session; the coordinator's own question is."""
+        if asker and line.get("session") == asker:
+            return asker, "asker", stamp(line.get("ts"))  # written in its own chat
+        for role in ("asker", "starter", "route", "coordinator"):
+            row = self.delivered.get((line.get("id"), line.get("ts"), role)) or {}
+            if row.get("delivered") is True and (role != "coordinator" or row.get("to") == asker):
+                as_whom = "asker" if role == "coordinator" else role
+                return row.get("to"), as_whom, stamp(row.get("ts"))
+        return None
 
     def read_open_ends(self) -> None:
         opened = open_ends.build(
@@ -1369,14 +1432,17 @@ def _folder(cwd: Path) -> Path:
 
 
 def _watch(cwd: Path) -> tuple:
-    """(the board file, the folder of the state texts): a change there does not wait a minute."""
+    """(the board file, the folder of the state texts): a change there, or in the answers and their
+    deliveries beside the board, does not wait a minute."""
     path, crew = _crew(cwd)
     return crew_mod.board_file(path, crew), crew_mod.state_dir(path, crew) / "member-state"
 
 
 def _marks(board: Path, texts: Path) -> tuple:
     out = []
-    for f in [board, *(sorted(texts.glob("*.json")) if texts.is_dir() else [])]:
+    state = boardlib.StateDir(board)
+    logs = [state.answers_path, state.deliveries_path]
+    for f in [board, *logs, *(sorted(texts.glob("*.json")) if texts.is_dir() else [])]:
         with contextlib.suppress(OSError):
             out.append((str(f), f.stat().st_mtime_ns))
     return tuple(out)
@@ -1387,7 +1453,10 @@ def _installed() -> list:
 
 
 def loop(cwd: Path) -> int:
+    import crew_answers  # noqa: PLC0415  (it computes a question's key with this file)
+
     log, begun, folder = Log(), _installed(), _folder(cwd)
+    applier = crew_answers.Applier(folder, log)
     watch = _watch(cwd)
     with lock(folder):
         while _installed() == begun:
@@ -1405,6 +1474,7 @@ def loop(cwd: Path) -> int:
             log.turn()
             while time.monotonic() - at < EVERY_S and _installed() == begun:
                 time.sleep(POLL_S)
+                applier.turn(watch[0])
                 if time.monotonic() - at >= SETTLE_S and _marks(*watch) != seen:
                     break
     print("crew_document: the installed plugin changed, ending", file=sys.stderr)

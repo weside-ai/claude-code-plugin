@@ -1070,7 +1070,7 @@ never sees half of one.
 | `<circle id>.json` | the collector | the crew document, always the whole state |
 | `<circle id>.weside.json` | the carrier | weside's board as last read, and whether weside can be reached |
 | `<circle id>.entries/<entry id>.json` | the carrier | one entry from weside as it came, with `document_id` and the board's `moved_at` as the carrier knew them; `target` and `text` are there also when null |
-| `<circle id>.entries/<entry id>.result.json` | who applied the entry | its result; the carrier sends it and deletes both files once weside confirmed it |
+| `<circle id>.entries/<entry id>.result.json` | the collector (`crew_answers.py`) | `result`, `at`, `detail`; the carrier sends it and deletes both files once weside confirmed it |
 | `<circle id>.entries/stopped/` | the carrier | entries a move of the board ended; nobody applies them |
 | `collector.lock` | the collector | held (`flock`) while it runs, one per machine |
 
@@ -1094,6 +1094,11 @@ never sees half of one.
   before the log had one, a hash of its number and time (`crew_document.py` `question_key`). Who
   applies an answer finds the question by computing the same key over the log's lines. No crew id
   and no address is part of it.
+- A question also says what became of its answer, from weside or the terminal alike: `answer` (the one
+  that closed it, else the last: `accept`, `deny`, `followup`, `update`, `withdraw`, `pr_merged`,
+  `pr_closed`, `stale_head`), `answered_at`, `answered_via` (`board`, `chat`, `ticket`, `weside`), the
+  owner's words as `answer_text`, and the session that has it: `delivered_to` (null where that session's
+  name stays on the machine), `delivered_as` (`asker`, `starter`, `route`), `delivered_at`.
 - `members`: `key` and `name` of each member of the crew file; missing when that file could not be
   read, which is not the same as empty.
 - `settings`: `work_item_url` and `change_word` from the crew's `board` block.
@@ -1101,6 +1106,31 @@ never sees half of one.
 
 What stays on the machine: paths, host names, a session's directory, model and plugin version, an
 error's own words (stderr of the collector), and the title of anything labelled `security`.
+
+**The owner's answer from weside** is an entry of kind `answer`, the only thing from outside that takes
+effect here. The collector's loop looks every two seconds and applies it as a click on the board (§ Where
+an answer takes effect); the document with the outcome follows within seconds. An entry holds these
+names and no other:
+
+| Name | Value |
+|---|---|
+| `entry_id`, `kind`, `created_at` | the file's name, `answer`, when the owner answered |
+| `target` | `{"kind": "question", "key": <the question's key>}` |
+| `answer` | `accept`, `deny`, `followup` or `update` |
+| `text` | the owner's message, at most 4,000 characters, or null |
+| `answered_from`, `client_answer_id` | `app` or `cli`; weside's own string |
+| `author`, `expires_at` | not read; always null, an answer counts a day late too |
+| `document_id`, `moved_at` | from the carrier; an entry under another `document_id` is left alone |
+
+| `result` | `detail` | When |
+|---|---|---|
+| `applied` | null, or `already_merged` | it took effect; the change request was merged before, nothing is left to do |
+| `stale_head` | null | the change request has another head than the question; the asker is told to ask again |
+| `superseded` | null | the question was closed first |
+| `refused` | `question_unknown`, `unreadable` | no question here has that key; an unknown kind, name or value, or a longer text. Nothing changed; stderr of the collector names the kind or the name |
+
+No result yet: the head of the change request cannot be read, or the go comment it owes is not posted.
+Both are tried again after a minute, the comment after ever longer waits up to an hour.
 
 **The carrier's file** `<circle id>.weside.json`, which `weside_view.py` reads for the Zentrale:
 
