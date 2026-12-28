@@ -202,9 +202,13 @@ def test_a_topic_outside_the_closed_list_stays_here(world, capsys, heading):
     assert "no topic" in capsys.readouterr().err
 
 
-def test_a_secret_in_a_line_is_redacted(world):
-    lay(world, text=f"## order\n- Use {TOKEN}. (ADR-1, {{today}})\n")
-    assert TOKEN not in json.dumps(world.write())
+def test_a_line_and_its_source_get_the_documents_redaction(world):
+    """Keys and addresses, like every text; a path or a host name the crew wrote stays."""
+    text = f"## order\n- Use {TOKEN} on box.example.org. ({TOKEN}, {{today}})\n"
+    lay(world, text=text)
+    [row] = [i for k, i in items(world.write()[5], "brief").items() if k.startswith("order")]
+    assert row["text"]["line"] == "Use [REDACTED] on box.example.org."
+    assert row["facts"]["written_from"] == "[REDACTED]"
 
 
 def test_a_crew_file_that_broke_keeps_the_brief_as_it_was(world):
