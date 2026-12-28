@@ -59,7 +59,7 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/accept.py queue
 ```
 
 One line per open walk: `<KEY> AC<n> <persona> · <screen> (rc <rc>)`. Start one acceptance worker
-per RC with `worker_launch.py launch --utility --agent we:dev-medium` and a read-only brief (`references/worker-dispatch.md`
+per RC with `worker_launch.py launch --utility --agent we:dev-medium --model sonnet` and a read-only brief (`references/worker-dispatch.md`
 § Card worker); its brief file carries the acceptance card and lists
 that RC's queue lines with persona and screen. A check that only reads the database needs no worker: run it yourself.
 A walk holds no Done: its comment names what it observed and carries a `Not proven: <what>` line;

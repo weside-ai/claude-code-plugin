@@ -20,7 +20,7 @@ rules the task touches.
 
 **Editing** (a change lands in the other repo): never edit it from this session, because its
 path-bound rules, hooks and worktree conventions do not apply here. Start a native session there:
-`cd <repo> && we-worker <KEY>-<chunk> --bg "<brief: the four headings of
+`cd <repo> && we-worker <KEY>-<chunk> --bg --model sonnet "<brief: the four headings of
 ${CLAUDE_PLUGIN_ROOT}/references/worker-dispatch.md § Name and brief, with the context a human would give>"` (the plugin's
 launcher, `${CLAUDE_PLUGIN_ROOT}/scripts/we-worker`; it drops the caller's `CLAUDE_*` variables and
 `WESIDE_COMPANION`). A `--bg` start prints an id;

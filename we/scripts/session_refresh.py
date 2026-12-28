@@ -405,7 +405,7 @@ def plan(name: str, rows: list[dict], start: str | None = None, board: Path | No
     elif member:
         role = member[0]
         out.append(
-            f"4. Start it fresh: `python3 {SCRIPTS}/start.py launch {role} --fresh` (background, "
+            f"4. Start it fresh: `python3 {SCRIPTS}/start.py launch {role} --fresh --model opus` (background, "
             f"first message: read your state); in the human's own terminal instead: "
             f"`wclaude --start --role {role} --fresh`."
         )
