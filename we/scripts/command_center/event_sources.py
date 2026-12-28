@@ -127,6 +127,9 @@ wait_min}``)
     ``machinery`` unless ``routes`` says otherwise).
 ``config_error``
     An invalid ``events:`` block (the poller emits it, ``event_routes.validate`` names the error).
+``crew_command``
+    The owner's command to chosen sessions: no source finds it and no route names it, the poller
+    takes it from an order file (``event_poller.py`` § Orders).
 
 An event carries only ids, numbers, names of workflows, checks, jobs and deployments, validated
 tags, and URLs built from ids (``event_routes.render`` builds the line from them). A PR or issue
@@ -174,7 +177,9 @@ KINDS = (
     "pr_review_verdict",
     "pr_green",
     "pr_merged",
+    "crew_command",
 )
+COMMAND = "crew_command"
 PR_KINDS = ("pr_checks_red", "pr_conflict", "pr_review_verdict", "pr_green", "pr_merged")
 DAMAGE_KINDS = ("prod_gate_blocked",)  # damage by nature; a route may mark more
 RATE_BELOW = 1000

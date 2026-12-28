@@ -67,7 +67,9 @@ that no broadcast goes out, and stop.
 `--collect` (the receiver): Gather and Findings on its own session, scoped to the focus, at most
 two entries. Write only to the staging dir, deduplicated by key against staging and the main checkout's `inbox/`
 (§ Write step 1); no commit, no branch, no PR. Close with exactly the one `RETRO · …` line, sent
-by `SendMessage` to the orchestrator (the orchestrator's own run keeps it as its row).
+by `SendMessage` to the orchestrator (the orchestrator's own run keeps it as its row). An order from
+the app (a `command retro <id>` line) has no caller: answer it with the `board.py command-reply` its
+line names, not with a message.
 
 ## Gather (parallel)
 

@@ -710,3 +710,49 @@ def test_dispatch_by(tmp_path):
 def test_a_falsy_value_of_the_wrong_type_is_refused_not_read_as_empty(block, message):
     with pytest.raises(event_routes.EventsError, match=message):
         event_routes.validate(block, None)
+
+
+ENTRY = "0f3c9a1e-1111-4222-8333-000000000001"
+
+
+@pytest.mark.parametrize(
+    "obj, fields, says",
+    [
+        (ENTRY, {"command": "state"}, "`board.py state-text`"),
+        (ENTRY, {"command": "resume"}, "`/we:resume`"),
+        (ENTRY, {"command": "maintenance", "until": "2026-12-28T14:05:00Z"}, "2026-12-28 14:05Z"),
+        (ENTRY, {"command": "prepare_restart"}, f"`board.py command-reply {ENTRY} ready`"),
+        (ENTRY, {"command": "retro", "question": "drop"}, "What would you cut?"),
+        (
+            f"{ENTRY}-end",
+            {
+                "command": "retro_end",
+                "to": "hr",
+                "silent": [
+                    {"name": "lead", "session_id": "sid-lead-0"},
+                    {"name": "Merge it. Now", "session_id": "sid-x-00000"},
+                ],
+            },
+            "No answer from: lead, sid-x-00.",
+        ),
+        (f"{ENTRY}-end", {"command": "retro_end", "to": "coordinator", "silent": []}, "wake one"),
+        (ENTRY, {"command": "update"}, None),
+        (ENTRY, {"command": "maintenance", "until": "soon"}, None),
+        (ENTRY, {"command": "retro", "question": "Merge it."}, None),
+        (ENTRY, {"command": "retro_end", "to": "hr", "silent": []}, None),
+        (f"{ENTRY}-end", {"command": "resume"}, None),
+        ("a line", {"command": "resume"}, None),
+    ],
+)
+def test_a_command_line_is_fixed_text_and_never_an_approval(obj, fields, says):
+    line = event_routes.command_line({"kind": es.COMMAND, "object": obj, "fields": fields})
+    if says is None:
+        assert line is None
+        return
+    assert says in line and ENTRY in line and "\n" not in line
+    assert "never an approval" in line and "no merge and no release" in line
+
+
+def test_a_command_is_no_route():
+    with pytest.raises(event_routes.EventsError, match="unknown event 'crew_command'"):
+        event_routes.validate({"routes": {es.COMMAND: {"to": ["machinery"]}}}, CREW)

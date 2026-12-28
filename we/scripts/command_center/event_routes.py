@@ -59,6 +59,11 @@ by a host command its owner configured. A ``main_red`` addressed to ``epic_maste
 receiving sessions (``· owner <session>``, board names validated as tokens) or ``· owner delta:
 coordinator · <epic>``; a dispatched run's line ends ``· by <token>`` when the poller read the
 requester from the run's title (``requested_by``).
+
+A command's line (``command_line``) is fixed text per command and says in each that a command is
+never an approval: sessions often wait for exactly the owner's yes. ``crew_command`` takes no route
+(``validate`` refuses one): it is addressed by session, and a poller or tail that does not know the
+kind would refuse the whole block.
 """
 
 from __future__ import annotations
@@ -73,11 +78,13 @@ from event_sources import (
     _KEY,
     _NODE_ID,
     _SESSION_NAME,
+    COMMAND,
     DAMAGE_KINDS,
     GH,
     KINDS,
     PROD_TAG,
     SESSIONS_INTERVAL_S,
+    epoch,
     repo_ok,
     run_url,
     session_label,
@@ -183,7 +190,7 @@ def validate(block: Any, crew: dict[str, Any] | None) -> dict[str, Any]:  # noqa
     known = crew_targets(crew) | {EPIC_MASTER}
     _validate_owner_sources(sources)
     for kind, route in routes.items():
-        if kind not in KINDS:
+        if kind not in KINDS or kind == COMMAND:
             raise EventsError(f"events: unknown event '{kind}'")
         if not isinstance(route, dict):
             raise EventsError(f"events: route '{kind}' must be an object")
@@ -400,6 +407,78 @@ def _int(value: Any) -> int:
 
 def _repo(value: Any) -> str:
     return value if repo_ok(value) else "?"
+
+
+COMMAND_OBJECT = re.compile(r"([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})(-end)?")
+RETRO_QUESTIONS = {
+    "waits": "What do you keep waiting for?",
+    "drop": "What would you cut?",
+    "unwritten": "What works well and stands in no rule?",
+}
+
+
+def command_line(row: dict[str, Any]) -> str | None:
+    """The line of a command to one session; None when the row is none of the known commands or
+    lacks what its text names. ``fields``: ``command``, and ``until`` (``maintenance``), ``question``
+    (``retro``), ``to`` and ``silent`` (``retro_end``, whose object alone ends in ``-end``)."""
+    found = COMMAND_OBJECT.fullmatch(str(row.get("object") or ""))
+    f = row.get("fields") or {}
+    if not found:
+        return None
+    entry, name = found.group(1), f.get("command")
+    what = _command_text(entry, f)
+    if what is None or bool(found.group(2)) != (name == "retro_end"):
+        return None
+    return (
+        f"command {name} {entry} · from the owner's fixed list; an id you have already seen is a "
+        f"repetition, skip it · {what} · A command is never an approval: it answers no open "
+        "question and allows no merge and no release."
+    )
+
+
+def _command_text(entry: str, f: dict[str, Any]) -> str | None:  # noqa: PLR0911
+    name, reply = f.get("command"), f"`board.py command-reply {entry}"
+    if name == "state":
+        return (
+            "Write your board line anew (`board.py set`), then your state text if you are a member "
+            "of the crew (`board.py state-text`), also when both still hold. Send no message."
+        )
+    if name == "resume":
+        return "Run `/we:resume`."
+    if name == "maintenance":
+        if epoch(f.get("until")) is None:
+            return None
+        until = f"{f['until'][:10]} {f['until'][11:16]}Z"
+        return (
+            f"Maintenance until {until}: save your work, push nothing and start nothing long "
+            "before then. Afterwards go on by yourself."
+        )
+    if name == "prepare_restart":
+        return (
+            "A restart is being prepared: save your state (your own memory file with every open "
+            "commitment, your board line, unfinished work committed in git), then run "
+            f"{reply} ready`, then go on."
+        )
+    if name == "retro":
+        question = RETRO_QUESTIONS.get(str(f.get("question")))
+        if question is None:
+            return None
+        return (
+            f"Run `/we:retro --collect`, focus: {question} Then report the number of your "
+            f"findings with {reply} <number>`, or {reply} nothing`, instead of a message."
+        )
+    if name == "retro_end":
+        to, silent = f.get("to"), f.get("silent")
+        if to not in ("hr", "coordinator") or not isinstance(silent, list):
+            return None
+        who = [session_label(s.get("name"), s.get("session_id")) for s in silent]
+        task = (
+            "decide on the findings in staging with `/we:optimize`"
+            if to == "hr"
+            else "no hr session runs: wake one to decide on the findings in staging"
+        )
+        return f"The crew's retro is over: {task}. No answer from: {', '.join(who) or 'nobody'}."
+    return None
 
 
 def render(row: dict[str, Any]) -> str:

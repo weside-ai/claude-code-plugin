@@ -512,3 +512,122 @@ def test_epic_master_rows_reach_only_a_master_tail(short_tmp, monkeypatch, membe
         assert bool(user_lines(inbox)) is delivered
     finally:
         inbox.close()
+
+
+ENTRY = "0f3c9a1e-1111-4222-8333-000000000001"
+
+
+def command_row(seq: int, to: str, sid: str, at: float = NOW, entry: str = ENTRY) -> dict:
+    fields = {"command": "resume", "session_id": sid, "latest": es.iso(at + 300)}
+    base = row(seq, es.COMMAND, entry, to, "session", **fields)
+    return {**base, "observed_at": es.iso(at)}
+
+
+@pytest.fixture
+def commanded(short_tmp):
+    """A master's tail on a real inbox, a maker for its next process, its clock and its ledger."""
+    root, folder, clock = ter.project(short_tmp), short_tmp / "events", Clock()
+    inbox = FakeInbox(short_tmp / "m.sock")
+
+    def tail(sid: str = "sid-m-0000", **kw) -> et.Tail:
+        return et.Tail(
+            root, folder, inbox.path, TOKEN, None, [], session_id=sid, clock=clock, **kw
+        )
+
+    def reasons() -> list[str]:
+        return [r["reason"] for r in ep.read_rows(folder / "ledger.jsonl")]
+
+    yield tail, folder, clock, inbox, reasons
+    inbox.close()
+
+
+def test_a_command_is_delivered_once(commanded, monkeypatch):
+    """A repeated row is no second line, also when the tail died right after the first one and
+    before it wrote its cursor, and with folding off."""
+    tail, folder, clock, inbox, reasons = commanded
+    first = tail()
+    first.block["fold_s"] = 0
+    address(folder, [command_row(1, first.key, "sid-m-0000")])
+    with monkeypatch.context() as m:
+        m.setattr(ep, "append_rows", lambda *_a: (_ for _ in ()).throw(KeyboardInterrupt))
+        with pytest.raises(KeyboardInterrupt):
+            first.cycle()
+    tail().cycle()
+    address(folder, [command_row(2, first.key, "sid-m-0000")])
+    clock.t += 60
+    tail().cycle()
+    lines = user_lines(inbox)
+    assert len(lines) == 1 and "`/we:resume`" in lines[0]
+    assert reasons() == ["repeated", "repeated"]
+    address(folder, [command_row(3, first.key, "sid-m-0000", clock.t, ENTRY[:-1] + "2")])
+    assert tail().cycle() == 1
+    done = ep.read_rows(folder / "ledger.jsonl")[-1]
+    assert (done["reason"], done["object"], done["session_id"]) == (
+        "delivered",
+        ENTRY[:-1] + "2",
+        "sid-m-0000",
+    )
+
+
+def test_a_command_that_is_late_or_for_another_session_is_no_line(commanded):
+    tail, folder, _clock, inbox, reasons = commanded
+    t = tail()
+    address(
+        folder,
+        [
+            command_row(1, t.key, "sid-m-0000", NOW - 301),
+            command_row(2, t.key, "sid-m-0000", NOW + 60),  # the clock was set back since
+            command_row(3, t.key, "sid-other-0"),  # the socket's name came back
+            {**command_row(4, t.key, "sid-m-0000"), "object": "x"},
+        ],
+    )
+    assert t.cycle() == 0
+    assert reasons() == ["lapsed", "lapsed", "other session", "unreadable"]
+    address(folder, [command_row(5, t.key, "sid-m-0000", NOW - 300)])
+    assert t.cycle() == 1 and len(user_lines(inbox)) == 1
+
+
+@pytest.mark.parametrize(
+    "error, tries, reason",
+    [(BlockingIOError(), 2, "delivered"), (TimeoutError(), 1, "not delivered")],
+)
+def test_only_a_line_that_surely_did_not_go_out_is_tried_again(commanded, error, tries, reason):
+    tail, folder, _clock, _inbox, reasons = commanded
+    calls = []
+
+    def send(*_a):
+        calls.append(1)
+        if len(calls) == 1:
+            raise error
+
+    t = tail(send=send)
+    address(folder, [command_row(1, t.key, "sid-m-0000")])
+    for _ in range(3):
+        try:
+            t.cycle()
+        except OSError:
+            continue
+    assert (len(calls), reasons()) == (tries, [reason])
+
+
+def test_the_tail_serves_the_id_a_clear_gave_its_window(commanded, monkeypatch, short_tmp):
+    tail, folder, _clock, inbox, reasons = commanded
+    t = tail()
+    t.cycle()
+    before = json.loads(t.presence_path().read_text())
+    assert "current_session" not in before
+    env = {
+        "WE_ROLE": "master",
+        "CLAUDE_CODE_MESSAGING_SOCKET": inbox.path,
+        "CLAUDE_CODE_SESSION_ID": "sid-new-000",
+    }
+    monkeypatch.setattr(ep, "events_dir", lambda *_a: folder)
+    et.hand_over(t.root, env)
+    address(
+        folder,
+        [command_row(1, t.key, "sid-m-0000"), command_row(2, t.key, "sid-new-000")],
+    )
+    assert t.cycle() == 1 and reasons() == ["other session", "delivered"]
+    after = json.loads(t.presence_path().read_text())
+    assert after == {**before, "current_session": "sid-new-000"}
+    assert ep.session_of(after) == "sid-new-000"

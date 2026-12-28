@@ -5,17 +5,21 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+import pytest
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 import event_poller as ep  # noqa: E402
 import event_routes  # noqa: E402
+import event_sources as es  # noqa: E402
 import test_event_routes as ter  # noqa: E402  (its crew and project builder)
 
 SCRIPT = HERE / "event_poller.py"
@@ -203,9 +207,6 @@ def test_sessions_source_runs_on_its_own_interval(tmp_path):
 
 # --- the epic's master (epic_master) and the owner report -------------------------------------
 
-import shutil  # noqa: E402
-
-import event_sources as es  # noqa: E402
 
 EVENTS = HERE / "fixtures" / "events"
 NOW = ter.NOW
@@ -396,3 +397,241 @@ def test_owners_report(tmp_path):
         f"{at} rc_verdict_red run:2 · delta: coordinator · ACME-3215",
         f"{at} main_red run:3 · owner none",
     ]
+
+
+# --- the owner's commands: orders ------------------------------------------------------------
+
+ENTRY = "0f3c9a1e-1111-4222-8333-000000000001"
+OTHER = "0f3c9a1e-1111-4222-8333-000000000002"
+SIDS = {n: f"sid-{n}-0000" for n in ("samu", "kiska", "smoke", "foreign")}
+
+
+class Channel:
+    """A crew with a circle, its poller and tails that beat; ``now`` is the machine's clock."""
+
+    def __init__(self, tmp: Path, monkeypatch, circle: bool = True, events=()):
+        self.tmp, self.monkeypatch, self.now = tmp, monkeypatch, ter.NOW
+        self.root = ter.project(tmp)
+        self.folder = tmp / "state" / "events" / "crew"
+        (self.folder / "orders").mkdir(parents=True)
+        (tmp / "state" / "crew").mkdir()
+        if circle:
+            (tmp / "state" / "crew" / "7.json").write_text("{}")
+        self.start(events)
+
+    def start(self, events=()) -> ep.Poller:
+        """A poller as a fresh process has it: nothing in memory."""
+        self.p = ter.poller(
+            self.tmp, self.root, list(events), self.monkeypatch, clock=lambda: self.now
+        )
+        self.p.dir = self.folder
+        (self.folder / "presence").mkdir(exist_ok=True)
+        return self.p
+
+    def beat(self, *names: str, parked: bool = False) -> None:
+        for n in names:
+            doc = {"name": f"{n}.sock", "member": None, "session_id": SIDS[n], "roles": []}
+            path = self.folder / "presence" / f"{n}.sock.json"
+            path.write_text(json.dumps({**doc, "parked": parked, "heartbeat": self.now}))
+
+    def order(self, *names: str, entry: str = ENTRY, step: int = 0, **fields) -> Path:
+        sessions = [
+            {
+                "session_id": SIDS[n],
+                "earliest": es.iso(self.now + i * step),
+                "latest": es.iso(self.now + i * step + 300),
+            }
+            for i, n in enumerate(names)
+        ]
+        path = self.folder / "orders" / f"{entry}.json"
+        path.write_text(json.dumps({"command": "state", **fields, "sessions": sessions}))
+        os.utime(path, (self.now, self.now))
+        return path
+
+    def out(self) -> list[tuple]:
+        rows = ep.read_rows(self.folder / "events.jsonl")
+        return [
+            (r["fields"]["session_id"], [a["session"] for a in r["to"]])
+            for r in rows
+            if r["kind"] == es.COMMAND
+        ]
+
+    def orders(self) -> list[str]:
+        return sorted(p.name for p in (self.folder / "orders").iterdir())
+
+
+@pytest.mark.parametrize("dies_at", ["never", "after the row", "after the numbers"])
+def test_a_command_goes_out_once_also_over_a_restart(tmp_path, monkeypatch, dies_at):
+    ch = Channel(tmp_path, monkeypatch)
+    ch.beat("samu", "kiska")
+    ch.order("samu", "kiska")
+    if dies_at != "never":
+        real = ep.append_rows
+
+        def dies(path, rows):
+            if dies_at == "after the row":
+                real(path, rows)
+            raise KeyboardInterrupt  # no `except Exception` on the way catches it
+
+        with monkeypatch.context() as m:
+            m.setattr(ep, "append_rows", dies)
+            with pytest.raises(KeyboardInterrupt):
+                ch.p.orders()
+    for _ in range(3):
+        ch.start().orders()
+    assert ch.out() == [(SIDS["samu"], ["samu.sock"]), (SIDS["kiska"], ["kiska.sock"])]
+    assert ch.orders() == [f"{ENTRY}.over.json"]
+    ch.order("samu", "kiska")  # the entry arrives again
+    ch.start().orders()
+    assert len(ch.out()) == 2
+
+
+def test_a_command_reaches_the_ordered_sessions_only(tmp_path, monkeypatch):
+    """Two circles share the crew's one folder: the other circle's session hears nothing. Another
+    crew's folder is not looked at."""
+    ch = Channel(tmp_path, monkeypatch)
+    (tmp_path / "state" / "crew" / "8.json").write_text("{}")
+    ch.beat("samu", "foreign")
+    other = tmp_path / "state" / "events" / "another-crew" / "orders"
+    other.mkdir(parents=True)
+    shutil.copy(ch.order("foreign", entry=OTHER), other / f"{OTHER}.json")
+    (ch.folder / "orders" / f"{OTHER}.json").unlink()
+    ch.order("samu")
+    ch.p.orders()
+    assert ch.out() == [(SIDS["samu"], ["samu.sock"])]
+    assert [p.name for p in other.iterdir()] == [f"{OTHER}.json"]
+
+
+def test_a_command_runs_never_late(tmp_path, monkeypatch):
+    """A session without a tail or parked gets no row; one that comes back in time gets it, after
+    the latest time none does. A clock set back ends the order instead of running it later."""
+    ch = Channel(tmp_path, monkeypatch)
+    ch.beat("samu")
+    ch.beat("kiska", parked=True)
+    ch.order("samu", "kiska", "smoke")
+    ch.p.orders()
+    assert ch.out() == [(SIDS["samu"], ["samu.sock"])]
+    assert ch.orders() == [f"{ENTRY}.taken.json"]
+    ch.now += 300
+    ch.beat("smoke")
+    ch.p.orders()
+    assert ch.out()[1:] == [(SIDS["smoke"], ["smoke.sock"])]
+    ch.now += 1
+    ch.beat("kiska")
+    ch.p.orders()
+    assert len(ch.out()) == 2 and ch.orders() == [f"{ENTRY}.over.json"]
+    ch.order("kiska", entry=OTHER)
+    ch.now -= 600
+    ch.beat("kiska")
+    ch.p.orders()
+    ch.now += 600
+    ch.beat("kiska")
+    ch.p.orders()
+    assert len(ch.out()) == 2
+
+
+def test_a_staggered_order_waits_and_can_be_withdrawn(tmp_path, monkeypatch):
+    ch = Channel(tmp_path, monkeypatch)
+    ch.beat("samu", "kiska", "smoke")
+    ch.order("samu", "kiska", "smoke", step=30)
+    ch.p.orders()
+    assert [sid for sid, _ in ch.out()] == [SIDS["samu"]]
+    ch.now += 30
+    ch.start().orders()
+    assert [sid for sid, _ in ch.out()] == [SIDS["samu"], SIDS["kiska"]]
+    (ch.folder / "orders" / f"{ENTRY}.taken.json").unlink()
+    ch.now += 30
+    ch.p.orders()
+    assert len(ch.out()) == 2 and ch.orders() == []
+
+
+def test_an_order_stands_beside_the_present_events(tmp_path, monkeypatch):
+    """While the sources run a slow round the orders go out between their calls; the round's own
+    row keeps a number of its own, and pending, delta and news never name the command."""
+    ch = Channel(tmp_path, monkeypatch)
+    ch.beat("samu")
+    ch.start([ter.release_pr(1)])
+    found = ep.Round.run_all
+
+    def slow(rnd):
+        ch.order("samu")
+        rnd.run(["gh"])
+        assert ch.out() == []  # looked at a moment ago
+        ch.p.orders_at -= ep.ORDERS_S
+        rnd.run(["gh"])
+        assert len(ch.out()) == 1
+        return found(rnd)
+
+    monkeypatch.setattr(ep.Round, "run_all", slow)
+    ch.p.orders()
+    ch.p.round()
+    monkeypatch.setattr(ep.Round, "run_all", found)
+    ch.now += 1000
+    ch.p.round()
+    rows = ep.read_rows(ch.folder / "events.jsonl")
+    assert [(r["seq"], r["kind"]) for r in rows] == [(1, es.COMMAND), (2, "release_pr_blocked")]
+    state = json.loads((ch.folder / "state.json").read_text())
+    assert state["seq"] == 2 and state["pending"] == {} and not state.get("news")
+    assert {d["kind"] for d in ep.read_rows(ch.folder / "delta.jsonl")} == {"release_pr_blocked"}
+
+
+def test_a_bad_order_stops_no_other_and_no_circle_means_no_orders(tmp_path, monkeypatch):
+    ch = Channel(tmp_path, monkeypatch)
+    ch.beat("samu")
+    for i, text in enumerate(
+        ["{", "[]", '{"command": "state"}', '{"command": "rm", "sessions": []}']
+    ):
+        name = f"0f3c9a1e-0000-4222-8333-00000000000{i}"
+        (ch.folder / "orders" / f"{name}.json").write_text(text)
+    ch.order("samu")
+    ch.p.orders()
+    assert len(ch.out()) == 1 and all(n.endswith(".over.json") for n in ch.orders())
+    alone = Channel(tmp_path / "alone", monkeypatch, circle=False)
+    alone.beat("samu")
+    alone.order("samu")
+    alone.p.orders()
+    assert alone.out() == [] and alone.orders() == [f"{ENTRY}.json"]
+
+
+def test_the_window_a_session_runs_in_now_gets_the_command(tmp_path, monkeypatch):
+    """After `/clear` the tail serves the new id and the old one reaches nobody. A dead window's
+    tail that still beats beside the resumed one gets nothing."""
+    ch = Channel(tmp_path, monkeypatch)
+    ch.beat("samu", "kiska")
+    path = ch.folder / "presence" / "samu.sock.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "current_session": SIDS["smoke"]}))
+    dead = json.loads((ch.folder / "presence" / "kiska.sock.json").read_text())
+    (ch.folder / "presence" / "0.sock.json").write_text(json.dumps({**dead, "name": "0.sock"}))
+    (ch.folder / "tails").mkdir()
+    (ch.folder / "tails" / "0.sock.json").write_text(json.dumps({"started": 1}))
+    (ch.folder / "tails" / "kiska.sock.json").write_text(json.dumps({"started": 2}))
+    ch.order("samu", "smoke", "kiska")
+    ch.p.orders()
+    assert ch.out() == [(SIDS["smoke"], ["samu.sock"]), (SIDS["kiska"], ["kiska.sock"])]
+
+
+@pytest.mark.parametrize("circle, naps", [(True, [30, 30]), (False, [300])])
+def test_the_loop_looks_at_orders_between_the_rounds(tmp_path, monkeypatch, circle, naps):
+    """A round that failed sleeps five minutes: the orders do not wait for it. A crew without a
+    circle sleeps as it always did."""
+    monkeypatch.setenv("WE_STATE_DIR", str(tmp_path / "state"))
+    root = ter.project(tmp_path)
+    if circle:
+        (tmp_path / "state" / "crew").mkdir(parents=True)
+        (tmp_path / "state" / "crew" / "7.json").write_text("{}")
+    slept, looks = [], []
+
+    def nap(seconds):
+        slept.append(round(seconds))
+        if len(slept) == len(naps):
+            (root / ".weside" / "config.json").unlink()
+
+    def fails(_self):
+        raise OSError
+
+    with monkeypatch.context() as m:
+        m.setattr(ep.time, "sleep", nap)
+        m.setattr(ep.Poller, "round", fails)
+        m.setattr(ep.Poller, "orders", lambda _self: looks.append(1))
+        assert ep.run_loop(root) == 0
+    assert slept == naps and len(looks) == len(naps)
