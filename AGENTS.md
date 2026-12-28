@@ -48,7 +48,8 @@ we/                               plugin root
     attention                     tmux_attention (window title white while the session waits, grey at rest)
   scripts/
     crew                          crew.py (the one reader of .weside/crew.json), crew_circle.py (which weside circle a
-                                  directory belongs to), render_process.py, start.py,
+                                  directory belongs to), member_state.py (a member's state text and when it is stale),
+                                  render_process.py, start.py,
                                   state_move.py, council_lens.py
     board                         board.py, board_humans.py, board_staging.py, cold_reader.py,
                                   accept.py, ticket_adapter.py, epic_state.py

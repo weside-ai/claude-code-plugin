@@ -20,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "render_process.py"
 GENERIC = HERE / "fixtures" / "crew-v2-generic.json"
 
-INBOX = "**The board is Hal's only inbox:** each push or escalation links a board item."
+INBOX = "**The board is Hal's only inbox:** each push or escalation links an item."
 ONE_WAY = "A one-way PR merges on Hal's board yes: the master asks (`board.py ask --cause merge-go"
 
 
@@ -146,9 +146,9 @@ def test_what_a_hook_prints_stays_300_chars_below_the_cap_with_its_notice_line()
 def test_every_question_for_the_human_is_a_board_item():
     talk = rp.render_l0(generic()).split("## Talking and the board", 1)[1].split("\n## ", 1)[0]
     for phrase in (
-        "Every question that needs Hal's answer is one the moment it is asked, also one out of a "
-        "conversation, a No or a Follow-up; no board item, no wait.",
-        "Gather the peers' answers first, post one version, change it with `--replace <Q>`.",
+        "Every question that needs Hal's answer is one the moment it is asked, also out of a "
+        "conversation, a document, a No or a Follow-up; no board item, no wait.",
+        "Gather peers' answers first, post one version, change it with `--replace <Q>`.",
         "The chat names the Q number and does not repeat the question to be answered there; in a "
         "live talk with Hal ask in both.",
     ):
@@ -174,8 +174,7 @@ def test_the_phrase_tests_go_red_on_the_previous_text(tmp_path):
     process.mkdir()
     old = (rp.PROCESS / "L0.md").read_text()
     old = old.replace(
-        "- **The board is {human.local}'s only inbox:** each push or escalation links a board "
-        "item. ",
+        "- **The board is {human.local}'s only inbox:** each push or escalation links an item. ",
         "- ",
     )
     old = old.replace(

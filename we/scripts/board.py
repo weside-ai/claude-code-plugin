@@ -7,6 +7,7 @@ Usage:
   board.py [--board FILE] path [--crew-only]
   board.py [--board FILE] delivered <id> --by HOW [--session NAME]
   board.py [--board FILE] set [--for NAME | --session NAME] <field>=<value> …   fields: waiting_on, state, now, topic, keys, epic, wake, memory
+  board.py [--board FILE] state-text [--text-file <path or ->]
   board.py [--board FILE] ask [--session NAME] --key KEY --key-title T (--ask Q | --text-file <path or ->)
            --recommendation R
            --cause <merge-go|plan|prod|cut-fence|access-click|window-go|info> [--urgent]
@@ -87,6 +88,11 @@ set      writes the caller's own session line (found by `name` through `claude a
          meant: a member's name in `waiting_on` names the role it holds. It stamps
          the line's `updated_at` (UTC minute); the board's `updated` moves with every write of the
          coordinator (`write_board`), `updated_by` never.
+         `state=parked` on the own line also prints the state text's reminder to stderr when it is
+         stale (member_state.py).
+state-text keeps the state text of the companion this session is bound to, which its weside side
+         reads; without `--text-file` it prints the empty form. Refused with the reason, the old
+         text kept. Parts, limits, who may write and when it goes stale: member_state.py.
 ask      posts a question for the owner after a cold reader (`cold_reader.py`) understood it
          without context (`--key` is the crew's `naming.key` or, before the ticket exists, a
          lower-case plan slug like `onboarding-v2`; `proj-12`, a key in lower case, is refused); otherwise the reader's reason goes back as a `note` on the asking
@@ -317,6 +323,7 @@ import crew as crew_mod  # noqa: E402
 import crew_circle  # noqa: E402
 import flow_log  # noqa: E402  (the one writer of the flow log)
 import lens_verdict  # noqa: E402
+import member_state  # noqa: E402
 import plan_tier  # noqa: E402
 import ready_gate  # noqa: E402
 import ticket_adapter  # noqa: E402
@@ -1127,6 +1134,55 @@ def cmd_set(state, args, crew, now):
             ensure_ascii=False,
         )
     )
+    if args.for_ is None and fields.get("state") == "parked":
+        reminder = member_state.on_parked(own_cwd, session_id, now, state.board_path)
+        if reminder:
+            print(reminder, file=sys.stderr)
+    return 0
+
+
+def cmd_state_text(state, args, _crew, now):
+    verb = "board.py state-text"
+    if not args.text_file:
+        print(member_state.FORM)
+        return 0
+    _text_file(args, "text", "state-text")
+    session_id = os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
+    companion = member_state.bound_companion(session_id)
+    if companion is None:
+        raise BoardError(
+            f"{verb}: refused: this session is bound to no companion, or to another than its pin "
+            "(/we:materialize binds it)"
+        )
+    checkout = crew_circle.asker_checkout(_listed(), state.board().get("sessions") or [])
+    try:
+        member = member_state.find_member(checkout or Path.cwd(), companion)
+    except crew_mod.CrewError as exc:
+        raise BoardError(f"{verb}: crew: {exc}") from None
+    if member is None:
+        raise BoardError(
+            f"{verb}: refused: {companion} is no member of the crew here; only a member keeps a "
+            "state text"
+        )
+    try:
+        at, redacted = member_state.write(member, args.text, session_id, checkout, now)
+    except ValueError as exc:
+        raise BoardError(
+            f"{verb}: refused, the old text stays: {exc}. The form:\n{member_state.FORM}"
+        ) from None
+    print(json.dumps({"member": member.slug, "written_at": at}))
+    if redacted:
+        print(
+            f"{verb}: kept as [REDACTED]: {', '.join(redacted)}. If that was plain prose, write it "
+            "in other words and store the text again",
+            file=sys.stderr,
+        )
+    if checkout is None:
+        print(
+            f"{verb}: no listing says where this session works, so the text stays on this "
+            "machine; write it again later",
+            file=sys.stderr,
+        )
     return 0
 
 
@@ -4957,6 +5013,15 @@ def _add_read_verbs(verbs):
     pa.set_defaults(run=cmd_path)
 
 
+def _add_state_text_verb(verbs):
+    t = verbs.add_parser(
+        "state-text",
+        help="keep this companion's state text for its weside side, or print the form",
+    )
+    t.add_argument("--text-file", metavar="PATH", help="the text from a file, - for stdin")
+    t.set_defaults(run=cmd_state_text, text=None)
+
+
 def _add_cleanup_verbs(verbs):
     pr = verbs.add_parser(
         "prune", help="drop handled questions, news and the parked lines of finished epics"
@@ -5006,6 +5071,8 @@ def parser():
     )
     s.add_argument("assignments", nargs="+", metavar="field=value")
     s.set_defaults(run=cmd_set)
+
+    _add_state_text_verb(verbs)
 
     q = verbs.add_parser("ask", help="post a question for the owner after the cold reader")
     for field in ASK_FIELDS:

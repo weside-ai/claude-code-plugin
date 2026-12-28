@@ -224,6 +224,7 @@ def crewless(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{FAKE_BIN}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("WE_ROLE", "master")
     monkeypatch.delenv("WESIDE_COMPANION", raising=False)
+    monkeypatch.delenv("WE_HUMAN", raising=False)  # a machine of several humans sets it
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sid-12")
     agents = tmp_path / "agents.json"
     agents.write_text(json.dumps([{"sessionId": "sid-12", "name": "lead-12"}]), encoding="utf-8")
