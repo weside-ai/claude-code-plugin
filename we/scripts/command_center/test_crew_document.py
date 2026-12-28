@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -687,6 +688,153 @@ def test_an_activity_leaves_in_the_contracts_words(world, monkeypatch, kind, act
     monkeypatch.setattr(cd.Run, "activity", lambda _self: row)
     facts = items(world.write()[5], "session")["sid-Ada"]["facts"]
     assert (facts["activity"], facts["waiting_on"]) == (activity, on)
+
+
+@pytest.mark.parametrize("asks", [False, True])
+@pytest.mark.parametrize("kind", ["waiting:human", "waiting:architecture", "blocked"])
+def test_a_parked_session_waits_only_through_an_open_question(world, monkeypatch, kind, asks):
+    """Its line still names whom it waited for, and an open blocked event says the same."""
+    line = {"now": "x", "state": "parked", "waiting_on": "human", "since": at(90)}
+    world.session("Ada", world.app, {**line, "blocked": {"kind": "chat", "since": at(80)}})
+    if asks:
+        world.ask("Q1", minutes=30, uid="u1", checkout=str(world.app))
+    act = {"sid-Ada": {"kind": kind, "since": at(80)}}
+    monkeypatch.setattr(cd.Run, "activity", lambda _self: act)
+    doc = world.write()[5]
+    facts = items(doc, "session")["sid-Ada"]["facts"]
+    got = (facts["activity"], facts["waiting_on"], facts["blocked_kind"], facts["since"])
+    if asks:
+        assert got == ("waiting:human", "human", None, at(30))
+    else:
+        assert got == ("idle", None, None, at(90))
+    assert {i["facts"]["end_kind"] for i in items(doc, "open_end").values()} == (
+        {"question"} if asks else set()
+    )
+
+
+FAKE_CLAUDE = """#!/bin/sh
+[ "$1" = agents ] || exit 1
+dir="${CLAUDE_CONFIG_DIR:-$HOME}"
+[ -f "$dir/hangs" ] && exec sleep 30
+cat "$dir/agents.json"
+"""
+
+
+@pytest.fixture
+def profiles(world, tmp_path, monkeypatch):
+    """`lay(rows, a=rows, b=rows)`: what `claude agents` lists by default and per profile folder;
+    `run(minutes)`: one run that asks it."""
+    (tmp_path / "bin").mkdir()
+    claude = tmp_path / "bin" / "claude"
+    claude.write_text(FAKE_CLAUDE)
+    claude.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{claude.parent}{os.pathsep}{os.environ['PATH']}")
+    root = cd.claude_home.swap_sessions()
+
+    def lay(default, **more):
+        for folder, rows in [(world.home, default), *((root / k, v) for k, v in more.items())]:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "agents.json").write_text(json.dumps(rows))
+
+    def run(minutes=0):
+        world.lay()
+        until = UNTIL + timedelta(minutes=minutes)
+        cd.write(world.folder, world.app, until, cd.Log(), cache=world.cache)
+        return {int(f.stem): json.loads(f.read_text()) for f in world.folder.glob("[0-9].json")}
+
+    return lay, run, root
+
+
+def launched_by_ada(world) -> None:
+    folder = cd.worker_supervisor.state_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    line = {"name": "ABC-7-build", "key": "ABC-7", "starter": "Ada", "starter_session": "sid-Ada"}
+    jsonl(folder / "launched.jsonl", [{**line, "ts": at(60)}])
+
+
+def test_a_session_of_an_extra_profile_is_there_once(world, profiles):
+    """Two profiles list it, the default one lists it as ended; each session goes by its own place."""
+    lay, run, _root = profiles
+    world.session("ABC-7-build", world.app, kind="background")
+    world.session("Ada", world.app)
+    world.session("site-chat", world.site)
+    world.session("wanderer", world.plain)
+    world.session("lab-master", world.other)
+    launched_by_ada(world)
+    worker, ada, site, plain, lab = world.agents
+    ended = {**ada, "pid": 0, "status": None, "kind": "background", "state": "done"}
+    old = {**worker, "name": "old", "sessionId": "sid-old", "status": None}
+    lay([worker, ended], a=[ada, site, plain, lab, old], b=[ada, {**worker, "name": "twice"}])
+    docs = run()
+    assert [i["facts"]["name"] for i in docs[5]["items"] if i["kind"] == "session"] == [
+        "ABC-7-build",
+        "Ada",
+    ]
+    assert items(docs[5], "session")["sid-ABC-7-build"]["facts"]["started_by"] == "sid-Ada"
+    assert names(docs[6]) == {"site-chat"} and docs[5]["without_circle"] == 1
+    assert not items(docs[5], "open_end")  # the ended row is no died worker while it runs
+    for hidden in ("wanderer", "lab-master", "twice", "sid-old"):
+        assert hidden not in json.dumps(docs)
+
+
+@pytest.mark.parametrize("breaks", ["broken", "hangs"])
+def test_an_unread_profile_hides_no_session(world, profiles, monkeypatch, capsys, breaks):
+    """Its own stay as last read while they run, the others are read; it is one line on the terminal."""
+    lay, run, root = profiles
+    world.session("ABC-7-build", world.app, kind="background")
+    world.session("Ada", world.app, {"now": "leads"})
+    world.session("gone", world.app)
+    world.session("newcomer", world.app)
+    world.session("moved", world.site)
+    launched_by_ada(world)
+    worker, ada, gone, newcomer, moved = world.agents
+    lay([worker], a=[ada, gone, moved], b=[])
+    first = run()
+    assert names(first[5]) == {"ABC-7-build", "Ada", "gone"} and names(first[6]) == {"moved"}
+    lay([worker, newcomer], b=[])
+    if breaks == "broken":
+        (root / "a" / "agents.json").write_text("{")
+    else:
+        monkeypatch.setattr(cd.worker_launch, "AGENTS_TIMEOUT_S", 2)
+        (root / "a" / "hangs").write_text("")
+    dead = gone["pid"]
+    monkeypatch.setattr(cd.worker_supervisor.wl, "_pid_lives", lambda p: int(p) not in (0, dead))
+    world.lines[0]["now"] = "says more"
+    name(world.site, None)  # its place counts for a kept session too
+    second = run(1)
+    assert names(second[5]) == {"ABC-7-build", "Ada", "newcomer"} and not names(second[6])
+    kept = items(second[5], "session")
+    assert kept["sid-Ada"] == items(first[5], "session")["sid-Ada"]
+    assert kept["sid-ABC-7-build"]["facts"]["started_by"] == "sid-Ada"
+    assert second[5]["sources"]["sessions"]["read"] is True
+    assert capsys.readouterr().err.count("profile a: not read") == 1
+    # read again, it says what is so now; a profile that is gone keeps nothing
+    lay([worker], a=[ada])
+    (root / "a" / "hangs").unlink(missing_ok=True)
+    assert items(run(2)[5], "session")["sid-Ada"]["text"]["doing"] == "says more"
+    shutil.rmtree(root / "a")
+    assert names(run(3)[5]) == {"ABC-7-build"}
+
+
+# --- the main verdict ----------------------------------------------------------------------------
+
+
+def test_no_test_result_yet_is_a_gap_of_a_read_source_and_no_red_row(world):
+    red = {"state": "red", "line": "main: tests red", "fetched_at": at(1)}
+    world.main = red
+    first = world.write()[5]
+    assert "red:main:main" in items(first, "open_end")
+    world.main = {**red, "state": "awaiting", "line": "main: no test result yet"}
+    doc = world.write(1)[5]
+    source = doc["sources"]["main"]
+    assert (source["read"], source["gap"]) == (True, "awaiting_verdict")
+    assert source["collected_at"] == at(1) and not items(doc, "open_end")
+    world.main["fetched_at"] = at(500)
+    source = world.write(2)[5]["sources"]["main"]
+    assert (source["read"], source["gap"]) == (False, "stale")
+    world.main = {**red, "state": "green", "line": "green"}
+    source = world.write(3)[5]["sources"]["main"]
+    assert (source["read"], source["gap"]) == (True, None)
 
 
 # --- questions: AC 18 ----------------------------------------------------------------------------

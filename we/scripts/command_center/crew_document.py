@@ -43,6 +43,18 @@ there (a repo dropped) stands for `FAREWELL_S` as read and empty, so a carrier t
 still learns that its items are gone. GitHub is never asked here: the open PRs are what the
 command centre's one reader left in its cache (`zentrale.load_slow`).
 
+The one gap beside `read: true` is `awaiting_verdict` on `main`: it was read, and there is no test result
+yet, so no red row stands and nobody may take the silence for green.
+
+**Sessions of a profile of their own.** `claude agents` lists a session only under its own config
+folder, so the listing is asked once per claude-swap profile too (`profile_rows`, `Run.listing`).
+Every row then takes the one way through `place_sessions`. The rows each profile listed last stay
+on the machine, in `PROFILES` beside the documents: while a profile cannot be read they say which
+sessions are its, and those stay as last read as long as their process runs.
+
+**A parked session waits for nobody**, whatever its line or an open `blocked` event still names; only
+an open question of its own makes it wait (`Run.parked`).
+
 **The machine's id** (`document_id`) is one random value in `~/.weside/crew/document_id`, made once.
 A file that cannot be read is an error naming it, never a reason for a new id: weside would refuse
 the new one until someone moves the board.
@@ -65,10 +77,12 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -78,6 +92,7 @@ sys.path.insert(0, str(HERE.parent))
 import board as boardlib  # noqa: E402
 import ci_source  # noqa: E402
 import ci_state  # noqa: E402
+import claude_home  # noqa: E402
 import crew as crew_mod  # noqa: E402
 import crew_brief  # noqa: E402
 import crew_circle  # noqa: E402
@@ -207,6 +222,8 @@ LATE_PLACE = timedelta(minutes=5)  # how long after it was asked a listing may p
 CLOSED_DAYS = 30
 FAREWELL_S = 86400
 ACTIVITY_WINDOW = timedelta(hours=2)
+AWAITING = "awaiting_verdict"
+PROFILES = "profiles.last"  # no `.json`: neither side takes it for a document
 CIRCLE_FILE = re.compile(r"([1-9]\d*)\.json")
 ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
 UNKNOWN = object()  # a place nobody can tell right now
@@ -247,6 +264,29 @@ def github(repo: str) -> str:
 def stamp(value) -> str | None:
     """A time of any writer as the document writes it, None when it is none."""
     return iso(fi.parse_ts(value)) if isinstance(value, str) else None
+
+
+def profile_rows(folder: Path) -> list | str:
+    """The sessions `claude agents` lists under one profile, checked as `worker_launch.sessions`
+    checks the default's; a text says why they are not known."""
+    limit = worker_launch.AGENTS_TIMEOUT_S
+    try:
+        out = subprocess.run(
+            ["claude", "agents", "--json"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=limit,
+            env={**worker_launch.claude_env(), "CLAUDE_CONFIG_DIR": str(folder)},
+        )
+        rows = json.loads(out.stdout) if out.returncode == 0 else None
+    except subprocess.TimeoutExpired:
+        return f"timed out after {limit} s"
+    except (OSError, ValueError) as exc:
+        return type(exc).__name__
+    if not isinstance(rows, list):
+        return f"exit {out.returncode}" if out.returncode else "no list"
+    return [r for r in rows if isinstance(r, dict)]
 
 
 # --- where an item belongs ---------------------------------------------------------------------
@@ -560,7 +600,7 @@ class Run:
         self.sources.setdefault(circle, {})[name] = {
             "collected_at": at or last.get("collected_at"),
             "every_s": every_s,
-            "read": gap is None,
+            "read": gap in (None, AWAITING),
             "gap": gap,
         }
 
@@ -769,8 +809,8 @@ class Run:
         if not isinstance(main, dict) or main.get("state") in (None, "unread"):
             return
         at = fi.parse_ts(main.get("fetched_at"))
-        gap = None if main["state"] in ("green", "red") else "failed"
-        if gap:
+        gap = {"green": None, "red": None, "awaiting": AWAITING}.get(main["state"], "failed")
+        if gap == "failed":
             self.log(str(main.get("line")))
         elif at is None or self.until - at > limit:
             gap = "stale"
@@ -784,7 +824,7 @@ class Run:
     def read_sessions(self) -> str | None:
         lines = [x for x in self.board.get("sessions") or [] if isinstance(x, dict)]
         try:
-            rows = worker_launch.sessions() if self.agents is None else self.agents
+            rows, held = self.listing() if self.agents is None else (self.agents, set())
         except worker_launch.LaunchError as exc:
             self.log(f"sessions: not read ({exc})")
             self.place_as_before()
@@ -794,7 +834,8 @@ class Run:
         live, now = crew_view.live_rows(self.rows), self.until.timestamp()
         roll = session_refresh.roll_call(live, now=now)
         bare = [e for e in crew_view.entries(live, roll, [], now) if e["session_id"]]
-        full = [e for e in crew_view.entries(live, roll, lines, now) if e["session_id"]]
+        awake = [self.parked(x) or x for x in lines]
+        full = [e for e in crew_view.entries(live, roll, awake, now) if e["session_id"]]
         doubts = self.place_sessions(bare)
         self.place_lines(lines)
         pids = {str(r.get("sessionId")): r.get("pid") for r in live}
@@ -806,11 +847,71 @@ class Run:
             [circle] = self.where[sid]
             if sid in doubts:
                 self.keep("session", sid)
+            elif sid in held:  # a known place counts, also when it has changed since
+                self.keep("session", sid, [circle])
             elif circle is not None:
                 line = crew_view._line_for(lines, sid, e["name"])
                 mine = not line or self.line_in(line, circle)
+                if mine and self.parked(line):
+                    self.rest(activity, sid, e["name"], line)
                 self.session(circle, e if mine else without, pids, launched, activity)
         return None
+
+    def listing(self) -> tuple:
+        """(the default listing with the sessions only an extra profile lists, the ids among them
+        that are from a profile's last answer). All are asked at the same time, within one limit."""
+        folders = claude_home.swap_profiles()
+        with ThreadPoolExecutor(max_workers=len(folders) or 1) as pool:
+            asked = {f.name: pool.submit(profile_rows, f) for f in folders}
+            rows = worker_launch.sessions()
+        path = crew_circle.folder(crew_mod.state_dir(self.crew_path, self.crew)) / PROFILES
+        last: dict = {}
+        with contextlib.suppress(OSError, ValueError, TypeError):
+            last = dict(json.loads(path.read_text(encoding="utf-8")))
+        there = {str(r.get("sessionId")) for r in crew_view.live_rows(rows)}
+        rows, held, seen = list(rows), set(), {}
+        read = {profile: job.result() for profile, job in asked.items()}
+        # a profile that answered comes first: another one's last answer is older
+        for profile in sorted(read, key=lambda p: isinstance(read[p], str)):
+            found = read[profile]
+            unread = isinstance(found, str)
+            if unread:
+                self.log(f"sessions of profile {profile}: not read ({found})")
+                found = last.get(profile) or []
+            seen[profile] = [r for r in found if r.get("status") and r.get("sessionId")]
+            for row in crew_view.live_rows(seen[profile]):
+                sid = str(row["sessionId"])
+                if sid not in there:
+                    there.add(sid)
+                    rows.append(row)
+                    held |= {sid} if unread else set()
+        # nothing is written until a circle is named (module docstring)
+        if seen != last and self.members_of - {None}:
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            replace(path, seen)
+        return rows, held
+
+    @staticmethod
+    def parked(line: dict) -> dict | None:
+        """A parked line without the wait it still names; None for any other line."""
+        if line.get("state") != "parked":
+            return None
+        return {**line, "waiting_on": None, "blocked": None}
+
+    def rest(self, activity: dict, sid: str, name: str, line: dict) -> None:
+        """A parked session's wait in `activity` becomes the one of its oldest open question, or none."""
+        act = activity.get(sid) or activity.get(name) or {}
+        kind = act.get("kind") or ""
+        if kind != "blocked" and (not kind.startswith("waiting:") or kind == "waiting:ci"):
+            return
+        opened, _obsolete = boardlib.open_questions(self.state, self.board)
+        mine = [q for q in opened if q.get("asker_id") == sid or q.get("session") == name]
+        asked = [t for t in (stamp(q.get("ts") or q.get("since")) for q in mine) if t]
+        activity[sid] = (
+            {"kind": "waiting:human", "since": min(asked, default=None)}
+            if mine
+            else {"kind": "idle", "since": stamp(line.get("since"))}
+        )
 
     def place_as_before(self) -> None:
         """Without a listing: the names each circle was already shown."""
@@ -992,8 +1093,14 @@ class Run:
 
     def read_workers(self) -> None:
         """Workers that died or hit a limit, by the rule of the command centre."""
+        live = {r.get("sessionId") for r in crew_view.live_rows(self.rows)}
         records = worker_supervisor.status_records(
-            [dict(r) for r in self.rows],
+            # one that ended in one profile and runs on in another did not die
+            [
+                dict(r)
+                for r in self.rows
+                if worker_supervisor.lives(r) or r.get("sessionId") not in live
+            ],
             None,
             worker_supervisor.projects_dir(),
             worker_supervisor.state_dir(),
@@ -1412,7 +1519,12 @@ def save(folder: Path, circle: int, body: dict, prior: dict | None, machine: str
         "revision": revision,
         **body,
     }
-    target = folder / f"{circle}.json"
+    return replace(folder / f"{circle}.json", doc)
+
+
+def replace(target: Path, doc: dict) -> Path:
+    """`target` whole and private, through a temp file beside it."""
+    folder = target.parent
     fd, tmp = tempfile.mkstemp(
         prefix=f".{target.name}.", dir=str(folder)
     )  # mode 600 from the start

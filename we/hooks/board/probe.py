@@ -34,7 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "scripts"
 import claude_home
 import crew as crewlib
 
-SWAP_SESSIONS = os.path.expanduser("~/.local/share/claude-swap/sessions/")
+SWAP_SESSIONS = f"{claude_home.swap_sessions()}/"
 CLAUDE_HOME = str(claude_home.config_dir({"HOME": os.path.expanduser("~")}))
 TAIL_BYTES = 262_144
 MODE = re.compile(rb'"permissionMode":"(\w+)"')

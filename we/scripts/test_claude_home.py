@@ -13,6 +13,16 @@ def test_config_dir_follows_claude_config_dir(tmp_path):
     assert claude_home.config_dir({"HOME": str(tmp_path)}) == tmp_path / ".claude"
 
 
+def test_the_profiles_are_the_folders_below_the_swap_sessions(tmp_path):
+    env = {"HOME": str(tmp_path)}
+    assert claude_home.swap_profiles(env) == []
+    root = claude_home.swap_sessions(env)
+    for name in ("2-b", "1-a"):
+        (root / name).mkdir(parents=True)
+    (root / "a-file").write_text("")
+    assert claude_home.swap_profiles(env) == [root / "1-a", root / "2-b"]
+
+
 def _settings(folder: Path, configs: dict) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "settings.json").write_text(json.dumps({"pluginConfigs": configs}))
