@@ -231,7 +231,9 @@ def key_block(data: dict[str, Any], cap: int, answers: int) -> str:
         f"Answers of the last {ANSWER_DAYS} days (they stand; read each before you decide):"
     )
     for a in shown:
-        quote = f' · "{fmt(a["quote"], cap)}"' if a.get("quote") else ""
+        # further lines of a message are quoted, so none of them stands there as an entry of the list
+        words = fmt(a.get("quote") or "", cap).replace("\n", "\n  > ")
+        quote = f' · "{words}"' if words else ""
         # A yes on a merge question counts for one head; answer.py writes `pr` on each such line.
         head = f" · approved head {a['head']}" if a.get("head") else " · no approved head known"
         out.append(

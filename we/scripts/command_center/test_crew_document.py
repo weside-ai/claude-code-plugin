@@ -11,17 +11,16 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from datetime import timedelta
 from pathlib import Path
-from unittest.mock import Mock
 
 import pytest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
-sys.path.insert(0, str(HERE.parents[1] / "hooks" / "board"))
-import answer  # noqa: E402
+import crew_answers  # noqa: E402
 import crew_circle  # noqa: E402
 import crew_document as cd  # noqa: E402
 from test_open_ends import UNTIL, at, ctx, jsonl, pr  # noqa: E402
@@ -162,6 +161,14 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setenv("WE_STATE_DIR", str(w.state))
     monkeypatch.setattr(cd.worker_supervisor.wl, "_pid_lives", lambda pid: int(pid) > 0)
     return w
+
+
+def entry(key, entry_id, machine, **more) -> dict:
+    """An answer of weside as the carrier lays it down."""
+    out = {"document_id": machine, "moved_at": None, "entry_id": entry_id, "kind": "answer"}
+    out.update(target={"kind": "question", "key": key}, text=None, author={"role": "creator"})
+    out.update(created_at=at(20), expires_at=None, answer="accept", answered_from="app")
+    return {**out, "client_answer_id": "c-1", **more}
 
 
 def items(doc, kind) -> dict:
@@ -361,8 +368,9 @@ CONTRACT = {
     "change_request": "keys checks checks_since url title_withheld | title",
     "open_end": "section end_kind item holder for since red title_withheld | title",
     "question": "question_id session session_name key cause question_kind urgent one_way change_url"
-    " head state asked_at closed_at title_withheld"
-    " | ask recommendation key_title skipped_finding skipped_finding_reason",
+    " head state asked_at closed_at title_withheld answer answered_at answered_via delivered_to"
+    " delivered_as delivered_at"
+    " | ask recommendation key_title skipped_finding skipped_finding_reason answer_text",
 }
 
 
@@ -723,25 +731,89 @@ def test_a_question_says_how_it_ended(world):
     assert got == {**want, "Q8": ("open", None)}  # closed ones for 30 days
 
 
-def test_what_the_head_check_writes_adds_no_word_to_the_document(world):
-    """A yes on a moved head and one on a merged change request leave in the words that were there."""
-    link = "https://github.com/acme/app/pull/"
-    pre = {"cause": "merge-go", "one_way": "money", "head": "a" * 40, "checkout": str(world.app)}
-    for n in (1, 2):
-        world.ask(f"Q{n}", pr_url=f"{link}{n}", uid=f"u{n}", **pre)
-    [before, _] = items(world.write()[5], "question").values()
-    state = cd.boardlib.StateDir(world.state / "board.json")
-    for n, pr_state, outcome in ((1, "OPEN", "stale_head"), (2, "MERGED", "already_merged")):
-        out = json.dumps({"state": pr_state, "headRefOid": "b" * 40})
-        gh = subprocess.CompletedProcess([], 0, stdout=out, stderr="")
-        got = answer.apply(state, f"Q{n}", "accept", "foxy", ts=at(1), run=Mock(return_value=gh))
-        assert got["outcome"] == outcome
-    doc = world.write(1)[5]
-    moved, merged = (items(doc, "question")[k] for k in ("u1", "u2"))
-    assert moved["facts"] == before["facts"] and moved["text"] == before["text"]
-    assert merged["facts"]["state"] == "superseded"  # as after `board.py close-merged`
-    raw = json.dumps(doc)
-    assert not [w for w in ("stale_head", "already_merged", "b" * 40) if w in raw]
+def replied(world, qid, **more) -> dict:
+    """The question's facts and text after one answer line and the ledger rows `rows`."""
+    rows = more.pop("rows", ())
+    line = {"id": qid, "answer": "accept", "ts": at(10), "session": "pane", **more}
+    jsonl(world.state / "board-answers.jsonl", [line])
+    ledger = [{"id": qid, "answer_ts": at(10), "delivered": True, "ts": at(9), **r} for r in rows]
+    jsonl(world.state / "board-deliveries.jsonl", ledger)
+    [q] = items(world.write()[5], "question").values()
+    return {**q["facts"], **q["text"]}
+
+
+@pytest.mark.parametrize("answer", ["accept", "followup", "stale_head", "pr_merged"])
+@pytest.mark.parametrize("via", [None, "chat", "ticket", "weside"])
+def test_a_question_brings_its_answer_whoever_wrote_it(world, answer, via):
+    world.ask("Q1", checkout=str(world.app), uid="u1")
+    more = {"answered_at": at(700)} if via == "weside" else {}
+    if answer == "pr_merged" and via:
+        more["detail"] = "already_merged"
+    got = replied(world, "Q1", answer=answer, via=via, quote=f"with {TOKEN}", **more)
+    by = None if answer == "pr_merged" else "board"  # `board.py close-merged`: nobody answered
+    assert (got["answer"], got["answered_via"]) == (answer, via or by)
+    assert got["answered_at"] == (at(700) if via == "weside" else at(10))
+    assert got["answer_text"] == "with [REDACTED]"
+    assert (got["delivered_to"], got["delivered_as"], got["delivered_at"]) == (None, None, None)
+
+
+def test_a_press_on_a_merged_change_request_was_made_on_the_board(world):
+    world.ask("Q1", checkout=str(world.app), uid="u1")
+    got = replied(world, "Q1", answer="pr_merged", detail="already_merged")
+    assert got["answered_via"] == "board"
+
+
+def test_the_answer_that_closed_it_stands_not_the_last_line(world):
+    world.ask("Q1", checkout=str(world.app), uid="u1")
+    lines = [("followup", 12), ("deny", 11), ("update", 10)]
+    rows = [{"id": "Q1", "answer": a, "ts": at(m)} for a, m in lines]
+    jsonl(world.state / "board-answers.jsonl", rows)
+    [q] = items(world.write()[5], "question").values()
+    assert (q["facts"]["answer"], q["facts"]["answered_at"]) == ("deny", at(11))
+
+
+@pytest.mark.parametrize(
+    ("rows", "want"),
+    [
+        ([{"role": "asker", "to": "Ada"}], ("Ada", "asker")),
+        ([{"role": "asker", "to": "Ada", "delivered": False}], (None, None)),
+        # a notice took the delivery back, the starter got it instead
+        (
+            [
+                {"role": "asker", "to": "Ada"},
+                {"role": "asker", "to": "Ada", "delivered": False, "ts": at(8)},
+                {"role": "starter", "to": "Bo", "ts": at(7)},
+            ],
+            ("Bo", "starter"),
+        ),
+        ([{"role": "route", "to": "Cy"}], (None, "route")),  # a session of another circle
+        ([{"role": "coordinator", "to": "Bo"}, {"role": "owner", "to": "Bo"}], (None, None)),
+        ([{"role": "coordinator", "to": "Ada"}], ("Ada", "asker")),  # it asked itself
+    ],
+)
+def test_a_question_says_which_session_has_the_answer(world, rows, want):
+    world.session("Ada", world.app)
+    world.session("Bo", world.app)
+    world.session("Cy", world.site)
+    world.ask("Q1", checkout=str(world.app), uid="u1", asker_id="sid-Ada")
+    got = replied(world, "Q1", rows=rows)
+    assert (got["delivered_to"], got["delivered_as"]) == want
+    when = max((r.get("ts", at(9)) for r in rows if r.get("delivered", True)), default=None)
+    assert got["delivered_at"] == (when if want[1] else None)
+    world.agents.clear()  # the sessions ended: who got it does not change
+    [q] = items(world.write(1)[5], "question").values()
+    assert q["facts"]["delivered_to"] == want[0]
+
+
+def test_an_answer_in_the_askers_own_chat_is_with_it(world):
+    world.session("Ada", world.app)
+    world.ask("Q1", checkout=str(world.app), uid="u1", asker_id="sid-Ada")
+    got = replied(world, "Q1", session="Ada", via="chat")
+    assert (got["delivered_to"], got["delivered_as"], got["delivered_at"]) == (
+        "Ada",
+        "asker",
+        at(10),
+    )
 
 
 def test_the_board_keeps_its_names_the_document_has_the_contracts(world):
@@ -818,6 +890,22 @@ def test_one_collector_and_it_ends_when_the_plugin_changes(world, monkeypatch, c
     world.ask("Q1", uid="u1", checkout=str(world.app))
     world.lay()
     wait_for(lambda: '"u1"' in (world.folder / "5.json").read_text())
+    # an answer from weside takes effect here, and the document tells it; a turn that fails ends nothing
+    turn, failed = crew_answers.Applier.turn, []
+
+    def fails_once(self, board):
+        if not failed:
+            failed.append(1)
+            raise RecursionError
+        turn(self, board)
+
+    monkeypatch.setattr(crew_answers.Applier, "turn", fails_once)
+    entries, eid = world.folder / "5.entries", str(uuid.uuid4())
+    entries.mkdir()
+    machine = json.loads((world.folder / "5.json").read_text())["document_id"]
+    (entries / f"{eid}.json").write_text(json.dumps(entry("u1", eid, machine)))
+    wait_for((entries / f"{eid}.result.json").is_file)
+    wait_for(lambda: '"answered_via": "weside"' in (world.folder / "5.json").read_text())
     versions[0] = "1.1"
     thread.join(20)
     assert done == [0] and not crew_circle.collector_runs(world.state)

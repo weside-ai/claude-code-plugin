@@ -22,7 +22,7 @@ import {
   storedHits, transcriptVerdict, versionAtLeast,
 } from './deliver'
 import type { Awaiting, Delivery, Ledger, Seen } from './deliver'
-import { DEPUTY_WAITS_MS, cannotSend, isHeldBy, markOf, markPathOf, nextStep } from './lease'
+import { DEPUTY_WAITS_MS, cannotSend, firstSeen, isHeldBy, markOf, markPathOf, nextStep } from './lease'
 import { buildWork, groupKeys, layoutWork, storiesInScope, storyKey, storyPhase, widthOf, workOf } from './work'
 import type { Part } from './work'
 import { matchesKey } from '../flow/phase'
@@ -558,7 +558,7 @@ async function deliverTick($: $, file: string) {
     const now = await $.clock.now()
     for (const d of pendingLines(lines, ledger, c.coordinator, askerOf, ownerOf, now, acceptOf, routeOf)) {
       const line = keyOf(d.line.id, d.line.ts, '')
-      if (!delivery.seenAt.has(line)) delivery.seenAt.set(line, now)
+      delivery.seenAt.set(line, firstSeen(delivery.seenAt.get(line), now))
       if (c.place === 0 || now - delivery.seenAt.get(line)! >= DEPUTY_WAITS_MS) await deliverOne($, c, d)
     }
     await checkAwaiting($)
