@@ -16,6 +16,11 @@ Lifecycle
     such a row. The socket gone (the file, or
     ``ECONNREFUSED``/``ENOENT`` on delivery) → the presence file is removed and the tail exits.
 
+    ``/clear`` gives the window a new session id while its tail runs on: the start hook leaves the
+    new one in ``tails/<socket key>.session`` (``hand_over``) and the tail serves it from its next
+    cycle. The presence then names it as ``current_session``; ``session_id`` stays the id the tail
+    started with, which the board line of a master may still carry.
+
 Per cycle (15 s)
     Write ``presence/<socket key>.json``: ``name`` (the socket key), ``member``, ``session_id``
     (the poller skips this session for an event about itself), ``roles`` (every
@@ -23,6 +28,12 @@ Per cycle (15 s)
     ``parked``), ``heartbeat``. Then read the event rows (``events.jsonl``, its ``.1`` first) past
     the cursor and keep those addressed to this session (``to[].session``). Per row, in order:
 
+    - a ``crew_command`` (``command``): only for the session the row names and before its latest
+      time, at most once also over a restart: it is marked as taken before it goes out. Its ledger
+      row carries ``object`` and ``session_id`` too, its ``reason`` is ``delivered``, ``lapsed``,
+      ``repeated``, ``other session``, ``unreadable``, ``not delivered`` or ``gone`` (nobody took the
+      connection, so the poller may address the session's next tail). A tail that does not
+      know the kind writes ``not routed``;
     - a kind the current ``events:`` block does not route to one of the member's roles (or to the
       member, or to ``epic_master``; a damage row also as ``coordinator``, an escalated open prompt
       also as ``machinery``) → ledger row ``not routed``, no line;
@@ -66,7 +77,7 @@ sys.path.insert(0, str(HERE.parent))
 import crew as crew_mod  # noqa: E402
 import event_poller as ep  # noqa: E402
 import event_routes as routes_mod  # noqa: E402
-from event_sources import epoch, event_id, iso  # noqa: E402
+from event_sources import COMMAND, epoch, event_id, iso  # noqa: E402
 from worker_supervisor import deliver  # noqa: E402
 
 CYCLE_S = 15
@@ -103,6 +114,7 @@ class Tail:
         self.session_id = session_id
         self.clock, self.send = clock, send
         self.key = socket_key(socket_path)
+        self.current = session_id  # the window's session now (``hand_over``)
         self.names = {member.lower()} if member else set()
         self.config = self.root / ".weside" / "config.json"
         self.block: dict = {"routes": {}}
@@ -131,7 +143,14 @@ class Tail:
         # this session's line by its id; else (a line the coordinator wrote without an id, an id
         # that changed with /clear) by the member's slug or name
         hit = next(
-            (x for x in lines if self.session_id and x.get("session_id") == self.session_id), None
+            (
+                x
+                for sid in (self.current, self.session_id)
+                if sid
+                for x in lines
+                if x.get("session_id") == sid
+            ),
+            None,
         )
         if hit is None:
             hit = next(
@@ -151,6 +170,8 @@ class Tail:
             "parked": self.parked(),
             "heartbeat": self.clock(),
         }
+        if self.current != self.session_id:
+            doc["current_session"] = self.current
         ep.write_json(self.presence_path(), doc)
 
     def leave(self) -> None:
@@ -217,6 +238,11 @@ class Tail:
         if not os.path.exists(self.sock):
             raise SessionGoneError()
         self.reload()
+        with contextlib.suppress(OSError, ValueError):
+            handed = session_file(self.dir, self.key).read_text(encoding="utf-8").strip()
+            if handed and handed != self.current:
+                self.current, self.state["started"] = handed, self.clock()
+                self.save()
         self.write_presence()
         now = self.clock()
         fold_s = int(self.block.get("fold_s", 600))
@@ -247,9 +273,15 @@ class Tail:
     def handle(
         self, row: dict, as_roles: list[str], now: float, fold: dict, fold_s: int, kept: list
     ) -> str:
+        extra = {}
         line = routes_mod.render(row)
         fkey = f"{row.get('kind')}|{row.get('object')}"
-        if not self.routed(row, as_roles):
+        if row.get("kind") == COMMAND:
+            reason = self.command(row, now)
+            delivered = reason == "delivered"
+            sid = (row.get("fields") or {}).get("session_id")
+            extra = {"object": row.get("object"), "session_id": sid}
+        elif not self.routed(row, as_roles):
             reason, delivered = "not routed", False
         elif routes_mod.is_repeat(row) and self.answered(row, now):
             reason, delivered = "answered", False
@@ -277,16 +309,53 @@ class Tail:
                     "delivered_at": iso(now),
                     "reason": reason,
                     "source_at": row.get("source_at"),
+                    **extra,
                 }
             ],
         )
+        if reason == "gone":
+            raise SessionGoneError()
         return reason
+
+    def command(self, row: dict, now: float) -> str:  # noqa: PLR0911
+        """Deliver a command's line or say why not. Marked as taken first: a line that is lost shows
+        as not delivered, one that came twice would run twice."""
+        f = row.get("fields") or {}
+        text = routes_mod.command_line(row)
+        mark = f"{row.get('object')}|{self.current}"
+        taken = self.state.setdefault("commands", [])
+        sent, latest = epoch(row.get("observed_at")), epoch(f.get("latest"))
+        if f.get("session_id") != self.current:
+            return "other session"  # socket names come back with another process
+        if text is None:
+            return "unreadable"
+        if mark in taken:
+            return "repeated"
+        if sent is None or latest is None or not sent - ep.CLOCK_SLACK_S <= now <= latest:
+            return "lapsed"
+        taken.append(mark)
+        del taken[:-FOLD_KEEP]
+        self.save()
+        try:
+            self._send(text)
+        except BlockingIOError:  # refused at the connect, so nothing went out: the next cycle
+            taken.remove(mark)
+            self.save()
+            raise
+        except SessionGoneError:
+            return "gone"
+        except OSError:
+            return "not delivered"
+        return "delivered"
 
     def save(self) -> None:
         ep.write_json(self.state_file, self.state)
 
     def run(self, cycles: int | None = None) -> str:
         n = 0
+        self.state["started"] = self.clock()
+        with contextlib.suppress(OSError):
+            self.save()
         try:
             while True:
                 try:
@@ -335,6 +404,29 @@ def take_lock(folder: Path, key: str) -> int | None:
         os.close(fd)
         return None
     return fd
+
+
+def session_file(folder: Path, key: str) -> Path:
+    return folder / "tails" / f"{key}.session"
+
+
+def hand_over(root: Path, environ: dict[str, Any], source: Any) -> None:
+    """Leave the window's session id for its running tail (the start hook, by its ``source``). A
+    ``startup`` clears what an earlier window left, since socket names come back; it hands nothing
+    over, for a ``claude -p`` started inside a session may carry that session's socket. A compaction
+    keeps the id."""
+    sock, sid = environ.get("CLAUDE_CODE_MESSAGING_SOCKET"), environ.get("CLAUDE_CODE_SESSION_ID")
+    if not sock or not sid or not (member_and_roles(root, environ)[0] or is_master(environ)):
+        return
+    path = session_file(ep.events_dir(root, environ), socket_key(sock))
+    with contextlib.suppress(OSError):
+        if source in (None, "startup"):
+            path.unlink()
+        if source in (None, "startup", "compact"):
+            return
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        tmp.write_text(sid, encoding="utf-8")
+        os.replace(tmp, path)
 
 
 def main(argv: list[str] | None = None) -> int:

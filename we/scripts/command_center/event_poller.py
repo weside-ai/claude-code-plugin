@@ -13,6 +13,29 @@ Lifecycle
     the poller never holds a session's inbox token. ``run`` takes the lock itself, so two
     ``ensure`` at once leave one poller. ``once`` runs one round under the same lock.
 
+    A running poller whose project has a strictly newer version of the plugin installed hands over
+    to that version's poller (``hand_over``): ``ensure`` leaves a running one alone, so an update
+    would never reach it, and just ending would stop every event line until a session starts. It
+    does so before a round, when its state is written: it frees the lock, starts the newer one the
+    way ``ensure`` does, and the lock leaves one of them. A version whose files are not all there
+    starts nothing or ends; then the running poller goes on and tries again in an hour.
+
+Orders (a crew with a circle only: ``orders/<object>.json`` below the events folder)
+    The owner's command to chosen sessions. Whoever orders lays the file down whole (tmp file, then
+    rename), the poller reads it: ``{command, …, sessions: [{session_id, earliest, latest}]}``, the times
+    as ``iso``, the fields per command in ``event_routes.command_line``, ``<object>`` the entry's id
+    (a UUID). Looked at every ``ORDERS_S`` before the round and
+    between a round's calls, so no failing or slow source holds one up. A taken order is renamed to
+    ``.taken.json``, one whose latest times are over to ``.over.json``; the poller deletes none, and
+    whoever removes a waiting or taken one has withdrawn it. Each session gets one
+    ``crew_command`` row in ``events.jsonl`` between its two times (at most ``ORDER_LATE_S`` apart),
+    once its tail is there and not parked. That row is the record that it went out: a poller that
+    died anywhere finds it and writes no second one, unless the ledger says ``gone``: a crashed
+    window's tail found nobody at its socket, and the resumed session is still in time. Nothing runs late: after the latest time, and
+    after a clock that was set back behind the order's file, nothing goes out. A command is in no
+    pending list, delta, push or news.
+    Two runs: the poller's lock · Human: the command's page names who was not reached.
+
 Per round (the loop ticks at the smallest interval: ``events.poll_interval_s``, default 300 s,
 and ``events.sources.sessions.interval_s``, default 60 s; each source group runs when its own
 interval is due, so GitHub is still read every ``poll_interval_s``)
@@ -49,7 +72,7 @@ Files under ``<crew state dir>/events/<crew id slug>/`` (``path``)
     ``events.jsonl`` (one row per event: ``{seq, id, kind, object, source_at, observed_at, fields,
     damage, to}``; rotated to ``.1`` at 1 MB) · ``delta.jsonl`` (``{id, kind, object, role, line,
     at, damage, reason}``) · ``ledger.jsonl`` (the tails' rows) · ``presence/<key>.json`` (the
-    tails') · ``heartbeat.json`` · ``poller.log``.
+    tails') · ``heartbeat.json`` · ``poller.log`` · ``orders/`` (§ Orders).
 
 Usage:
   event_poller.py ensure [--from DIR]          start the project's poller unless one runs
@@ -89,7 +112,16 @@ sys.path.insert(0, str(HERE.parent))
 import crew as crew_mod  # noqa: E402
 import epic_owner  # noqa: E402
 import event_routes as routes_mod  # noqa: E402
-from event_sources import Round, event_id, iso, list_sessions  # noqa: E402
+import plugin_install  # noqa: E402
+from event_sources import (  # noqa: E402
+    _SESSION_ID,
+    COMMAND,
+    Round,
+    epoch,
+    event_id,
+    iso,
+    list_sessions,
+)
 
 ROTATE_BYTES = 1 << 20
 PRESENCE_FRESH_S = 60
@@ -99,6 +131,13 @@ NOTIFIER = HERE / "push_notify.py"
 LATENCY_BOUND_S = 300
 SELF_SKIP_KINDS = ("permission_prompt",)  # an event about a session never goes to that session
 PUSH_TIMEOUT_S = 60
+HAND_OVER_LOOKS = 300  # of 0.2 s each
+HAND_OVER_AGAIN_S = 3600
+ORDERS_S = 30
+ORDER_LATE_S = 300
+CLOCK_SLACK_S = 5
+_ORDER = re.compile(rf"({routes_mod.COMMAND_OBJECT.pattern})(\.taken)?\.json")
+_CIRCLE_DOCUMENT = re.compile(r"[1-9]\d*\.json")
 _PUSH_STATUS = re.compile(
     r"^(sent|HTTP \d{3}|timeout|unreachable|no url|bad url|error [A-Za-z]{1,40})$"
 )
@@ -217,6 +256,12 @@ def presences(folder: Path, now: float) -> list[dict]:
     return out
 
 
+def session_of(presence: dict) -> str:
+    """The id of the session a tail serves now: ``/clear`` gives the window a new one, while
+    ``session_id`` stays the one the tail started with (``event_tail.py``)."""
+    return str(presence.get("current_session") or presence.get("session_id") or "")
+
+
 # --- routing ------------------------------------------------------------------------------
 
 
@@ -304,6 +349,21 @@ def repeat_receivers(row: dict, block: dict, crew: dict, live: list[dict]) -> li
     ]
 
 
+def read_order(obj: str, text: bytes) -> tuple[dict, list[tuple[str, float, float]]]:
+    """(the command's fields, ``(session id, earliest, latest)`` per session) of an order file; an
+    error for one that is none. A session without an id or its two times is left out."""
+    doc = json.loads(text)
+    fields = {k: v for k, v in doc.items() if k != "sessions"}
+    if routes_mod.command_line({"object": obj, "fields": fields}) is None:
+        raise ValueError("no known command")
+    sessions = []
+    for s in doc["sessions"]:
+        sid, first, last = s.get("session_id"), epoch(s.get("earliest")), epoch(s.get("latest"))
+        if isinstance(sid, str) and _SESSION_ID.match(sid) and first and last:
+            sessions.append((sid, first, min(last, first + ORDER_LATE_S)))
+    return fields, sessions
+
+
 class Poller:
     def __init__(
         self,
@@ -327,6 +387,8 @@ class Poller:
         self.block: dict | None = None
         self.mtime: float | None = None
         self.crew: dict = {}
+        self.seq = 0  # the last number an order's row took
+        self.orders_at = 0.0  # monotonic
         (self.dir / "presence").mkdir(parents=True, exist_ok=True)
 
     def reload(self, state: dict) -> list[str]:
@@ -416,6 +478,120 @@ class Poller:
             return status[0]
         return f"wrapper exit {out.returncode}" if out.returncode else "error"
 
+    # --- orders ---------------------------------------------------------------------------
+
+    def has_circle(self) -> bool:
+        """Whether the collector keeps a document of a circle for this crew: without one nobody
+        can order anything."""
+        import crew_circle  # noqa: PLC0415  (no file lock on this platform: no import)
+
+        try:
+            names = os.listdir(crew_circle.folder(self.dir.parent.parent))
+        except OSError:
+            return False
+        return any(_CIRCLE_DOCUMENT.fullmatch(n) for n in names)
+
+    def orders(self) -> None:
+        """Send what the orders have due; one bad order stops neither the others nor the round."""
+        self.orders_at = time.monotonic()
+        if not self.has_circle():
+            return
+        for path in sorted((self.dir / "orders").glob("*.json")):
+            found = _ORDER.fullmatch(path.name)
+            if not found:
+                continue
+            obj = found.group(1)
+            taken = path.with_name(f"{obj}.taken.json")
+            try:
+                if path != taken:
+                    os.replace(path, taken)
+                if not self.order(taken, obj):
+                    os.replace(taken, path.with_name(f"{obj}.over.json"))
+            except FileNotFoundError:
+                continue  # withdrawn
+            except Exception as exc:  # this machine's fault: looked at again until it lapses
+                self.log(f"order {obj} waits {type(exc).__name__}")
+
+    def order(self, taken: Path, obj: str) -> bool:
+        """Write the rows that are due; whether the order still has time."""
+        now, written = self.clock(), taken.stat().st_mtime
+        text = taken.read_bytes()
+        try:
+            fields, sessions = read_order(obj, text)
+        except (ValueError, TypeError, AttributeError, KeyError) as exc:
+            self.log(f"order {obj} not readable {type(exc).__name__}")
+            return False
+        if now < written - CLOCK_SLACK_S:
+            return False  # the clock was set back: how late it is cannot be told
+        waiting = [s for s in sessions if now <= s[2]]
+        if not waiting:
+            return False
+        rows = read_rows(self.dir / "events.jsonl")
+        mine = [r for r in rows if r.get("kind") == COMMAND and r.get("object") == obj]
+        ledger = read_rows(self.dir / "ledger.jsonl") if mine else []
+        gone = {(r.get("id"), r.get("to")) for r in ledger if r.get("reason") == "gone"}
+        out = {
+            r["fields"]["session_id"]
+            for r in mine
+            if (r.get("id"), r["to"][0]["session"]) not in gone
+        }
+        live, new = presences(self.dir, now), []
+        for sid, first, last in waiting:
+            tail = self.tail_of(sid, live) if sid not in out and now >= first else None
+            if tail is None:
+                continue
+            out.add(sid)
+            new.append(
+                {
+                    "id": event_id(f"{COMMAND}:{obj}:{sid}"),
+                    "kind": COMMAND,
+                    "object": obj,
+                    "source_at": iso(first),
+                    "observed_at": iso(now),
+                    "fields": {**fields, "session_id": sid, "latest": iso(last)},
+                    "damage": False,
+                    "to": [{"session": tail, "as": "session"}],
+                }
+            )
+        if new:
+            self.send(new, rows)
+        return True
+
+    def tail_of(self, sid: str, live: list[dict]) -> str | None:
+        """The one tail that serves the session, None while none does or it is parked. After a crash
+        the dead window's tail may still beat beside the resumed one: the later start counts."""
+        hits = [p for p in live if session_of(p) == sid]
+        if not hits:
+            return None
+
+        def started(p: dict) -> float:
+            state = read_json(self.dir / "tails" / f"{p['name']}.json", {})
+            return float((state if isinstance(state, dict) else {}).get("started") or 0)
+
+        tail = max(hits, key=started)
+        return None if tail.get("parked") else tail["name"]
+
+    def send(self, new: list[dict], rows: list[dict]) -> None:
+        """Append the orders' rows. Their numbers are written down first: a poller that dies in
+        between leaves a gap, while a number used twice would hide a later event from the tails."""
+        state = read_json(self.dir / "state.json", {})
+        state = state if isinstance(state, dict) else {}
+        used = (int(r.get("seq") or 0) for r in rows)
+        seq = max(self.seq, int(state.get("seq") or 0), *used, 0)
+        for row in new:
+            seq += 1
+            row["seq"] = seq
+        state["seq"] = self.seq = seq
+        write_json(self.dir / "state.json", state)
+        append_rows(self.dir / "events.jsonl", new)
+
+    def _source_run(self, *args: Any, **kwargs: Any) -> Any:
+        """``run`` for the sources, with a look at the orders in between: a round of calls that
+        time out takes minutes, a command has to arrive within two."""
+        if time.monotonic() - self.orders_at >= ORDERS_S:
+            self.orders()
+        return self.run(*args, **kwargs)
+
     def round(self) -> dict:
         now = self.clock()
         state = read_json(self.dir / "state.json", {})
@@ -431,7 +607,7 @@ class Poller:
             local_checks=block.get("local_checks"),
             root=str(self.root),
             env=self.env,
-            run=self.run,
+            run=self._source_run,
             due=due,
             sessions=self.sessions,
             key_rx=epic_owner.key_rx(self.crew),
@@ -454,6 +630,7 @@ class Poller:
             seq = max(
                 (int(r.get("seq") or 0) for r in read_rows(self.dir / "events.jsonl")), default=0
             )
+        seq = max(seq, self.seq)  # an order went out while the sources ran
         rows, delta = [], []
         pending = state.setdefault("pending", {})
         for ev in found:
@@ -489,6 +666,7 @@ class Poller:
         delta += self._timeouts(state, now, int(block.get("deliver_timeout_s", 180)))
         append_rows(self.dir / "delta.jsonl", delta)
         self._news(state)
+        state["seq"] = max(seq, self.seq)  # as above: an order between two news items
         write_json(self.dir / "state.json", state)
         beat = {
             "pid": os.getpid(),
@@ -603,7 +781,7 @@ class Poller:
                 "gate",
             ]
             try:
-                out = self.run(
+                out = self._source_run(
                     argv,
                     cwd=str(self.root),
                     capture_output=True,
@@ -664,8 +842,13 @@ def ensure(start: str | Path | None = None, env: dict | None = None) -> str:
     folder = events_dir(root, env)
     if lock_held(folder):
         return "events: poller runs"
-    proc = subprocess.Popen(
-        [sys.executable, str(Path(__file__).resolve()), "run", "--root", str(root)],
+    proc = start_poller(Path(__file__).resolve(), root, folder, env)
+    return f"events: poller {proc.pid} started"
+
+
+def start_poller(script: Path, root: Path, folder: Path, env: dict | None) -> subprocess.Popen:
+    return subprocess.Popen(
+        [sys.executable, str(script), "run", "--root", str(root)],
         cwd=str(folder),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
@@ -674,7 +857,35 @@ def ensure(start: str | Path | None = None, env: dict | None = None) -> str:
         close_fds=True,
         env=clean_env(env),
     )
-    return f"events: poller {proc.pid} started"
+
+
+def newer_poller(root: Path) -> Path | None:
+    """The script of the version installed for ``root`` when it is strictly newer than this one, by
+    the ``plugin.json`` beside each: a chain of hand-overs only climbs, so it ends."""
+    entry = plugin_install.install_for(root)
+    place = str((entry or {}).get("installPath") or "")
+    own = plugin_install.version_key(plugin_install.root_version(plugin_install.OWN_ROOT))
+    new = plugin_install.version_key(plugin_install.root_version(place)) if place else None
+    script = Path(place) / "scripts" / "command_center" / Path(__file__).name
+    return script if own and new and new > own and script.is_file() else None
+
+
+def hand_over(script: Path, root: Path, folder: Path, fd: int) -> int | None:
+    """Free the lock and start ``script``; None once another poller runs, else the lock again: the
+    newer one ended, so this one goes on. The sign that it runs is its first line in the log, which
+    it writes under the lock; a look at the lock could take it from a slow start."""
+    os.close(fd)
+    with contextlib.suppress(OSError):
+        proc = start_poller(script, root, folder, None)
+        for _ in range(HAND_OVER_LOOKS):
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=0.2)
+                return take_lock(folder)
+            with contextlib.suppress(OSError):
+                if f" start pid={proc.pid}\n" in (folder / "poller.log").read_text("utf-8"):
+                    return None
+        return None  # alive for a minute and silent: it still takes the lock when it gets there
+    return take_lock(folder)
 
 
 def run_loop(root: Path, rounds: int | None = None) -> int:
@@ -686,21 +897,33 @@ def run_loop(root: Path, rounds: int | None = None) -> int:
     log = _log_to(folder)
     poller = Poller(root, folder, log=log)
     log(f"start pid={os.getpid()}")
-    n = 0
+    n, again, failed, retry = 0, 0.0, None, 0.0
     while True:
         if not poller.config.is_file():
             log("stop: the project's config is gone")
             os.close(fd)  # frees the lock for the next ensure
             return 0
-        try:
-            beat = poller.round()
-        except Exception as exc:
-            log(f"round failed {type(exc).__name__}")
-            beat = {"interval_s": 300}
-        n += 1
-        if rounds is not None and n >= rounds:
-            return 0
-        time.sleep(max(30, int(beat.get("interval_s") or 300)))
+        newer = newer_poller(poller.root)
+        if newer and (newer != failed or time.monotonic() >= retry):
+            fd = hand_over(newer, poller.root, folder, fd)
+            if fd is None:
+                log(f"stop: handed over to {newer}")
+                return 0
+            log(f"goes on: {newer} ended")
+            failed, retry = newer, time.monotonic() + HAND_OVER_AGAIN_S
+        poller.orders()
+        if time.monotonic() >= again:
+            try:
+                beat = poller.round()
+            except Exception as exc:
+                log(f"round failed {type(exc).__name__}")
+                beat = {"interval_s": 300}
+            n += 1
+            if rounds is not None and n >= rounds:
+                return 0
+            again = time.monotonic() + max(30, int(beat.get("interval_s") or 300))
+        rest = max(0.0, again - time.monotonic())
+        time.sleep(min(rest, ORDERS_S) if poller.has_circle() else rest)
 
 
 RED_KINDS = ("main_red", "rc_verdict_red")
