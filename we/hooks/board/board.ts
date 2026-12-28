@@ -293,7 +293,7 @@ export const lastAnswers = (text: string): Record<string, BoardAnswer> => {
       a.answer = answerKindOf(a.answer) as BoardAnswerKind
       if (typeof a.id === 'string' && isClosed(out[a.id])) continue
       if (typeof a.id === 'string' && KINDS.includes(a.answer as BoardAnswerKind) && typeof a.ts === 'string') {
-        out[a.id] = { id: a.id, answer: a.answer as BoardAnswerKind, ts: a.ts, session: a.session ?? null, ...(a.via ? { via: a.via } : {}) }
+        out[a.id] = { id: a.id, answer: a.answer as BoardAnswerKind, ts: a.ts, session: a.session ?? null, ...(a.via ? { via: a.via } : {}), ...(a.through ? { through: a.through } : {}) }
       }
     } catch {
       // A torn or foreign line: the answers around it still count.
