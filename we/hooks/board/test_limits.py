@@ -1,16 +1,44 @@
-"""limits.py: the crew's limits command into the /board load line."""
+"""limits.py: the crew's limits command into the /board load line, and its one stored result."""
 
 from __future__ import annotations
 
+import fcntl
 import json
+import os
 import subprocess
 import sys
+import threading
+import time
 from datetime import timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import limits
+
+FAKE_CSWAP = """#!{python}
+import pathlib, sys
+here = pathlib.Path(__file__).parent
+with (here / "calls").open("a") as fh:
+    fh.write(" ".join(sys.argv[1:]) + "\\n")
+answer = here / (sys.argv[1] + ".json")
+sys.exit("no such verb") if not answer.is_file() else print(answer.read_text())
+"""
+
+
+@pytest.fixture(autouse=True)
+def own_machine(tmp_path, monkeypatch):
+    """A state directory and a `cswap` of the test's own; returns the folder of the fake."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "cswap").write_text(FAKE_CSWAP.format(python=sys.executable))
+    (tools / "cswap").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("WE_STATE_DIR", str(tmp_path / "state"))
+    return tools
+
 
 PRINTED = {
     "quota": {"ratio": 0.72, "window": "7d", "age_s": 120},
@@ -84,3 +112,192 @@ def test_a_command_relative_to_the_crew_repo(tmp_path):
     script.chmod(0o755)
     out = _run("--crew", str(_crew(tmp_path, "scripts/limits.sh")))
     assert out["load"]["value"] == 0.72 and out["load"]["pod"]["max_sessions"] == 19
+
+
+# --- one measurement for every caller --------------------------------------------------------------
+
+
+def _counting(tmp_path, printed=PRINTED, sleep=0.0) -> tuple:
+    """(crew file, how often its command ran)."""
+    script, runs = tmp_path / "measure.py", tmp_path / "runs"
+    script.write_text(
+        f"import time\nopen({str(runs)!r}, 'a').write('x')\ntime.sleep({sleep})\n"
+        f"print({json.dumps(printed)!r})\n"
+    )
+    crew = _crew(tmp_path, f"{sys.executable} {script}")
+    return crew, lambda: len(runs.read_text()) if runs.exists() else 0
+
+
+def _clock(monkeypatch, at) -> list:
+    now = [at]
+    monkeypatch.setattr(limits, "clock", lambda: now[0])
+    return now
+
+
+def test_two_callers_at_once_measure_once_and_nobody_waits(tmp_path):
+    crew, ran = _counting(tmp_path, sleep=1.5)
+    first = threading.Thread(target=limits.measure, args=(crew,))
+    first.start()
+    while not ran():
+        time.sleep(0.01)
+    assert "error" in _run("--crew", str(crew))  # the first result ever: there is none to give
+    assert first.is_alive()
+    first.join()
+    assert [_run("--crew", str(crew))["load"]["value"] for _ in range(2)] == [0.72, 0.72]
+    assert ran() == 1
+
+
+def test_a_caller_that_waited_for_nothing_takes_the_result_just_written(tmp_path, monkeypatch):
+    """Two callers find an old result; the second gets the lock after the first has written."""
+    crew, ran = _counting(tmp_path)
+    real = limits._lock
+
+    def late(folder):
+        monkeypatch.setattr(limits, "_lock", real)
+        limits.measure(crew)
+        return real(folder)
+
+    monkeypatch.setattr(limits, "_lock", late)
+    assert "printed" in limits.measure(crew)
+    assert ran() == 1
+
+
+def test_a_stored_result_ages_and_is_measured_anew_after_a_minute(tmp_path, monkeypatch):
+    now = _clock(monkeypatch, 1_000_000.0)
+    crew, ran = _counting(tmp_path)
+    limits.measure(crew)
+    now[0] += 59
+    assert limits.run(crew)["load"]["quota"]["age_s"] == 179 and ran() == 1
+    now[0] += 2
+    with (tmp_path / "state" / "crew" / limits.LOCK).open() as held:
+        fcntl.flock(held, fcntl.LOCK_EX)  # another one measures: the last one with its age
+        assert limits.run(crew)["load"]["pod"]["age_s"] == 66 and ran() == 1
+        now[0] += limits.STALE_S
+        assert limits.run(crew)["load"]["value"] is None  # and past an hour none at all
+    assert limits.run(crew)["load"]["pod"]["age_s"] == 5 and ran() == 2
+
+
+def test_the_stored_result_is_the_crews_own_and_private(tmp_path, monkeypatch):
+    now = _clock(monkeypatch, 1_000_000.0)
+    crew, ran = _counting(tmp_path)
+    limits.measure(crew)
+    path = tmp_path / "state" / "crew" / limits.RESULT
+    assert path.stat().st_mode & 0o777 == 0o600
+    (tmp_path / "second").mkdir()
+    second = _crew(tmp_path / "second", None)
+    second.write_text(crew.read_text())  # another crew, the same command, the same state folder
+    assert limits.last(second) is None
+    path.write_text("{")
+    assert limits.last(crew) is None and "printed" in limits.measure(crew) and ran() == 2
+    # a worktree has the crew file at a path of its own, and is the same crew
+    for repo in (tmp_path, tmp_path / "second"):
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        url = "https://git.example.org/acme/app.git"
+        subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", url], check=True)
+    now[0] += 61
+    limits.measure(crew)
+    assert limits.last(second) is not None
+
+
+def test_without_a_state_folder_the_board_still_measures(tmp_path, monkeypatch):
+    (tmp_path / "file").write_text("")
+    monkeypatch.setenv("WE_STATE_DIR", str(tmp_path / "file"))
+    crew, _ran = _counting(tmp_path)
+    assert limits.run(crew)["load"]["value"] == 0.72
+
+
+def test_a_hanging_command_ends_with_all_it_started_and_its_failure_is_the_result(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(limits, "TIMEOUT_S", 0.5)
+    begun, child = time.monotonic(), tmp_path / "child"
+    crew = _crew(tmp_path, f"sh -c 'sleep 60 & echo $! > {child}; wait'")
+    assert "ran past" in limits.measure(crew)["error"]
+    assert "ran past" in limits.last(crew)["error"]
+    ps = ["ps", "-o", "stat=", "-p", child.read_text().strip()]
+
+    def runs() -> bool:
+        state = subprocess.run(ps, capture_output=True, text=True, check=False).stdout.strip()
+        return bool(state) and not state.startswith("Z")
+
+    while runs():
+        assert time.monotonic() - begun < 10
+        time.sleep(0.05)
+
+
+def test_cpu_is_the_mean_between_two_readings_and_never_a_zero_for_none(tmp_path, monkeypatch):
+    now = _clock(monkeypatch, 1_000_000.0)
+
+    def cpu(after, usage) -> tuple:
+        now[0] += after
+        pod = {**PRINTED["pod"], "cpu_limit_cores": 16.0}
+        if usage is not None:
+            pod["cpu_usage_usec"] = usage
+        printed = "nonsense" if usage == "fails" else {**PRINTED, "pod": pod}
+        found = limits.measure(_counting(tmp_path, printed)[0])
+        got = (found.get("printed") or {}).get("pod") or {}
+        return got.get("cpu_used_cores"), got.get("cpu_gap")
+
+    assert cpu(0, 5_000_000) == (None, "first_reading")
+    assert cpu(100, 255_000_000) == (2.5, None)
+    assert cpu(100, 1_000_000) == (None, "counter_reset")
+    assert cpu(100, 1_000_000) == (0.0, None)  # read twice and idle: this 0 is measured
+    assert cpu(100, None) == (None, "not_read")
+    assert cpu(100, "fails") == (None, None)
+    assert cpu(100, 301_000_000) == (1.0, None)  # over the two that gave no counter
+    assert cpu(601, 999_000_000) == (None, "first_reading")
+
+
+ACCOUNTS = {
+    "storeOnly": True,
+    "accounts": [
+        {
+            "number": n,
+            "email": f"user{n}@example.com",
+            "alias": f"alias-{n}",
+            "active": n == 3,
+            "disabled": n == 4,
+            "usageStatus": "ok",
+            "usage": {
+                "fiveHour": {"pct": 12.5},
+                "sevenDay": {"pct": 55.0, "resetsAt": "2026-04-05T10:00:00Z"},
+            },
+            "storeFetchedAt": "2026-04-01T11:58:00Z",
+            "storeAgeSeconds": 120,
+            **({"threshold": 50.0} if n == 3 else {}),
+        }
+        for n in (3, 4)
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    ("general", "weekly", "lines"),
+    [
+        (90.0, None, {3: [50.0, 50.0], 4: [90.0, 90.0]}),
+        (90.0, 97.0, {3: [50.0, 97.0], 4: [90.0, 97.0]}),
+        (None, None, {3: [50.0, None], 4: [None, None]}),  # the general ones were not read
+    ],
+)
+def test_each_window_has_its_accounts_switch_point(tmp_path, own_machine, general, weekly, lines):
+    (own_machine / "list.json").write_text(json.dumps(ACCOUNTS))
+    if general is not None:
+        pairs = {"autoswitch.threshold": general, "autoswitch.weeklyThreshold": weekly}
+        doc = {"settings": [{"key": k, "value": v} for k, v in pairs.items()]}
+        (own_machine / "config.json").write_text(json.dumps(doc))
+    found = limits.measure(_counting(tmp_path)[0])
+    got = {a["number"]: [w["line_percent"] for w in a["windows"]] for a in found["accounts"]}
+    assert got == lines
+    assert [w["hours"] for w in found["accounts"][0]["windows"]] == [5, 168]
+    stored = (tmp_path / "state" / "crew" / limits.RESULT).read_text()
+    assert "alias" not in stored and "@" not in stored
+    # no call that could renew a token
+    assert sorted((own_machine / "calls").read_text().splitlines()) == [
+        "config list --json",
+        "list --json --store-only",
+    ]
+
+
+def test_without_the_setting_no_account_is_read(tmp_path, own_machine):
+    assert limits.measure(_crew(tmp_path, None)) == {"off": True}
+    assert not (own_machine / "calls").exists() and not (tmp_path / "state").exists()

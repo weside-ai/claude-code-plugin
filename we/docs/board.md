@@ -966,9 +966,24 @@ than it could), red above 1 (it runs into a limit). A part whose reading is miss
 hour shows `?` with its reason or age, and the load `?` with it; a failed command shows `Load ?
 (limits unread)`, never the older value.
 
-`hooks/board/limits.py` runs the command at most once a minute while the pane is open (15 s timeout),
-in the crew's repo, and owns the schema it reads (its docstring). Without the setting no process runs
-and the header stays as it is.
+`hooks/board/limits.py` runs the command in the crew's repo (15 s timeout) and owns the schema it reads
+(its docstring). Without the setting no process runs and the header stays as it is. What the command
+prints beside ratio, `age_s` and `why`, each optional:
+
+| Field | In | Value |
+|---|---|---|
+| `code` | both parts | why the ratio is null: `not_measured`, `warming_up` (the use is measured for too short a time), `stale`, `failed`; anything else counts as `not_measured`. `why` is free text and stays on the machine |
+| `memory_used_bytes`, `memory_usable_bytes`, `memory_reserved_bytes` | `pod` | the bytes behind the ratio, and what is kept free of sessions |
+| `cpu_limit_cores`, `cpu_usage_usec` | `pod` | the CPU's limit, and its counter of used microseconds. The mean between two readings is made here |
+
+A value the command could not read is left out, never 0.
+
+**One measurement for every caller.** The result, a failure too, lies in `<state dir>/crew/load.json`
+(mode 600) and is given back while it is younger than a minute, so however many boards are open, and
+with the collector beside them (§ The crew in weside), the command runs once a minute. While one caller
+measures (`load.lock`), another one gets the last result with its age and does not wait; before the
+first result ever that is `Load ? (limits unread)`. Beside the command `limits.py` reads the accounts
+and their switch points from claude-swap's own store; no call of it renews a token.
 
 ## The live column
 
@@ -1074,17 +1089,18 @@ never sees half of one.
 | `<circle id>.entries/<entry id>.json` | the carrier | one entry from weside as it came, with `document_id` and the board's `moved_at` as the carrier knew them; `target` and `text` are there also when null |
 | `<circle id>.entries/<entry id>.result.json` | the collector (`crew_answers.py`) | `result`, `at`, `detail`; the carrier sends it and deletes both files once weside confirmed it |
 | `<circle id>.entries/stopped/` | the carrier | entries a move of the board ended; nobody applies them |
+| `load.json`, `load.lock` | `hooks/board/limits.py`, for the collector or an open `/board` | the last measurement of the load (§ Limits), and the lock of the one that measures |
 | `collector.lock` | the collector | held (`flock`) while it runs, one per machine |
 
 **The document.** `schema_version` (1), `document_id`, `revision`, `sources`, `items`, `members`,
-`settings`, `without_circle`.
+`settings`, `without_circle`, `load`.
 
 - `document_id`: this machine's id, one line in `~/.weside/crew/document_id` (8 to 64 characters
   `A-Z a-z 0-9 _ -`), made once and read anew for every document, so the CLI may replace that file
   when the board moves here. A file that cannot be read stops the collector's writing; it never
   makes a second id.
 - `revision`: a number that rises by one with every change of the content. A document that differs
-  only in a source's `collected_at` keeps it. It is not the number of a batch to weside, which the
+  only in a source's `collected_at`, or in the load and its two sources, keeps it. It is not the number of a batch to weside, which the
   carrier counts itself. It starts again at 1 when the document was lost.
 - `sources`: name → `collected_at` (when it was last read, null: never), `every_s`, `read`, `gap`
   (`failed`, `stale`, `missing` or null). The items of a source with `read: false` stand there as last
@@ -1106,8 +1122,23 @@ never sees half of one.
   read, which is not the same as empty.
 - `settings`: `work_item_url` and `change_word` from the crew's `board` block.
 - `without_circle`: how many live sessions of the machine name no circle. They stand nowhere else.
+- `load`: how full the machine and the accounts are, as last measured; the fields below. It stands in the
+  document of the circle the crew's own repo names and is null in every other one, and null without a
+  limits command. The collector starts the measurement beside the writing and never waits for it.
 
-What stays on the machine: paths, host names, a session's directory, model and plugin version, an
+| Part of `load` | Fields, each null where not known |
+|---|---|
+| itself | `value` (the larger ratio, null while one is null), `bound_by` (`machine`, `accounts`), `machine`, `accounts` |
+| `machine` | `ratio`, `memory_used_bytes`, `memory_usable_bytes`, `memory_reserved_bytes`, `cpu_used_cores`, `cpu_limit_cores`, `cpu_gap` (why there is no `cpu_used_cores`: `first_reading`, `counter_reset`, `not_read`), `sessions`, `sessions_max` |
+| `accounts` | `ratio`, `window_hours` (the window that binds), `items`: `number`, `active`, `enabled`, `measured_at`, `windows`: `hours` (5, 168), `used_percent`, `resets_at`, `line_percent` (the switch point) |
+
+The load's age and gap stand at two sources, `load_machine` (`every_s` 120) and `load_accounts` (`every_s`
+600, `collected_at` = the oldest reading of an enabled account). Their `gap` is a `code` of § Limits. A
+part whose source has `read: false` is null; `warming_up` is the one gap with `read: true`, and only the
+ratio is null then. An account held out of use whose reading is over an hour old has no `windows`. A
+crew file that cannot be read keeps the last load, both sources `failed`.
+
+What stays on the machine: an account's alias, address, plan and state, paths, host names, a session's directory, model and plugin version, an
 error's own words (stderr of the collector), and the title of anything labelled `security`.
 
 **The owner's answer from weside** is an entry of kind `answer`, the only thing from outside that takes
