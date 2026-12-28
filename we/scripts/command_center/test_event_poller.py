@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,7 @@ sys.path.insert(0, str(HERE.parent))
 import event_poller as ep  # noqa: E402
 import event_routes  # noqa: E402
 import event_sources as es  # noqa: E402
+import plugin_install  # noqa: E402
 import test_event_routes as ter  # noqa: E402  (its crew and project builder)
 
 SCRIPT = HERE / "event_poller.py"
@@ -406,6 +408,12 @@ OTHER = "0f3c9a1e-1111-4222-8333-000000000002"
 SIDS = {n: f"sid-{n}-0000" for n in ("samu", "kiska", "smoke", "foreign")}
 
 
+def own_time(monkeypatch, **replaced) -> None:
+    """The poller's own ``time``: the module is shared, and ``subprocess`` sleeps by it too."""
+    kept = {"time": time.time, "monotonic": time.monotonic, "sleep": time.sleep}
+    monkeypatch.setattr(ep, "time", types.SimpleNamespace(**{**kept, **replaced}))
+
+
 class Channel:
     """A crew with a circle, its poller and tails that beat; ``now`` is the machine's clock."""
 
@@ -550,6 +558,7 @@ def test_an_order_stands_beside_the_present_events(tmp_path, monkeypatch):
     row keeps a number of its own, and pending, delta and news never name the command."""
     ch = Channel(tmp_path, monkeypatch)
     ch.beat("samu")
+    (ch.folder / "state.json").write_text(json.dumps({"seq": 5}))
     ch.start([ter.release_pr(1)])
     found = ep.Round.run_all
 
@@ -569,9 +578,9 @@ def test_an_order_stands_beside_the_present_events(tmp_path, monkeypatch):
     ch.now += 1000
     ch.p.round()
     rows = ep.read_rows(ch.folder / "events.jsonl")
-    assert [(r["seq"], r["kind"]) for r in rows] == [(1, es.COMMAND), (2, "release_pr_blocked")]
+    assert [(r["seq"], r["kind"]) for r in rows] == [(6, es.COMMAND), (7, "release_pr_blocked")]
     state = json.loads((ch.folder / "state.json").read_text())
-    assert state["seq"] == 2 and state["pending"] == {} and not state.get("news")
+    assert state["seq"] == 7 and state["pending"] == {} and not state.get("news")
     assert {d["kind"] for d in ep.read_rows(ch.folder / "delta.jsonl")} == {"release_pr_blocked"}
 
 
@@ -614,7 +623,9 @@ def test_the_window_a_session_runs_in_now_gets_the_command(tmp_path, monkeypatch
 def test_the_loop_looks_at_orders_between_the_rounds(tmp_path, monkeypatch, circle, naps):
     """A round that failed sleeps five minutes: the orders do not wait for it. A crew without a
     circle sleeps as it always did."""
+    monkeypatch.setenv("HOME", str(tmp_path))  # else the plugin installed here would take over
     monkeypatch.setenv("WE_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     root = ter.project(tmp_path)
     if circle:
         (tmp_path / "state" / "crew").mkdir(parents=True)
@@ -630,8 +641,96 @@ def test_the_loop_looks_at_orders_between_the_rounds(tmp_path, monkeypatch, circ
         raise OSError
 
     with monkeypatch.context() as m:
-        m.setattr(ep.time, "sleep", nap)
+        own_time(m, sleep=nap)
         m.setattr(ep.Poller, "round", fails)
         m.setattr(ep.Poller, "orders", lambda _self: looks.append(1))
         assert ep.run_loop(root) == 0
     assert slept == naps and len(looks) == len(naps)
+
+
+# --- a newer version of the plugin -----------------------------------------------------------
+
+
+def install(tmp: Path, version: str, script: str | None, claims: str = "") -> Path:
+    """An installed plugin below ``tmp``'s home; ``script`` is its poller, None: it has none yet."""
+    place = tmp / "cache" / version
+    (place / ".claude-plugin").mkdir(parents=True)
+    (place / ".claude-plugin" / "plugin.json").write_text(json.dumps({"version": version}))
+    center = place / "scripts" / "command_center"
+    center.mkdir(parents=True)
+    if script is not None:
+        (center / "event_poller.py").write_text(script)
+    listed = tmp / ".claude" / "plugins" / "installed_plugins.json"
+    listed.parent.mkdir(parents=True)
+    entry = {"scope": "user", "version": claims or version, "installPath": str(place)}
+    listed.write_text(json.dumps({"plugins": {"we@acme": [entry]}}))
+    return place
+
+
+@pytest.mark.parametrize(
+    "version, claims, script, starts",
+    [
+        ("999.0.0", "", "raise SystemExit(1)", 1),  # its files are not all there
+        ("999.0.0", "", None, 0),
+        ("0.0.1", "", "pass", 0),
+        ("own", "", "pass", 0),
+        ("own", "999.0.0", "pass", 0),  # the list runs ahead of the files
+    ],
+)
+def test_the_poller_goes_on_without_a_newer_one_that_runs(
+    tmp_path, monkeypatch, version, claims, script, starts
+):
+    own = plugin_install.root_version(plugin_install.OWN_ROOT)
+    install(tmp_path, own if version == "own" else version, script, claims)
+    for name, value in env_for(tmp_path).items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    root = ter.project(tmp_path)
+    begun, real = [], ep.start_poller
+    monkeypatch.setattr(ep, "start_poller", lambda *a: begun.append(1) or real(*a))
+    clock = iter(range(0, 10**6, 1000))  # every look finds the next round due
+    own_time(monkeypatch, sleep=lambda _s: None, monotonic=lambda: next(clock))
+    assert ep.run_loop(root, rounds=3) == 0
+    beat = json.loads((ep.events_dir(root) / "heartbeat.json").read_text())
+    assert (beat["pid"], len(begun)) == (os.getpid(), starts)
+
+
+def test_an_older_poller_hands_over_to_the_installed_one(tmp_path):
+    """Two older pollers start at once: one newer poller is left, it goes on from the written state
+    and starts no further one."""
+    root, env = ter.project(tmp_path), env_for(tmp_path)
+    del env["CLAUDE_CONFIG_DIR"]
+    place = install(tmp_path, "999.0.0", None)
+    shutil.copytree(HERE.parent, place / "scripts", dirs_exist_ok=True)
+    shutil.copytree(HERE.parents[1] / "hooks", place / "hooks")
+    folder = ep.events_dir(root, env)
+    folder.mkdir(parents=True)
+    (folder / "state.json").write_text(json.dumps({"seq": 41}))
+    script = place / "scripts" / "command_center" / "event_poller.py"
+
+    def running() -> list[int]:
+        out = subprocess.run(
+            ["pgrep", "-f", f"event_poller.py run --root {root}"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return [int(pid) for pid in out.stdout.split()]
+
+    old = [
+        subprocess.Popen([sys.executable, str(SCRIPT), "run", "--root", str(root)], env=env)
+        for _ in range(2)
+    ]
+    try:
+        assert [p.wait(timeout=30) for p in old] == [0, 0]
+        assert wait_for((folder / "heartbeat.json").exists)
+        assert wait_for(lambda: len(running()) == 1)
+        (pid,) = running()
+        assert str(script) in Path(f"/proc/{pid}/cmdline").read_text()
+        assert json.loads((folder / "heartbeat.json").read_text())["pid"] == pid
+        assert json.loads((folder / "state.json").read_text())["seq"] == 41
+        log = (folder / "poller.log").read_text()
+        assert log.count(" start pid=") <= 3  # both old ones and the newer one, no further
+    finally:
+        for pid in running():
+            os.kill(pid, signal.SIGTERM)

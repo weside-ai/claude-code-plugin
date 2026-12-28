@@ -13,6 +13,13 @@ Lifecycle
     the poller never holds a session's inbox token. ``run`` takes the lock itself, so two
     ``ensure`` at once leave one poller. ``once`` runs one round under the same lock.
 
+    A running poller whose project has a strictly newer version of the plugin installed hands over
+    to that version's poller (``hand_over``): ``ensure`` leaves a running one alone, so an update
+    would never reach it, and just ending would stop every event line until a session starts. It
+    does so before a round, when its state is written: it frees the lock, starts the newer one the
+    way ``ensure`` does, and the lock leaves one of them. A version whose files are not all there
+    starts nothing or ends at once; then the running poller goes on.
+
 Orders (a crew with a circle only: ``orders/<object>.json`` below the events folder)
     The owner's command to chosen sessions, written by the crew's collector (tmp file, then rename,
     so none is read half): ``{command, …, sessions: [{session_id, earliest, latest}]}``, the times
@@ -104,6 +111,7 @@ sys.path.insert(0, str(HERE.parent))
 import crew as crew_mod  # noqa: E402
 import epic_owner  # noqa: E402
 import event_routes as routes_mod  # noqa: E402
+import plugin_install  # noqa: E402
 from event_sources import (  # noqa: E402
     _SESSION_ID,
     COMMAND,
@@ -122,10 +130,10 @@ NOTIFIER = HERE / "push_notify.py"
 LATENCY_BOUND_S = 300
 SELF_SKIP_KINDS = ("permission_prompt",)  # an event about a session never goes to that session
 PUSH_TIMEOUT_S = 60
+HAND_OVER_S = 5
 ORDERS_S = 30
 ORDER_LATE_S = 300
 CLOCK_SLACK_S = 5
-SCRIPT = Path("scripts") / "command_center" / "event_poller.py"
 _ORDER = re.compile(rf"({routes_mod.COMMAND_OBJECT.pattern})(\.taken)?\.json")
 _CIRCLE_DOCUMENT = re.compile(r"[1-9]\d*\.json")
 _PUSH_STATUS = re.compile(
@@ -831,8 +839,13 @@ def ensure(start: str | Path | None = None, env: dict | None = None) -> str:
     folder = events_dir(root, env)
     if lock_held(folder):
         return "events: poller runs"
-    proc = subprocess.Popen(
-        [sys.executable, str(Path(__file__).resolve()), "run", "--root", str(root)],
+    proc = start_poller(Path(__file__).resolve(), root, folder, env)
+    return f"events: poller {proc.pid} started"
+
+
+def start_poller(script: Path, root: Path, folder: Path, env: dict | None) -> subprocess.Popen:
+    return subprocess.Popen(
+        [sys.executable, str(script), "run", "--root", str(root)],
         cwd=str(folder),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
@@ -841,7 +854,30 @@ def ensure(start: str | Path | None = None, env: dict | None = None) -> str:
         close_fds=True,
         env=clean_env(env),
     )
-    return f"events: poller {proc.pid} started"
+
+
+def newer_poller(root: Path) -> Path | None:
+    """The script of the version installed for ``root`` when it is strictly newer than this one, by
+    the ``plugin.json`` beside each: a chain of hand-overs only climbs, so it ends."""
+    entry = plugin_install.install_for(root)
+    place = str((entry or {}).get("installPath") or "")
+    own = plugin_install.version_key(plugin_install.root_version(plugin_install.OWN_ROOT))
+    new = plugin_install.version_key(plugin_install.root_version(place)) if place else None
+    script = Path(place) / "scripts" / "command_center" / Path(__file__).name
+    return script if own and new and new > own and script.is_file() else None
+
+
+def hand_over(script: Path, root: Path, folder: Path, fd: int) -> int | None:
+    """Free the lock and start ``script``; None once another poller runs, else the lock again: the
+    newer one ended at once, so this one goes on."""
+    os.close(fd)
+    try:
+        start_poller(script, root, folder, None).wait(timeout=HAND_OVER_S)
+    except subprocess.TimeoutExpired:
+        return None  # it runs; a look at the lock here could take it from a slow start
+    except OSError:
+        pass
+    return take_lock(folder)
 
 
 def run_loop(root: Path, rounds: int | None = None) -> int:
@@ -853,12 +889,20 @@ def run_loop(root: Path, rounds: int | None = None) -> int:
     log = _log_to(folder)
     poller = Poller(root, folder, log=log)
     log(f"start pid={os.getpid()}")
-    n, again = 0, 0.0
+    n, again, failed = 0, 0.0, None
     while True:
         if not poller.config.is_file():
             log("stop: the project's config is gone")
             os.close(fd)  # frees the lock for the next ensure
             return 0
+        newer = newer_poller(poller.root)
+        if newer and newer != failed:
+            fd = hand_over(newer, poller.root, folder, fd)
+            if fd is None:
+                log(f"stop: handed over to {newer}")
+                return 0
+            log(f"goes on: {newer} ended at once")
+            failed = newer
         poller.orders()
         if time.monotonic() >= again:
             try:
