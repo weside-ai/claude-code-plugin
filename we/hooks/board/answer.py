@@ -101,19 +101,31 @@ def _one_line(text):
 
 
 NAME_CHARS = 60
+_UNSEEN = "\u115f\u1160\u3164\uffa0"  # letters by category that show nothing
 
 
 def companion_name(value):
     """A companion's name as it may stand in a line: one line, letters, digits, space, `-`, `.` and
     apostrophes, at most `NAME_CHARS`; else "". It is foreign text inside sentences of ours and in a
-    PR comment, so nothing that closes a bracket, ends a field, mentions or refers survives."""
+    PR comment, so nothing that closes a bracket, ends a field, mentions or refers survives. One
+    without a letter or digit to see is none."""
     if not isinstance(value, str):
         return ""
     kept = (
         c if c in " -.'\u2019" or unicodedata.category(c)[0] in "LMN" else " "
         for c in clean(value)
+        if c not in _UNSEEN
     )
-    return " ".join("".join(kept).split())[:NAME_CHARS].rstrip()
+    name = " ".join("".join(kept).split())[:NAME_CHARS].rstrip()
+    return name if any(unicodedata.category(c)[0] in "LN" for c in name) else ""
+
+
+def _comment_name(value):
+    """The name for the go comment, as code and without a number: a repo's CI reads skipped findings
+    anywhere in that comment, `#` or not, and GitHub links what it reads outside code."""
+    kept = "".join(c for c in companion_name(value) if unicodedata.category(c)[0] != "N")
+    name = companion_name(kept)
+    return f"`{name}`" if any(c.isalpha() for c in name) else ""
 
 
 def _free_time(answers, qid, ts):
@@ -353,7 +365,7 @@ def go_body(item, record):
     carried = record.get("answered_from") == "companion"
     said = "" if carried else (record.get("quote") or "").strip()
     said = said or "Go (Accept on the board)"
-    through = companion_name(record.get("through"))
+    through = _comment_name(record.get("through"))
     where = {
         "chat": f"in the chat of {record.get('session')}",
         "ticket": f"on {record.get('session')}",

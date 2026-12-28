@@ -484,7 +484,7 @@ the question stays open on the pane.
 one PR comment through `gh` (the session's GitHub identity), from every answer path (`answer.py`
 `post_go`). Its first line is exactly
 `<!-- board-go Q<n> head=<the question's 40-hex head sha> -->`, then the owner's answer quoted (the
-chat's `--quote` or the message from weside, else `Go (Accept on the board)`; words a companion passed on never go there, the fixed line stands in their place), the finding and the asking session's reason. A
+chat's `--quote` or the message from weside, else `Go (Accept on the board)`; words a companion passed on never go there, the fixed line stands in their place, and its name stands as code without its digits), the finding and the asking session's reason. A
 CI job counts that marker on the PR's current head as the skip; a question superseded by a new head
 never reaches it. The marker records the answer the board holds; it is no proof of who gave it, since
 any session with the same identity could post the line (the crew does not guard against its own

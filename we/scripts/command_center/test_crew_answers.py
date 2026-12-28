@@ -351,6 +351,8 @@ def carried(world, key, name, **more) -> Path:
         (" \n\x00 ", None),
         ("\ud800", None),
         (7, None),
+        ("\u3164\u115f\u034f\ufe0f", None),
+        ("A\u3164da", "Ada"),
     ],
     ids=[
         "plain",
@@ -364,6 +366,8 @@ def carried(world, key, name, **more) -> Path:
         "blank",
         "surrogate",
         "number",
+        "invisible",
+        "filler",
     ],
 )
 def test_the_companions_name_cannot_break_or_forge_a_line(world, name, want):
@@ -387,7 +391,7 @@ def test_only_a_companions_answer_carries_a_name(world):
     assert "through" not in world.answers()[0]
 
 
-@pytest.mark.parametrize(("name", "where"), [("Ada #2", ", through Ada 2"), ("", "")])
+@pytest.mark.parametrize(("name", "where"), [("Ada #2", ", through `Ada`"), ("", "")])
 def test_the_go_comment_of_a_carried_yes_holds_none_of_the_owners_words(world, name, where):
     """CI reads every `#n` in the comment, and the words were said in a chat, not there."""
     world.ask("Q8", "u8", head=ASKED, codex_finding="#3 a race", codex_reason="no", **MERGE)
@@ -406,3 +410,25 @@ def test_an_applied_answer_keeps_its_result_when_its_question_left_the_document(
     world.entries.with_name("5.json").write_text(json.dumps({"items": []}))
     world.turn()
     assert result(file) == ("applied", None) and len(world.answers()) == 1
+
+
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [
+        ("Codex findings 2 and 3", "`Codex findings and`"),
+        ("Ada GH-12 \u0662\u00b2\u2167", "`Ada GH-`"),
+        ("www.example.com", "`www.example.com`"),
+        ("9fceb02d0ae598e95dc970b74767f19372d61af8", "`fcebdaeedcbfdaf`"),
+        ("2 3", None),
+        ("12-3.4", None),
+    ],
+)
+def test_the_name_adds_no_number_or_link_to_the_go_comment(world, name, shown):
+    """CI reads skipped findings anywhere in the comment, with or without `#`; the answer line at the
+    machine keeps the name as it is."""
+    world.ask("Q8", "u8", head=ASKED, codex_finding="#1 a race", codex_reason="no", **MERGE)
+    carried(world, "u8", name)
+    world.turn()
+    [said] = [x for x in world.comments[-1].splitlines() if x.startswith("\u2014 ")]
+    assert said.endswith(f", in weside, through {shown}" if shown else ", in weside")
+    assert world.answers()[0]["through"] == name
