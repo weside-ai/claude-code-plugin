@@ -112,6 +112,11 @@ const GLYPH: Record<string, { glyph: string; color?: string; label: string }> = 
   'no-data': { glyph: ' ', label: 'no data' },
 }
 
+// A time nothing is known of (weside's strips alone carry such times) has a form of its own: an
+// empty cell says that nobody ran.
+export const GAP = { glyph: '?', color: 'inactive', label: 'no data' }
+export type Gap = { start: string; end: string }
+
 export const glyphOf = (kind: string) => GLYPH[kind] ?? (kind.startsWith('waiting:') ? GLYPH['waiting:<role>']! : GLYPH['no-data']!)
 
 export const LEGEND = Object.keys(GLYPH)
@@ -123,16 +128,21 @@ export type Lane = { who: string; cells: { glyph: string; color?: string }[] }
 
 // One lane per session over the last `hours` before `now`, `width` columns: each column takes the
 // kind that covers most of its slice (on a tie waiting:human wins, then blocked, a wait, working).
-export const lanes = (intervals: readonly Interval[], now: number, hours: number, width: number): Lane[] => {
+// Each of `gaps` stands in every lane; a `running` session has its lane also without an interval, and
+// gaps without any session stand in a lane named `-`.
+export const lanes = (intervals: readonly Interval[], now: number, hours: number, width: number, gaps: readonly Gap[] = [], running: readonly string[] = []): Lane[] => {
   const from = now - hours * 3_600_000
   const slice = (now - from) / width
   const rank = (k: string) => (k === 'waiting:human' ? 4 : k === 'blocked' ? 3 : k.startsWith('waiting:') ? 2 : k === 'working' ? 1 : 0)
-  const byWho = new Map<string, Interval[]>()
+  const inWindow = (iv: Gap) => Date.parse(iv.end) > from && Date.parse(iv.start) < now
+  const byWho = new Map<string, Interval[]>(running.map(who => [who, []]))
   for (const iv of intervals) {
     if (iv.kind.startsWith('holding:') || iv.kind.startsWith('stage:')) continue
-    if (Date.parse(iv.end) <= from || Date.parse(iv.start) >= now) continue
+    if (!inWindow(iv)) continue
     byWho.set(iv.who, [...(byWho.get(iv.who) ?? []), iv])
   }
+  if (!byWho.size && gaps.some(inWindow)) byWho.set('-', [])
+  const unknown = gaps.map(g => ({ who: '', kind: 'gap', ...g }))
   return [...byWho.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([who, ivs]) => ({
@@ -141,12 +151,12 @@ export const lanes = (intervals: readonly Interval[], now: number, hours: number
         const a = from + i * slice
         const b = a + slice
         const cover = new Map<string, number>()
-        for (const iv of ivs) {
+        for (const iv of [...ivs, ...unknown]) {
           const overlap = Math.min(b, Date.parse(iv.end)) - Math.max(a, Date.parse(iv.start))
           if (overlap > 0) cover.set(iv.kind, (cover.get(iv.kind) ?? 0) + overlap)
         }
         const best = [...cover.entries()].sort((x, y) => y[1] - x[1] || rank(y[0]) - rank(x[0]))[0]
-        const g = glyphOf(best ? best[0] : 'no-data')
+        const g = best?.[0] === 'gap' ? GAP : glyphOf(best ? best[0] : 'no-data')
         return { glyph: g.glyph, ...(g.color ? { color: g.color } : {}) }
       }),
     }))

@@ -8,7 +8,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { ZentraleDoc, ZentraleView } from '../../types'
 import { clip } from './board'
-import { LEGEND, lanes, sectionLines, wesideLines } from './zentrale'
+import { GAP, LEGEND, lanes, sectionLines, wesideLines } from './zentrale'
 import type { Interval } from './zentrale'
 
 type On = Parameters<Register>[0]
@@ -171,10 +171,11 @@ export const registerZentrale = (on: On) => {
     if (v.face === 'lanes') {
       const theirs = doc?.weside?.lanes
       const intervals = theirs ?? v.lanes?.intervals ?? []
-      const names = intervals.map(i => i.who)
+      const weside = theirs ? doc?.weside : undefined
+      const names = [...intervals.map(i => i.who), ...(weside?.running ?? [])]
       const nameWidth = Math.min(18, Math.max(4, ...names.map(n => n.length)))
       const cols = Math.max(10, width - nameWidth - 1)
-      const drawn = lanes(intervals, now, v.hours, cols)
+      const drawn = lanes(intervals, now, v.hours, cols, weside?.gaps, weside?.running)
       return (
         <Box flexDirection="column">
           {head}
@@ -197,6 +198,8 @@ export const registerZentrale = (on: On) => {
             )
           })}
           <Text dimColor>{clip(LEGEND, width)}</Text>
+          {drawn.some(l => l.cells.some(c => c.glyph === GAP.glyph)) && <Text dimColor>{clip(`${GAP.glyph} ${GAP.label}`, width)}</Text>}
+          {weside?.gaps_unknown && <Text color="warning">{clip(`⚠ ${weside.gaps_unknown}`, width)}</Text>}
           {buttons}
         </Box>
       )

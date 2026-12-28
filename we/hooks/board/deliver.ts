@@ -62,6 +62,8 @@ export type AnswerLine = {
   detail?: string
   // The id weside gave the answer (`via: weside`).
   entryId?: string
+  // The companion that passed the owner's words on, as `answer.py` cleaned its name.
+  through?: string
 }
 
 const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined)
@@ -98,6 +100,7 @@ export const answerLines = (text: string): AnswerLine[] => {
       ...(str(a.head) ? { head: str(a.head) } : {}),
       ...(str(a.detail) ? { detail: str(a.detail) } : {}),
       ...(str(a.entry_id) ? { entryId: str(a.entry_id) } : {}),
+      ...(str(a.through) ? { through: str(a.through) } : {}),
     })
   }
   return out
@@ -287,7 +290,7 @@ const quoteOf = (line: AnswerLine) =>
 const WRITTEN = { chat: 'in the chat of', ticket: 'on' } as Record<string, string>
 export const writerNote = (line: AnswerLine) =>
   line.via === 'weside'
-    ? ` (answered in weside${line.entryId ? `, entry ${line.entryId}` : ''})`
+    ? ` (answered in weside${line.through ? `, through ${line.through}` : ''}${line.entryId ? `, entry ${line.entryId}` : ''})`
     : (line.answer === 'pr_merged' || line.answer === 'pr_closed') && !line.detail
     ? ' (closed by board.py close-merged)'
     : line.answer === 'rebuild'

@@ -14,7 +14,8 @@ reads from a ticket, and the machine's side of weside. Its order, and why:
 4. A change request already merged closes the question as done (`pr_merged`, `detail:
    already_merged`): nothing to arm, nothing to ask again. One with another head than the question's
    takes no yes: the line is `stale_head`, which closes nothing and tells the asker to ask again.
-5. Control characters, escape sequences and invisible characters leave the owner's words.
+5. Control characters, escape sequences and invisible characters leave the owner's words. Where a
+   companion passed them on (`answered_from: companion`), the line also holds its name (`through`).
 6. One line, O_APPEND, in one write. It is effect and record at once, so there is no gap between.
 
 The comparison in 4 is seconds old when the line is written, up to the wait for the lock, and the
@@ -29,7 +30,7 @@ and holds an answer from weside back (`head_unread`): its caller tries again.
 An Accept on a one-way `merge-go` question that carries a skipped Codex finding (`ask
 --codex-finding`) also posts one PR comment through `gh` (`post_go`): first line exactly
 `<!-- board-go Q<n> head=<the question's 40-hex head> -->`, then the human's
-answer quoted, the finding (a `#a-#b` range spelled out, `expand_ranges`) and the asking session's reason. A CI job counts that marker on the
+answer quoted (a fixed line instead of words a companion passed on: they were said in a chat), the finding (a `#a-#b` range spelled out, `expand_ranges`) and the asking session's reason. A CI job counts that marker on the
 PR's current head as the skip. Each post leaves one `go-comment` line in <stem>-questions.jsonl;
 a question with a posted comment is not posted again, and the same Accept once more retries one
 that failed.
@@ -46,6 +47,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -75,6 +77,8 @@ MORE = (
     "detail",
     "entry_id",
     "answered_at",
+    "answered_from",
+    "through",
 )
 _CONTROL = re.compile(
     r"(?:\x1b\]|\x9d)[^\x07\x1b\x9c\n]*(?:\x07|\x1b\\|\x9c)"  # OSC with its payload; one that never
@@ -94,6 +98,34 @@ def clean(text):
 
 def _one_line(text):
     return " ".join(clean(text).split())
+
+
+NAME_CHARS = 60
+_UNSEEN = "\u115f\u1160\u3164\uffa0"  # letters by category that show nothing
+
+
+def companion_name(value):
+    """A companion's name as it may stand in a line: one line, letters, digits, space, `-`, `.` and
+    apostrophes, at most `NAME_CHARS`; else "". It is foreign text inside sentences of ours and in a
+    PR comment, so nothing that closes a bracket, ends a field, mentions or refers survives. One
+    without a letter or digit to see is none."""
+    if not isinstance(value, str):
+        return ""
+    kept = (
+        c if c in " -.'\u2019" or unicodedata.category(c)[0] in "LMN" else " "
+        for c in clean(value)
+        if c not in _UNSEEN
+    )
+    name = " ".join("".join(kept).split())[:NAME_CHARS].rstrip()
+    return name if any(unicodedata.category(c)[0] in "LN" for c in name) else ""
+
+
+def _comment_name(value):
+    """The name for the go comment, as code and without a number: a repo's CI reads skipped findings
+    anywhere in that comment, `#` or not, and GitHub links what it reads outside code."""
+    kept = "".join(c for c in companion_name(value) if unicodedata.category(c)[0] != "N")
+    name = companion_name(kept)
+    return f"`{name}`" if any(c.isalpha() for c in name) else ""
 
 
 def _free_time(answers, qid, ts):
@@ -234,6 +266,8 @@ def apply(
     answered_at=None,
     run=None,
     now=None,
+    answered_from=None,
+    through=None,
 ):
     """One answer of the owner on the board of `state` (`board.py` `StateDir`), in the order of the
     module docstring. Returns `outcome`, with the `line` it wrote and `go` (`post_go`) where it did:
@@ -268,6 +302,9 @@ def apply(
                     return {"outcome": "head_unread"}
                 more = {"quote": quote, "via": via, "entry_id": entry_id}
                 more["answered_at"] = answered_at
+                more["answered_from"] = answered_from
+                name = companion_name(through) if answered_from == "companion" else ""
+                more["through"] = name
                 kind = answer
                 if about:
                     more["pr"], asked = about, item.get("head")
@@ -325,11 +362,14 @@ def expand_ranges(text):
 def go_body(item, record):
     """The comment that carries the human's yes on a one-way PR as the skip of its Codex finding."""
     qid = item["id"]
-    said = (record.get("quote") or "").strip() or "Go (Accept on the board)"
+    carried = record.get("answered_from") == "companion"
+    said = "" if carried else (record.get("quote") or "").strip()
+    said = said or "Go (Accept on the board)"
+    through = _comment_name(record.get("through"))
     where = {
         "chat": f"in the chat of {record.get('session')}",
         "ticket": f"on {record.get('session')}",
-        "weside": "in weside",
+        "weside": f"in weside, through {through}" if through else "in weside",
     }.get(record.get("via"), f"on the board pane in {record.get('session') or 'a session'}")
     when = record.get("answered_at") or record.get("ts")
     quoted = "\n".join(f"> {line}" for line in said.splitlines())

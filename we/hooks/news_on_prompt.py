@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""UserPromptSubmit hook: the wake's counter — a pending note once, and a stale poller named.
+"""UserPromptSubmit hook: the wake's counter — a pending note once, and a stale poller named — and
+two quiet lines about the companion's weside side.
 
-Two lines it may add as context, nothing else, and no network call:
+Four lines it may add as context, nothing else, and no network call:
 
 - A pending note the wake poller wrote for this session's inbox socket
   (``<news dir>/pending-<socket basename>.json``) after a delivery the socket did not take: the
@@ -13,6 +14,14 @@ Two lines it may add as context, nothing else, and no network call:
   when the companion's ``last_ok`` (or, before the first success,
   the poller's ``started``) is older than three poll intervals (180 s),
   ``weside: wake stale since N min (last error: <class>)``.
+- For the same session, at most once an hour: how many messages others wrote in the companion's DM
+  since it was last told or started, and when the newest came; no sender and no content. The
+  poller keeps the count in the companion's cursor file; naming it moves the mark.
+- For a session bound to a member of a crew: its state text has gone stale, once
+  (``scripts/member_state.py``, which counts the inputs here).
+
+The last two stand each in a guard of their own (``_guarded``): what fails there costs neither the
+lines before nor the prompt.
 
 What it cannot see: a line the socket accepted and never injected (held), and a wake the session
 received but did not read. The docs call it the counter "hook delivered n times" until a forced
@@ -23,10 +32,12 @@ delivery failure against a real session proved it a fallback. Contract:
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import os
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
@@ -40,6 +51,7 @@ STALE_AFTER_S = 3 * wake_poller.INTERVAL_S
 
 # A prompt never waits long on the cursor lock: past it the hook adds nothing (wake_poller.LockTimeout).
 HOOK_LOCK_WAIT_S = 2.0
+DM_LOCK_WAIT_S = 0.2  # the count can wait for the next prompt
 
 
 def claim_pending(socket_path: str) -> dict | None:
@@ -85,13 +97,19 @@ def pending_line(socket_path: str, now: float) -> str | None:
     return line
 
 
-def stale_line(hook_input: dict, environ: dict, now: float) -> str | None:
+def pinned_companion(hook_input: dict, environ: dict) -> str | None:
+    """The companion of a session bound to its pin, the only kind a poller serves."""
     pin = environ.get("WESIDE_COMPANION", "").strip()
+    bound = read_binding(hook_input.get("session_id", "")) if pin else None
+    return bound if bound and bound.lower() == pin.lower() else None
+
+
+def stale_line(hook_input: dict, environ: dict, now: float) -> str | None:
     sock = environ.get("CLAUDE_CODE_MESSAGING_SOCKET", "")
-    if not pin or not sock or not wake_poller.poller_lock_path(sock).exists():
+    if not sock or not wake_poller.poller_lock_path(sock).exists():
         return None
-    bound = read_binding(hook_input.get("session_id", ""))
-    if not bound or bound.lower() != pin.lower():
+    bound = pinned_companion(hook_input, environ)
+    if bound is None:
         return None
     if not wake_poller.state_path(bound).exists():
         return None
@@ -106,6 +124,43 @@ def stale_line(hook_input: dict, environ: dict, now: float) -> str | None:
     )
 
 
+def dm_line(hook_input: dict, environ: dict, now: float) -> str | None:
+    bound = pinned_companion(hook_input, environ)
+    if bound is None or wake_poller.take_dm(wake_poller.read_state(bound), now) is None:
+        return None
+    with wake_poller.locked_state(bound, wait_s=DM_LOCK_WAIT_S) as state:
+        dm = wake_poller.take_dm(state, now)
+    if dm is None:
+        return None
+    import crew  # noqa: PLC0415  (inside the guard)
+    import member_state  # noqa: PLC0415
+
+    with contextlib.redirect_stderr(io.StringIO()):
+        zone = crew.time_zone(hook_input.get("cwd"), environ)
+    newest = datetime.fromtimestamp(wake_poller.parse_iso(dm["newest"]), timezone.utc)
+    at = member_state.clock(newest, datetime.fromtimestamp(now, timezone.utc), zone)
+    count = f"{'more than ' if dm['at_cap'] else ''}{dm['count']}"
+    noun = "message" if count == "1" else "messages"
+    return f"weside: {count} new {noun} in your DM, newest {at}"
+
+
+def state_line(hook_input: dict, environ: dict, now: float) -> str | None:
+    session = hook_input.get("session_id", "")
+    if read_binding(session) is None:
+        return None  # most sessions: nothing more is loaded for them
+    import member_state  # noqa: PLC0415  (inside the guard)
+
+    cwd = hook_input.get("cwd") or os.getcwd()
+    return member_state.on_prompt(cwd, session, datetime.fromtimestamp(now, timezone.utc), environ)
+
+
+def _guarded(line, *args) -> str | None:
+    try:
+        return line(*args)
+    except Exception:
+        return None
+
+
 def output(hook_input: dict, environ: dict | None = None, now: float | None = None) -> dict | None:
     env = os.environ if environ is None else environ
     now = time.time() if now is None else now
@@ -118,6 +173,7 @@ def output(hook_input: dict, environ: dict | None = None, now: float | None = No
     stale = stale_line(hook_input, env, now)
     if stale:
         lines.append(stale)
+    lines += filter(None, (_guarded(f, hook_input, env, now) for f in (dm_line, state_line)))
     if not lines:
         return None
     return {

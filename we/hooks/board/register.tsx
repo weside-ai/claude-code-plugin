@@ -975,7 +975,7 @@ export const registerBoard = (on: On, options: PluginOptions) => {
             ]
         : []
       const answered = last
-        ? `✓ ${q.kind === 'task' && last.answer === 'accept' ? 'taken' : ANSWER[last.answer].label} ${last.ts.slice(11, 16)} UTC${last.session ? ` (${last.session})` : ''}`
+        ? `✓ ${q.kind === 'task' && last.answer === 'accept' ? 'taken' : ANSWER[last.answer].label} ${last.ts.slice(11, 16)} UTC${last.through ? ` (in weside, through ${last.through})` : last.session ? ` (${last.session})` : ''}`
         : undefined
       // Buttons and the last answer share a row while they fit; the answer moves under them when not.
       const row = [...buttons.map(b => ({ ...b, width: b.label.length + 4 })), ...(answered ? [{ key: 'answered', label: answered, width: answered.length }] : [])]

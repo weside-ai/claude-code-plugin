@@ -11,11 +11,12 @@ means. Whether the answer takes effect is `hooks/board/answer.py` `apply`'s, as 
   entry ends as `refused` with a `detail` and changes nothing. An unknown name could carry a condition this
   version does not see. The log names the field or the kind, never a content.
 - **Not ours, not touched.** An entry under another `document_id` (the board moved), one in `stopped/`
-  and one whose file names no machine get no result: the carrier decides about them.
+  and one whose file names no machine get no result: the carrier decides about them. A file nested too
+  deeply to be read is `refused` although nobody can tell whose it is.
 - **The question is found by its key**, computed over the question log, never by its number: numbers
   start again with an empty state directory. Only a question the document of the entry's own circle
   holds counts: a mistake in weside must not carry an answer into another circle, or to a question
-  that never left the machine.
+  that never left the machine. An entry already in the answer log is not asked again.
 - **At least once in, once applied.** The answer line is effect and record in one, and it holds the
   entry's id: an entry seen again, after a crash between line and result too, gives its first
   result. A result is written only while its entry is there.
@@ -241,11 +242,16 @@ class Applier:
             self.lay(file, "refused", exc.detail)
             return
         target = asked["target"]["key"]
-        qid, key = find_question(state, target) if in_circle(file, target) else (None, None)
+        done = next((a for a in state.answers() if a.get("entry_id") == file.stem), None)
+        if done:  # it took effect: its first result, whatever the document holds by now
+            qid, key = done["id"], None
+        else:
+            qid, key = find_question(state, target) if in_circle(file, target) else (None, None)
         if qid is None:
             self.log(f"entry {file.stem}: refused, its question is not known here")
             self.lay(file, *RESULTS["unknown"])
             return
+        author = asked.get("author")
         got = answerlib.apply(
             state,
             qid,
@@ -257,6 +263,8 @@ class Applier:
             entry_id=file.stem,
             answered_at=cd.stamp(asked["created_at"]),
             run=self.gh,
+            answered_from=asked["answered_from"],
+            through=author.get("through") if isinstance(author, dict) else None,
         )
         if got["outcome"] not in RESULTS:
             self.log(f"entry {file.stem}: {qid} waits, the head of its change request is not read")

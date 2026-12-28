@@ -13,6 +13,7 @@ session (or a consultation) starts nothing either. Otherwise:
 2. ``event_tail.spawn``: this session's tail, only for a crew member's session (its pin) or a
    master without a companion (``WE_ROLE=master``: it receives its epic's lines), never a worker; the tail gets the session's inbox socket and token in its environment, never in argv or
    a file, and ``CLAUDE_CODE_SESSION_ID`` from the hook input (it reads the session's board line).
+   A running tail keeps its process over ``/clear``; ``event_tail.hand_over`` gives it the new id.
 
 Prints nothing on success: the lines arrive later through the inbox. Fails open: any failure is
 one stderr line ``events_on_start: skipped (<class>: <message>)`` and exit 0.
@@ -51,6 +52,7 @@ def start(hook_input: dict, environ: dict) -> list[str]:
     env = dict(environ)
     if hook_input.get("session_id"):
         env["CLAUDE_CODE_SESSION_ID"] = str(hook_input["session_id"])
+        event_tail.hand_over(root, env, hook_input.get("source"))
     said.append(event_tail.spawn(root, env))
     return said
 

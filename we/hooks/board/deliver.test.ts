@@ -862,6 +862,14 @@ test('an owner who is the asker or the writer gets no second copy', async ($, on
   expect(h.sent.map(s => s.to)).toEqual(['asker'])
 })
 
+test('an answer a companion passed on names it where the answer was written', async () => {
+  const line = { id: 'Q4', answer: 'accept', ts: '2026-11-03T16:00:00.000Z', session: null, via: 'weside', entryId: 'e-9' }
+  expect(writerNote({ ...line, through: 'Ada' })).toBe(' (answered in weside, through Ada, entry e-9)')
+  expect(writerNote(line)).toBe(' (answered in weside, entry e-9)')
+  const [read] = answerLines(JSON.stringify({ ...line, through: 'Ada' }))
+  expect(read!.through).toBe('Ada')
+})
+
 test('a reply read from a ticket names the ticket as where it was written', async () => {
   const line = { id: 'Q4', answer: 'accept', ts: '2026-11-03T16:00:00.000Z', session: 'ticket PROJ-12 (bob)' }
   expect(writerNote({ ...line, via: 'ticket' })).toBe(' (answered on ticket PROJ-12 (bob))')

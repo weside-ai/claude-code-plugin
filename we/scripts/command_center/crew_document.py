@@ -55,6 +55,10 @@ command centre's one reader left in its cache (`zentrale.load_slow`).
 A file that cannot be read is an error naming it, never a reason for a new id: weside would refuse
 the new one until someone moves the board.
 
+**The brief** (`crew_brief.py`) is the one file whose own sentences leave: the one the crew file
+names, into the circle of the repo that holds the crew file. While it cannot be read, no line of it
+is in the document, not the last one either.
+
 The plugin starts no collector: a launcher of the operator's own does, and starts it again after the
 loop ended by itself (exit 0) because the installed plugin changed. While none runs, `/we:setup` asks
 for no circle and nothing leaves the machine.
@@ -85,6 +89,7 @@ import board as boardlib  # noqa: E402
 import ci_source  # noqa: E402
 import ci_state  # noqa: E402
 import crew as crew_mod  # noqa: E402
+import crew_brief  # noqa: E402
 import crew_circle  # noqa: E402
 import crew_view  # noqa: E402
 import flow_intervals as fi  # noqa: E402
@@ -104,6 +109,7 @@ from redaction import redact  # noqa: E402
 
 SCHEMA_VERSION = 1
 FACTS = {
+    "brief": ("topic", "member", "line_no", "written_from"),
     "session": (
         "name",
         "role",
@@ -164,6 +170,7 @@ FACTS = {
     ),
 }
 TEXT = {
+    "brief": ("line",),
     "session": ("doing",),
     "member_state": ("state_text",),
     "work_item": ("title", "wakes_on"),
@@ -374,7 +381,11 @@ def _item(kind: str, key: str, source: str, facts: dict, text: dict, at=None) ->
         "key": item_key(str(key)),
         "source": source,
         "written_at": at,
-        "facts": {f: _clean(facts.get(f), FACT_CHARS) for f in FACTS[kind]},
+        # a line's number is the one fact weside takes as a number
+        "facts": {
+            f: facts.get(f) if f == "line_no" else _clean(facts.get(f), FACT_CHARS)
+            for f in FACTS[kind]
+        },
         "text": {f: _clean(text.get(f), CUT.get(f, TEXT_CHARS)) for f in TEXT[kind]},
     }
 
@@ -392,6 +403,8 @@ def _dated(item: dict, prior: dict | None, now: str) -> dict:
     """`item` with the time its value last changed: kept while the value stands; for a new value the
     source's own time where that lies after the last one, else now."""
     own = item["written_at"]
+    if item["kind"] == "brief":
+        return item  # the day the line was written, whenever it is sent
     if item["kind"] == "member_state":
         return {**item, "written_at": own or now}  # written again in the same words is a new time
     if prior is None:
@@ -611,6 +624,7 @@ class Run:
         self.roots: list = []
         self.session_gap = None
         self.load = None
+        self.brief_gap = None
         self.repo_circle: dict = {}
         self.doubted: set = set()  # the circles of repos that cannot be placed right now
         # session id or name → every circle a session of it is in (None: none, UNKNOWN: not told)
@@ -699,6 +713,7 @@ class Run:
         self.every("board", board_gap)
         self.every("sessions", session_gap)
         self.every("member_states", self.read_member_states())
+        self.read_brief()
         if not board_gap:
             self.read_questions()
             self.read_open_ends()
@@ -1146,6 +1161,25 @@ class Run:
 
     # members, questions, open ends
 
+    def read_brief(self) -> None:
+        """The crew's brief, a source of its own where the crew file names one."""
+        if self.home is None or crew_brief.named(self.crew) is None:
+            return
+        try:
+            rows, warnings = crew_brief.read(self.crew_path, self.crew, self.until.date())
+        except crew_brief.UnreadError as exc:
+            self.log(f"brief: {exc}")
+            self.brief_gap = exc.gap
+            self.source(self.home, "brief", None, exc.gap)
+            return
+        for warning in warnings:
+            self.log(f"brief: {warning}")
+        self.source(self.home, "brief", self.now, None)
+        for row in rows:
+            key = f"{row['topic']}:{row['member'] or 'all'}:{row['line_no']}"
+            at = f"{row['date']}T00:00:00Z"
+            self.add(self.home, _item("brief", key, "brief", row, row, at))
+
     def read_member_states(self) -> str | None:
         folder = crew_mod.state_dir(self.crew_path, self.crew) / "member-state"
         if not folder.is_dir():
@@ -1398,6 +1432,8 @@ class Run:
             kept = source is not None and (
                 not source["read"] or (no_board and item["kind"] == "open_end")
             )
+            if item["kind"] == "brief" and self.brief_gap:
+                continue  # no line of a brief that cannot be read
             if key not in fresh and kept:
                 fresh[key] = _again(item)
         decided: dict = {}

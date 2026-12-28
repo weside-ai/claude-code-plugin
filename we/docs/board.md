@@ -199,7 +199,9 @@ older than 5 min starts one refresh in the background. Below it come the story l
 session works on, when the session names a key. The board's **Zentrale** button opens the
 command centre in six sections: **With the owner**, **Red**, **Waiting**, **Working**, **CI** and
 **Accounts**. In a repo that names a weside circle its head says whether rows and lanes come from
-weside or from this machine, and why (§ The crew in weside; `weside_view.py`). It renders
+weside or from this machine, and why (§ The crew in weside; `weside_view.py`). weside's strips also show the times nothing is known of, as `?`, where an empty cell says that nobody
+ran; an ongoing one is judged from the crew document and the carrier's `read_at`, not from the board's
+`heard_at` in the file, which is as old as its last new log row. It renders
 `scripts/command_center/zentrale.py --json`; that script's docstring owns
 what each section holds, its sources, thresholds and `schema_version`, and `open_ends.py` owns the
 row contract. **Swimlanes** draws `scripts/flow_intervals.py --json` as one lane per session (keys
@@ -327,6 +329,7 @@ and its status, the read before any session repeats it or writes the same answer
 | `via`, `quote` | only on a line `board.py answer` wrote (`chat`, and the owner's own words when given), `board.py signals` read from a ticket (`ticket`, and the reply; § Several humans) or weside sent (`weside`, and the message) |
 | `pr` | also on every Accept of a `merge-go`: the PR it lets go |
 | `head`, `head_now` | on an Accept of a `merge-go` the head the question was asked for, the one the yes approves; on `stale_head` also the PR's head then |
+| `answered_from`, `through` | on a line from weside: the entry's `answered_from`, and for `companion` its name: one line, letters, digits, space, `-`, `.` and apostrophes, at most 60 characters; left out when nothing remains. `board.py show` prints both |
 | `entry_id`, `answered_at` | on a line from weside: the answer's id there, by which a repeat is found, and when it was given; `ts` is when it took effect here |
 
 The file only grows (`answer.py` and `board.py` append with `O_APPEND`, nothing rewrites it);
@@ -381,7 +384,7 @@ failed (`owner` copies aside); the event poller pushes that once per outage (`de
 
 | Recipient (`role`) | When | Carrier | Delivered when |
 |---|---|---|---|
-| `coordinator` (the orchestrator) | always, unless the line came from its own chat (`via: chat`, `session` = the orchestrator) or goes to its asker directly (`answer_to: asker`; a Follow-up still names whom to talk to) | a prompt as if typed: `<id>: proposal accepted` (an Accept on a one-way `merge-go` with its PR, **Go**: ``<id>: the owner's go on <pr_url> — the asking session arms that PR with `arm_pr.sh`; `board.py show <id>` keeps the go``; **Taken** on a task: `<id>: taken — the owner does this task; do not do it yourself`), `<id>: proposal denied`, `<id>: follow-up. Complete the question with what it lacks (options, consequences, recommendation) and offer to talk it over.` or `<id>: please check whether this question is still current and correctly worded (goal still active? needs an update?)`, then where it was written (`(answered from the board pane in <session>)`, `(answered in the chat of <session>)` `(answered on ticket <KEY> (<human>))` or `(answered in weside, entry <id>)` after a space: transparency, no check), then on lines of their own the question (`The question: "<ask>"`), its recommendation (`The recommendation accepted: "…"`, `denied` on a Deny) the owner's words when the line has a `quote`, on an Accept of a `merge-go` the approved head in full with the request to compare it before arming, and on any other answer from weside that an entry id seen before is a repetition | the session stored the prompt as a user row |
+| `coordinator` (the orchestrator) | always, unless the line came from its own chat (`via: chat`, `session` = the orchestrator) or goes to its asker directly (`answer_to: asker`; a Follow-up still names whom to talk to) | a prompt as if typed: `<id>: proposal accepted` (an Accept on a one-way `merge-go` with its PR, **Go**: ``<id>: the owner's go on <pr_url> — the asking session arms that PR with `arm_pr.sh`; `board.py show <id>` keeps the go``; **Taken** on a task: `<id>: taken — the owner does this task; do not do it yourself`), `<id>: proposal denied`, `<id>: follow-up. Complete the question with what it lacks (options, consequences, recommendation) and offer to talk it over.` or `<id>: please check whether this question is still current and correctly worded (goal still active? needs an update?)`, then where it was written (`(answered from the board pane in <session>)`, `(answered in the chat of <session>)` `(answered on ticket <KEY> (<human>))` or `(answered in weside, entry <id>)` (`in weside, through <name>, entry <id>` when a companion passed it on) after a space: transparency, no check), then on lines of their own the question (`The question: "<ask>"`), its recommendation (`The recommendation accepted: "…"`, `denied` on a Deny) the owner's words when the line has a `quote`, on an Accept of a `merge-go` the approved head in full with the request to compare it before arming, and on any other answer from weside that an entry id seen before is a repetition | the session stored the prompt as a user row |
 | `asker` (`owner_queue[].session`; the live name of its `asker_id` when a live session has that id) | unless the line was written in the asker's own session, or the asker is the coordinator (its `coordinator` prompt carries the answer, and its delivered row lets `prune` drop the question); a question no longer on the board has none | a message to that session: the same text, for **Update** `check whether <id> is still current and well worded; re-ask it with a new id or withdraw it` | the engine queued it there |
 | `owner` (`owner_queue[].owner`) | unless it is the coordinator, the asker or the session that wrote the line | a message to that session: the coordinator's text plus `(copy for the owner of this subject)`; a refusal is a ledger row only, no routing line | the engine queued it there |
 | `starter` (`owner_queue[].starter`) | only on a question with `answer_to: asker`, once the asker refused or was not reached | a message to the asker's starter: the asker's text plus `(for <asker>, which did not take it: carry it on or act on it)` | the engine queued it there |
@@ -481,7 +484,7 @@ the question stays open on the pane.
 one PR comment through `gh` (the session's GitHub identity), from every answer path (`answer.py`
 `post_go`). Its first line is exactly
 `<!-- board-go Q<n> head=<the question's 40-hex head sha> -->`, then the owner's answer quoted (the
-chat's `--quote` or the message from weside, else `Go (Accept on the board)`), the finding and the asking session's reason. A
+chat's `--quote` or the message from weside, else `Go (Accept on the board)`; words a companion passed on never go there, the fixed line stands in their place, and its name stands as code without its digits), the finding and the asking session's reason. A
 CI job counts that marker on the PR's current head as the skip; a question superseded by a new head
 never reaches it. The marker records the answer the board holds; it is no proof of who gave it, since
 any session with the same identity could post the line (the crew does not guard against its own
@@ -605,6 +608,14 @@ is the coordinator's: one line `{type: "correction", ts, session, kind, by}` in 
 (`scripts/flow_log.py` owns its path `<flow.log_dir>/sampler-<day>.jsonl` and its line schema).
 `kind` is one lower-case token; another role, another kind or an unset `flow.log_dir` is refused and
 nothing is written.
+
+### The state text
+
+A crew member's session keeps one short text for the same companion in weside: `board.py state-text`
+stores it or prints its form, and the session hears when it has gone stale. The parts, the limits,
+who may write, what makes it stale and the files: `scripts/member_state.py`. It leaves the machine
+only through the collector (§ The crew in weside). A second crew on one machine needs a `state_dir` of
+its own, else a member of the same name can be told the other crew's question number.
 
 ### Pruning
 
@@ -1112,7 +1123,7 @@ never sees half of one.
   (`failed`, `stale`, `missing` or null). The items of a source with `read: false` stand there as last
   read. A source with `read: true` and no items has none any more.
 - `items`: `kind`, `key`, `source`, `written_at` (when the value last changed), `facts`, `text`. The
-  kinds are `session`, `member_state`, `work_item`, `change_request`, `open_end`, `question`; their
+  kinds are `session`, `member_state`, `work_item`, `change_request`, `open_end`, `question`, `brief`; their
   fields are `FACTS` and `TEXT` in `crew_document.py`, every one there, null where not known.
 - A question's `key` is the `uid` of its `posted` line in `board-questions.jsonl`; for a question from
   before the log had one, a hash of its number and time (`crew_document.py` `question_key`). Who
@@ -1145,8 +1156,26 @@ ratio is null then. An account held out of use whose reading is over an hour old
 crew file that cannot be read keeps the last load, both sources `failed`. A number no reading has is
 null (`RATIO_MAX` and its neighbours in `crew_document.py`), and at most 50 accounts with 4 windows each go out.
 
-What stays on the machine: an account's alias, address, plan and state, paths, host names, a session's directory, model and plugin version, an
-error's own words (stderr of the collector), and the title of anything labelled `security`.
+What stays on the machine: an account's alias, address, plan and state, paths, host names, a session's
+directory, model and plugin version, an error's own words (stderr of the collector), and the title of
+anything labelled `security`. The one path that leaves is what a line of the brief names as its source (`written_from`).
+
+**The brief** is the kind `brief`, from the source `brief`, only where the crew file names a file in
+`files.brief`: facts `topic` (`roles`, `decides`, `question_path`, `order`), `member` (null: for
+all), `line_no`, `written_from`; text `line`; `written_at` is the day the line was written. It goes
+into the document of the crew file's circle alone. The file lies inside the repo that holds the crew
+file, at most 32 KiB, one line a sentence under `## decides`, `## question_path` or `## order`:
+
+```
+- <member>: <sentence> (<source>, <YYYY-MM-DD>)
+```
+
+Without `<member>:` the line is for all; a sentence for all does not start with `word:`, which reads as a
+member. A line without source or date, under another heading or for
+no member stays on the machine. The `roles` lines come from the crew file, dated by its last commit.
+A file that cannot be read is the gap `missing` or `failed` with no line of it in the document.
+`scripts/command_center/crew_brief.py` prints what is wrong or old: a line older than seven days, or
+one whose source, a file of the repo, was committed after it.
 
 **The owner's answer from weside** is an entry of kind `answer`, the only thing from outside that takes
 effect here. The collector's loop looks every two seconds and applies it as a click on the board (§ Where
@@ -1160,7 +1189,7 @@ names and no other:
 | `answer` | `accept`, `deny`, `followup` or `update` |
 | `text` | the owner's message, at most 4,000 characters, or null |
 | `answered_from`, `client_answer_id` | `app`, `cli` or `companion` (the owner told a companion in weside, which passed the words on), all of the same effect; weside's own string |
-| `author` | `{"role": "creator"}`; not read |
+| `author` | `{"role": "creator"}`, and with `answered_from: companion` the companion's name as `through`; only that name is read |
 | `expires_at` | null: an answer counts a day late too; any other value refuses the entry |
 | `document_id`, `moved_at` | from the carrier; an entry under another `document_id` is left alone |
 

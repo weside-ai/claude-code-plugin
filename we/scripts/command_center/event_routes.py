@@ -59,6 +59,11 @@ by a host command its owner configured. A ``main_red`` addressed to ``epic_maste
 receiving sessions (``· owner <session>``, board names validated as tokens) or ``· owner delta:
 coordinator · <epic>``; a dispatched run's line ends ``· by <token>`` when the poller read the
 requester from the run's title (``requested_by``).
+
+A command's line (``command_line``) is fixed text per command and says in each that a command is
+never an approval: sessions often wait for exactly the owner's yes. ``crew_command`` takes no route
+(``validate`` refuses one): it is addressed by session, and a poller or tail that does not know the
+kind would refuse the whole block.
 """
 
 from __future__ import annotations
@@ -73,11 +78,13 @@ from event_sources import (
     _KEY,
     _NODE_ID,
     _SESSION_NAME,
+    COMMAND,
     DAMAGE_KINDS,
     GH,
     KINDS,
     PROD_TAG,
     SESSIONS_INTERVAL_S,
+    epoch,
     repo_ok,
     run_url,
     session_label,
@@ -183,7 +190,7 @@ def validate(block: Any, crew: dict[str, Any] | None) -> dict[str, Any]:  # noqa
     known = crew_targets(crew) | {EPIC_MASTER}
     _validate_owner_sources(sources)
     for kind, route in routes.items():
-        if kind not in KINDS:
+        if kind not in KINDS or kind == COMMAND:
             raise EventsError(f"events: unknown event '{kind}'")
         if not isinstance(route, dict):
             raise EventsError(f"events: route '{kind}' must be an object")
@@ -400,6 +407,43 @@ def _int(value: Any) -> int:
 
 def _repo(value: Any) -> str:
     return value if repo_ok(value) else "?"
+
+
+COMMAND_OBJECT = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+
+
+def command_line(row: dict[str, Any]) -> str | None:
+    """The line of a command to one session; None when the row is none of the known commands or
+    lacks what its text names. ``fields``: ``command``, and ``until`` for ``maintenance``."""
+    entry, f = str(row.get("object") or ""), row.get("fields") or {}
+    what = _command_text(f)
+    if what is None or not COMMAND_OBJECT.fullmatch(entry):
+        return None
+    return (
+        f"command {f['command']} {entry} · from the owner's fixed list; an id you have already seen is a "
+        f"repetition, skip it · {what} · A command is never an approval: it answers no open "
+        "question and allows no merge and no release."
+    )
+
+
+def _command_text(f: dict[str, Any]) -> str | None:
+    name = f.get("command")
+    if name == "state":
+        return (
+            "Write your board line anew (`board.py set`), then your state text if you are a member "
+            "of the crew (`board.py state-text`), also when both still hold. Send no message."
+        )
+    if name == "resume":
+        return "Run `/we:resume`."
+    if name == "maintenance":
+        if epoch(f.get("until")) is None:
+            return None
+        until = f"{f['until'][:10]} {f['until'][11:16]}Z"
+        return (
+            f"Maintenance until {until}: save your work, push nothing and start nothing long "
+            "before then. Afterwards go on by yourself."
+        )
+    return None
 
 
 def render(row: dict[str, Any]) -> str:

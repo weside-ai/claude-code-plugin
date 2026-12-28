@@ -48,7 +48,8 @@ we/                               plugin root
     attention                     tmux_attention (window title white while the session waits, grey at rest)
   scripts/
     crew                          crew.py (the one reader of .weside/crew.json), crew_circle.py (which weside circle a
-                                  directory belongs to), render_process.py, start.py,
+                                  directory belongs to), member_state.py (a member's state text and when it is stale),
+                                  render_process.py, start.py,
                                   state_move.py, council_lens.py
     board                         board.py, board_humans.py, board_staging.py, cold_reader.py,
                                   accept.py, ticket_adapter.py, epic_state.py
@@ -86,6 +87,7 @@ we/                               plugin root
                                   poller's one webhook post to the human),
                                   crew_document.py (what one weside circle sees of this machine: the collector, one
                                   file per circle, nothing without one),
+                                  crew_brief.py (the crew's brief as lines of that document, and which line is old),
                                   crew_answers.py (the owner's answers from weside: which entry is one, for which
                                   question, and its result; hooks/board/answer.py applies it),
                                   weside_view.py (the Zentrale's rows, sessions and lanes from the file the

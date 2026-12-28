@@ -446,6 +446,19 @@ test('Accept strikes the card at once: no buttons, the question struck, the stam
   await ui.unmount()
 })
 
+test('a card answered through a companion names it, as there is no session to name', async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const home = answersHome(on, { sessionId: 's-lead', name: 'lead' })
+  home.push({ id: 'Q1', answer: 'accept', ts: '2026-10-30T19:00:00.000Z', session: null, via: 'weside', through: 'Ada' })
+
+  await $.command.run({ command: 'board', args: '', origin: { kind: 'composer' } } as never)
+  await clock.settle()
+  const ui = await $.ui.mount({ plugin: 'we', surface: 'terminal', component: 'Pane', requestId: 'we-board', props: { bodyColumns: 80 } as never })
+  expect(await ui.find({ type: 'Text', text: /✓ accepted 19:00 UTC \(in weside, through Ada\)/ })).toBeDefined()
+  await ui.unmount()
+})
+
 // The board file still lists questions answered hours ago (the 03:20 UTC case): the pane shows and counts
 // only the open ones, so an answered card never stands above them.
 test('answered questions the file still lists never count; an undelivered one stays struck, the open ones show and count', async ($, on) => {
