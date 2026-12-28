@@ -130,7 +130,9 @@ def test_a_yes_on_a_changed_change_request(world, pr, want, line):
 
 def test_a_head_nobody_can_read_makes_the_answer_wait_a_minute(world):
     world.pr = None
-    file, other = world.lay("u7"), world.lay("u1")
+    file = world.lay("u7", created_at="2026-01-01T10:00:00Z")
+    other = world.lay("u1", created_at="2026-01-01T10:01:00Z")
+    world.turn()  # ends with the first entry that asked `gh`
     world.turn()
     assert result(file) is None and result(other) == ("applied", None)
     world.pr = ("OPEN", ASKED)

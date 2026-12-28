@@ -190,7 +190,7 @@ nav.dots a.on { background: var(--gold); box-shadow: 0 0 0 4px color-mix(in srgb
 .q .out { margin: 10px 0 0; font-size: 0.95rem; color: var(--green); min-height: 3em; }
 
 /* The council, played */
-.voices { display: grid; gap: 16px; grid-template-columns: repeat(3, 1fr); margin-top: 22px; }
+.voices { display: grid; gap: 16px; grid-template-columns: repeat(2, 1fr); margin-top: 22px; }
 @media (max-width: 860px) { .voices { grid-template-columns: 1fr; } }
 .voice { background: var(--card); border: 1px solid var(--line); border-top: 4px solid var(--c); border-radius: 14px; padding: 18px; }
 .voice .who { font-weight: 700; color: var(--c); } .voice .what { color: var(--dim); font-size: 0.86rem; margin-bottom: 8px; }
@@ -532,15 +532,16 @@ footer { text-align: center; padding: 28px 20px 40px; color: var(--dim); font-si
 <section id="council" data-name="The council"><div class="in">
   <p class="kicker">Before you decide</p>
   <h2>Hear the disagreement first.</h2>
-  <p class="lede">Some calls deserve more than one head. <code>/we:council</code> brings role lenses into one live conversation. They talk to each other, not only to you, and you get where they agree, where they pull apart, and one recommendation.</p>
+  <p class="lede">Some calls deserve more than one head. <code>/we:council</code> asks three to five roles and one skeptic from outside. Each writes a page alone, without seeing the others. Only a real disagreement goes back, once, to the two who hold it. You get where they agree, where they pull apart, and one recommendation.</p>
   <p><button class="btn primary" id="convene" type="button">Play a council</button></p>
   <p class="note">“This story is bigger than we thought. Split it, or push through?”</p>
   <div class="voices">
     <div class="voice say in" style="--c: var(--accent)"><div class="who">Avery</div><div class="what">Product owner · value for users</div><p>Split. The first half is useful on its own, and we learn what we missed before we build the second.</p></div>
-    <div class="voice say in" style="--c: var(--teal)"><div class="who">Blair</div><div class="what">Architect · what can break</div><p>Only if the cut is clean. If part two reshapes the data of part one, we pay twice. Let me check the seam first.</p></div>
+    <div class="voice say in" style="--c: var(--teal)"><div class="who">Blair</div><div class="what">Architect · what can break</div><p>Only if the cut is clean. If part two reshapes the data of part one, we pay twice. Check the seam first.</p></div>
     <div class="voice say in" style="--c: var(--violet)"><div class="who">Casey</div><div class="what">Scrum master · the flow</div><p>One big pull request blocks two stories behind it. Two small ones can be reviewed today.</p></div>
+    <div class="voice say in" style="--c: var(--red)"><div class="who">The skeptic</div><div class="what">From outside · what nobody checked</div><p>“Bigger than we thought” is a feeling so far. Count what is left before you pay for a second review.</p></div>
   </div>
-  <div class="synth say in"><p><b>Recommendation:</b> split, after a short look at the seam. If the cut is not clean, we come back to you. <b>You decide.</b></p></div>
+  <div class="synth say in"><p><b>Recommendation:</b> count what is left and look at the seam, then split. If the cut is not clean, we come back to you. <b>You decide.</b></p></div>
   <p class="note" style="margin-top:18px">Alone with a plan? <code>/we:grill</code> asks you one question at a time until nothing is left open.</p>
 </div></section>
 

@@ -22,7 +22,7 @@ we/                               plugin root
   process/                        the crew process: L0.md, L0-worker.md, humans.md (rendered by scripts/render_process.py)
   roles/<role>.md                 role cards (L1), rendered by scripts/render_process.py
   skills/<verb>/SKILL.md          one directory per /we:<verb>
-  agents/                         dev-medium, dev-high, explore-medium, council-member (every council lens),
+  agents/                         dev-medium, dev-high, explore-medium, council-member (every agent seat of a council),
                                   lens-product, lens-architecture, lens-acceptance, lens-security (the lens panel)
   references/                     shared contracts, one owner per fact (.claude/rules/plugin-authoring.md § Single owner)
   types/index.d.ts                the hooks module's $.state contract (plugin.json `types`)

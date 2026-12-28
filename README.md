@@ -55,7 +55,7 @@ and permission prompts, not a boundary: what holds against outsiders is your rep
 **Decide**
 
 - `/we:epic` — status of an epic, or shape or create one.
-- `/we:council` — role lenses in a live agent team that talk to each other; you get agreement, tension and a recommendation.
+- `/we:council` — three to five seats and a skeptic each write a page alone, only a real disagreement is exchanged, one named person decides.
 - `/we:grill` — one question at a time until every branch of a plan is resolved.
 - `/board` — a pane with everything that waits for you, each question with a recommendation and buttons, and which session works on what. [we/docs/board.md](we/docs/board.md)
 
@@ -103,7 +103,7 @@ sessions on their own machine; the ticket carries claims, questions and answers 
 ## Optional: weside Companion
 
 With a [weside.ai](https://weside.ai) account a role can be one of your Companions, with its own name
-and memory: council members carry their identities, and turns can be stored as their memories. Every other
+and memory: council seats carry their identities, and turns can be stored as their memories. Every other
 verb works without an account. [docs/companion.md](docs/companion.md)
 
 ## Links

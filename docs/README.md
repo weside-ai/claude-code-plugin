@@ -4,7 +4,7 @@
 - [Workflow](workflow.md) — the whole loop: epics and stories, risk classes, the build, the crew, acceptance and prod.
 - [The flow pane](flow.md) — `/flow`: traffic lights per pipeline step, buttons, data sources.
 - [The board pane](../we/docs/board.md) — `/board`: the workspace board the crew's coordinator keeps, its file schema, live and start-mode lamps.
-- [Council](council.md) — role lenses, the roster, the members from the repo's crew (`.weside/crew.json`).
+- [Council](council.md) — the flow, the seats and the skeptic, the roster, the members from the repo's crew (`.weside/crew.json`).
 - [weside Companion](companion.md) — the optional MCP connection and its settings.
 - [tmux attention](tmux.md) — the window title turns white while a session waits for you.
 
