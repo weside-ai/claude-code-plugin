@@ -23,6 +23,7 @@ sys.path.insert(0, str(HERE.parent))
 import crew_answers  # noqa: E402
 import crew_circle  # noqa: E402
 import crew_document as cd  # noqa: E402
+from test_accounts import PAYLOAD, fake_cswap  # noqa: E402
 from test_open_ends import UNTIL, at, ctx, jsonl, pr  # noqa: E402
 
 CREW = {
@@ -403,6 +404,7 @@ def test_only_the_contracts_fields_leave(world):
         "members",
         "settings",
         "without_circle",
+        "load",
     ]
     assert docs[5]["members"] == [{"key": "ada", "name": "Ada"}, {"key": "bo", "name": "Bo"}]
     assert docs[5]["settings"] == {
@@ -1263,3 +1265,278 @@ def test_a_circle_given_later_takes_no_question_from_a_place_without_one(world):
     name(world.app, 5)
     got = items(world.write(1)[5], "question").values()
     assert [i["facts"]["question_id"] for i in got] == ["Q3"]
+
+
+# --- the load --------------------------------------------------------------------------------------
+
+LOAD_SOURCES = {"load_machine", "load_accounts"}
+PRINTED = {
+    "quota": {"ratio": 1.94, "window": "7d", "age_s": 120, "why": "words of a tool"},
+    "pod": {
+        "ratio": 0.93,
+        "sessions": 14,
+        "max_sessions": 15,
+        "age_s": 0,
+        "memory_used_bytes": 30,
+        "memory_usable_bytes": 32,
+        "memory_reserved_bytes": 7,
+        "cpu_limit_cores": 16.0,
+        "cpu_usage_usec": 5_000_000,
+        "host": "box-1.example.org",
+    },
+    "resets": [{"name": "account 1", "at": at(-60)}],
+}
+
+
+@pytest.fixture
+def loaded(world, tmp_path, monkeypatch):
+    """The world whose crew measures; `measure(printed, minutes)` is one run of its command."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    payload = json.loads(json.dumps(PAYLOAD))
+    payload["accounts"][1].update(disabled=True, storeFetchedAt=at(90))
+    fake_cswap(tools, payload=payload)
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    world.payload = lambda doc: fake_cswap(tools, payload=doc)
+    script = tmp_path / "measure.sh"
+    set_command(world, f"sh {script}")
+
+    def measure(printed=PRINTED, minutes=0.0):
+        text = printed if isinstance(printed, str) else f"echo '{json.dumps(printed)}'"
+        script.write_text(text + "\n")
+        now = (UNTIL + timedelta(minutes=minutes)).timestamp()
+        monkeypatch.setattr(cd.limits, "clock", lambda: now)
+        return cd.limits.measure(world.app / ".weside" / "crew.json")
+
+    world.measure = measure
+    return world
+
+
+def set_command(world, command) -> None:
+    crew = {**CREW, "board": {**CREW["board"], "limits_command": command}}
+    (world.app / ".weside" / "crew.json").write_text(json.dumps(crew))
+
+
+def test_the_load_leaves_as_numbers_times_and_two_flags(loaded):
+    """AC 8, 9: an account is its number; one held out of use keeps its time and loses its shares."""
+    loaded.measure()
+    doc = loaded.write(1)[5]
+    assert doc["load"] == {
+        "value": 1.94,
+        "bound_by": "accounts",
+        "machine": {
+            "ratio": 0.93,
+            "memory_used_bytes": 30,
+            "memory_usable_bytes": 32,
+            "memory_reserved_bytes": 7,
+            "cpu_used_cores": None,
+            "cpu_limit_cores": 16.0,
+            "cpu_gap": "first_reading",
+            "sessions": 14,
+            "sessions_max": 15,
+        },
+        "accounts": {
+            "ratio": 1.94,
+            "window_hours": 168,
+            "items": [
+                {
+                    "number": 1,
+                    "active": True,
+                    "enabled": True,
+                    "measured_at": at(2),
+                    "windows": [
+                        {
+                            "hours": 5,
+                            "used_percent": 40.0,
+                            "resets_at": at(-120),
+                            "line_percent": 80.0,
+                        },
+                        {
+                            "hours": 168,
+                            "used_percent": 70.0,
+                            "resets_at": "2026-04-05T10:00:00Z",
+                            "line_percent": None,
+                        },
+                    ],
+                },
+                {
+                    "number": 2,
+                    "active": False,
+                    "enabled": False,
+                    "measured_at": at(90),
+                    "windows": [],
+                },
+            ],
+        },
+    }
+    read = {"read": True, "gap": None}
+    assert {n: s for n, s in doc["sources"].items() if n in LOAD_SOURCES} == {
+        "load_machine": {"collected_at": at(0), "every_s": 120, **read},
+        "load_accounts": {"collected_at": at(2), "every_s": 600, **read},
+    }
+    for hidden in ("dev", "token_expired", "words of a tool", "box-1", "Max 5x", "one@"):
+        assert hidden not in json.dumps([doc["load"], doc["sources"]]), hidden
+
+
+def test_the_load_is_in_the_home_circles_document_alone_and_moves_with_it(loaded):
+    """AC 5, and the crew that moves: the old document lives on without a load."""
+    loaded.session("site-build", loaded.site)
+    loaded.measure()
+    docs = loaded.write()
+    assert docs[5]["load"] and docs[6]["load"] is None
+    assert not LOAD_SOURCES & set(docs[6]["sources"])
+    name(loaded.app, 7)
+    docs = loaded.write(1)
+    assert docs[7]["load"] and set(docs[7]["sources"]) >= LOAD_SOURCES
+    assert docs[5]["load"] is None and not LOAD_SOURCES & set(docs[5]["sources"])
+    set_command(loaded, None)
+    doc = loaded.write(2)[7]
+    assert doc["load"] is None and not LOAD_SOURCES & set(doc["sources"])
+
+
+@pytest.mark.parametrize(
+    ("printed", "accounts", "machine"),
+    [
+        ("exit 1", "failed", "failed"),
+        ("echo nonsense", "failed", "failed"),
+        ("sleep 60", "failed", "failed"),
+        ({**PRINTED, "pod": {**PRINTED["pod"], "cpu_usage_usec": 10**400}}, "failed", "failed"),
+        ({**PRINTED, "resets": [{"name": "\ud800"}]}, "failed", "failed"),
+        ({**PRINTED, "pod": {"ratio": 1e308}}, None, "not_measured"),
+        ({"quota": 3, "pod": {"ratio": "much", "code": "words"}}, "not_measured", "not_measured"),
+        ({**PRINTED, "quota": {"ratio": None, "code": "stale"}}, "stale", None),
+        ({**PRINTED, "quota": {"ratio": 0.4, "age_s": 4000}}, "stale", None),
+        ({**PRINTED, "quota": {"ratio": None, "code": "warming_up"}}, "warming_up", None),
+        ({**PRINTED, "pod": {"ratio": None, "code": "failed"}}, None, "failed"),
+    ],
+)
+def test_a_part_without_a_number_says_why(loaded, monkeypatch, printed, accounts, machine):
+    """AC 10: a reason of the closed list, no old value, and the number never of one part alone."""
+    monkeypatch.setattr(cd.limits, "TIMEOUT_S", 1)
+    loaded.measure()
+    first = loaded.write()[5]
+    loaded.measure(printed, 2)
+    assert not list(loaded.folder.glob(".load.json.*"))
+    doc = loaded.write(2)[5]
+    load, sources = doc["load"], doc["sources"]
+    assert (load["value"], load["bound_by"]) == (None, None)
+    for part, gap in (("accounts", accounts), ("machine", machine)):
+        source = sources[f"load_{part}"]
+        assert (source["gap"], source["read"]) == (gap, gap in (None, "warming_up")), part
+        assert (load[part] is None) is not source["read"], part
+    if machine == "failed":
+        assert sources["load_machine"]["collected_at"] == at(0)  # when it was last read
+    if accounts == "warming_up":
+        assert load["accounts"]["ratio"] is None
+        assert load["accounts"]["items"] == first["load"]["accounts"]["items"]
+
+
+@pytest.mark.parametrize("breaks", ["reading", "list"])
+def test_no_ratio_without_the_accounts_behind_it(loaded, breaks):
+    """An enabled account nobody has read, and a listing that fails beside a sound ratio."""
+    payload = json.loads(json.dumps(PAYLOAD))
+    if breaks == "reading":
+        del payload["accounts"][1]["storeFetchedAt"], payload["accounts"][1]["storeAgeSeconds"]
+    else:
+        payload["storeOnly"] = False
+    loaded.payload(payload)
+    loaded.measure()
+    doc = loaded.write()[5]
+    assert doc["load"]["accounts"] is None and doc["load"]["value"] is None
+    want = "not_measured" if breaks == "reading" else "failed"
+    assert doc["sources"]["load_accounts"]["gap"] == want
+
+
+def test_a_load_is_no_change_of_the_document(loaded):
+    first = loaded.write()[5]  # nothing measured yet: said, not taken for "no command"
+    assert first["load"]["machine"] is None
+    assert first["sources"]["load_machine"]["gap"] == "not_measured"
+    loaded.measure()
+    second = loaded.write(1)[5]
+    assert second["load"]["value"] == 1.94 and second["revision"] == first["revision"]
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        "[" * 200_000 + "]" * 200_000,
+        {"at": 10**400},
+        {"cpu": {"at": 10**400, "usage_usec": 1}},
+        {"accounts": ["x"]},
+        {"accounts_gap": [[]]},
+    ],
+    ids=["deep", "at", "cpu", "accounts", "gap"],
+)
+def test_a_broken_result_costs_no_document_and_is_replaced(loaded, broken):
+    loaded.measure()
+    path = loaded.folder / cd.limits.RESULT
+    if isinstance(broken, dict):
+        broken = json.dumps({**json.loads(path.read_text()), **broken})
+    path.write_text(broken)
+    load = loaded.write(2)[5]["load"]
+    assert load["machine"] is None and load["accounts"] is None
+    loaded.measure(minutes=3)
+    assert loaded.write(3)[5]["load"]["value"] == 1.94
+
+
+def test_a_value_outside_every_reading_is_not_read_and_a_list_is_cut(loaded):
+    loaded.measure({**PRINTED, "pod": {**PRINTED["pod"], "memory_used_bytes": 1e308}})
+    found = cd.limits.last(loaded.app / ".weside" / "crew.json")
+    one = found["accounts"][0]
+    one["windows"] = [{**one["windows"][0], "used_percent": 1e9}] * 9
+    load, _sources = cd.load_of({**found, "accounts": [one] * 60}, UNTIL)
+    assert load["machine"]["memory_used_bytes"] is None and load["machine"]["ratio"] == 0.93
+    items = load["accounts"]["items"]
+    assert (len(items), len(items[0]["windows"])) == (50, 4)
+    assert items[0]["windows"][0]["used_percent"] is None
+
+
+def test_a_broken_crew_file_keeps_the_last_load(loaded):
+    """Null would say that the crew has no command."""
+    loaded.measure()
+    first = loaded.write()[5]
+    (loaded.app / ".weside" / "crew.json").write_text('{"version": 2, "members": 3}')
+    second = loaded.write(1, lay=False)[5]
+    assert second["load"] == first["load"] and second["load"]["value"] == 1.94
+    assert {second["sources"][n]["gap"] for n in LOAD_SOURCES} == {"failed"}
+
+
+def test_a_hanging_command_never_holds_the_document(loaded, monkeypatch, capsys):
+    """AC 10 in the running collector; `once` waits for the measurement."""
+    monkeypatch.setattr(cd, "POLL_S", 0.01)
+    monkeypatch.setattr(cd, "EVERY_S", 0.2)
+    monkeypatch.setattr(cd.worker_launch, "sessions", list)
+    monkeypatch.setattr(cd.limits, "TIMEOUT_S", 3)
+    versions = ["1.0"]
+    monkeypatch.setattr(cd, "_installed", versions.copy)
+    monkeypatch.setattr(cd.limits, "FRESH_S", 0)  # one after the other: one runs when it ends
+    pid = loaded.state / "pid"
+    set_command(loaded, f"sh -c 'echo $$ > {pid}; exec sleep 60'")
+    loaded.lay()
+    thread = threading.Thread(target=cd.loop, args=(loaded.app,), daemon=True)
+    thread.start()
+
+    def gap():
+        path = loaded.folder / "5.json"
+        doc = json.loads(path.read_text()) if path.is_file() else {"sources": {}}
+        return (doc["sources"].get("load_machine") or {}).get("gap")
+
+    wait_for(gap)
+    assert gap() == "not_measured"  # written while the command still ran
+    wait_for(lambda: gap() == "failed")
+    versions[0] = "1.1"
+    thread.join(20)
+    assert not thread.is_alive()
+    with pytest.raises(ProcessLookupError):  # no command outlives the collector
+        os.kill(int(pid.read_text()), 0)
+    (loaded.folder / cd.limits.RESULT).unlink()
+    set_command(loaded, f"echo '{json.dumps(PRINTED)}'")
+    assert cd.main(["once", "--from", str(loaded.app)]) == 0
+    assert json.loads((loaded.folder / "5.json").read_text())["load"]["machine"]["ratio"] == 0.93
+
+
+def test_a_crew_repo_without_a_circle_measures_nothing(loaded):
+    name(loaded.app, None)
+    name(loaded.site, None)
+    assert cd.main(["once", "--from", str(loaded.app)]) == 0
+    assert not loaded.folder.exists()

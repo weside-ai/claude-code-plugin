@@ -117,6 +117,7 @@ def test_allowlist_red_arm(tmp_path, monkeypatch):
     one, two = doc["accounts"]
     assert one == {
         "name": "dev",
+        "number": 1,
         "active": True,
         "in_rotation": True,
         "five_hour": {"pct": 40.0, "resets_at": "2026-04-01T14:00:00Z"},
@@ -133,7 +134,8 @@ def test_allowlist_red_arm(tmp_path, monkeypatch):
     assert two["name"] == "account 2" and two["red"] and two["stale"]
     assert doc["red"] == ["account 2: token_expired"]
     assert "two@example.com" not in json.dumps(doc)
-    assert accounts.allow({"email": "x@example.com"})["name"] == "account ?"
+    nameless = accounts.allow({"email": "x@example.com", "number": "x@example.com"})
+    assert (nameless["name"], nameless["number"]) == ("account ?", None)
     assert (
         all(c == list(accounts.ARGV) for c in calls(tmp_path))
         and "--store-only" in calls(tmp_path)[0]
