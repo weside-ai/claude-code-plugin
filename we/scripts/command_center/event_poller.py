@@ -21,10 +21,10 @@ Lifecycle
     starts nothing or ends; then the running poller goes on and tries again in an hour.
 
 Orders (a crew with a circle only: ``orders/<object>.json`` below the events folder)
-    The owner's command to chosen sessions, written by the crew's collector (tmp file, then rename,
-    so none is read half): ``{command, …, sessions: [{session_id, earliest, latest}]}``, the times
+    The owner's command to chosen sessions. Whoever orders lays the file down whole (tmp file, then
+    rename), the poller reads it: ``{command, …, sessions: [{session_id, earliest, latest}]}``, the times
     as ``iso``, the fields per command in ``event_routes.command_line``, ``<object>`` the entry's id
-    (``-end`` behind it for the end of a retro). Looked at every ``ORDERS_S`` before the round and
+    (a UUID). Looked at every ``ORDERS_S`` before the round and
     between a round's calls, so no failing or slow source holds one up. A taken order is renamed to
     ``.taken.json``, one whose latest times are over to ``.over.json``; the poller deletes none, and
     whoever removes a waiting or taken one has withdrawn it. Each session gets one
