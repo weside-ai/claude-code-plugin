@@ -91,11 +91,8 @@ set      writes the caller's own session line (found by `name` through `claude a
          `state=parked` on the own line also prints the state text's reminder to stderr when it is
          stale (member_state.py).
 state-text keeps the state text of the companion this session is bound to, which its weside side
-         reads (member_state.py: where, who may, the four parts, when it goes stale); without
-         `--text-file` it prints the empty form. Refused with the reason, the old text kept: over
-         3,000 characters, a part missing, empty or out of order, a session without a bound
-         companion or whose companion is no member of the crew. What looks like a credential or an e-mail address
-         is kept as `[REDACTED]`, and stderr names its kind.
+         reads; without `--text-file` it prints the empty form. Refused with the reason, the old
+         text kept. Parts, limits, who may write and when it goes stale: member_state.py.
 ask      posts a question for the owner after a cold reader (`cold_reader.py`) understood it
          without context (`--key` is the crew's `naming.key` or, before the ticket exists, a
          lower-case plan slug like `onboarding-v2`; `proj-12`, a key in lower case, is refused); otherwise the reader's reason goes back as a `note` on the asking

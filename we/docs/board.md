@@ -608,19 +608,11 @@ nothing is written.
 
 ### The state text
 
-A crew member's session keeps one short text for the same companion in weside:
-`board.py state-text --text-file <path or ->` stores it in `<state dir>/member-state/<member key>.json`,
-and without a file it prints the form. The text has four parts in this order, each a line that starts with its label,
-`none` where there is nothing: `With the owner:` (each point with its question's number; it names a
-question, never replaces one), `Stance:`, `Why:`, `Next:`. More than 3,000 characters or a missing part
-is refused, and the old text stays. It outlives the session; the member's next one overwrites it.
-Only a session bound to that companion writes it, and it leaves the machine only through the
-collector (§ The crew in weside), for the circle of the repo the session works in.
-
-At an input the session hears once that its text is older than a question of its own asked,
-answered or closed, than a move of a key on its line, or than 20 inputs and an hour; `set
-state=parked` says it again. The rules, the counter beside the text and the log of reminders:
-`scripts/member_state.py`.
+A crew member's session keeps one short text for the same companion in weside: `board.py state-text`
+stores it or prints its form, and the session hears when it has gone stale. The parts, the limits,
+who may write, what makes it stale and the files: `scripts/member_state.py`. It leaves the machine
+only through the collector (§ The crew in weside). A second crew on one machine needs a `state_dir` of
+its own, else a member of the same name can be told the other crew's question number.
 
 ### Pruning
 
