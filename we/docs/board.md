@@ -966,15 +966,21 @@ than it could), red above 1 (it runs into a limit). A part whose reading is miss
 hour shows `?` with its reason or age, and the load `?` with it; a failed command shows `Load ?
 (limits unread)`, never the older value.
 
-`hooks/board/limits.py` runs the command in the crew's repo (15 s timeout) and owns the schema it reads
-(its docstring). Without the setting no process runs and the header stays as it is. What the command
-prints beside ratio, `age_s` and `why`, each optional:
+`hooks/board/limits.py` runs the command in the crew's repo (15 s timeout). Without the setting no
+process runs and the header stays as it is. The command prints one JSON object with the parts `quota`,
+`pod` and `resets`; a field `limits.py` does not know is dropped:
 
 | Field | In | Value |
 |---|---|---|
-| `code` | both parts | why the ratio is null: `not_measured`, `warming_up` (the use is measured for too short a time), `stale`, `failed`; anything else counts as `not_measured`. `why` is free text and stays on the machine |
-| `memory_used_bytes`, `memory_usable_bytes`, `memory_reserved_bytes` | `pod` | the bytes behind the ratio, and what is kept free of sessions |
-| `cpu_limit_cores`, `cpu_usage_usec` | `pod` | the CPU's limit, and its counter of used microseconds. The mean between two readings is made here |
+| `ratio` | `quota`, `pod` | the part's load normalised to 1, null when unknown |
+| `age_s` | `quota`, `pod` | the age of the reading in seconds |
+| `why` | `quota`, `pod` | why the ratio is null, in free text; it stays on the machine |
+| `code` | `quota`, `pod` | optional: why the ratio is null: `not_measured`, `warming_up` (the use is measured for too short a time), `stale`, `failed`; anything else counts as `not_measured` |
+| `window` | `quota` | the window that binds: `5h`, `7d` |
+| `sessions`, `max_sessions` | `pod` | the running sessions, and how many the usable memory holds |
+| `memory_used_bytes`, `memory_usable_bytes`, `memory_reserved_bytes` | `pod` | optional: the bytes behind the ratio, and what is kept free of sessions |
+| `cpu_limit_cores`, `cpu_usage_usec` | `pod` | optional: the CPU's limit in cores, and its counter of used microseconds. The mean between two readings is made by `limits.py` |
+| `name`, `at` | each of the list `resets` | the next quota resets, `at` an ISO time |
 
 A value the command could not read is left out, never 0.
 

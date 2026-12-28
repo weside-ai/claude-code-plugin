@@ -26,8 +26,8 @@ What may leave the machine is decided here, twice, and nowhere else:
   document has it or its two sources.
 - **By field.** `FACTS` and `TEXT` are the contract's fields per kind; `_item` drops every other one,
   then `redact` runs over every string. Of the load (`load_of`) only numbers, times, two flags and
-words of a closed list leave; an account is its number, its alias has no field. Paths, host names, models, versions and an error's own
-  sentence have no field; that sentence goes to stderr.
+  words of a closed list leave; an account is its number, its alias has no field. Paths, host names,
+  models, versions and an error's own sentence have no field; that sentence goes to stderr.
 
 **Titles.** The label `security` on a ticket or a change request takes its title out of every title
 field and what wakes it with it (`title_withheld`). A change request takes the rule of each ticket its

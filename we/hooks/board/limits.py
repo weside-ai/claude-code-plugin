@@ -1,19 +1,11 @@
 #!/usr/bin/env python3
 """How loaded the crew is, measured by one process for every caller (docs/board.md § Limits).
 
-Runs the crew's `board.limits_command` (crew.py), which prints one JSON object:
-
-  quota:  {ratio, window, age_s, why, code}   the quota's load normalised to 1 (its burn until the
-                                         resets over the headroom left), null with `why` when unknown
-  pod:    {ratio, sessions, max_sessions, age_s, why, code}   the sessions' memory over the usable
-                                         memory, and how many sessions that memory holds; optional
-                                         MACHINE_FIELDS: the bytes behind the ratio, the CPU's
-                                         limit in cores and its counter
-  resets: [{name, at}]                  the next quota resets, soonest first (`at` an ISO time)
-
+Runs the crew's `board.limits_command` (crew.py), which prints one JSON object with the parts `quota`,
+`pod` and `resets` (their fields: docs/board.md § Limits),
 and passes on the known fields. The load is the larger ratio, null while either is: a part whose
 reading is missing or older than STALE_S shows `?` and its age, never a guess. Each reset gets a
-`label` (weekday and time) in the crew's time zone. `code` is a word of CODES for a part without a ratio.
+`label` (weekday and time) in the crew's time zone.
 
 **One owner of the measurement.** `measure` writes its result, a failure too, to
 `<state dir>/crew/load.json` (mode 600) and gives that back while it is younger than FRESH_S; the
@@ -70,6 +62,7 @@ RESULT, LOCK = "load.json", "load.lock"
 FRESH_S = 60
 CPU_SPAN_S = (30, 600)  # between two readings: a shorter mean jumps, a longer one is not "now"
 CODES = ("not_measured", "warming_up", "stale", "failed")
+# of a stored `pod`; the last two are made here, from the command's counter
 MACHINE_FIELDS = (
     "memory_used_bytes",
     "memory_usable_bytes",
