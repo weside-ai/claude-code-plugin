@@ -46,7 +46,7 @@ class NewsOnPromptTest(unittest.TestCase):
         self.sessions.mkdir(parents=True, exist_ok=True)
         (self.sessions / f"{session}.json").write_text(json.dumps({"companion": name}))
 
-    def run_hook(self, pin="Nox", session="s1", socket_path=SOCKET):
+    def run_hook(self, pin="Nox", session="s1", socket_path=SOCKET, cwd=None):
         env = {
             k: v
             for k, v in os.environ.items()
@@ -54,11 +54,14 @@ class NewsOnPromptTest(unittest.TestCase):
         }
         if pin is not None:
             env["WESIDE_COMPANION"] = pin
+        env["TZ"] = "UTC"
         if socket_path:
             env["CLAUDE_CODE_MESSAGING_SOCKET"] = socket_path
         done = subprocess.run(
             [sys.executable, str(HOOK)],
-            input=json.dumps({"session_id": session, "prompt": "hallo"}),
+            input=json.dumps(
+                {"session_id": session, "prompt": "hallo", "cwd": str(cwd or self.root)}
+            ),
             env=env,
             capture_output=True,
             text=True,
@@ -197,6 +200,99 @@ class NewsOnPromptTest(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         self.assertTrue(lines[0].startswith("weside: handoff for Nox from room:384 (#17)."))
         self.assertEqual(lines[1], "weside: wake stale since 5 min (last error: socket)")
+
+    # --- the count of the DM ---------------------------------------------------------------
+
+    def new_in_dm(self, count=2, ago=600, at_cap=False, **fields):
+        newest = wp.iso(time.time() - ago)
+        dm = {"count": count, "at_cap": at_cap, "newest": newest}
+        self.set_state(dm_since=wp.iso(time.time() - 7200), dm=dm, **fields)
+        return newest
+
+    def test_the_count_comes_once_moves_the_mark_and_then_waits_an_hour(self):
+        self.bind()
+        newest = self.new_in_dm()
+        line = self.run_hook()
+        self.assertRegex(
+            line, r"^weside: 2 new messages in your DM, newest (\d{4}-\d\d-\d\d )?\d\d:\d\d$"
+        )
+        self.assertIn(newest[11:16], line)
+        state = wp.read_state("Nox")
+        self.assertEqual((state["dm_since"], state["dm"]), (newest, None))
+        self.assertIsNone(self.run_hook())
+        self.set_state(dm={"count": 1, "at_cap": False, "newest": wp.iso(time.time() - 60)})
+        self.assertIsNone(self.run_hook(), "within the hour")
+        self.assertEqual(wp.read_state("Nox")["dm"]["count"], 1, "kept, not passed over")
+        self.set_state(dm_told=wp.iso(time.time() - 3601))
+        self.assertIn("weside: 1 new message in your DM", self.run_hook())
+
+    def test_a_capped_count_says_that_there_are_more(self):
+        self.bind()
+        self.new_in_dm(count=50, at_cap=True)
+        self.assertIn("more than 50 new messages", self.run_hook())
+
+    def test_only_the_pinned_session_of_the_companion_hears_the_count(self):
+        self.new_in_dm()
+        self.bind("s2", "Vyra")
+        self.assertIsNone(self.run_hook(), "unbound")
+        self.assertIsNone(self.run_hook(session="s2"), "bound to another")
+        self.bind()
+        self.assertIsNone(self.run_hook(pin=None), "without the pin")
+        self.assertEqual(wp.read_state("Nox")["dm"]["count"], 2, "nobody took it")
+
+    def test_a_busy_lock_neither_holds_the_input_nor_loses_the_count(self):
+        self.bind()
+        self.new_in_dm()
+        target = wp.state_path("Nox")
+        fd = os.open(str(target.with_name(target.name + ".lock")), os.O_RDWR | os.O_CREAT, 0o600)
+        wp.fcntl.flock(fd, wp.fcntl.LOCK_EX)
+        try:
+            begun = time.monotonic()
+            self.assertIsNone(self.run_hook())
+            self.assertLess(time.monotonic() - begun, 1.9, "less than the handoff's own wait")
+        finally:
+            os.close(fd)
+        self.assertIn("2 new messages", self.run_hook())
+
+    # --- the state text's reminder ---------------------------------------------------------
+
+    def crew_repo(self):
+        repo = self.root / "app"
+        (repo / ".git").mkdir(parents=True)
+        (repo / ".weside").mkdir()
+        crew = {"version": 2, "roles": {}, "members": {"nox": {"name": "Nox"}}}
+        (repo / ".weside" / "crew.json").write_text(json.dumps(crew))
+        (repo / ".weside" / "config.json").write_text(json.dumps({"weside": {"circle_id": 5}}))
+        state = self.root / "state"
+        (state / "member-state").mkdir(parents=True)
+        os.environ["WE_STATE_DIR"] = str(state)  # `_env` restores it
+        text = {"text": "t", "written_at": wp.iso(time.time() - 600).replace("+00:00", "Z")}
+        (state / "member-state" / "nox.json").write_text(json.dumps(text))
+        asked = {"id": "Q1", "outcome": "posted", "session": "Nox", "ts": wp.iso(time.time() - 60)}
+        (state / "board-questions.jsonl").write_text(json.dumps(asked) + "\n")
+        return repo, state
+
+    def test_a_stale_state_text_is_named_once(self):
+        self.bind()
+        repo, _state = self.crew_repo()
+        self.assertRegex(
+            self.run_hook(cwd=repo),
+            r"^weside: your state text is from [-\d: ]+; since then: Q1 asked$",
+        )
+        self.assertIsNone(self.run_hook(cwd=repo))
+
+    def test_what_breaks_in_the_quiet_lines_costs_neither_the_handoff_nor_the_prompt(self):
+        self.bind()
+        repo, state = self.crew_repo()
+        for broken in ("[", '{"text": 5}', "\udcff"):
+            (state / "member-state" / "nox.json").write_text(broken, errors="surrogateescape")
+            self.refused_wake()
+            self.set_state(holdoff={})
+            self.assertIn("handoff for Nox", self.run_hook(cwd=repo))
+        (repo / ".weside" / "crew.json").write_text("{")
+        (state / "board.json").mkdir()
+        self.refused_wake()
+        self.assertTrue(self.run_hook(cwd=repo).startswith("weside: handoff for Nox"))
 
 
 if __name__ == "__main__":

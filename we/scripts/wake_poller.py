@@ -47,6 +47,9 @@ the lock as long as it takes, the prompt hook with a timeout (``LockTimeout`` pa
 holds it across a delivery: a
 cycle decides under the lock, sends without it, then records the outcome under it again.
     ``handoff_cursor`` int or null — every handoff id up to it is delivered
+    ``dm_since``   ISO time: the session knows what others wrote in the companion's DM up to it
+    ``dm``         ``{"count", "at_cap", "newest"}`` — what came after it, as last answered, or null
+    ``dm_told``    ISO time the prompt hook last named that count
     ``holdoff``    ``claude_code`` → epoch seconds; no second wake before then (10 min)
     ``started``    ISO time the newest poller started
     ``last_ok``    ISO time of the last successful ``news_since``
@@ -54,6 +57,16 @@ cycle decides under the lock, sends without it, then records the outcome under i
                    an auth error adds ``"detail": token`` (the token command failed) or ``401``
                    (``/mcp`` refused the bearer)
     ``days``       UTC date → ``polls``, ``errors``, ``wakes``, ``hook_delivered`` (7 days kept)
+
+The count of the DM
+    The same call asks with ``dm_since``, and the answer's ``dm`` goes into the cursor file, never to
+    the socket: nobody is woken for it. The prompt hook names it and moves the mark to ``newest``, so the
+    mark passes no line that was not counted. An answer to an older mark is dropped. The mark begins
+    ``DM_SETTLES_S`` before a bind or before the first poll. It follows the server's constant: weside
+    leaves a line out until it is 30 s old, because one still being written commits later with an
+    earlier time. Such a line can be missing from the catch-up too, so a mark at "now" would pass it for good;
+    this one counts it, at the price that a line the catch-up showed may count once more. A server
+    that refuses the argument is asked without it from then on: the wake does not depend on it.
 
 Back-off and exit
     A failed cycle doubles the wait (60 s → … ≤ 900 s), a success resets it. Five consecutive auth
@@ -98,6 +111,10 @@ DEFAULT_MCP_URL = "https://api.weside.ai/mcp/"
 INTERVAL_S = 60
 MAX_INTERVAL_S = 900
 HOLDOFF_S = 600
+DM_SETTLES_S = (
+    30  # follows weside's `DM_SETTLES`: a line of a direct chat counts once it is this old
+)
+DM_EVERY_S = 3600  # the session hears the count at most this often
 AUTH_EXIT_AFTER = 5
 DAYS_KEPT = 7
 TOKEN_TIMEOUT_S = 30
@@ -180,6 +197,14 @@ def parse_iso(value: Any) -> float | None:
         return None
 
 
+def zoned(value: Any) -> str | None:
+    """``value`` when it is an ISO time with its zone, else None: weside refuses any other mark."""
+    try:
+        return value if datetime.fromisoformat(value).tzinfo else None
+    except (TypeError, ValueError):
+        return None
+
+
 def utc_day(epoch: float) -> str:
     return datetime.fromtimestamp(epoch, timezone.utc).date().isoformat()
 
@@ -187,6 +212,9 @@ def utc_day(epoch: float) -> str:
 def empty_state() -> dict:
     return {
         "handoff_cursor": None,
+        "dm_since": None,
+        "dm": None,
+        "dm_told": None,
         "holdoff": {},
         "started": None,
         "last_ok": None,
@@ -207,7 +235,9 @@ def read_state(companion: str) -> dict:
     if _plain_int(data.get("handoff_cursor")):
         state["handoff_cursor"] = data["handoff_cursor"]
     state["holdoff"] = _keyed_numbers(data.get("holdoff"), allow_handoff=True)
-    for key in ("started", "last_ok"):
+    state["dm_since"] = zoned(data.get("dm_since"))
+    state["dm"] = clean_dm(data.get("dm"), state["dm_since"])
+    for key in ("started", "last_ok", "dm_told"):
         if parse_iso(data.get(key)) is not None:
             state[key] = data[key]
     err = data.get("last_error")
@@ -217,6 +247,21 @@ def read_state(companion: str) -> dict:
             state["last_error"]["detail"] = err["detail"]
     state["days"] = _day_counters(data.get("days"))
     return state
+
+
+def clean_dm(value: Any, mark: str | None) -> dict | None:
+    """weside's count of the DM after ``mark``; None for anything that cannot be one."""
+    if not isinstance(value, dict) or mark is None:
+        return None
+    count, newest = value.get("count"), zoned(value.get("newest"))
+    if (
+        not _plain_int(count)
+        or not count
+        or newest is None
+        or parse_iso(newest) <= parse_iso(mark)
+    ):
+        return None
+    return {"count": count, "at_cap": value.get("at_cap") is True, "newest": newest}
 
 
 def _day_counters(days: Any) -> dict:
@@ -302,6 +347,22 @@ def locked_state(companion: str, wait_s: float | None = LOCK_WAIT_S):
         write_state(companion, state)
     finally:
         os.close(fd)
+
+
+def start_dm(state: dict, now: float) -> None:
+    """The session knows the DM up to here (module docstring § The count of the DM)."""
+    state["dm_since"], state["dm"] = iso(now - DM_SETTLES_S), None
+
+
+def take_dm(state: dict, now: float) -> dict | None:
+    """The count to name now, taken: the mark moves to its newest line. None within
+    ``DM_EVERY_S`` of the last one; the count goes on growing meanwhile."""
+    told = parse_iso(state["dm_told"])
+    if state["dm"] is None or (told is not None and 0 <= now - told < DM_EVERY_S):
+        return None
+    dm = state["dm"]
+    state.update(dm_since=dm["newest"], dm=None, dm_told=iso(now))
+    return dm
 
 
 def bump(state: dict, counter: str, now: float, by: int = 1) -> None:
@@ -399,7 +460,8 @@ def _rpc_payload(body: bytes, content_type: str) -> dict:
 
 
 def parse_news(payload: dict) -> dict:
-    """Validate a ``news_since`` JSON-RPC answer down to cursor and handoffs."""
+    """Validate a ``news_since`` JSON-RPC answer down to cursor, handoffs and the DM's count
+    (raw: ``clean_dm`` reads it, so a broken one costs no handoff)."""
     if "error" in payload:
         raise PollError("http", "refused")
     result = payload.get("result")
@@ -422,7 +484,8 @@ def parse_news(payload: dict) -> dict:
     handoffs = news.get("handoffs")
     if not isinstance(handoffs, list):
         raise PollError("format")
-    return {"cursor": cursor, "handoffs": [_clean_handoff(item) for item in handoffs]}
+    clean = {"cursor": cursor, "handoffs": [_clean_handoff(item) for item in handoffs]}
+    return {**clean, "dm": news["dm"]} if "dm" in news else clean
 
 
 def _clean_handoff(item: Any) -> dict:
@@ -441,11 +504,18 @@ def _plain_int(value: Any, *, nullable: bool = False) -> bool:
 
 
 def call_news_since(
-    url: str, bearer: str, companion: str, after: int | None, handoffs: bool = True
+    url: str,
+    bearer: str,
+    companion: str,
+    after: int | None,
+    handoffs: bool = True,
+    dm_since: str | None = None,
 ) -> dict:
     arguments: dict = {"handoffs": True} if handoffs else {}
     if after is not None:
         arguments["after"] = after
+    if dm_since is not None:
+        arguments["dm_since"] = dm_since
     body = json.dumps(
         {
             "jsonrpc": "2.0",
@@ -574,6 +644,7 @@ class Poller:
         self.interval = interval
         self.max_interval = max(interval, MAX_INTERVAL_S * interval // INTERVAL_S)
         self.auth_failures = 0
+        self.asks_dm = True
 
     def start(self) -> None:
         with locked_state(self.companion, wait_s=None) as state:
@@ -601,22 +672,43 @@ class Poller:
         now = self.clock()
         with locked_state(self.companion, wait_s=None) as state:
             base = state["handoff_cursor"]
+            if state["dm_since"] is None:
+                start_dm(state, now)
+            mark = state["dm_since"]
             bump(state, "polls", now)
 
         try:
             bearer = self.get_bearer(api_origin(self.mcp_url))
-            answer = self.news(self.mcp_url, bearer, self.companion, base or 0, handoffs=True)
+            answer = self._ask(bearer, base or 0, mark)
             if "handoffs" not in answer:
                 raise PollError("format")
         except PollError as exc:
             return self._fail(exc.cls, exc.detail)
         self.auth_failures = 0
-        return self._apply_handoffs(base, answer)
+        return self._apply(base, mark, answer)
 
-    def _apply_handoffs(self, base: int | None, answer: dict) -> str:
+    def _ask(self, bearer: str, after: int, mark: str) -> dict:
+        def news(**more: str) -> dict:
+            return self.news(self.mcp_url, bearer, self.companion, after, handoffs=True, **more)
+
+        if not self.asks_dm:
+            return news()
+        try:
+            return news(dm_since=mark)
+        except PollError as exc:
+            if exc.cls != "format" and exc.detail != "refused":
+                raise
+        answer = news()  # fails like the first where the argument was not the reason
+        self.asks_dm = False
+        self.log("dm_since refused, asked without it")
+        return answer
+
+    def _apply(self, base: int | None, mark: str, answer: dict) -> str:
         now = self.clock()
         with locked_state(self.companion, wait_s=None) as state:
             state["last_ok"] = iso(now)
+            if state["dm_since"] == mark:  # else the hook or a bind moved it: this count is old
+                state["dm"] = clean_dm(answer.get("dm"), mark)
             if state["handoff_cursor"] != base:
                 self.log("ok skipped (cursor moved by another poller)")
                 return "ok"

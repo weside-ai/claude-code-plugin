@@ -56,7 +56,8 @@ Modes::
 
 Wake: a ``bind`` in a session pinned to that companion starts the wake poller
 (``wake_poller.py``) for the session's inbox socket and prints one ``wake on: …``
-or ``wake off: <reason>`` line; an unpinned bind starts none. ``status`` prints
+or ``wake off: <reason>`` line; an unpinned bind starts none. It also starts the count of the
+companion's DM anew, because the catch-up that follows shows what came before. ``status`` prints
 the companion's cursor file (handoff cursor, ``last_ok``, ``last_error``, hold-offs, the
 day counters) and whether a poller runs for this session's socket; the session
 id defaults to ``CLAUDE_CODE_SESSION_ID``.
@@ -69,6 +70,7 @@ Exit codes: ``path`` → 0 fresh, 1 stale, 2 missing. ``store`` → 0 written,
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -255,6 +257,9 @@ def bind(session_id: str, companion: str) -> int:
     os.replace(tmp, target)
     print(f"BOUND {session_id} → {name}")
     if pin:
+        # where it fails, the mark stays behind and counts too much, not too little
+        with contextlib.suppress(OSError), wake_poller.locked_state(name) as state:
+            wake_poller.start_dm(state, time.time())
         try:
             print(wake_poller.spawn(name))
         except OSError as exc:
