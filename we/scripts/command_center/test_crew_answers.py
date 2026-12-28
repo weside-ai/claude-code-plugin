@@ -104,6 +104,18 @@ def test_an_entry_works_once_also_after_a_crash_before_its_result(world, answer)
     assert (line["entry_id"], line["quote"]) == (file.stem, "why not")
 
 
+@pytest.mark.parametrize("way", ["cli", "companion"])
+def test_an_answer_counts_the_same_by_whichever_way_the_owner_gave_it(world, way):
+    """A companion passes on the owner's words: they land as if typed in the app."""
+    world.ask("Q2", "u2")
+    text = "yes, but\nkeep the old name"
+    app, other = world.lay("u1", text=text), world.lay("u2", text=text, answered_from=way)
+    world.turn()
+    assert result(app) == result(other) == ("applied", None)
+    one, two = ({**x, "ts": 0} for x in sorted(world.answers(), key=lambda x: x["id"]))
+    assert one["quote"] == text and two == {**one, "id": "Q2", "entry_id": other.stem}
+
+
 def test_an_answer_a_day_old_counts_from_now(world):
     file = world.lay("u7", created_at="2026-01-01T10:00:00Z")
     world.turn()

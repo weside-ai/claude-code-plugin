@@ -62,7 +62,7 @@ FIELDS = {
 }
 KIND = "answer"
 ANSWERS = ("accept", "deny", "followup", "update")
-ANSWERED_FROM = ("app", "cli")
+ANSWERED_FROM = ("app", "cli", "companion")  # the last: the owner told it, it passes the words on
 TEXT_CHARS = 4000
 RETRY_S, GO_TRIES = 60, 7
 # `apply`'s outcomes as the contract's (result, detail); the others give no result yet

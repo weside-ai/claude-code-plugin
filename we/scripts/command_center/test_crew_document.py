@@ -166,7 +166,7 @@ def world(tmp_path, monkeypatch):
 def entry(key, entry_id, machine, **more) -> dict:
     """An answer of weside as the carrier lays it down."""
     out = {"document_id": machine, "moved_at": None, "entry_id": entry_id, "kind": "answer"}
-    out.update(target={"kind": "question", "key": key}, text=None, author="weside")
+    out.update(target={"kind": "question", "key": key}, text=None, author={"role": "creator"})
     out.update(created_at=at(20), expires_at=None, answer="accept", answered_from="app")
     return {**out, "client_answer_id": "c-1", **more}
 

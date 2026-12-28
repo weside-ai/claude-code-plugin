@@ -1121,8 +1121,8 @@ names and no other:
 | `target` | `{"kind": "question", "key": <the question's key>}` |
 | `answer` | `accept`, `deny`, `followup` or `update` |
 | `text` | the owner's message, at most 4,000 characters, or null |
-| `answered_from`, `client_answer_id` | `app` or `cli`; weside's own string |
-| `author` | not read |
+| `answered_from`, `client_answer_id` | `app`, `cli` or `companion` (the owner told a companion in weside, which passed the words on), all of the same effect; weside's own string |
+| `author` | `{"role": "creator"}`; not read |
 | `expires_at` | null: an answer counts a day late too; any other value refuses the entry |
 | `document_id`, `moved_at` | from the carrier; an entry under another `document_id` is left alone |
 
@@ -1134,8 +1134,9 @@ names and no other:
 | `refused` | `question_unknown`, `unreadable` | the document of the entry's own circle holds no question with that key; an unknown kind, name or value, or a longer text. Nothing changed; stderr of the collector names the kind or the name |
 
 No result yet: the board, its question log or the circle's document cannot be read, the head of the
-change request cannot, or the go comment it owes is not posted. Each is tried again after a minute, the comment after ever longer waits; after about an hour the
-result goes out without it, since the answer took effect at the first try.
+change request cannot, or the go comment it owes is not posted. Each is tried again after a minute, the
+comment after ever longer waits; after about an hour the result goes out without it, since the answer took
+effect at the first try.
 
 **The carrier's file** `<circle id>.weside.json`, which `weside_view.py` reads for the Zentrale:
 
