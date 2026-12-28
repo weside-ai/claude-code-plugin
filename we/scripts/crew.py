@@ -150,7 +150,9 @@ is no member slug; a ``ready_lenses``/``t2_panel`` entry that is no lens (an und
 ``FORMER_DEFAULT_LENSES`` entry is left out of its set with a line on stderr instead); ``local_rules`` over
 ``LOCAL_RULES_MAX`` entries or one entry over ``LOCAL_RULE_CHARS`` characters or with a newline; a
 path under ``files``, ``lenses.*.questions``, ``lenses.*.t2_questions`` or ``lenses.*.registry``
-that does not exist relative to the repo holding the crew file. It then merges the file over ``DEFAULTS`` one level into each
+that does not exist relative to the repo holding the crew file (not ``files.brief``: that one
+is a gap of the crew document, ``command_center/crew_brief.py``). It then merges the file over
+``DEFAULTS`` one level into each
 object (each lens over its default lens, ``board.states`` over the default states; a list
 replaces), so every reader sees the defaults without knowing them.
 
@@ -382,7 +384,7 @@ DEFAULTS: dict[str, Any] = {
         "process_inbox": "weekly",
         "goal_file": "monthly",
     },
-    "files": {"goals": None, "dod": None, "verify": None},
+    "files": {"goals": None, "dod": None, "verify": None, "brief": None},
     # refresh_after_days: a session started that many days ago is offered a fresh start
     # (session_refresh.py), whatever changed
     "sessions": {"refresh_after_days": 3},
@@ -1142,7 +1144,7 @@ _LENS_PATHS = ("questions", "t2_questions", "registry")
 def _validate_paths(path: Path, data: dict[str, Any]) -> None:
     """Fail-closed: every path a reader will open exists now."""
     root = path.parent.parent
-    named = [(f"files.{k}", v) for k, v in data.get("files", {}).items()]
+    named = [(f"files.{k}", v) for k, v in data.get("files", {}).items() if k != "brief"]
     for key, lens in data.get("lenses", {}).items():
         named += [(f"lenses.{key}.{f}", lens.get(f)) for f in _LENS_PATHS]
     for dotted, value in named:

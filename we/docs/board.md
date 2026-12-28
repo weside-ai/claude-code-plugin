@@ -1120,6 +1120,22 @@ never sees half of one.
 What stays on the machine: paths, host names, a session's directory, model and plugin version, an
 error's own words (stderr of the collector), and the title of anything labelled `security`.
 
+**The brief** is the kind `brief`, from the source `brief`, only where the crew file names a file in
+`files.brief`: facts `topic` (`roles`, `decides`, `question_path`, `order`), `member` (null: for
+all), `line_no`, `written_from`; text `line`; `written_at` is the day the line was written. It goes
+into the document of the crew file's circle alone. The file lies inside the repo that holds the crew
+file, at most 32 KiB, one line a sentence under `## decides`, `## question_path` or `## order`:
+
+```
+- <member>: <sentence> (<source>, <YYYY-MM-DD>)
+```
+
+Without `<member>:` the line is for all. A line without source or date, under another heading or for
+no member stays on the machine. The `roles` lines come from the crew file, dated by its last commit.
+A file that cannot be read is the gap `missing` or `failed` with no line of it in the document.
+`scripts/command_center/crew_brief.py` prints what is wrong or old: a line older than seven days, or
+one whose source, a file of the repo, was committed after it.
+
 **The owner's answer from weside** is an entry of kind `answer`, the only thing from outside that takes
 effect here. The collector's loop looks every two seconds and applies it as a click on the board (§ Where
 an answer takes effect); the document with the outcome follows within seconds. An entry holds these

@@ -361,6 +361,7 @@ def test_what_wakes_a_parked_story_goes_with_its_title(world):
 
 
 CONTRACT = {
+    "brief": "topic member line_no written_from | line",
     "session": "name role member crew_role is_companion state activity keys waiting_on blocked_kind"
     " since said_at started_by | doing",
     "member_state": "name written_by | state_text",
@@ -389,7 +390,7 @@ def test_only_the_contracts_fields_leave(world):
         assert list(item) == ["kind", "key", "source", "written_at", "facts", "text"]
         assert list(item["facts"]) == facts.split() and list(item["text"]) == text.split()
         seen.add(item["kind"])
-    assert seen == set(CONTRACT) - {"member_state"}
+    assert seen == set(CONTRACT) - {"member_state", "brief"}
     raw = (world.folder / "5.json").read_text()
     assert TOKEN not in raw and raw.count("[REDACTED]") >= 3
     assert str(world.app) not in raw and "m-1" not in raw
