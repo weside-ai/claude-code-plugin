@@ -1136,7 +1136,8 @@ The load's age and gap stand at two sources, `load_machine` (`every_s` 120) and 
 600, `collected_at` = the oldest reading of an enabled account). Their `gap` is a `code` of § Limits. A
 part whose source has `read: false` is null; `warming_up` is the one gap with `read: true`, and only the
 ratio is null then. An account held out of use whose reading is over an hour old has no `windows`. A
-crew file that cannot be read keeps the last load, both sources `failed`.
+crew file that cannot be read keeps the last load, both sources `failed`. A number no reading has is
+null (`RATIO_MAX` and its neighbours in `crew_document.py`), and at most 50 accounts with 4 windows each go out.
 
 What stays on the machine: an account's alias, address, plan and state, paths, host names, a session's directory, model and plugin version, an
 error's own words (stderr of the collector), and the title of anything labelled `security`.

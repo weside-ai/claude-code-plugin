@@ -67,7 +67,6 @@ import contextlib
 import fcntl
 import hashlib
 import json
-import math
 import os
 import re
 import sys
@@ -216,7 +215,12 @@ ACTIVITY_WINDOW = timedelta(hours=2)
 LOAD_SOURCES = {"load_machine": 120, "load_accounts": 600}
 LOAD_WINDOWS = {"5h": 5, "7d": 168}
 CPU_GAPS = ("first_reading", "counter_reset", "not_read")
-ACCOUNTS_MAX = 50
+ACCOUNTS_MAX, WINDOWS_MAX = 50, 4
+# the largest value of each unit that is a reading; above it the value counts as not read
+RATIO_MAX = 1_000_000  # the burn over a headroom near zero
+PERCENT_MAX = 1_000
+COUNT_MAX = 100_000  # cores, sessions, an account's number, hours
+BYTES_MAX = 2**53  # every whole number up to it is exact for a reader in JavaScript
 IDLE_ACCOUNT_S = 3600  # an account held out of use is not read: an older share says nothing
 CIRCLE_FILE = re.compile(r"([1-9]\d*)\.json")
 ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
@@ -488,11 +492,11 @@ class Titles:
 # --- the load ----------------------------------------------------------------------------------
 
 
-def number(value, digits: int | None = None):
-    """A number the contract takes, else None: finite and not below 0; whole without `digits`."""
+def number(value, most: int, digits: int | None = None):
+    """A number the contract takes, else None: from 0 to `most`; whole without `digits`."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    if not math.isfinite(value) or value < 0:
+    if not 0 <= value <= most:  # NaN fails too
         return None
     return int(value) if digits is None else round(float(value), digits)
 
@@ -504,15 +508,15 @@ def account(a: dict, until: datetime) -> dict:
     old = at is None or until - at > timedelta(seconds=IDLE_ACCOUNT_S)
     windows = [
         {
-            "hours": number(w.get("hours")),
-            "used_percent": number(w.get("used_percent"), 2),
+            "hours": number(w.get("hours"), COUNT_MAX),
+            "used_percent": number(w.get("used_percent"), PERCENT_MAX, 2),
             "resets_at": stamp(w.get("resets_at")),
-            "line_percent": number(w.get("line_percent"), 2),
+            "line_percent": number(w.get("line_percent"), PERCENT_MAX, 2),
         }
-        for w in a.get("windows") or []
+        for w in (a.get("windows") or [])[:WINDOWS_MAX]
     ]
     return {
-        "number": number(a.get("number")),
+        "number": number(a.get("number"), COUNT_MAX),
         "active": a.get("active") is True,
         "enabled": enabled,
         "measured_at": iso(at),
@@ -532,33 +536,37 @@ def load_of(found: dict | None, until: datetime) -> tuple:
     parts = limits.load(printed, older=older)
     pod, quota = parts["pod"], parts["quota"]
 
-    gap = limits.code(printed.get("pod"), pod)
+    ratio = number(pod["ratio"], RATIO_MAX, 2)
+    gap = limits.code(printed.get("pod"), pod) or (None if ratio is not None else "not_measured")
     measured = until - timedelta(seconds=max(0, pod.get("age_s", older)))
     sources = {"load_machine": (None if gap == "failed" else iso(measured), gap)}
     cpu_gap = pod.get("cpu_gap")
     machine = {
-        "ratio": number(pod["ratio"], 2),
-        "memory_used_bytes": number(pod.get("memory_used_bytes")),
-        "memory_usable_bytes": number(pod.get("memory_usable_bytes")),
-        "memory_reserved_bytes": number(pod.get("memory_reserved_bytes")),
-        "cpu_used_cores": number(pod.get("cpu_used_cores"), 2),
-        "cpu_limit_cores": number(pod.get("cpu_limit_cores"), 2),
+        "ratio": ratio,
+        "memory_used_bytes": number(pod.get("memory_used_bytes"), BYTES_MAX),
+        "memory_usable_bytes": number(pod.get("memory_usable_bytes"), BYTES_MAX),
+        "memory_reserved_bytes": number(pod.get("memory_reserved_bytes"), BYTES_MAX),
+        "cpu_used_cores": number(pod.get("cpu_used_cores"), COUNT_MAX, 2),
+        "cpu_limit_cores": number(pod.get("cpu_limit_cores"), COUNT_MAX, 2),
         "cpu_gap": cpu_gap if cpu_gap in CPU_GAPS else None,
-        "sessions": number(pod.get("sessions")),
-        "sessions_max": number(pod.get("max_sessions")),
+        "sessions": number(pod.get("sessions"), COUNT_MAX),
+        "sessions_max": number(pod.get("max_sessions"), COUNT_MAX),
     }
 
     items = [account(a, until) for a in found["accounts"][:ACCOUNTS_MAX]]
     times = [i["measured_at"] for i in items if i["enabled"]]
     oldest = min(times) if times and None not in times else None
-    gap = limits.code(printed.get("quota"), quota)
+    ratio = number(quota["ratio"], RATIO_MAX, 2)
+    gap = limits.code(printed.get("quota"), quota) or (
+        None if ratio is not None else "not_measured"
+    )
     if found.get("accounts_gap"):
         gap, oldest = "failed", None  # no ratio without its accounts
     elif oldest is None and gap in (None, "warming_up"):
         gap = "not_measured"
     sources["load_accounts"] = (oldest and min(oldest, iso(until)), gap)
     accounts = {
-        "ratio": number(quota["ratio"], 2),
+        "ratio": ratio,
         "window_hours": LOAD_WINDOWS.get(quota.get("window")),
         "items": items,
     }
@@ -707,14 +715,21 @@ class Run:
             return
         try:
             self.load, sources = load_of(found, self.until)
-        except (ArithmeticError, AttributeError, KeyError, TypeError, ValueError) as exc:
+            for line in ((found or {}).get("error"), (found or {}).get("accounts_gap")):
+                if line:
+                    self.log(line)
+        except (
+            ArithmeticError,
+            AttributeError,
+            KeyError,
+            RecursionError,
+            TypeError,
+            ValueError,
+        ) as exc:
             self.log(f"{limits.RESULT}: not read ({type(exc).__name__})")
             self.load, sources = load_of(None, self.until)  # a broken file counts as none
         for name, (at, gap) in sources.items():
             self.source(self.home, name, at, gap, LOAD_SOURCES[name])
-        for line in ((found or {}).get("error"), (found or {}).get("accounts_gap")):
-            if line:
-                self.log(line)
 
     def keep_load(self) -> None:
         last = self.prior.get(self.home) or {}
@@ -1610,19 +1625,34 @@ def measure(cwd: Path, log) -> None:
         log(f"load: {type(exc).__name__}")
 
 
+@contextlib.contextmanager
+def measuring(cwd: Path, log):
+    """Gives `start`: one measurement beside the caller, none while one runs. At the end the last
+    one is waited for, up to the command's own time limit, since only it can end its command."""
+    threads: list = []
+
+    def start_one() -> None:
+        if not threads or not threads[-1].is_alive():
+            threads[:] = [threading.Thread(target=measure, args=(cwd, log), daemon=True)]
+            threads[0].start()
+
+    try:
+        yield start_one
+    finally:
+        for thread in threads:
+            thread.join(limits.TIMEOUT_S + 2)
+
+
 def loop(cwd: Path) -> int:
     import crew_answers  # noqa: PLC0415  (it computes a question's key with this file)
 
     log, begun, folder = Log(), _installed(), _folder(cwd)
     applier = crew_answers.Applier(folder, log)
     watch = _watch(cwd)
-    measuring = None
-    with lock(folder):
+    with lock(folder), measuring(cwd, log) as measure_beside:
         while _installed() == begun:
             at = time.monotonic()
-            if measuring is None or not measuring.is_alive():
-                measuring = threading.Thread(target=measure, args=(cwd, log), daemon=True)
-                measuring.start()
+            measure_beside()
             with contextlib.suppress(DocumentError):  # a broken crew file: `write` says so
                 if _folder(cwd) != folder:
                     print("crew_document: the state directory changed, ending", file=sys.stderr)

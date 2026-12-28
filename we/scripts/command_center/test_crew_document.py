@@ -1399,6 +1399,9 @@ def test_the_load_is_in_the_home_circles_document_alone_and_moves_with_it(loaded
         ("exit 1", "failed", "failed"),
         ("echo nonsense", "failed", "failed"),
         ("sleep 60", "failed", "failed"),
+        ({**PRINTED, "pod": {**PRINTED["pod"], "cpu_usage_usec": 10**400}}, "failed", "failed"),
+        ({**PRINTED, "resets": [{"name": "\ud800"}]}, "failed", "failed"),
+        ({**PRINTED, "pod": {"ratio": 1e308}}, None, "not_measured"),
         ({"quota": 3, "pod": {"ratio": "much", "code": "words"}}, "not_measured", "not_measured"),
         ({**PRINTED, "quota": {"ratio": None, "code": "stale"}}, "stale", None),
         ({**PRINTED, "quota": {"ratio": 0.4, "age_s": 4000}}, "stale", None),
@@ -1412,6 +1415,7 @@ def test_a_part_without_a_number_says_why(loaded, monkeypatch, printed, accounts
     loaded.measure()
     first = loaded.write()[5]
     loaded.measure(printed, 2)
+    assert not list(loaded.folder.glob(".load.json.*"))
     doc = loaded.write(2)[5]
     load, sources = doc["load"], doc["sources"]
     assert (load["value"], load["bound_by"]) == (None, None)
@@ -1449,9 +1453,41 @@ def test_a_load_is_no_change_of_the_document(loaded):
     loaded.measure()
     second = loaded.write(1)[5]
     assert second["load"]["value"] == 1.94 and second["revision"] == first["revision"]
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        "[" * 200_000 + "]" * 200_000,
+        {"at": 10**400},
+        {"cpu": {"at": 10**400, "usage_usec": 1}},
+        {"accounts": ["x"]},
+        {"accounts_gap": [[]]},
+    ],
+    ids=["deep", "at", "cpu", "accounts", "gap"],
+)
+def test_a_broken_result_costs_no_document_and_is_replaced(loaded, broken):
+    loaded.measure()
     path = loaded.folder / cd.limits.RESULT
-    path.write_text(json.dumps({**json.loads(path.read_text()), "accounts": ["x"]}))
-    assert loaded.write(2)[5]["load"] == first["load"]  # a broken result costs no document
+    if isinstance(broken, dict):
+        broken = json.dumps({**json.loads(path.read_text()), **broken})
+    path.write_text(broken)
+    load = loaded.write(2)[5]["load"]
+    assert load["machine"] is None and load["accounts"] is None
+    loaded.measure(minutes=3)
+    assert loaded.write(3)[5]["load"]["value"] == 1.94
+
+
+def test_a_value_outside_every_reading_is_not_read_and_a_list_is_cut(loaded):
+    loaded.measure({**PRINTED, "pod": {**PRINTED["pod"], "memory_used_bytes": 1e308}})
+    found = cd.limits.last(loaded.app / ".weside" / "crew.json")
+    one = found["accounts"][0]
+    one["windows"] = [{**one["windows"][0], "used_percent": 1e9}] * 9
+    load, _sources = cd.load_of({**found, "accounts": [one] * 60}, UNTIL)
+    assert load["machine"]["memory_used_bytes"] is None and load["machine"]["ratio"] == 0.93
+    items = load["accounts"]["items"]
+    assert (len(items), len(items[0]["windows"])) == (50, 4)
+    assert items[0]["windows"][0]["used_percent"] is None
 
 
 def test_a_broken_crew_file_keeps_the_last_load(loaded):
@@ -1472,7 +1508,9 @@ def test_a_hanging_command_never_holds_the_document(loaded, monkeypatch, capsys)
     monkeypatch.setattr(cd.limits, "TIMEOUT_S", 3)
     versions = ["1.0"]
     monkeypatch.setattr(cd, "_installed", versions.copy)
-    set_command(loaded, "sleep 60")
+    monkeypatch.setattr(cd.limits, "FRESH_S", 0)  # one after the other: one runs when it ends
+    pid = loaded.state / "pid"
+    set_command(loaded, f"sh -c 'echo $$ > {pid}; exec sleep 60'")
     loaded.lay()
     thread = threading.Thread(target=cd.loop, args=(loaded.app,), daemon=True)
     thread.start()
@@ -1488,6 +1526,8 @@ def test_a_hanging_command_never_holds_the_document(loaded, monkeypatch, capsys)
     versions[0] = "1.1"
     thread.join(20)
     assert not thread.is_alive()
+    with pytest.raises(ProcessLookupError):  # no command outlives the collector
+        os.kill(int(pid.read_text()), 0)
     (loaded.folder / cd.limits.RESULT).unlink()
     set_command(loaded, f"echo '{json.dumps(PRINTED)}'")
     assert cd.main(["once", "--from", str(loaded.app)]) == 0

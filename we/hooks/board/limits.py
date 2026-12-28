@@ -84,7 +84,10 @@ clock = time.time
 def _num(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return value if math.isfinite(value) else None
+    try:
+        return value if math.isfinite(value) else None
+    except OverflowError:  # a whole number no float holds
+        return None
 
 
 def _part(raw, fields: tuple[str, ...], older: int = 0) -> dict:
@@ -230,13 +233,21 @@ def _printed(job: _Job) -> dict:
     return _parsed(run.returncode, out, err)
 
 
+def _whole(digits: str) -> int:
+    """A whole number of the command's output; one that no float holds makes it no output."""
+    if math.isinf(float(digits)):
+        raise ValueError("number out of range")
+    return int(digits)
+
+
 def _parsed(returncode: int, out: str, err: str) -> dict:
     if returncode != 0:
         tail = (err.strip().splitlines() or [""])[-1][:120]
         return {"error": f"limits command exit {returncode}" + (f": {tail}" if tail else "")}
     try:
-        printed = json.loads(out)
-    except ValueError:
+        printed = json.loads(out, parse_int=_whole)
+        json.dumps(printed, ensure_ascii=False).encode()  # a lone surrogate is no text
+    except (ValueError, RecursionError):
         return {"error": "limits command printed no JSON"}
     if not isinstance(printed, dict):
         return {"error": "limits command printed no JSON object"}
@@ -376,8 +387,8 @@ def _stored(job: _Job) -> dict | None:
         # a worktree has the crew file at a path of its own; git is asked only then
         same = found["crew_file"] == str(job.crew_path)
         return found if same or found["crew"] == crewlib.crew_id(job.crew_path) else None
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
+    except (OSError, ValueError, KeyError, TypeError, ArithmeticError, RecursionError):
+        return None  # whatever is wrong with it: the next measurement replaces it
 
 
 def age(found: dict, now: float) -> int:
@@ -409,16 +420,17 @@ def _lock(folder: Path):
 
 
 def _save(folder: Path, result: dict) -> None:
-    tmp = None
     try:
         fd, tmp = tempfile.mkstemp(prefix=f".{RESULT}.", dir=str(folder))  # mode 600
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(result, fh, ensure_ascii=False)
-        os.replace(tmp, folder / RESULT)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(result, fh)
+            os.replace(tmp, folder / RESULT)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
     except OSError as exc:
         print(f"limits: {folder / RESULT}: not written ({exc.strerror or exc})", file=sys.stderr)
-        if tmp:
-            Path(tmp).unlink(missing_ok=True)
 
 
 def last(crew_path: Path) -> dict | None:
