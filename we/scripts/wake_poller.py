@@ -66,7 +66,8 @@ The count of the DM
     leaves a line out until it is 30 s old, because one still being written commits later with an
     earlier time. Such a line can be missing from the catch-up too, so a mark at "now" would pass it for good;
     this one counts it, at the price that a line the catch-up showed may count once more. A server
-    that refuses the argument is asked without it from then on: the wake does not depend on it.
+    that refuses the argument is asked without it for an hour: the wake does not depend on it, and
+    a refusal can have another reason. What was counted before stays.
 
 Back-off and exit
     A failed cycle doubles the wait (60 s → … ≤ 900 s), a success resets it. Five consecutive auth
@@ -115,6 +116,7 @@ DM_SETTLES_S = (
     30  # follows weside's `DM_SETTLES`: a line of a direct chat counts once it is this old
 )
 DM_EVERY_S = 3600  # the session hears the count at most this often
+DM_RETRY_S = 3600  # after a refusal the poller leaves the count out this long
 AUTH_EXIT_AFTER = 5
 DAYS_KEPT = 7
 TOKEN_TIMEOUT_S = 30
@@ -644,7 +646,7 @@ class Poller:
         self.interval = interval
         self.max_interval = max(interval, MAX_INTERVAL_S * interval // INTERVAL_S)
         self.auth_failures = 0
-        self.asks_dm = True
+        self.dm_refused_at: float | None = None
 
     def start(self) -> None:
         with locked_state(self.companion, wait_s=None) as state:
@@ -679,7 +681,7 @@ class Poller:
 
         try:
             bearer = self.get_bearer(api_origin(self.mcp_url))
-            answer = self._ask(bearer, base or 0, mark)
+            answer, mark = self._ask(bearer, base or 0, mark)
             if "handoffs" not in answer:
                 raise PollError("format")
         except PollError as exc:
@@ -687,27 +689,30 @@ class Poller:
         self.auth_failures = 0
         return self._apply(base, mark, answer)
 
-    def _ask(self, bearer: str, after: int, mark: str) -> dict:
+    def _ask(self, bearer: str, after: int, mark: str) -> tuple[dict, str | None]:
+        """The answer, and the mark it was asked with: None where the count was left out."""
+
         def news(**more: str) -> dict:
             return self.news(self.mcp_url, bearer, self.companion, after, handoffs=True, **more)
 
-        if not self.asks_dm:
-            return news()
+        now = self.clock()
+        if self.dm_refused_at is not None and 0 <= now - self.dm_refused_at < DM_RETRY_S:
+            return news(), None
         try:
-            return news(dm_since=mark)
+            return news(dm_since=mark), mark
         except PollError as exc:
             if exc.cls != "format" and exc.detail != "refused":
                 raise
         answer = news()  # fails like the first where the argument was not the reason
-        self.asks_dm = False
+        self.dm_refused_at = now
         self.log("dm_since refused, asked without it")
-        return answer
+        return answer, None
 
-    def _apply(self, base: int | None, mark: str, answer: dict) -> str:
+    def _apply(self, base: int | None, mark: str | None, answer: dict) -> str:
         now = self.clock()
         with locked_state(self.companion, wait_s=None) as state:
             state["last_ok"] = iso(now)
-            if state["dm_since"] == mark:  # else the hook or a bind moved it: this count is old
+            if state["dm_since"] == mark:  # else it moved meanwhile, or was not asked with
                 state["dm"] = clean_dm(answer.get("dm"), mark)
             if state["handoff_cursor"] != base:
                 self.log("ok skipped (cursor moved by another poller)")

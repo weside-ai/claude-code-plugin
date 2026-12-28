@@ -223,6 +223,45 @@ def test_a_name_two_members_share_is_nobodys(crew):
     assert not (crew.state / "member-state").exists()
 
 
+def test_another_crews_text_in_a_shared_state_directory_stays_and_is_not_named(crew, capsys):
+    crew.write()
+    crew.asked("Q1", later(1))
+    before = crew.kept()
+    second = crew.tmp / "second"
+    (second / ".git").mkdir(parents=True)
+    (second / ".weside").mkdir()
+    other = {**CREW, "board": {"file": str(second / "board.json")}}  # but no `state_dir`
+    (second / ".weside" / "crew.json").write_text(json.dumps(other))
+    (second / ".weside" / "config.json").write_text(json.dumps({"weside": {"circle_id": 6}}))
+    (second / "board.json").write_text('{"sessions": [], "owner_queue": []}')
+    row = {"ts": iso(later(2)), "id": "Q9", "outcome": "posted", "session": "Ada"}
+    (second / "board-questions.jsonl").write_text(json.dumps(row) + "\n")
+    crew.agents.clear()
+    crew.patch.chdir(second)
+    crew.agents.append({"name": "Ada", "sessionId": "sid-ada", "pid": 1, "cwd": str(second)})
+    assert crew.write(TEXT + " more", at=later(2)) == 1
+    assert "another crew's member `ada`" in capsys.readouterr().err
+    assert crew.kept() == before
+    assert ms.on_prompt(second, "sid-ada", later(3)) is None
+    assert "Q1 asked" in crew.input(later(4)), "the first crew still hears of its own"
+
+
+def test_a_worktree_and_another_repo_of_the_crew_are_not_another_crew(crew):
+    git_dir = crew.repo / ".git" / "worktrees" / "b"
+    git_dir.mkdir(parents=True)
+    tree, site = crew.tmp / "app-b", crew.tmp / "site"
+    tree.mkdir()
+    (tree / ".git").write_text(f"gitdir: {git_dir}")
+    (site / ".git").mkdir(parents=True)
+    (site / ".weside").mkdir()
+    pointer = {"crew": "../app/.weside/crew.json", "weside": {"circle_id": 6}}
+    (site / ".weside" / "config.json").write_text(json.dumps(pointer))
+    for minute, place in enumerate((crew.repo, tree, site, crew.repo)):
+        crew.agents[:] = [{"name": "Ada", "sessionId": "sid-ada", "pid": 1, "cwd": str(place)}]
+        assert crew.write(at=later(minute)) == 0, place
+        assert crew.kept()["written_at"] == iso(later(minute))
+
+
 def test_the_text_outlives_the_board_line(crew):
     crew.lines = [{"name": "Ada", "session_id": "sid-ada", "state": "parked"}]
     crew.lay()

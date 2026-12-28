@@ -337,7 +337,23 @@ class PollerTest(unittest.TestCase):
         self.assertEqual(p.poll_once(), "ok")
         self.assertEqual(self.sent, [WAKE_H17])
         p.poll_once()
-        self.assertEqual(self.marks[1:], [None, None], "asked without it from then on")
+        self.assertEqual(self.marks[1:], [None, None], "asked without it for a while")
+
+    def test_a_refusal_leaves_the_count_out_for_an_hour_and_keeps_what_waits(self):
+        p = self.poller()
+        newest = "2026-10-26T12:00:05+00:00"
+        self.answers = [self.dm(2, newest), wp.PollError("http", "refused")]
+        p.poll_once()
+        p.poll_once()
+        self.clock.t = T0 + 3599
+        p.poll_once()
+        self.assertEqual(self.marks[2:], [None, None])
+        self.assertEqual(self.state()["dm"]["count"], 2, "a cycle that did not ask says nothing")
+        self.clock.t = T0 + 3600
+        self.answers = [self.dm(3, newest)]
+        p.poll_once()
+        self.assertIsNotNone(self.marks[-1])
+        self.assertEqual(self.state()["dm"]["count"], 3)
 
     def test_a_failing_network_is_not_asked_twice(self):
         p = self.poller()

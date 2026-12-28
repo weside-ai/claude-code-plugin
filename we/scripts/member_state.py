@@ -8,7 +8,8 @@ outlives its session: the member's next one overwrites it. It is no field of boa
 
 Who may write: a session bound to a companion (`identity_cache.py bind`) that is a member of the
 crew by its shown name, the name weside knows it by, and only that member's text. A name that
-fits two members is nobody's.
+fits two members is nobody's. Two crews that share a state directory and a member key would share the
+file: a text whose `checkout` belongs to another crew file is neither overwritten nor named.
 
 **Stale** is a text older than one of these, in the board's logs of which only the tails are read:
 
@@ -89,6 +90,7 @@ _ANSWERS = {
 
 class Member(NamedTuple):
     slug: str
+    crew_file: Path
     crew: dict
     folder: Path
     board: Path
@@ -130,6 +132,7 @@ def find_member(cwd: str | Path, companion: str, board: Path | None = None) -> M
         crew = {**crew, "state_dir": str(path.resolve().parent / Path(named.strip()).expanduser())}
     return Member(
         slug,
+        path.resolve(),
         crew,
         crew_mod.state_dir(path, crew) / FOLDER,
         board or crew_mod.board_file(path, crew),
@@ -177,6 +180,8 @@ def write(
     `ValueError` with the reason for a refused text, and the old one stays."""
     kept, kinds = redact(text.strip()), redacted_kinds(text)
     why = refusal(kept)
+    if _is_another_crews(member):
+        why = f"another crew's member `{member.slug}` keeps its text in {member.folder}; one of the two needs a `state_dir` of its own"
     if why:
         raise ValueError(why)
     seen = _seen(member, _written_at(member), now)
@@ -192,14 +197,26 @@ def _folder(member: Member) -> None:
     member.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
 
 
-def _written_at(member: Member) -> str | None:
-    """The time of the member's text; None without one, also for a file that is none any more."""
+def _kept(member: Member) -> dict:
+    """The member's file; empty without one, also for a file that is none any more."""
     try:
         data = json.loads((member.folder / f"{member.slug}.json").read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
-        return None
-    if not isinstance(data, dict) or not isinstance(data.get("text"), str):
-        return None
+        return {}
+    return data if isinstance(data, dict) and isinstance(data.get("text"), str) else {}
+
+
+def _is_another_crews(member: Member) -> bool:
+    """By the crew file and not by the path: a crew's repos and worktrees share one."""
+    place = _kept(member).get("checkout")
+    if not isinstance(place, str) or not Path(place).is_dir():
+        return False
+    path = crew_mod.find(crew_circle.checkout_of(place))
+    return path is not None and path.resolve() != member.crew_file
+
+
+def _written_at(member: Member) -> str | None:
+    data = _kept(member)
     return data.get("written_at") if _time(data.get("written_at")) else None
 
 
@@ -375,7 +392,7 @@ def _remind(
     if companion is None or crew_circle.circle_of(cwd) is None:
         return None
     member = find_member(cwd, companion, board)
-    if member is None:
+    if member is None or _is_another_crews(member):
         return None
     seen = _seen(member, _written_at(member), now)
     if not parked:
