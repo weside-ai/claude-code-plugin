@@ -4,7 +4,12 @@
 
 It never calls weside and writes nothing. `apply` turns the local sections into the shown ones and
 returns the `weside` part of `zentrale.py`'s document: `from` (`weside` or `machine`), `line` (one
-sentence for the head), `detail` (what the reader can do, a line of its own, or null), `ok` (false when something is wrong), and `lanes` when weside is shown.
+sentence for the head), `detail` (what the reader can do, a line of its own, or null), `ok` (false when something is wrong), and,
+when weside is shown, `lanes` (the strips), `gaps` (the times nothing is known of), `running` (sessions
+that have a lane even without a strip) and `gaps_unknown` (why an ongoing gap cannot be told, or null).
+
+The strips follow a rule every reader of weside's log shares; its cases are
+`fixtures/crew_lanes_case.json`.
 
 - weside is shown while the collector runs, the last contact worked and is younger than three minutes.
 - A row or session that only the machine knows is added, a session whose own board line is newer here
@@ -33,7 +38,14 @@ import open_ends  # noqa: E402
 
 SCHEMA_VERSION = 1
 FRESH = timedelta(minutes=3)
-LANES = timedelta(hours=24)
+LANES_HOURS = 24
+# weside's limits: the machine is silent after three minutes, a source after three of its intervals.
+CARRIER_SILENT_AFTER = timedelta(seconds=180)
+SOURCE_INTERVALS = 3
+SESSIONS = "sessions"
+WAITS_ON = "waiting:role"
+# Another activity, or none, draws nothing: it is no idle time.
+ACTIVITIES = frozenset(fi.LANE_KINDS) - {"no-data", "waiting:<role>"} | {WAITS_ON}
 SECTIONS = ("owner", "red", "waiting")
 # How the head's line begins: always what is really shown, and `weside not reachable` only where it is.
 NOT_REACHABLE = "weside not reachable"
@@ -242,56 +254,121 @@ def sessions(state: dict, working: list, until: datetime) -> list:
     return crew_view.ordered(out + [{**e, "local": True} for e in mine.values()])
 
 
-def lanes(state: dict, changes: list, at: datetime) -> list:
-    """`flow_intervals` intervals of the last 24 hours, from the changes of each session's activity,
-    cut out where the carrier was silent: nothing is known of that time."""
-    start = at - LANES
-    names = {i["key"]: i["facts"].get("name") for i in _items(state, "session")}
-    log: dict = {key: [] for key in names}
-    gaps = []
+def board_silences(state: dict, start: datetime, now: datetime) -> list:
+    """The silences still going on, judged from a state read at `now`: the whole machine since it was
+    last heard, and the sessions alone when their source fell behind while the machine still spoke."""
+    heard = fi.parse_ts((state.get("board") or {}).get("heard_at"))
+    carrier = heard is None or now - heard > CARRIER_SILENT_AFTER
+    spans = [(heard or start, now)] if carrier else []
+    source = (state.get("sources") or {}).get(SESSIONS)
+    if source is None:
+        return spans
+    if source.get("collected_at") is None:
+        return [*spans, (start, now)]
+    age = source.get("age")
+    if age is not None:
+        since = now - timedelta(seconds=age)
+        spoke_until = heard if carrier and heard else now
+        if spoke_until - since > SOURCE_INTERVALS * timedelta(seconds=source["every_s"]):
+            spans.append((since, now))
+    return spans
+
+
+def live_silences(read_at, document: Path, now: datetime) -> tuple:
+    """(silences still going on, why they cannot be told or None) on the crew's own machine. The
+    carrier's file keeps the board's `heard_at` and ages from its last new log row, so they say
+    nothing about now: the machine's own two times do, each past its own limit."""
+    try:
+        source = json.loads(document.read_text(encoding="utf-8"))["sources"][SESSIONS]
+        collected = fi.parse_ts(source["collected_at"])
+        limit = SOURCE_INTERVALS * timedelta(seconds=source["every_s"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        collected, limit = None, None
+    spans, unknown = [], []
+    for what, at, most in (
+        ("contact with weside", fi.parse_ts(read_at), CARRIER_SILENT_AFTER),
+        ("reading of the sessions", collected, limit),
+    ):
+        if at is None:
+            unknown.append(what)
+        elif now - at > most:
+            spans.append((at, now))
+    why = f"gap not known: no time of the last {' or '.join(unknown)}" if unknown else None
+    return spans, why
+
+
+def strips(
+    state: dict,
+    changes: list,
+    now: datetime,
+    *,
+    ongoing: list | None = None,
+    log_begins: bool = False,
+    hours: int = LANES_HOURS,
+) -> tuple:
+    """(gaps, `{session key: {runs, stretches}}`) of the `hours` before `now`; a stretch is
+    `[activity, waiting_on, from, until]`. `ongoing`: the silences still going on, None to judge them
+    from `state`. `log_begins`: the first of `changes` is the log's first row."""
+    start = now - timedelta(hours=hours)
+    stands = {i["key"]: i["facts"] for i in _items(state, "session")}
+    log: dict = {key: [] for key in stands}
+    silences = list(board_silences(state, start, now) if ongoing is None else ongoing)
     for c in changes:
-        after = c.get("after") or {}
-        if c.get("kind") == "carrier":
-            begin, end = (
-                fi.parse_ts(after.get("silent_from")),
-                fi.parse_ts(after.get("silent_until")),
-            )
-            if begin:
-                gaps.append((begin, end or at))
-        elif c.get("kind") == "session":
+        if c.get("kind") == "session":
             log.setdefault(c.get("key"), []).append(c)
-    now = {i["key"]: i["facts"] for i in _items(state, "session")}
-    out = []
-    for key, rows_ in log.items():
-        facts = rows_[0].get("before") if rows_ else now[key]
-        begin = start
-        for c in [*rows_, None]:
-            moment = at if c is None else fi.parse_ts(c.get("written_at") or c.get("logged_at"))
-            moment = min(max(moment or begin, begin), at)
-            kind = _kind(facts, names)
-            if kind and moment > begin:
-                who = facts.get("name") or key
-                last = out[-1] if out else None
-                if last and last[:2] == [who, kind] and last[3] == begin:
-                    last[3] = moment
-                else:
-                    out.append([who, kind, begin, moment])
-            if c is not None:
-                facts, begin = c.get("after"), moment
-    return [
-        {"who": who, "kind": kind, "start": open_ends.iso(a), "end": open_ends.iso(b)}
-        for who, kind, begin, end in out
-        for a, b in _without(begin, end, gaps)
-    ]
+        elif (c.get("kind"), c.get("key")) in (("carrier", "carrier"), ("source", SESSIONS)):
+            after = c.get("after") or {}
+            span = fi.parse_ts(after.get("silent_from")), fi.parse_ts(after.get("silent_until"))
+            if all(span):
+                silences.append(span)
+    drawn = {key: _strip(log[key], stands.get(key), start, now) for key in sorted(log)}
+    gaps = _joined(silences, start, now)
+    began = [fi.parse_ts(c.get("logged_at")) for c in changes] if log_begins else []
+    began = min((b for b in began if b), default=None)
+    if began and began > start:
+        # the first batch may tell of a time before itself
+        firsts = [strip[0][2] for strip in drawn.values() if strip]
+        gaps = _joined([(start, min([began, *firsts])), *gaps], start, now)
+    lanes = {}
+    for key, strip in drawn.items():
+        runs = not log[key] or log[key][-1].get("op") != "removed"
+        stretches = [[k, on, a, b] for k, on, x, y in strip for a, b in _without(x, y, gaps)]
+        if runs or stretches:
+            lanes[key] = {"runs": runs, "stretches": stretches}
+    return gaps, lanes
 
 
-def _kind(facts: dict | None, names: dict) -> str | None:
-    """The lane kind of a session's facts: `waiting:role` names whom, as the local lanes do."""
-    kind = (facts or {}).get("activity")
-    if kind == "waiting:role":
-        on = facts.get("waiting_on")
-        return f"waiting:{names.get(on) or on or 'role'}"
-    return kind
+def _strip(rows: list, stands: dict | None, start: datetime, now: datetime) -> list:
+    """What one session did, as if nothing had ever been silent."""
+    facts = (rows[0].get("before") if rows else stands) or {}
+    out: list = []
+    begin = start
+    for row in [*rows, None]:
+        moment = now if row is None else fi.parse_ts(row.get("written_at") or row.get("logged_at"))
+        moment = min(max(moment or begin, begin), now)
+        kind = facts.get("activity")
+        if kind in ACTIVITIES and moment > begin:
+            on = facts.get("waiting_on") if kind == WAITS_ON else None
+            if out and out[-1][3] == begin and out[-1][:2] == [kind, on]:
+                out[-1][3] = moment
+            else:
+                out.append([kind, on, begin, moment])
+        if row is not None:
+            facts, begin = row.get("after") or {}, moment
+    return out
+
+
+def _joined(spans: list, start: datetime, now: datetime) -> list:
+    """Inside the window, in order, and one where they touch."""
+    out: list = []
+    for a, b in sorted((max(a, start), min(b, now)) for a, b in spans):
+        if a >= b:
+            continue
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(b, out[-1][1]))
+        else:
+            out.append((a, b))
+    return out
 
 
 def _without(begin: datetime, end: datetime, gaps: list) -> list:
@@ -299,6 +376,29 @@ def _without(begin: datetime, end: datetime, gaps: list) -> list:
     for a, b in gaps:
         parts = [p for x, y in parts for p in ((x, min(y, a)), (max(x, b), y)) if p[0] < p[1]]
     return parts
+
+
+def lanes(state: dict, changes: list, now: datetime, ongoing: list) -> dict:
+    """The strips as the pane draws them: `flow_intervals` intervals with names, the gaps beside
+    them, and the running sessions."""
+    gaps, drawn = strips(state, changes, now, ongoing=ongoing)
+    names = {i["key"]: i["facts"].get("name") for i in _items(state, "session")}
+    intervals, running = [], []
+    for key, lane in drawn.items():
+        own = [c.get("after") or c.get("before") or {} for c in changes if c.get("key") == key]
+        who = names.get(key) or (own[-1].get("name") if own else None) or key
+        if lane["runs"]:
+            running.append(who)
+        for activity, on, a, b in lane["stretches"]:
+            kind = f"waiting:{names.get(on) or on or 'role'}" if activity == WAITS_ON else activity
+            intervals.append(
+                {"who": who, "kind": kind, "start": open_ends.iso(a), "end": open_ends.iso(b)}
+            )
+    return {
+        "lanes": intervals,
+        "gaps": [{"start": open_ends.iso(a), "end": open_ends.iso(b)} for a, b in gaps],
+        "running": running,
+    }
 
 
 def apply(crew_path, crew, cwd: Path, sections: dict, until: datetime) -> dict | None:
@@ -311,13 +411,15 @@ def apply(crew_path, crew, cwd: Path, sections: dict, until: datetime) -> dict |
     try:
         data = load(path)
         at = _contact(data, until, collector)
+        document = path.with_name(path.name.replace(".weside.json", ".json"))
         state = data.get("state")
         if not isinstance(state, dict) or state.get("board") is None:
             raise NoBoardError("weside has no board for this circle yet")
         try:
             shown = {**rows(state, sections, until)}
             shown["working"] = sessions(state, sections["working"], until)
-            drawn = lanes(state, data.get("changes") or [], at)
+            silent, unknown = live_silences(data.get("read_at"), document, until)
+            drawn = lanes(state, data.get("changes") or [], until, silent)
         except (AttributeError, KeyError, TypeError, ValueError):
             raise NotShown(NOT_IN_SYNC, UNREADABLE) from None
     except NoBoardError as exc:
@@ -328,4 +430,11 @@ def apply(crew_path, crew, cwd: Path, sections: dict, until: datetime) -> dict |
         return {"from": "machine", "ok": False, "line": line, "detail": exc.detail}
     sections.update(shown)
     line = f"from weside · {ago(until - at)} ago"
-    return {"from": "weside", "ok": True, "line": line, "detail": None, "lanes": drawn}
+    return {
+        "from": "weside",
+        "ok": True,
+        "line": line,
+        "detail": None,
+        **drawn,
+        "gaps_unknown": unknown,
+    }

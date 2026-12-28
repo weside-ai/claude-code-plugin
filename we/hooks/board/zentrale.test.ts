@@ -246,6 +246,17 @@ test('lanes: one lane per session, one glyph per kind, waiting:human in a colour
   expect(lanes(INTERVALS, NOW, 24, 12).find(l => l.who === 'beta-3')!.cells.map(c => c.glyph).join('')).toBe('  ▒▒▒▒▒▒▒▒▒·')
 })
 
+test('lanes: a time nothing is known of has its own form, a time in which nobody ran stays empty', () => {
+  const some = [{ who: 'far-1', kind: 'working', start: iso(4), end: iso(2) }]
+  const gaps = [{ start: iso(8), end: iso(6) }]
+  const drawn = lanes(some, NOW, 8, 4, gaps, ['far-1', 'new-2'])
+  expect(drawn.map(l => [l.who, l.cells.map(c => c.glyph).join('')])).toEqual([
+    ['far-1', '? █ '],
+    ['new-2', '?   '],
+  ])
+  expect(lanes([], NOW, 8, 4, gaps).map(l => [l.who, l.cells.map(c => c.glyph).join('')])).toEqual([['-', '?   ']])
+})
+
 test('Swimlanes, then 2 and 1, switch the window (AC13)', async ($, on) => {
   const { clock, ran } = world(on, () => RUN(JSON.stringify(doc(false))))
   await openFromBoard($, clock)

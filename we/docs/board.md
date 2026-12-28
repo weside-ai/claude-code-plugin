@@ -199,7 +199,9 @@ older than 5 min starts one refresh in the background. Below it come the story l
 session works on, when the session names a key. The board's **Zentrale** button opens the
 command centre in six sections: **With the owner**, **Red**, **Waiting**, **Working**, **CI** and
 **Accounts**. In a repo that names a weside circle its head says whether rows and lanes come from
-weside or from this machine, and why (§ The crew in weside; `weside_view.py`). It renders
+weside or from this machine, and why (§ The crew in weside; `weside_view.py`). weside's strips also show the times nothing is known of, as `?`, where an empty cell says that nobody
+ran; an ongoing one is judged from the crew document and the carrier's `read_at`, not from the board's
+`heard_at` in the file, which is as old as its last new log row. It renders
 `scripts/command_center/zentrale.py --json`; that script's docstring owns
 what each section holds, its sources, thresholds and `schema_version`, and `open_ends.py` owns the
 row contract. **Swimlanes** draws `scripts/flow_intervals.py --json` as one lane per session (keys

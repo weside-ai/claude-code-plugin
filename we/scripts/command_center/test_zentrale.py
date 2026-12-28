@@ -567,7 +567,7 @@ def test_a_circle_without_a_board_is_no_fault(seen):
     }
 
 
-def test_lanes_come_from_the_changes_and_a_silence_stays_empty(seen):
+def test_lanes_come_from_the_changes_and_a_silence_is_a_gap(seen):
     def change(key, hours, before, after, op="changed", **more):
         row = {"kind": "session", "key": key, "op": op, "before": before, "after": after}
         return {**row, "written_at": at(60 * hours), "logged_at": at(0), **more}
@@ -589,9 +589,12 @@ def test_lanes_come_from_the_changes_and_a_silence_stays_empty(seen):
         seat("s-b", "b", activity=None),
         seat("s-d", "d", activity="parked"),
     ]
-    lanes = seen["put"](state, changes)["weside"]["lanes"]
+    shown = seen["put"](state, changes)["weside"]
+    lanes = shown["lanes"]
+    assert shown["gaps"] == [{"start": at(180), "end": at(120)}]
+    assert shown["running"] == ["a", "b", "d"]
     got = {(i["who"], i["kind"], i["start"], i["end"]) for i in lanes}
-    begin, now = at(24 * 60 + 20 / 60), at(20 / 60)
+    begin, now = at(24 * 60), at(0)
     assert got == {
         ("a", "working", begin, at(600)),
         ("a", "waiting:b", at(600), at(360)),
@@ -601,7 +604,82 @@ def test_lanes_come_from_the_changes_and_a_silence_stays_empty(seen):
         ("d", "parked", begin, at(180)),
         ("d", "parked", at(120), now),
     }
-    assert weside_view.lanes({}, [], UNTIL) == []
+    assert weside_view.lanes({}, [], UNTIL, []) == {"lanes": [], "gaps": [], "running": []}
+
+
+# The cases every reader of weside's log has to draw alike: a copy of the file the app's backend
+# tests its strips with. Whoever changes one copy changes the other.
+SHARED = json.loads((HERE / "fixtures" / "crew_lanes_case.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", SHARED["cases"], ids=lambda case: case["name"])
+def test_the_case_shared_with_the_app(case):
+    iso = open_ends.iso
+    gaps, lanes = weside_view.strips(
+        case["state"],
+        case["changes"],
+        weside_view.fi.parse_ts(SHARED["now"]),
+        log_begins=case["log_begins_with_the_first_change"],
+        hours=SHARED["hours"],
+    )
+    assert [{"from": iso(a), "until": iso(b)} for a, b in gaps] == case["gaps"], case["says"]
+    names = ("activity", "waiting_on", "from", "until")
+    assert [
+        {
+            "key": key,
+            "runs": lane["runs"],
+            "stretches": [
+                dict(zip(names, (k, on, iso(a), iso(b)))) for k, on, a, b in lane["stretches"]
+            ],
+        }
+        for key, lane in lanes.items()
+    ] == case["lanes"], case["says"]
+
+
+def read(folder, collected, every_s=60):
+    path = folder / "5.json"
+    sources = {"sessions": {"collected_at": collected, "every_s": every_s}}
+    path.write_text(json.dumps({"sources": sources}))
+    return path
+
+
+@pytest.mark.parametrize(
+    "read_at, collected, since",
+    [
+        (at(1), at(1), []),
+        (at(1), at(10), [at(10)]),  # the collector stands
+        (at(10), at(1), [at(10)]),  # the carrier stands: rows are missing
+        (at(4), at(5), [at(4), at(5)]),  # the earlier one begins the gap
+        (at(3), at(3), []),  # each only past its own limit
+    ],
+)
+def test_an_ongoing_silence_has_two_sources(tmp_path, read_at, collected, since):
+    spans, unknown = weside_view.live_silences(read_at, read(tmp_path, collected), UNTIL)
+    assert [weside_view.open_ends.iso(a) for a, _ in spans] == since and unknown is None
+
+
+@pytest.mark.parametrize("read_at, collected", [(None, at(1)), ("soon", at(1)), (at(1), None)])
+def test_a_missing_time_invents_no_gap_and_says_so(tmp_path, read_at, collected):
+    spans, unknown = weside_view.live_silences(read_at, read(tmp_path, collected), UNTIL)
+    assert spans == [] and unknown.startswith("gap not known")
+    assert weside_view.live_silences(at(1), tmp_path / "none.json", UNTIL)[1]
+
+
+def test_a_quiet_board_has_no_gap(seen):
+    """`heard_at` and the ages in the carrier's file are as old as its last new log row."""
+    read(seen["state"] / "crew", at(1))
+    old = {"collected_at": at(600), "every_s": 60, "age": 36000, "silent": True}
+    state = {
+        "board": {"heard_at": at(600)},
+        "sources": {"sessions": old},
+        "items": [seat("s-a", "a")],
+    }
+    shown = seen["put"](state=state)["weside"]
+    assert shown["gaps"] == [] and shown["gaps_unknown"] is None
+    assert [i["kind"] for i in shown["lanes"]] == ["working"]
+    read(seen["state"] / "crew", at(10))
+    shown = seen["put"](state=state)["weside"]
+    assert shown["gaps"] == [{"start": at(10), "end": at(0)}]
 
 
 def test_every_reason_of_the_contract_has_its_words():

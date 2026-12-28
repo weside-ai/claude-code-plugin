@@ -1,0 +1,1210 @@
+{
+  "about": [
+    "Cases of one rule: which strips a crew's sessions get from the log of its board.",
+    "Every reader that draws strips draws these the same. The window is the 24 hours before `now`.",
+    "`state` and `changes` hold what the rule needs of the answers of the same names, `changes` oldest first.",
+    "`gaps` are the times nothing is known of, `lanes` the strips by session key, both oldest first.",
+    "A session that ended and shows nothing has no lane; one that runs has one, be it empty."
+  ],
+  "now": "2026-05-04T12:00:00Z",
+  "hours": 24,
+  "cases": [
+    {
+      "name": "starts_from_before",
+      "says": "The first row in the window says what the session did before it, so the strip starts at the window's start.",
+      "log_begins_with_the_first_change": false,
+      "state": {
+        "board": {
+          "heard_at": "2026-05-04T12:00:00Z"
+        },
+        "sources": {
+          "sessions": {
+            "collected_at": "2026-05-04T12:00:00Z",
+            "every_s": 60,
+            "read": true,
+            "gap": null,
+            "age": 0,
+            "silent": false
+          }
+        },
+        "items": [
+          {
+            "kind": "session",
+            "key": "s-1",
+            "source": "sessions",
+            "facts": {
+              "name": "north",
+              "activity": "waiting:ci",
+              "waiting_on": null,
+              "keys": []
+            }
+          }
+        ]
+      },
+      "changes": [
+        {
+          "kind": "session",
+          "key": "s-1",
+          "op": "changed",
+          "source": "sessions",
+          "before": {
+            "name": "north",
+            "activity": "working",
+            "waiting_on": null,
+            "keys": []
+          },
+          "after": {
+            "name": "north",
+            "activity": "waiting:ci",
+            "waiting_on": null,
+            "keys": []
+          },
+          "written_at": "2026-05-04T02:00:00Z",
+          "logged_at": "2026-05-04T02:00:00Z"
+        }
+      ],
+      "gaps": [],
+      "lanes": [
+        {
+          "key": "s-1",
+          "runs": true,
+          "stretches": [
+            {
+              "activity": "working",
+              "waiting_on": null,
+              "from": "2026-05-03T12:00:00Z",
+              "until": "2026-05-04T02:00:00Z"
+            },
+            {
+              "activity": "waiting:ci",
+              "waiting_on": null,
+              "from": "2026-05-04T02:00:00Z",
+              "until": "2026-05-04T12:00:00Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "no_row_in_the_window",
+      "says": "Without a row in the window nothing changed: what stands now stood all the time.",
+      "log_begins_with_the_first_change": false,
+      "state": {
+        "board": {
+          "heard_at": "2026-05-04T12:00:00Z"
+        },
+        "sources": {
+          "sessions": {
+            "collected_at": "2026-05-04T12:00:00Z",
+            "every_s": 60,
+            "read": true,
+            "gap": null,
+            "age": 0,
+            "silent": false
+          }
+        },
+        "items": [
+          {
+            "kind": "session",
+            "key": "s-1",
+            "source": "sessions",
+            "facts": {
+              "name": "north",
+              "activity": "parked",
+              "waiting_on": null,
+              "keys": []
+            }
+          }
+        ]
+      },
+      "changes": [],
+      "gaps": [],
+      "lanes": [
+        {
+          "key": "s-1",
+          "runs": true,
+          "stretches": [
+            {
+              "activity": "parked",
+              "waiting_on": null,
+              "from": "2026-05-03T12:00:00Z",
+              "until": "2026-05-04T12:00:00Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "waits_on_somebody",
+      "says": "Whom a session waits on is told for waiting:role alone. Another one is another stretch; beside another activity it is left out and splits nothing.",
+      "log_begins_with_the_first_change": false,
+      "state": {
+        "board": {
+          "heard_at": "2026-05-04T12:00:00Z"
+        },
+        "sources": {
+          "sessions": {
+            "collected_at": "2026-05-04T12:00:00Z",
+            "every_s": 60,
+            "read": true,
+            "gap": null,
+            "age": 0,
+            "silent": false
+          }
+        },
+        "items": [
+          {
+            "kind": "session",
+            "key": "s-1",
+            "source": "sessions",
+            "facts": {
+              "name": "north",
+              "activity": "working",
+              "waiting_on": "s-2",
+              "keys": []
+            }
+          },
+          {
+            "kind": "session",
+            "key": "s-2",
+            "source": "sessions",
+            "facts": {
+              "name": "south",
+              "activity": "idle",
+              "waiting_on": null,
+              "keys": []
+            }
+          }
+        ]
+      },
+      "changes": [
+        {
+          "kind": "session",
+          "key": "s-1",
+          "op": "changed",
+          "source": "sessions",
+          "before": {
+            "name": "north",
+            "activity": "working",
+            "waiting_on": null,
+            "keys": []
+          },
+          "after": {
+            "name": "north",
+            "activity": "waiting:role",
+            "waiting_on": "s-2",
+            "keys": []
+          },
+          "written_at": "2026-05-04T02:00:00Z",
+          "logged_at": "2026-05-04T02:00:00Z"
+        },
+        {
+          "kind": "session",
+          "key": "s-1",
+          "op": "changed",
+          "source": "sessions",
+          "before": {
+            "name": "north",
+            "activity": "waiting:role",
+            "waiting_on": "s-2",
+            "keys": []
+          },
+          "after": {
+            "name": "north",
+            "activity": "waiting:role",
+            "waiting_on": "lead",
+            "keys": []
+          },
+          "written_at": "2026-05-04T04:00:00Z",
+          "logged_at": "2026-05-04T04:00:00Z"
+        },
+        {
+          "kind": "session",
+          "key": "s-1",
+          "op": "changed",
+          "source": "sessions",
+          "before": {
+            "name": "north",
+            "activity": "waiting:role",
+            "waiting_on": "lead",
+            "keys": []
+          },
+          "after": {
+            "name": "north",
+            "activity": "working",
+            "waiting_on": null,
+            "keys": []
+          },
+          "written_at": "2026-05-04T06:00:00Z",
+          "logged_at": "2026-05-04T06:00:00Z"
+        },
+        {
+          "kind": "session",
+          "key": "s-1",
+          "op": "changed",
+          "source": "sessions",
+          "before": {
+            "name": "north",
+            "activity": "working",
+            "waiting_on": null,
+            "keys": []
+          },
+          "after": {
+            "name": "north",
+            "activity": "working",
+            "waiting_on": "s-2",
+            "keys": []
+          },
+          "written_at": "2026-05-04T08:00:00Z",
+          "logged_at": "2026-05-04T08:00:00Z"
+        }
+      ],
+      "gaps": [],
+      "lanes": [
+        {
+          "key": "s-1",
+          "runs": true,
+          "stretches": [
+            {
+              "activity": "working",
+              "waiting_on": null,
+              "from": "2026-05-03T12:00:00Z",
+              "until": "2026-05-04T02:00:00Z"
+            },
+            {
+              "activity": "waiting:role",
+              "waiting_on": "s-2",
+              "from": "2026-05-04T02:00:00Z",
+              "until": "2026-05-04T04:00:00Z"
+            },
+            {
+              "activity": "waiting:role",
+              "waiting_on": "lead",
+              "from": "2026-05-04T04:00:00Z",
+              "until": "2026-05-04T06:00:00Z"
+            },
+            {
+              "activity": "working",
+              "waiting_on": null,
+              "from": "2026-05-04T06:00:00Z",
+              "until": "2026-05-04T12:00:00Z"
+            }
+          ]
+        },
+        {
+          "key": "s-2",
+          "runs": true,
+          "stretches": [
+            {
+              "activity": "idle",
+              "waiting_on": null,
+              "from": "2026-05-03T12:00:00Z",
+              "until": "2026-05-04T12:00:00Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "another_fact_changed",
+      "says": "Two stretches that touch and say the same are one: a new key in the session's list splits nothing.",
+      "log_begins_with_the_first_change": false,
+      "state": {
+        "board": {
+          "heard_at": "2026-05-04T12:00:00Z"
+        },
+        "sources": {
+          "sessions": {
+            "collected_at": "2026-05-04T12:00:00Z",
+            "every_s": 60,
+            "read": true,
+            "gap": null,
+            "age": 0,
+            "silent": false
+          }
+        },
+        "items": [
+          {
+            "kind": "session",
+            "key": "s-1",
+            "source": "sessions",
+            "facts": {
+              "name": "north",
+              "activity": "working",
+              "waiting_on": null,
+              "keys": ["K-1"]
+            }
+          }
+        ]
+      },
+      "changes": [
+        {
+          "kind": "session",
+          "key": "s-1",
+          "op": "changed",
+          "source": "sessions",
+          "before": {
+            "name": "north",
+            "activity": "working",
+            "waiting_on": null,
+            "keys": []
+          },
+          "after": {
+            "name": "north",
+            "activity": "working",
+            "waiting_on": null,
+            "keys": ["K-1"]
+          },
+          "written_at": "2026-05-04T07:00:00Z",
+          "logged_at": "2026-05-04T07:00:00Z"
+        }
+      ],
+      "gaps": [],
+      "lanes": [
+        {
+          "key": "s-1",
+          "runs": true,
+          "stretches": [
+            {
+              "activity": "working",
+              "waiting_on": null,
+              "from": "2026-05-03T12:00:00Z",
+              "until": "2026-05-04T12:00:00Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "came_and_went",
+      "says": "A strip begins where the session was added and ends where it was removed.",
+      "log_begins_with_the_first_change": false,
+      "state": {
+        "board": {
+          "heard_at": "2026-05-04T12:00:00Z"
+        },
+        "sources": {
+          "sessions": {
+            "collected_at": "2026-05-04T12:00:00Z",
+            "every_s": 60,
+            "read": true,
+            "gap": null,
+            "age": 0,
+            "silent": false
+          }
+        },
+        "items": []
+      },
+      "changes": [
+        {
+          "kind": "session",
+          "key": "s-1",
+          "op": "added",
+          "source": "sessions",
+          "before": null,
+          "after": {
+            "name": "north",
+            "activity": "working",
+            "waiting_on": null,
+            "keys": []
+          },
+          "written_at": "2026-05-04T04:00:00Z",
+          "logged_at": "2026-05-04T04:00:00Z"
+        },
+        {
+          "kind": "session",
+          "key": "s-1",
+          "op": "changed",
+          "source": "sessions",
+          "before": {
+            "name": "north",
+            "activity": "working",
+            "waiting_on": null,
+            "keys": []
+          },
+          "after": {
+            "name": "north",
+            "activity": "idle-after-end",
+            "waiting_on": null,
+            "keys": []
+          },
+          "written_at": "2026-05-04T06:00:00Z",
+          "logged_at": "2026-05-04T06:00:00Z"
+        },
+        {
+          "kind": "session",
+          "key": "s-1",
+          "op": "removed",
+          "source": "sessions",
+          "before": {
+            "name": "north",
+            "activity": "idle-after-end",
+            "waiting_on": null,
+            "keys": []
+          },
+          "after": null,
+          "written_at": "2026-05-04T08:00:00Z",
+          "logged_at": "2026-05-04T08:00:00Z"
+        }
+      ],
+      "gaps": [],
+      "lanes": [
+        {
+          "key": "s-1",
+          "runs": false,
+          "stretches": [
+            {
+              "activity": "working",
+              "waiting_on": null,
+              "from": "2026-05-04T04:00:00Z",
+              "until": "2026-05-04T06:00:00Z"
+            },
+            {
+              "activity": "idle-after-end",
+              "waiting_on": null,
+              "from": "2026-05-04T06:00:00Z",
+              "until": "2026-05-04T08:00:00Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "written_outside_the_window",
+      "says": "The change is drawn at written_at, kept inside the window: a time before its start counts as the start, one after its end as the end.",
+      "log_begins_with_the_first_change": false,
+      "state": {
+        "board": {
+          "heard_at": "2026-05-04T12:00:00Z"
+        },
+        "sources": {
+          "sessions": {
+            "collected_at": "2026-05-04T12:00:00Z",
+            "every_s": 60,
+            "read": true,
+            "gap": null,
+            "age": 0,
+            "silent": false
+          }
+        },
+        "items": [
+          {
+            "kind": "session",
+            "key": "s-1",
+            "source": "sessions",
+            "facts": {
+              "name": "north",
+              "activity": "working",
+              "waiting_on": null,
+              "keys": []
+            }
+          },
+          {
+            "kind": "session",
+            "key": "s-2",
+            "source": "sessions",
+            "facts": {
+              "name": "south",
+              "activity": "blocked",
+              "waiting_on": null,
+              "keys": []
+            }
+          }
+        ]
+      },
+      "changes": [
+        {
+          "kind": "session",
+          "key": "s-1",
+          "op": "changed",
+          "source": "sessions",
+          "before": {
+            "name": "north",
+            "activity": "idle",
+            "waiting_on": null,
+            "keys": []
+          },
+          "after": {
+            "name": "north",
+            "activity": "working",
+            "waiting_on": null,
+            "keys": []
+          },
+          "written_at": "2026-05-03T06:00:00Z",
+          "logged_at": "2026-05-03T16:00:00Z"
+        },
+        {
+          "kind": "session",
+          "key": "s-2",
+          "op": "changed",
+          "source": "sessions",
+          "before": {
+            "name": "south",
+            "activity": "idle",
+            "waiting_on": null,
+            "keys": []
+          },
+          "after": {
+            "name": "south",
+            "activity": "blocked",
+            "waiting_on": null,
+            "keys": []
+          },
+          "written_at": "2026-05-04T13:00:00Z",
+          "logged_at": "2026-05-04T11:00:00Z"
+        }
+      ],
+      "gaps": [],
+      "lanes": [
+        {
+          "key": "s-1",
+          "runs": true,
+          "stretches": [
+            {
+              "activity": "working",
+              "waiting_on": null,
+              "from": "2026-05-03T12:00:00Z",
+              "until": "2026-05-04T12:00:00Z"
+            }
+          ]
+        },
+        {
+          "key": "s-2",
+          "runs": true,
+          "stretches": [
+            {
+              "activity": "idle",
+              "waiting_on": null,
+              "from": "2026-05-03T12:00:00Z",
+              "until": "2026-05-04T12:00:00Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unknown_activity",
+      "says": "An activity the reader does not know, or none, draws nothing and is no idle time.",
+      "log_begins_with_the_first_change": false,
+      "state": {
+        "board": {
+          "heard_at": "2026-05-04T12:00:00Z"
+        },
+        "sources": {
+          "sessions": {
+            "collected_at": "2026-05-04T12:00:00Z",
+            "every_s": 60,
+            "read": true,
+            "gap": null,
+            "age": 0,
+            "silent": false
+          }
+        },
+        "items": [
+          {
+            "kind": "session",
+            "key": "s-1",
+            "source": "sessions",
+            "facts": {
+              "name": "north",
+              "activity": "working",
+              "waiting_on": null,
+              "keys": []
+            }
+          },
+          {
+            "kind": "session",
+            "key": "s-2",
+            "source": "sessions",
+            "facts": {
+              "name": "south",
+              "activity": null,
+              "waiting_on": null,
+              "keys": []
+            }
+          }
+        ]
+      },
+      "changes": [
+        {
+          "kind": "session",
+          "key": "s-1",
+          "op": "changed",
+          "source": "sessions",
+          "before": {
+            "name": "north",
+            "activity": "working",
+            "waiting_on": null,
+            "keys": []
+          },
+          "after": {
+            "name": "north",
+            "activity": "dreaming",
+            "waiting_on": null,
+            "keys": []
+          },
+          "written_at": "2026-05-04T02:00:00Z",
+          "logged_at": "2026-05-04T02:00:00Z"
+        },
+        {
+          "kind": "session",
+          "key": "s-1",
+          "op": "changed",
+          "source": "sessions",
+          "before": {
+            "name": "north",
+            "activity": "dreaming",
+            "waiting_on": null,
+            "keys": []
+          },
+          "after": {
+            "name": "north",
+            "activity": "working",
+            "waiting_on": null,
+            "keys": []
+          },
+          "written_at": "2026-05-04T07:00:00Z",
+          "logged_at": "2026-05-04T07:00:00Z"
+        }
+      ],
+      "gaps": [],
+      "lanes": [
+        {
+          "key": "s-1",
+          "runs": true,
+          "stretches": [
+            {
+              "activity": "working",
+              "waiting_on": null,
+              "from": "2026-05-03T12:00:00Z",
+              "until": "2026-05-04T02:00:00Z"
+            },
+            {
+              "activity": "working",
+              "waiting_on": null,
+              "from": "2026-05-04T07:00:00Z",
+              "until": "2026-05-04T12:00:00Z"
+            }
+          ]
+        },
+        {
+          "key": "s-2",
+          "runs": true,
+          "stretches": []
+        }
+      ]
+    },
+    {
+      "name": "the_carrier_was_silent",
+      "says": "A silence of the whole machine that ended is cut out of every strip.",
+      "log_begins_with_the_first_change": false,
+      "state": {
+        "board": {
+          "heard_at": "2026-05-04T12:00:00Z"
+        },
+        "sources": {
+          "sessions": {
+            "collected_at": "2026-05-04T12:00:00Z",
+            "every_s": 60,
+            "read": true,
+            "gap": null,
+            "age": 0,
+            "silent": false
+          }
+        },
+        "items": [
+          {
+            "kind": "session",
+            "key": "s-1",
+            "source": "sessions",
+            "facts": {
+              "name": "north",
+              "activity": "working",
+              "waiting_on": null,
+              "keys": []
+            }
+          }
+        ]
+      },
+      "changes": [
+        {
+          "kind": "carrier",
+          "key": "carrier",
+          "op": "changed",
+          "source": null,
+          "before": null,
+          "after": {
+            "silent_from": "2026-05-03T21:00:00Z",
+            "silent_until": "2026-05-03T23:00:00Z"
+          },
+          "written_at": "2026-05-03T23:00:00Z",
+          "logged_at": "2026-05-03T23:00:00Z"
+        }
+      ],
+      "gaps": [
+        {
+          "from": "2026-05-03T21:00:00Z",
+          "until": "2026-05-03T23:00:00Z"
+        }
+      ],
+      "lanes": [
+        {
+          "key": "s-1",
+          "runs": true,
+          "stretches": [
+            {
+              "activity": "working",
+              "waiting_on": null,
+              "from": "2026-05-03T12:00:00Z",
+              "until": "2026-05-03T21:00:00Z"
+            },
+            {
+              "activity": "working",
+              "waiting_on": null,
+              "from": "2026-05-03T23:00:00Z",
+              "until": "2026-05-04T12:00:00Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a_kind_nobody_knows",
+      "says": "A row of a kind the reader does not know is passed over.",
+      "log_begins_with_the_first_change": false,
+      "state": {
+        "board": {
+          "heard_at": "2026-05-04T12:00:00Z"
+        },
+        "sources": {
+          "sessions": {
+            "collected_at": "2026-05-04T12:00:00Z",
+            "every_s": 60,
+            "read": true,
+            "gap": null,
+            "age": 0,
+            "silent": false
+          }
+        },
+        "items": [
+          {
+            "kind": "session",
+            "key": "s-1",
+            "source": "sessions",
+            "facts": {
+              "name": "north",
+              "activity": "working",
+              "waiting_on": null,
+              "keys": []
+            }
+          }
+        ]
+      },
+      "changes": [
+        {
+          "kind": "weather",
+          "key": "rain",
+          "op": "changed",
+          "source": null,
+          "before": null,
+          "after": {
+            "silent_from": "2026-05-03T21:00:00Z",
+            "silent_until": "2026-05-03T23:00:00Z"
+          },
+          "written_at": "2026-05-03T23:00:00Z",
+          "logged_at": "2026-05-03T23:00:00Z"
+        }
+      ],
+      "gaps": [],
+      "lanes": [
+        {
+          "key": "s-1",
+          "runs": true,
+          "stretches": [
+            {
+              "activity": "working",
+              "waiting_on": null,
+              "from": "2026-05-03T12:00:00Z",
+              "until": "2026-05-04T12:00:00Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "the_log_begins_in_the_window",
+      "says": "Nothing is known of the time before the log's first row, so it is a gap. The first batch may tell of a time before itself: then the gap ends where the earliest strip begins.",
+      "log_begins_with_the_first_change": true,
+      "state": {
+        "board": {
+          "heard_at": "2026-05-04T12:00:00Z"
+        },
+        "sources": {
+          "sessions": {
+            "collected_at": "2026-05-04T12:00:00Z",
+            "every_s": 60,
+            "read": true,
+            "gap": null,
+            "age": 0,
+            "silent": false
+          }
+        },
+        "items": [
+          {
+            "kind": "session",
+            "key": "s-1",
+            "source": "sessions",
+            "facts": {
+              "name": "north",
+              "activity": "working",
+              "waiting_on": null,
+              "keys": []
+            }
+          }
+        ]
+      },
+      "changes": [
+        {
+          "kind": "session",
+          "key": "s-1",
+          "op": "added",
+          "source": "sessions",
+          "before": null,
+          "after": {
+            "name": "north",
+            "activity": "working",
+            "waiting_on": null,
+            "keys": []
+          },
+          "written_at": "2026-05-04T06:00:00Z",
+          "logged_at": "2026-05-04T07:00:00Z"
+        }
+      ],
+      "gaps": [
+        {
+          "from": "2026-05-03T12:00:00Z",
+          "until": "2026-05-04T06:00:00Z"
+        }
+      ],
+      "lanes": [
+        {
+          "key": "s-1",
+          "runs": true,
+          "stretches": [
+            {
+              "activity": "working",
+              "waiting_on": null,
+              "from": "2026-05-04T06:00:00Z",
+              "until": "2026-05-04T12:00:00Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "nobody_ran_at_first",
+      "says": "The gap ends at the log's first row, of whatever kind, also when the first session came later: the time between is known, and nobody ran.",
+      "log_begins_with_the_first_change": true,
+      "state": {
+        "board": {
+          "heard_at": "2026-05-04T12:00:00Z"
+        },
+        "sources": {
+          "sessions": {
+            "collected_at": "2026-05-04T12:00:00Z",
+            "every_s": 60,
+            "read": true,
+            "gap": null,
+            "age": 0,
+            "silent": false
+          }
+        },
+        "items": [
+          {
+            "kind": "session",
+            "key": "s-1",
+            "source": "sessions",
+            "facts": {
+              "name": "north",
+              "activity": "working",
+              "waiting_on": null,
+              "keys": []
+            }
+          }
+        ]
+      },
+      "changes": [
+        {
+          "kind": "work_item",
+          "key": "K-1",
+          "op": "added",
+          "source": "tickets",
+          "before": null,
+          "after": {
+            "state": "ready"
+          },
+          "written_at": "2026-05-04T05:00:00Z",
+          "logged_at": "2026-05-04T07:00:00Z"
+        },
+        {
+          "kind": "session",
+          "key": "s-1",
+          "op": "added",
+          "source": "sessions",
+          "before": null,
+          "after": {
+            "name": "north",
+            "activity": "working",
+            "waiting_on": null,
+            "keys": []
+          },
+          "written_at": "2026-05-04T09:00:00Z",
+          "logged_at": "2026-05-04T09:00:00Z"
+        }
+      ],
+      "gaps": [
+        {
+          "from": "2026-05-03T12:00:00Z",
+          "until": "2026-05-04T07:00:00Z"
+        }
+      ],
+      "lanes": [
+        {
+          "key": "s-1",
+          "runs": true,
+          "stretches": [
+            {
+              "activity": "working",
+              "waiting_on": null,
+              "from": "2026-05-04T09:00:00Z",
+              "until": "2026-05-04T12:00:00Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "ends_now",
+      "says": "Difference 1: the strip ends now and not at the machine's last contact, which here is two minutes old and no silence yet.",
+      "log_begins_with_the_first_change": false,
+      "state": {
+        "board": {
+          "heard_at": "2026-05-04T11:58:00Z"
+        },
+        "sources": {
+          "sessions": {
+            "collected_at": "2026-05-04T11:58:00Z",
+            "every_s": 60,
+            "read": true,
+            "gap": null,
+            "age": 120,
+            "silent": false
+          }
+        },
+        "items": [
+          {
+            "kind": "session",
+            "key": "s-1",
+            "source": "sessions",
+            "facts": {
+              "name": "north",
+              "activity": "working",
+              "waiting_on": null,
+              "keys": []
+            }
+          }
+        ]
+      },
+      "changes": [],
+      "gaps": [],
+      "lanes": [
+        {
+          "key": "s-1",
+          "runs": true,
+          "stretches": [
+            {
+              "activity": "working",
+              "waiting_on": null,
+              "from": "2026-05-03T12:00:00Z",
+              "until": "2026-05-04T12:00:00Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "the_carrier_is_silent",
+      "says": "Difference 2: a silence of the machine that still goes on is cut out from its last contact on, also where the sessions are read so rarely that their source counts as silent only with the machine.",
+      "log_begins_with_the_first_change": false,
+      "state": {
+        "board": {
+          "heard_at": "2026-05-04T09:00:00Z"
+        },
+        "sources": {
+          "sessions": {
+            "collected_at": "2026-05-04T09:00:00Z",
+            "every_s": 3600,
+            "read": true,
+            "gap": null,
+            "age": 10800,
+            "silent": true
+          }
+        },
+        "items": [
+          {
+            "kind": "session",
+            "key": "s-1",
+            "source": "sessions",
+            "facts": {
+              "name": "north",
+              "activity": "working",
+              "waiting_on": null,
+              "keys": []
+            }
+          }
+        ]
+      },
+      "changes": [],
+      "gaps": [
+        {
+          "from": "2026-05-04T09:00:00Z",
+          "until": "2026-05-04T12:00:00Z"
+        }
+      ],
+      "lanes": [
+        {
+          "key": "s-1",
+          "runs": true,
+          "stretches": [
+            {
+              "activity": "working",
+              "waiting_on": null,
+              "from": "2026-05-03T12:00:00Z",
+              "until": "2026-05-04T09:00:00Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "the_sessions_were_not_read",
+      "says": "Difference 3: a silence of the source sessions alone is cut out too, ended or going on. Another source's silence hides no session.",
+      "log_begins_with_the_first_change": false,
+      "state": {
+        "board": {
+          "heard_at": "2026-05-04T12:00:00Z"
+        },
+        "sources": {
+          "sessions": {
+            "collected_at": "2026-05-04T12:00:00Z",
+            "every_s": 60,
+            "read": true,
+            "gap": null,
+            "age": 7200,
+            "silent": true
+          }
+        },
+        "items": [
+          {
+            "kind": "session",
+            "key": "s-1",
+            "source": "sessions",
+            "facts": {
+              "name": "north",
+              "activity": "working",
+              "waiting_on": null,
+              "keys": []
+            }
+          }
+        ]
+      },
+      "changes": [
+        {
+          "kind": "source",
+          "key": "sessions",
+          "op": "changed",
+          "source": null,
+          "before": null,
+          "after": {
+            "silent_from": "2026-05-03T21:00:00Z",
+            "silent_until": "2026-05-03T23:00:00Z"
+          },
+          "written_at": "2026-05-03T23:00:00Z",
+          "logged_at": "2026-05-03T23:00:00Z"
+        },
+        {
+          "kind": "source",
+          "key": "tickets",
+          "op": "changed",
+          "source": null,
+          "before": null,
+          "after": {
+            "silent_from": "2026-05-04T01:00:00Z",
+            "silent_until": "2026-05-04T03:00:00Z"
+          },
+          "written_at": "2026-05-04T03:00:00Z",
+          "logged_at": "2026-05-04T03:00:00Z"
+        }
+      ],
+      "gaps": [
+        {
+          "from": "2026-05-03T21:00:00Z",
+          "until": "2026-05-03T23:00:00Z"
+        },
+        {
+          "from": "2026-05-04T10:00:00Z",
+          "until": "2026-05-04T12:00:00Z"
+        }
+      ],
+      "lanes": [
+        {
+          "key": "s-1",
+          "runs": true,
+          "stretches": [
+            {
+              "activity": "working",
+              "waiting_on": null,
+              "from": "2026-05-03T12:00:00Z",
+              "until": "2026-05-03T21:00:00Z"
+            },
+            {
+              "activity": "working",
+              "waiting_on": null,
+              "from": "2026-05-03T23:00:00Z",
+              "until": "2026-05-04T10:00:00Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "the_sessions_were_never_read",
+      "says": "Sessions never read have no age: nothing is known of the whole window, which is not the same as nobody ran.",
+      "log_begins_with_the_first_change": false,
+      "state": {
+        "board": {
+          "heard_at": "2026-05-04T12:00:00Z"
+        },
+        "sources": {
+          "sessions": {
+            "collected_at": null,
+            "every_s": 60,
+            "read": false,
+            "gap": "missing",
+            "age": null,
+            "silent": true
+          }
+        },
+        "items": []
+      },
+      "changes": [],
+      "gaps": [
+        {
+          "from": "2026-05-03T12:00:00Z",
+          "until": "2026-05-04T12:00:00Z"
+        }
+      ],
+      "lanes": []
+    }
+  ]
+}
