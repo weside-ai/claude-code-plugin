@@ -280,6 +280,8 @@ export type BoardAnswer = {
   // for an answer given in weside; a pane press has none. Older hand
   // lines may carry free text here.
   via?: string | null
+  // The companion that passed an answer given in weside on.
+  through?: string
   // The owner's own words, when `board.py answer --quote` gave them.
   quote?: string | null
 }
