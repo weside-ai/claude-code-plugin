@@ -218,6 +218,17 @@ def test_a_crew_file_that_broke_keeps_the_brief_as_it_was(world):
     assert items(world.write(1)[5], "brief") == first
 
 
+@pytest.mark.parametrize("value", [5, ["x.md"]])
+def test_a_brief_that_is_no_path_is_refused_or_a_gap(world, value):
+    lay(world, named=value)
+    path = world.app / ".weside" / "crew.json"
+    with pytest.raises(crew_brief.crew_mod.CrewError, match=r"files\.brief"):
+        crew_brief.crew_mod.load(path)
+    with pytest.raises(crew_brief.UnreadError) as got:
+        crew_brief.read(path, {"files": {"brief": value}}, TODAY)
+    assert got.value.gap == "failed"
+
+
 # --- the sweep -------------------------------------------------------------------------------------
 
 

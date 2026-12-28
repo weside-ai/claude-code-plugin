@@ -51,6 +51,8 @@ def named(crew: dict) -> str | None:
 
 
 def _text(root: Path, value: str) -> str:
+    if not isinstance(value, str):  # `crew.load` refuses it; a crew from elsewhere gets a gap
+        raise UnreadError("failed", "files.brief is no string")
     try:
         path = (root / value).resolve()
         if root not in path.parents:
