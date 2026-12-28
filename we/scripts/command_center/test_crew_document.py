@@ -712,6 +712,16 @@ def test_a_parked_session_waits_only_through_an_open_question(world, monkeypatch
     )
 
 
+@pytest.mark.parametrize("asker, activity", [("sid-Ada", "waiting:human"), ("sid-old", "idle")])
+def test_a_namesakes_question_is_no_wait_of_a_parked_session(world, monkeypatch, asker, activity):
+    """The session that asked had the same name and is another one."""
+    world.session("Ada", world.app, {"now": "x", "state": "parked", "since": at(90)})
+    world.ask("Q1", uid="u1", checkout=str(world.app), asker_id=asker)
+    act = {"sid-Ada": {"kind": "waiting:human", "since": at(30)}}
+    monkeypatch.setattr(cd.Run, "activity", lambda _self: act)
+    assert items(world.write()[5], "session")["sid-Ada"]["facts"]["activity"] == activity
+
+
 FAKE_CLAUDE = """#!/bin/sh
 [ "$1" = agents ] || exit 1
 dir="${CLAUDE_CONFIG_DIR:-$HOME}"
@@ -764,6 +774,7 @@ def test_a_session_of_an_extra_profile_is_there_once(world, profiles):
     worker, ada, site, plain, lab = world.agents
     ended = {**ada, "pid": 0, "status": None, "kind": "background", "state": "done"}
     old = {**worker, "name": "old", "sessionId": "sid-old", "status": None}
+    site = {**site, "state": "blocked"}
     lay([worker, ended], a=[ada, site, plain, lab, old], b=[ada, {**worker, "name": "twice"}])
     docs = run()
     assert [i["facts"]["name"] for i in docs[5]["items"] if i["kind"] == "session"] == [
@@ -771,6 +782,7 @@ def test_a_session_of_an_extra_profile_is_there_once(world, profiles):
         "Ada",
     ]
     assert items(docs[5], "session")["sid-ABC-7-build"]["facts"]["started_by"] == "sid-Ada"
+    assert items(docs[6], "session")["sid-site-chat"]["facts"]["state"] == "blocked"
     assert names(docs[6]) == {"site-chat"} and docs[5]["without_circle"] == 1
     assert not items(docs[5], "open_end")  # the ended row is no died worker while it runs
     for hidden in ("wanderer", "lab-master", "twice", "sid-old"):
@@ -807,13 +819,40 @@ def test_an_unread_profile_hides_no_session(world, profiles, monkeypatch, capsys
     assert kept["sid-Ada"] == items(first[5], "session")["sid-Ada"]
     assert kept["sid-ABC-7-build"]["facts"]["started_by"] == "sid-Ada"
     assert second[5]["sources"]["sessions"]["read"] is True
-    assert capsys.readouterr().err.count("profile a: not read") == 1
+    assert capsys.readouterr().err.count("sessions of profile") == 1
     # read again, it says what is so now; a profile that is gone keeps nothing
     lay([worker], a=[ada])
     (root / "a" / "hangs").unlink(missing_ok=True)
     assert items(run(2)[5], "session")["sid-Ada"]["text"]["doing"] == "says more"
     shutil.rmtree(root / "a")
     assert names(run(3)[5]) == {"ABC-7-build"}
+
+
+@pytest.mark.parametrize("held", ["[1]", '{"TAG": 3}', '{"TAG": [3, null]}', '{"TAG": {"x": 1}}'])
+def test_a_misshapen_last_listing_ends_no_run(world, profiles, held):
+    lay, run, root = profiles
+    world.session("Ada", world.app)
+    lay(world.agents, **{"1-a": []})
+    (root / "1-a" / "agents.json").write_text("{")
+    world.folder.mkdir()
+    (world.folder / cd.PROFILES).write_text(held.replace("TAG", cd.profile_tag(root / "1-a")))
+    assert names(run()[5]) == {"Ada"}
+
+
+def test_a_profiles_name_and_its_other_fields_stay_out(world, profiles, capsys):
+    """The folder is named after an account; what the listing adds one day is not kept here."""
+    lay, run, root = profiles
+    world.session("Ada", world.app, prompt="private words")
+    lay([], **{"3-me@example.com": world.agents, "me@example.org": []})
+    run()
+    raw = (world.folder / cd.PROFILES).read_text()
+    assert "private words" not in raw and "sid-Ada" in raw
+    for folder in root.iterdir():
+        (folder / "agents.json").write_text("{")
+    assert names(run(1)[5]) == {"Ada"}
+    err = capsys.readouterr().err
+    assert "sessions of profile 3-" in err and err.count("not read") == 2
+    assert "example" not in err + (world.folder / cd.PROFILES).read_text()
 
 
 # --- the main verdict ----------------------------------------------------------------------------

@@ -122,7 +122,8 @@ reader stays silent), ``stale_min`` (minutes after which the newest line counts 
 for the human), ``urgent_commands`` (regexes; a blocked command matching one is to mark its
 question urgent, never whether it is asked); ``load`` validates both, but no reader acts on them
 yet: the part-1b detector will; ``main_state_command`` (null or a command line whose exit code and
-first line are the default branch's verdict: exit 0 green, else red; or that prints one JSON object
+first line are the default branch's verdict: exit 0 green, exit 2 without output unknown, else red;
+or that prints one JSON object
 ``{"state": "success" | "failure" | "pending" | "error" | null, "line": …}``, which can also say that
 there is no result yet; the command centre's ``command_center/ci_state.py`` runs it); ``tickets_stale_min`` (minutes after which the ticket snapshot
 ``command_center/ticket_snapshot.py`` writes counts as stale); ``tickets_jql`` (null or the JQL

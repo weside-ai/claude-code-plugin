@@ -223,6 +223,8 @@ CLOSED_DAYS = 30
 FAREWELL_S = 86400
 ACTIVITY_WINDOW = timedelta(hours=2)
 AWAITING = "awaiting_verdict"
+# what `PROFILES` keeps of a row: enough to place its session and to see its process
+ROW_FIELDS = ("sessionId", "pid", "name", "cwd", "kind", "status", "startedAt")
 PROFILES = "profiles.last"  # no `.json`: neither side takes it for a document
 CIRCLE_FILE = re.compile(r"([1-9]\d*)\.json")
 ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
@@ -266,6 +268,19 @@ def stamp(value) -> str | None:
     return iso(fi.parse_ts(value)) if isinstance(value, str) else None
 
 
+def profile_tag(folder: Path) -> str:
+    """A profile's name in the log and in `PROFILES`: its folder's holds the account's address."""
+    number = re.match(r"\d+-", folder.name)
+    digest = hashlib.sha256(folder.name.encode("utf-8", "surrogateescape")).hexdigest()[:8]
+    return f"{number.group(0) if number else ''}{digest}"
+
+
+def listed(rows) -> list:
+    """The rows of an extra profile that count; none of a value of another shape."""
+    found = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+    return [r for r in found if r.get("status") and r.get("sessionId")]
+
+
 def profile_rows(folder: Path) -> list | str:
     """The sessions `claude agents` lists under one profile, checked as `worker_launch.sessions`
     checks the default's; a text says why they are not known."""
@@ -286,7 +301,7 @@ def profile_rows(folder: Path) -> list | str:
         return type(exc).__name__
     if not isinstance(rows, list):
         return f"exit {out.returncode}" if out.returncode else "no list"
-    return [r for r in rows if isinstance(r, dict)]
+    return rows
 
 
 # --- where an item belongs ---------------------------------------------------------------------
@@ -862,7 +877,7 @@ class Run:
         that are from a profile's last answer). All are asked at the same time, within one limit."""
         folders = claude_home.swap_profiles()
         with ThreadPoolExecutor(max_workers=len(folders) or 1) as pool:
-            asked = {f.name: pool.submit(profile_rows, f) for f in folders}
+            asked = {profile_tag(f): pool.submit(profile_rows, f) for f in folders}
             rows = worker_launch.sessions()
         path = crew_circle.folder(crew_mod.state_dir(self.crew_path, self.crew)) / PROFILES
         last: dict = {}
@@ -877,9 +892,10 @@ class Run:
             unread = isinstance(found, str)
             if unread:
                 self.log(f"sessions of profile {profile}: not read ({found})")
-                found = last.get(profile) or []
-            seen[profile] = [r for r in found if r.get("status") and r.get("sessionId")]
-            for row in crew_view.live_rows(seen[profile]):
+                found = last.get(profile)
+            found = listed(found)
+            seen[profile] = [{f: row.get(f) for f in ROW_FIELDS} for row in found]
+            for row in crew_view.live_rows(found):
                 sid = str(row["sessionId"])
                 if sid not in there:
                     there.add(sid)
@@ -905,7 +921,9 @@ class Run:
         if kind != "blocked" and (not kind.startswith("waiting:") or kind == "waiting:ci"):
             return
         opened, _obsolete = boardlib.open_questions(self.state, self.board)
-        mine = [q for q in opened if q.get("asker_id") == sid or q.get("session") == name]
+        # a name goes over to the next session: it counts only where no id was written
+        mine = [q for q in opened if (q.get("asker_id") or sid) == sid]
+        mine = [q for q in mine if q.get("asker_id") or q.get("session") == name]
         asked = [t for t in (stamp(q.get("ts") or q.get("since")) for q in mine) if t]
         activity[sid] = (
             {"kind": "waiting:human", "since": min(asked, default=None)}
