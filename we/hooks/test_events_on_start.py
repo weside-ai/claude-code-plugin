@@ -158,7 +158,10 @@ def test_a_clear_hands_the_new_id_to_the_running_tail(tmp_path, spawned):
     env = environ(tmp_path, WE_ROLE="master")
     left = event_tail.session_file(event_poller.events_dir(root, env), "s.sock")
     left.parent.mkdir(parents=True)
+    left.write_text("sid-of-an-earlier-window")
     events_on_start.start({"cwd": str(root), "session_id": "sid-1", "source": "startup"}, env)
     assert not left.exists()
     events_on_start.start({"cwd": str(root), "session_id": "sid-2", "source": "clear"}, env)
+    assert left.read_text() == "sid-2"
+    events_on_start.start({"cwd": str(root), "session_id": "sid-3", "source": "compact"}, env)
     assert left.read_text() == "sid-2"

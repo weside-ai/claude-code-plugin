@@ -31,7 +31,8 @@ Per cycle (15 s)
     - a ``crew_command`` (``command``): only for the session the row names and before its latest
       time, at most once also over a restart: it is marked as taken before it goes out. Its ledger
       row carries ``object`` and ``session_id`` too, its ``reason`` is ``delivered``, ``lapsed``,
-      ``repeated``, ``other session``, ``unreadable`` or ``not delivered``. A tail that does not
+      ``repeated``, ``other session``, ``unreadable``, ``not delivered`` or ``gone`` (nobody took the
+      connection, so the poller may address the session's next tail). A tail that does not
       know the kind writes ``not routed``;
     - a kind the current ``events:`` block does not route to one of the member's roles (or to the
       member, or to ``epic_master``; a damage row also as ``coordinator``, an escalated open prompt
@@ -142,7 +143,14 @@ class Tail:
         # this session's line by its id; else (a line the coordinator wrote without an id, an id
         # that changed with /clear) by the member's slug or name
         hit = next(
-            (x for x in lines if self.session_id and x.get("session_id") == self.session_id), None
+            (
+                x
+                for sid in (self.current, self.session_id)
+                if sid
+                for x in lines
+                if x.get("session_id") == sid
+            ),
+            None,
         )
         if hit is None:
             hit = next(
@@ -232,7 +240,9 @@ class Tail:
         self.reload()
         with contextlib.suppress(OSError, ValueError):
             handed = session_file(self.dir, self.key).read_text(encoding="utf-8").strip()
-            self.current = handed or self.current
+            if handed and handed != self.current:
+                self.current, self.state["started"] = handed, self.clock()
+                self.save()
         self.write_presence()
         now = self.clock()
         fold_s = int(self.block.get("fold_s", 600))
@@ -303,9 +313,11 @@ class Tail:
                 }
             ],
         )
+        if reason == "gone":
+            raise SessionGoneError()
         return reason
 
-    def command(self, row: dict, now: float) -> str:
+    def command(self, row: dict, now: float) -> str:  # noqa: PLR0911
         """Deliver a command's line or say why not. Marked as taken first: a line that is lost shows
         as not delivered, one that came twice would run twice."""
         f = row.get("fields") or {}
@@ -330,6 +342,8 @@ class Tail:
             taken.remove(mark)
             self.save()
             raise
+        except SessionGoneError:
+            return "gone"
         except OSError:
             return "not delivered"
         return "delivered"
@@ -340,7 +354,8 @@ class Tail:
     def run(self, cycles: int | None = None) -> str:
         n = 0
         self.state["started"] = self.clock()
-        self.save()
+        with contextlib.suppress(OSError):
+            self.save()
         try:
             while True:
                 try:
@@ -395,13 +410,20 @@ def session_file(folder: Path, key: str) -> Path:
     return folder / "tails" / f"{key}.session"
 
 
-def hand_over(root: Path, environ: dict[str, Any]) -> None:
-    """Leave the window's session id for its running tail (the start hook, after ``/clear``)."""
+def hand_over(root: Path, environ: dict[str, Any], source: Any) -> None:
+    """Leave the window's session id for its running tail (the start hook, by its ``source``). A
+    ``startup`` clears what an earlier window left, since socket names come back; it hands nothing
+    over, for a ``claude -p`` started inside a session may carry that session's socket. A compaction
+    keeps the id."""
     sock, sid = environ.get("CLAUDE_CODE_MESSAGING_SOCKET"), environ.get("CLAUDE_CODE_SESSION_ID")
     if not sock or not sid or not (member_and_roles(root, environ)[0] or is_master(environ)):
         return
     path = session_file(ep.events_dir(root, environ), socket_key(sock))
     with contextlib.suppress(OSError):
+        if source in (None, "startup"):
+            path.unlink()
+        if source in (None, "startup", "compact"):
+            return
         tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
         tmp.write_text(sid, encoding="utf-8")
         os.replace(tmp, path)
@@ -424,8 +446,6 @@ def main(argv: list[str] | None = None) -> int:
     fd = take_lock(folder, socket_key(sock))
     if fd is None:
         return 0
-    # an earlier window's id may lie here: socket names come back
-    session_file(folder, socket_key(sock)).unlink(missing_ok=True)
     tail = Tail(
         root,
         folder,

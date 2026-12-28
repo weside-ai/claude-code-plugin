@@ -18,7 +18,7 @@ Lifecycle
     would never reach it, and just ending would stop every event line until a session starts. It
     does so before a round, when its state is written: it frees the lock, starts the newer one the
     way ``ensure`` does, and the lock leaves one of them. A version whose files are not all there
-    starts nothing or ends at once; then the running poller goes on.
+    starts nothing or ends; then the running poller goes on and tries again in an hour.
 
 Orders (a crew with a circle only: ``orders/<object>.json`` below the events folder)
     The owner's command to chosen sessions, written by the crew's collector (tmp file, then rename,
@@ -26,11 +26,12 @@ Orders (a crew with a circle only: ``orders/<object>.json`` below the events fol
     as ``iso``, the fields per command in ``event_routes.command_line``, ``<object>`` the entry's id
     (``-end`` behind it for the end of a retro). Looked at every ``ORDERS_S`` before the round and
     between a round's calls, so no failing or slow source holds one up. A taken order is renamed to
-    ``.taken.json``, one with nothing left to send to ``.over.json``; the poller deletes none, and
+    ``.taken.json``, one whose latest times are over to ``.over.json``; the poller deletes none, and
     whoever removes a waiting or taken one has withdrawn it. Each session gets one
     ``crew_command`` row in ``events.jsonl`` between its two times (at most ``ORDER_LATE_S`` apart),
     once its tail is there and not parked. That row is the record that it went out: a poller that
-    died anywhere finds it and writes no second one. Nothing runs late: after the latest time, and
+    died anywhere finds it and writes no second one, unless the ledger says ``gone``: a crashed
+    window's tail found nobody at its socket, and the resumed session is still in time. Nothing runs late: after the latest time, and
     after a clock that was set back behind the order's file, nothing goes out. A command is in no
     pending list, delta, push or news.
     Two runs: the poller's lock · Human: the command's page names who was not reached.
@@ -130,7 +131,8 @@ NOTIFIER = HERE / "push_notify.py"
 LATENCY_BOUND_S = 300
 SELF_SKIP_KINDS = ("permission_prompt",)  # an event about a session never goes to that session
 PUSH_TIMEOUT_S = 60
-HAND_OVER_S = 5
+HAND_OVER_LOOKS = 300  # of 0.2 s each
+HAND_OVER_AGAIN_S = 3600
 ORDERS_S = 30
 ORDER_LATE_S = 300
 CLOCK_SLACK_S = 5
@@ -511,7 +513,7 @@ class Poller:
                 self.log(f"order {obj} waits {type(exc).__name__}")
 
     def order(self, taken: Path, obj: str) -> bool:
-        """Write the rows that are due; whether a session is still to be served."""
+        """Write the rows that are due; whether the order still has time."""
         now, written = self.clock(), taken.stat().st_mtime
         text = taken.read_bytes()
         try:
@@ -525,18 +527,18 @@ class Poller:
         if not waiting:
             return False
         rows = read_rows(self.dir / "events.jsonl")
+        mine = [r for r in rows if r.get("kind") == COMMAND and r.get("object") == obj]
+        ledger = read_rows(self.dir / "ledger.jsonl") if mine else []
+        gone = {(r.get("id"), r.get("to")) for r in ledger if r.get("reason") == "gone"}
         out = {
-            (r.get("fields") or {}).get("session_id")
-            for r in rows
-            if r.get("kind") == COMMAND and r.get("object") == obj
+            r["fields"]["session_id"]
+            for r in mine
+            if (r.get("id"), r["to"][0]["session"]) not in gone
         }
-        live, new, still = presences(self.dir, now), [], False
+        live, new = presences(self.dir, now), []
         for sid, first, last in waiting:
-            if sid in out:
-                continue
-            tail = self.tail_of(sid, live) if now >= first else None
+            tail = self.tail_of(sid, live) if sid not in out and now >= first else None
             if tail is None:
-                still = True
                 continue
             out.add(sid)
             new.append(
@@ -553,7 +555,7 @@ class Poller:
             )
         if new:
             self.send(new, rows)
-        return still
+        return True
 
     def tail_of(self, sid: str, live: list[dict]) -> str | None:
         """The one tail that serves the session, None while none does or it is parked. After a crash
@@ -664,6 +666,7 @@ class Poller:
         delta += self._timeouts(state, now, int(block.get("deliver_timeout_s", 180)))
         append_rows(self.dir / "delta.jsonl", delta)
         self._news(state)
+        state["seq"] = max(seq, self.seq)  # as above: an order between two news items
         write_json(self.dir / "state.json", state)
         beat = {
             "pid": os.getpid(),
@@ -778,7 +781,7 @@ class Poller:
                 "gate",
             ]
             try:
-                out = self.run(
+                out = self._source_run(
                     argv,
                     cwd=str(self.root),
                     capture_output=True,
@@ -869,14 +872,19 @@ def newer_poller(root: Path) -> Path | None:
 
 def hand_over(script: Path, root: Path, folder: Path, fd: int) -> int | None:
     """Free the lock and start ``script``; None once another poller runs, else the lock again: the
-    newer one ended at once, so this one goes on."""
+    newer one ended, so this one goes on. The sign that it runs is its first line in the log, which
+    it writes under the lock; a look at the lock could take it from a slow start."""
     os.close(fd)
-    try:
-        start_poller(script, root, folder, None).wait(timeout=HAND_OVER_S)
-    except subprocess.TimeoutExpired:
-        return None  # it runs; a look at the lock here could take it from a slow start
-    except OSError:
-        pass
+    with contextlib.suppress(OSError):
+        proc = start_poller(script, root, folder, None)
+        for _ in range(HAND_OVER_LOOKS):
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=0.2)
+                return take_lock(folder)
+            with contextlib.suppress(OSError):
+                if f" start pid={proc.pid}\n" in (folder / "poller.log").read_text("utf-8"):
+                    return None
+        return None  # alive for a minute and silent: it still takes the lock when it gets there
     return take_lock(folder)
 
 
@@ -889,20 +897,20 @@ def run_loop(root: Path, rounds: int | None = None) -> int:
     log = _log_to(folder)
     poller = Poller(root, folder, log=log)
     log(f"start pid={os.getpid()}")
-    n, again, failed = 0, 0.0, None
+    n, again, failed, retry = 0, 0.0, None, 0.0
     while True:
         if not poller.config.is_file():
             log("stop: the project's config is gone")
             os.close(fd)  # frees the lock for the next ensure
             return 0
         newer = newer_poller(poller.root)
-        if newer and newer != failed:
+        if newer and (newer != failed or time.monotonic() >= retry):
             fd = hand_over(newer, poller.root, folder, fd)
             if fd is None:
                 log(f"stop: handed over to {newer}")
                 return 0
-            log(f"goes on: {newer} ended at once")
-            failed = newer
+            log(f"goes on: {newer} ended")
+            failed, retry = newer, time.monotonic() + HAND_OVER_AGAIN_S
         poller.orders()
         if time.monotonic() >= again:
             try:

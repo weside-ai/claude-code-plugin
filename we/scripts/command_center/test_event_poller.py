@@ -488,10 +488,13 @@ def test_a_command_goes_out_once_also_over_a_restart(tmp_path, monkeypatch, dies
     for _ in range(3):
         ch.start().orders()
     assert ch.out() == [(SIDS["samu"], ["samu.sock"]), (SIDS["kiska"], ["kiska.sock"])]
-    assert ch.orders() == [f"{ENTRY}.over.json"]
+    assert ch.orders() == [f"{ENTRY}.taken.json"]
     ch.order("samu", "kiska")  # the entry arrives again
     ch.start().orders()
     assert len(ch.out()) == 2
+    ch.now += 301
+    ch.p.orders()
+    assert ch.orders() == [f"{ENTRY}.over.json"]
 
 
 def test_a_command_reaches_the_ordered_sessions_only(tmp_path, monkeypatch):
@@ -584,6 +587,25 @@ def test_an_order_stands_beside_the_present_events(tmp_path, monkeypatch):
     assert {d["kind"] for d in ep.read_rows(ch.folder / "delta.jsonl")} == {"release_pr_blocked"}
 
 
+def test_an_order_between_two_news_items_keeps_the_numbers_apart(tmp_path, monkeypatch):
+    ch = Channel(tmp_path, monkeypatch)
+    ch.beat("samu")
+    ch.start([ter.prod_pr(1)])  # damage without a receiver: a news item
+    real = ep.append_rows
+
+    def then_order(path, rows):
+        real(path, rows)
+        if rows and rows[0].get("kind") == "prod_gate_blocked" and path.name == "events.jsonl":
+            ch.order("samu")
+
+    monkeypatch.setattr(ep, "ORDERS_S", 0)
+    monkeypatch.setattr(ep, "append_rows", then_order)
+    ch.p.round()
+    rows = ep.read_rows(ch.folder / "events.jsonl")
+    assert [(r["seq"], r["kind"]) for r in rows] == [(1, "prod_gate_blocked"), (2, es.COMMAND)]
+    assert json.loads((ch.folder / "state.json").read_text())["seq"] == 2
+
+
 def test_a_bad_order_stops_no_other_and_no_circle_means_no_orders(tmp_path, monkeypatch):
     ch = Channel(tmp_path, monkeypatch)
     ch.beat("samu")
@@ -594,7 +616,8 @@ def test_a_bad_order_stops_no_other_and_no_circle_means_no_orders(tmp_path, monk
         (ch.folder / "orders" / f"{name}.json").write_text(text)
     ch.order("samu")
     ch.p.orders()
-    assert len(ch.out()) == 1 and all(n.endswith(".over.json") for n in ch.orders())
+    assert len(ch.out()) == 1
+    assert [n for n in ch.orders() if ".over." not in n] == [f"{ENTRY}.taken.json"]
     alone = Channel(tmp_path / "alone", monkeypatch, circle=False)
     alone.beat("samu")
     alone.order("samu")
@@ -617,6 +640,29 @@ def test_the_window_a_session_runs_in_now_gets_the_command(tmp_path, monkeypatch
     ch.order("samu", "smoke", "kiska")
     ch.p.orders()
     assert ch.out() == [(SIDS["smoke"], ["samu.sock"]), (SIDS["kiska"], ["kiska.sock"])]
+
+
+@pytest.mark.parametrize("reason, again", [("gone", True), ("not delivered", False)])
+def test_a_session_resumed_after_a_crash_still_gets_the_command(
+    tmp_path, monkeypatch, reason, again
+):
+    """Only where surely nothing went out a second row is written, for the session's next tail."""
+    ch = Channel(tmp_path, monkeypatch)
+    ch.beat("samu")
+    ch.order("samu")
+    ch.p.orders()
+    (sent,) = ep.read_rows(ch.folder / "events.jsonl")
+    ep.append_rows(
+        ch.folder / "ledger.jsonl", [{"id": sent["id"], "to": "samu.sock", "reason": reason}]
+    )
+    old = ch.folder / "presence" / "samu.sock.json"
+    doc = {**json.loads(old.read_text()), "name": "9.sock"}
+    old.unlink()
+    (ch.folder / "presence" / "9.sock.json").write_text(json.dumps(doc))
+    for _ in range(2):
+        ch.start().orders()
+    more = [(SIDS["samu"], ["9.sock"])] if again else []
+    assert ch.out() == [(SIDS["samu"], ["samu.sock"]), *more]
 
 
 @pytest.mark.parametrize("circle, naps", [(True, [30, 30]), (False, [300])])
@@ -688,7 +734,7 @@ def test_the_poller_goes_on_without_a_newer_one_that_runs(
     root = ter.project(tmp_path)
     begun, real = [], ep.start_poller
     monkeypatch.setattr(ep, "start_poller", lambda *a: begun.append(1) or real(*a))
-    clock = iter(range(0, 10**6, 1000))  # every look finds the next round due
+    clock = iter(range(0, 10**6, 100))
     own_time(monkeypatch, sleep=lambda _s: None, monotonic=lambda: next(clock))
     assert ep.run_loop(root, rounds=3) == 0
     beat = json.loads((ep.events_dir(root) / "heartbeat.json").read_text())

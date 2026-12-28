@@ -622,7 +622,7 @@ def test_the_tail_serves_the_id_a_clear_gave_its_window(commanded, monkeypatch, 
         "CLAUDE_CODE_SESSION_ID": "sid-new-000",
     }
     monkeypatch.setattr(ep, "events_dir", lambda *_a: folder)
-    et.hand_over(t.root, env)
+    et.hand_over(t.root, env, "clear")
     address(
         folder,
         [command_row(1, t.key, "sid-m-0000"), command_row(2, t.key, "sid-new-000")],
@@ -631,3 +631,20 @@ def test_the_tail_serves_the_id_a_clear_gave_its_window(commanded, monkeypatch, 
     after = json.loads(t.presence_path().read_text())
     assert after == {**before, "current_session": "sid-new-000"}
     assert ep.session_of(after) == "sid-new-000"
+    board = {"sessions": [{"name": "m", "session_id": "sid-new-000", "state": "parked"}]}
+    (short_tmp / "board.json").write_text(json.dumps(board))
+    monkeypatch.setattr(et.crew_mod, "resolve_board", lambda *_a: short_tmp / "board.json")
+    assert t.parked()
+
+
+def test_a_command_for_a_crashed_window_is_noted_as_gone(commanded):
+    tail, folder, _clock, _inbox, reasons = commanded
+
+    def refused(*_a):
+        raise ConnectionRefusedError  # the socket's file stays after a kill
+
+    t = tail(send=refused)
+    address(folder, [command_row(1, t.key, "sid-m-0000")])
+    with pytest.raises(et.SessionGoneError):
+        t.cycle()
+    assert reasons() == ["gone"]
