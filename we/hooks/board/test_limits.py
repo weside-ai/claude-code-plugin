@@ -199,6 +199,16 @@ def test_the_stored_result_is_the_crews_own_and_private(tmp_path, monkeypatch):
     assert limits.last(second) is not None
 
 
+@pytest.mark.parametrize("depth", [500, 5_000])
+def test_nested_nonsense_is_stored_like_any_result(tmp_path, depth):
+    """Which depth is too deep for the parser depends on the Python: a result there is either way."""
+    script = tmp_path / "deep.py"
+    script.write_text(f"print('{{\"quota\": ' + '[' * {depth} + ']' * {depth} + '}}')")
+    crew = _crew(tmp_path, f"{sys.executable} {script}")
+    limits.measure(crew)
+    assert limits.last(crew) is not None
+
+
 def test_without_a_state_folder_the_board_still_measures(tmp_path, monkeypatch):
     (tmp_path / "file").write_text("")
     monkeypatch.setenv("WE_STATE_DIR", str(tmp_path / "file"))

@@ -424,7 +424,7 @@ def _save(folder: Path, result: dict) -> None:
         fd, tmp = tempfile.mkstemp(prefix=f".{RESULT}.", dir=str(folder))  # mode 600
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(result, fh)
+                fh.write(json.dumps(result))  # `json.dump` gives up on nesting `json.loads` read
             os.replace(tmp, folder / RESULT)
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
