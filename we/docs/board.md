@@ -1100,7 +1100,7 @@ never sees half of one.
   (`failed`, `stale`, `missing` or null). The items of a source with `read: false` stand there as last
   read. A source with `read: true` and no items has none any more.
 - `items`: `kind`, `key`, `source`, `written_at` (when the value last changed), `facts`, `text`. The
-  kinds are `session`, `member_state`, `work_item`, `change_request`, `open_end`, `question`; their
+  kinds are `session`, `member_state`, `work_item`, `change_request`, `open_end`, `question`, `brief`; their
   fields are `FACTS` and `TEXT` in `crew_document.py`, every one there, null where not known.
 - A question's `key` is the `uid` of its `posted` line in `board-questions.jsonl`; for a question from
   before the log had one, a hash of its number and time (`crew_document.py` `question_key`). Who
@@ -1118,7 +1118,8 @@ never sees half of one.
 - `without_circle`: how many live sessions of the machine name no circle. They stand nowhere else.
 
 What stays on the machine: paths, host names, a session's directory, model and plugin version, an
-error's own words (stderr of the collector), and the title of anything labelled `security`.
+error's own words (stderr of the collector), and the title of anything labelled `security`. The one path
+that leaves is what a line of the brief names as its source (`written_from`).
 
 **The brief** is the kind `brief`, from the source `brief`, only where the crew file names a file in
 `files.brief`: facts `topic` (`roles`, `decides`, `question_path`, `order`), `member` (null: for
@@ -1130,7 +1131,8 @@ file, at most 32 KiB, one line a sentence under `## decides`, `## question_path`
 - <member>: <sentence> (<source>, <YYYY-MM-DD>)
 ```
 
-Without `<member>:` the line is for all. A line without source or date, under another heading or for
+Without `<member>:` the line is for all; a sentence for all does not start with `word:`, which reads as a
+member. A line without source or date, under another heading or for
 no member stays on the machine. The `roles` lines come from the crew file, dated by its last commit.
 A file that cannot be read is the gap `missing` or `failed` with no line of it in the document.
 `scripts/command_center/crew_brief.py` prints what is wrong or old: a line older than seven days, or
