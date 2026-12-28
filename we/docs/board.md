@@ -1152,7 +1152,9 @@ never sees half of one.
 The load's age and gap stand at two sources, `load_machine` (`every_s` 120) and `load_accounts` (`every_s`
 600, `collected_at` = the oldest reading of an enabled account). Their `gap` is a `code` of § Limits. A
 part whose source has `read: false` is null; `warming_up` is the one gap with `read: true`, and only the
-ratio is null then. An account held out of use whose reading is over an hour old has no `windows`. A
+ratio is null then. `accounts` needs claude-swap: where its accounts cannot be read, `load_accounts` is
+`failed` and `accounts` and `value` are null, also with a `quota.ratio` printed, because the source's age is
+that of the accounts; the `/board` header still shows the quota. An account held out of use whose reading is over an hour old has no `windows`. A
 crew file that cannot be read keeps the last load, both sources `failed`. A number no reading has is
 null (`RATIO_MAX` and its neighbours in `crew_document.py`), and at most 50 accounts with 4 windows each go out.
 
