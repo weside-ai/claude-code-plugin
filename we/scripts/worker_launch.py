@@ -2013,7 +2013,7 @@ def launch(
             "agents.worker_launch resolves to `subagent` here (the repo has no crew, or its crew sets "
             "`launch.worker` to it): dispatch with "
             'Agent(isolation="worktree"); a master under a crew builds in a process worker '
-            "anyway: `we-worker <name> --bg --tree <worktree>`",
+            "anyway: `we-worker <name> --model <model> --bg --tree <worktree>`",
             2,
         )
     tokens = validate(template)

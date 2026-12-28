@@ -359,3 +359,11 @@ def test_launch_refuses_a_running_member_and_names_it_for_sendmessage(tmp_path):
         start.launch(root, "po", None, True, False, {}, lambda: [{"name": "Ada", "pid": 7}], Ran())
     with pytest.raises(start.StartError, match="neither a role key nor a member"):
         start.launch(root, "nobody", None, True, False, {}, no_agents, Ran())
+
+
+def test_launch_takes_the_model_in_both_spellings(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(start, "launch", lambda *_a, **kw: seen.append(kw["model"]) or "")
+    for flag in (["--model", "opus"], ["--model=opus"]):
+        assert start.main(["launch", "Ada", *flag, "--from", str(tmp_path)]) == 0
+    assert seen == ["opus", "opus"]

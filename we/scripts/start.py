@@ -589,6 +589,7 @@ def launch(
 
 
 def _launch(start: str | None, rest: list[str]) -> int:
+    rest = [p for a in rest for p in (a.split("=", 1) if a.startswith("--model=") else [a])]
     args = [a for a in rest if not a.startswith("--")]
     for flag in ("--from", "--brief", "--model"):
         if flag in rest[:-1]:

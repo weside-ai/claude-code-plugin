@@ -566,7 +566,7 @@ for a in "$@"; do
     --resume | -r) resuming=1; resume_at=$i ;;
     --resume=* | --continue | -c) resuming=1 ;;
     --model) model_at=$i; [[ $i -ge $# ]] || { j=$((i + 1)); model=${!j}; } ;;
-    --model=*) model=${1:+${a#--model=}} ;;
+    --model=*) model=${a#--model=} ;;
   esac
 done
 [[ "$model" != -* ]] || model=""
