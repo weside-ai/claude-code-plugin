@@ -1608,9 +1608,12 @@ RED_AT = T0 - 600
 REPAIR = "chore/repair-"
 
 
-def repair_round(tmp: Path, state: dict, now: float, pr: dict | None, green: float | None = None):
+def repair_round(
+    tmp: Path, state: dict, now: float, pr: dict | None, green: float | None = None, **run
+):
     red = {"id": 5, "workflow_id": 77, "name": "CI", "event": "push", "head_sha": "a" * 40}
     red["created_at"] = es.iso(RED_AT)
+    red.update(run)
     later = [] if green is None else [{"created_at": es.iso(green)}]
     gh = {
         "repos/acme/app/actions/runs?branch=main&status=failure&per_page=5": {
@@ -1657,7 +1660,7 @@ def test_a_red_run_waits_for_its_automatic_repair(tmp_path):
     [
         None,
         repair_pr(state="closed"),  # closed unmerged
-        repair_pr(created_at=es.iso(RED_AT - 60)),  # opened before the run
+        repair_pr(state="closed", merged_at=es.iso(RED_AT - 60)),  # merged before the run
         repair_pr(head={"ref": REPAIR + "x", "repo": {"full_name": "fork/app"}}),
     ],
 )
@@ -1665,3 +1668,23 @@ def test_a_red_run_without_a_repair_is_news_at_once(tmp_path, pr):
     state = {"seeded": {"red:acme/app@main": True}}
     # a later green run settles nothing without a repair: the rule is the repair's alone
     assert repair_round(tmp_path, state, T0, pr, green=RED_AT + 300) == ["run:5"]
+
+
+def test_a_second_red_run_during_an_open_repair_waits_too(tmp_path):
+    """The repair pull request is older than the second red run; it still covers it."""
+    at = es.epoch
+    opened = "2026-12-29T15:47:32Z"
+    second = {"id": 6, "created_at": "2026-12-29T16:02:00Z", "updated_at": "2026-12-29T16:02:00Z"}
+    state = {"seeded": {"red:acme/app@main": True}}
+    pr = repair_pr(created_at=opened)
+    assert repair_round(tmp_path, state, at("2026-12-29T16:05:00Z"), pr, **second) == []
+    merged = repair_pr(created_at=opened, state="closed", merged_at="2026-12-29T16:07:03Z")
+    assert repair_round(tmp_path, state, at("2026-12-29T16:10:00Z"), merged, **second) == []
+    assert repair_round(tmp_path, state, at("2026-12-29T16:17:32Z"), merged, **second) == ["run:6"]
+
+
+def test_a_red_run_just_finished_waits_a_round_for_its_repair(tmp_path):
+    state = {"seeded": {"red:acme/app@main": True}}
+    done = {"updated_at": es.iso(T0 - 3)}
+    assert repair_round(tmp_path, state, T0, None, **done) == []
+    assert repair_round(tmp_path, state, T0 + 300, None, **done) == ["run:5"]

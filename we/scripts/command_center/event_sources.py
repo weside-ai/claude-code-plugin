@@ -19,8 +19,9 @@ Kinds and their config keys (``events.sources.<key>``):
     title) ride in the event for the ``epic_master`` target (``epic_owner.py``); an unreadable
     culprit leaves both out (the route then says ``epic unknown``).
     With ``repair_branch_prefix`` a red run waits while a pull request from such a branch of the
-    repo itself, opened after the run, is open or merged, up to ``REPAIR_WAIT_S`` (30 min) after
-    its opening; a green run of the workflow in that time drops the finding.
+    repo itself is open, or was merged after the run, up to ``REPAIR_WAIT_S`` (30 min) after its
+    opening; a green run of the workflow in that time drops the finding. Without such a pull
+    request yet, a run that finished less than ``REPAIR_GRACE_S`` (5 min) ago waits too.
     The RC suite's open issue by an author of ``rc.trusted_authors`` whose body carries the marker
     ``<!-- we-event {"kind":"main_red","sha":…,"run":…,"failing":[…],"epics":[…]} -->`` is a
     ``main_red`` too (``&lt;``, ``&gt;`` and ``&amp;`` in it unescaped), once per marker run id, read from the open-issue list of ``rc.repo`` (shared
@@ -211,6 +212,7 @@ WAITING = ("permission prompt", "sandbox request", "dialog open", "input needed"
 SESSIONS_INTERVAL_S = 60
 REPEAT_FIRST_S = 30 * 60
 REPAIR_WAIT_S = 30 * 60
+REPAIR_GRACE_S = 5 * 60
 REPEAT_EVERY_S = 2 * 3600
 _SESSION_ID = re.compile(r"^[A-Za-z0-9-]{8,80}$")
 _SESSION_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
@@ -657,11 +659,10 @@ class Round:
             for p in (pulls if isinstance(pulls, list) else [])
             if str((p.get("head") or {}).get("ref") or "").startswith(prefix)
             and ((p.get("head") or {}).get("repo") or {}).get("full_name") == repo
-            and (p.get("state") == "open" or p.get("merged_at"))
-            and str(p.get("created_at") or "") >= red_at
+            and (p.get("state") == "open" or str(p.get("merged_at") or "") > red_at)
         ]
-        if not ages:
-            return False
+        if not ages:  # the repair opens its pull request only after the run finished
+            return self.age_s(run.get("updated_at") or red_at) < REPAIR_GRACE_S
         # read also past the wait: a run that went green in between is no news any more
         later = self.gh(
             f"repos/{repo}/actions/workflows/{int(run.get('workflow_id') or 0)}/runs"
