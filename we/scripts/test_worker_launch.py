@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
+import slot_lock
 import worker_launch as wl
 
 SCRIPT = Path(__file__).parent / "worker_launch.py"
@@ -1390,6 +1391,25 @@ def test_a_start_of_either_lane_waits_for_room_and_names_the_missed_condition(la
     assert all(r["ok"] for r in rows) and [r["value"] for r in rows] == [None, None]
     assert wl.resource_text(rows[:1]) == "working set n/a (needs < 84%)"
     assert run(0, 0, "build", cgroup=tmp_path / "none") == (0, "")
+
+
+def test_anon_and_waiting_test_runs_hold_a_start_only_where_the_repo_sets_them(
+    lanes, tmp_path, monkeypatch
+):
+    run = lanes["run"]
+    _cgroup(lanes["cgroup"])
+    stat = lanes["cgroup"] / "memory.stat"
+    stat.write_text(stat.read_text().replace("anon 1\n", f"anon {3 * 1024 * wl.MIB}\n"))
+    monkeypatch.setattr(slot_lock, "waiters", lambda **_kw: [1, 2])
+    assert run(0, 0, "build") == (0, "")  # no key: off
+    config = tmp_path / ".weside" / "config.json"
+    config.parent.mkdir()
+    config.write_text(json.dumps({"workers": {"max_anon_gib": 3, "max_waiting_test_runs": 2}}))
+    code, err = run(0, 0, "build")
+    assert code == wl.RESOURCE_HALT, err
+    assert "anon 3.0 GiB (needs < 3 GiB)" in err and "waiting test runs 2 (needs < 2)" in err
+    config.write_text(json.dumps({"workers": {"max_anon_gib": 4, "max_waiting_test_runs": 3}}))
+    assert run(0, 0, "build") == (0, "")
 
 
 # --- needs: a skill's frontmatter `needs:` against workers.context ------------------------------

@@ -362,6 +362,17 @@ for (const [name, reason] of [
   })
 }
 
+test('two sessions of the asker name: the answer goes to the session that asked, by its id', async ($, on) => {
+  const reason = "2 agents are named 'asker'. Re-send with the ref of the one you mean:"
+  const board = boardOf({ owner_queue: [{ id: 'Q1', session: 'asker', asker_id: 'sid-7', key: 'PROJ-40', since: '2026-11-03' }] })
+  const { clock, h } = await coordinator($, on, { board, send: to => (to === 'asker' ? { isDelivered: false, reason } : { isDelivered: true }) })
+  await h.click({ id: 'Q1', answer: 'accept', ts: iso(T0 + 1_000), session: 'foxy' })
+  await clock.advance(3_000)
+  expect(h.sent.map(s => s.to)).toEqual(['asker', expect.stringContaining('sid-7')])
+  expect(h.rows('Q1', 'asker')).toEqual([expect.objectContaining({ to: 'asker', delivered: true })])
+  expect(h.rows('Q1', 'route')).toEqual([])
+})
+
 test('an answer its asker has not taken 24 h after it is routed to the coordinator', async ($, on) => {
   // Red arm: the deliverer was off past a day; board.py prune waits for the asker or the route row, so the
   // route row is what lets an answered question leave the board, never a silent drop.

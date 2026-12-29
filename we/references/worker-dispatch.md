@@ -151,7 +151,8 @@ it started in (`WE_WORKER_LANE` in its settings file, `lane` in its marker and `
 line). The master starts a utility worker with `worker_launch.py launch --utility` (the template's
 `{lane}`); a full build never.
 
-**Room on the machine.** Both lanes also wait for memory room (exit 4; a `--bg` start queues itself, a window start cannot):
+**Room on the machine.** Both lanes also wait for memory room and, where the repo's `workers` sets
+`max_anon_gib` or `max_waiting_test_runs`, for those (exit 4; a `--bg` start queues itself, a window start cannot):
 `we-worker --help` § Room. A `dead waiter` in `we-worker status` starts nothing until `we-worker status --restart-waiters`.
 
 ### Worker rights
@@ -404,48 +405,48 @@ children included, the moment verification ends.
 ## Card worker
 
 A check an owner's card assigns to a fresh worker (a `trust-loosening` signature, a seam or migration check, an
-acceptance walk; L0 § Against the waterfall) runs by default as a read-only background subagent of the master: it
-is `we:dev-medium` with a read-only brief, never `we:explore-medium`, because it needs Write for its output file and
-SendMessage for the path. It takes no worktree, no DB fork and no slot, so four build workers running do not delay
-it (it reviews with the quality of a worker). A check that
-must run commands or outlive the master's session runs as a read-only worker the master starts with `launch --utility`
-(§ Worker launch backend). Its brief carries, under the four headings of § Name and brief:
+acceptance walk; L0 § Against the waterfall) runs as a read-only background subagent of the master:
+`we:dev-medium` with a read-only brief (`we:explore-medium` cannot write the output file or send its path). It takes
+no worktree, no DB fork and no slot. A check that must run commands or outlive the master's session is a read-only
+worker the master starts with `launch --utility` (§ Worker launch backend). Its brief carries, under the four
+headings of § Name and brief:
 
-- **The card:** the output of `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/render_process.py --role <role>` in the repo, pasted
-  verbatim; the worker reads no other copy.
-- **The card version:** `we <version>` from `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json`. A card changes only
-  with a plugin release, so the version names the revision the verdict was judged by; the verdict quotes it.
+- **The card:** the output of `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/render_process.py --role <role>` in the repo,
+  pasted verbatim; the worker reads no other copy.
+- **The card version:** `we <version>` from `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json`; the verdict quotes it.
 - **The case:** the diff or the screen, the relevant ADRs, and precedent PRs with their verdicts.
 - **The exit:** a case without precedent is reported to the owner undecided; the worker never decides it.
 
-The verdict goes on the PR or the board item, never into a ticket the worker files. A security card
-verdict on a card hit is a PR comment for the human and the security owner, read by people, in this
-form: the marker `<!-- security-card-review -->`, the heading ``## Security card review — #<N> @ `<head sha>` ``
-and `**Overall: PASS**` or `BLOCKING`. It is no merge condition: whether it stands before a merge is
-the merger's judgment.
-The card worker never posts it: `worker_rights_gate.py` denies a worker a comment on a PR that is not
-its own branch's. It writes the verdict to the file its brief names under `## Ausgabe`/`## Output` (marker,
-heading with the head sha, `Overall:` last) and sends the path to its starter. **The starter posts the
-card verdict**, whichever session started the worker (a Lead, the coordinator, a platform session):
-it checks the marker, the file's mtime against the worker's start and the sha: it names the head the card
-read, the build worker's local head when the card ran before the push, so a PR head that moved on since is no
-mismatch (the heading tells the reader what was read). Then it posts the file unchanged with `gh pr comment <N> --body-file <file>`. The worker judged, the starter only passes the verdict on, so this does not go
-around `worker_rights_gate.py`; never start a second worker only to post (owner decision, 13.11.2026).
+**Later heads.** The first card stays early. It names the state it read and holds for later heads while only tests,
+docs or a merge of main without a hand edit came on top. Anything else asks for a new one, which reads only the
+difference: app code, migrations, prompts and seeds, workflows, the risk paths, data that
+defines the architecture, import contracts, a conflict solved
+by hand in a covered file, a new caller of a covered function. Who asks names the last state read and the new head.
 
-A one-way PR's merge question goes onto the board once the card verdict for its head is in, until then
-`waiting: card` (`board.py set now=…`): a PR merged before its card needed a follow-up PR. The card is
-input, not a gate (security owner, 18.11.2026). Right after the post the starter:
+The verdict goes on the PR or the board item, never into a ticket the worker files. A security card verdict is a PR
+comment for the human and the security owner: the marker `<!-- security-card-review -->`, the heading
+``## Security card review — #<N> @ `<head sha>` `` and `**Overall: PASS**` or `BLOCKING`. It is no merge condition.
+In a public repo the comment carries only the marker, the heading and `Overall:`; the findings go straight to the
+building session.
+The worker writes it to the file its brief names under `## Ausgabe`/`## Output` (marker, heading, `Overall:` last)
+and sends the path to its starter: `worker_rights_gate.py` denies it a comment on another branch's PR. **The starter
+posts the verdict**, unchanged (`gh pr comment <N> --body-file <file>`), after checking the marker, the file's mtime
+against the worker's start and the sha: it names the head the card read (before a push, the build worker's local
+head). Never start a second worker only to post (owner decision, 13.11.2026).
+
+A one-way PR's merge question goes onto the board once a card verdict holding for its head is in, until then
+`waiting: card` (`board.py set now=…`). The card is input, not a gate (security owner, 18.11.2026). Right after the
+post the starter:
 
 - logs the verdict: `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/worker_rights.py brake card --pr <N> --file <file>`
   (one `card` line in `brakes.jsonl` with `verdict` and `pr`);
-- on `BLOCKING`, raises one board item for the human with the PR and the finding: `board.py ask
-  --cause info`, the finding in `--ask`, a fix story as the recommendation;
-- on `BLOCKING`, adds the outcome after the human's answer (`worker_rights.py brake outcome --pr <N>
-  --kind card --danger yes|no`): `yes` when a fix story or a held merge followed, `no` when not.
+- on `BLOCKING`, raises one board item for the human: `board.py ask --cause info`, the finding in `--ask`, a fix
+  story as the recommendation;
+- on `BLOCKING`, adds the outcome after the answer (`worker_rights.py brake outcome --pr <N> --kind card --danger
+  yes|no`): `yes` when a fix story or a held merge followed.
 
-A `PASS` gets its outcome from the acceptance of the shipped story, never from the card worker or its
-starter: `/we:accept` § 5 carries the RC's verdict, a story Done at the merge carries `no` in
-`/we:merged`. So the 14-day test of L0 § Flow first reads a judgment the card did not write.
+A `PASS` gets its outcome from the shipped story (`/we:accept` § 5; Done at the merge: `/we:merged` carries `no`),
+never from the card worker or its starter.
 
 ## Lead checks around a worker
 

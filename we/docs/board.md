@@ -394,7 +394,7 @@ failed (`owner` copies aside); the event poller pushes that once per outage (`de
 **`board.answer_to`** decides who carries an answer: `asker`, the default, or `coordinator`, the
 opt-out. The crew file's value beats the asking repo's `.weside/config.json`, so a companion asks
 the same way from any repo. `board.py ask` stamps the question with `asker_id` (the
-asking session's id) and the launcher marker's `starter`, both only when `--session` is the
+asking session's id; an asker name two sessions hold is sent again to that id) and the launcher marker's `starter`, both only when `--session` is the
 caller itself, and, under `asker`, `answer_to: asker`. On
 such a question the asker gets the answer as above and the coordinator nothing while that works
 (the board shows the answer); an asker that is gone hands it to its starter (role `starter`), and only when that

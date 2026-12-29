@@ -5,8 +5,7 @@ Read by ``hooks/compact_on_start.py`` (the epic block after a compaction) and
 ``hooks/epic_age_precompact.py`` (is the Updates Log stale?).
 
 - ``resolve(board_line, roots)``: the epic number is the board line's ``epic`` field (a key or a
-  number), else the trailing number of its ``name`` (the crew's ``naming.master``,
-  ``<word>-<number>``); the plan is the one ``docs/plans/*-epic.md`` under ``roots`` whose
+  number), else the trailing number of a numbered ``name`` (``<word>-<number>``); the plan is the one ``docs/plans/*-epic.md`` under ``roots`` whose
   frontmatter ``ticket:`` ends in ``-<number>`` or whose ``linked_epics`` lists such a key. No
   match or two → ``EpicError`` with ``NOT_FOUND``.
 - ``updates_log(text)``: the entries ``- YYYY-MM-DD — …`` under ``## Updates Log``, oldest first
@@ -231,7 +230,22 @@ def finish_line(
         "extensions": open_extensions(text),
         "age": age,
         "reached": bool(keys) and len(done) == len(keys),
+        "closed": closed_state(meta.get("status"), text),
     }
+
+
+_ANSWERED = re.compile(r"good as is\?? answered \(Q\d+\): good\b", re.IGNORECASE)
+
+
+def closed_state(status: object, text: str) -> str | None:
+    """Why the finish line asks nothing more: the plan is done or parked, or its Updates Log
+    records the closing question answered with good."""
+    word = str(status or "").split()[:1]
+    if word and word[0] in ("done", "parked"):
+        return f"status {word[0]}"
+    if any(_ANSWERED.search(str(entry)) for entry in updates_log(text)):
+        return "good as is? answered"
+    return None
 
 
 def line_summary(line: dict[str, Any]) -> str:
@@ -241,7 +255,9 @@ def line_summary(line: dict[str, Any]) -> str:
     ]
     if line["age"] is not None:
         parts.append(f"{line['age']} d old")
-    if line["reached"]:
+    if line["closed"]:
+        parts.append(f"finish line closed ({line['closed']})")
+    elif line["reached"]:
         parts.append("finish line reached")
     return " · ".join(parts)
 
