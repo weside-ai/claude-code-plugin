@@ -62,6 +62,7 @@ def roll(
             env,
             NOW,
             read_marker=markers.get,
+            read_markers=lambda cwd: [markers[cwd]] if cwd in markers else [],
             read_env=environs.get,
             state=tmp_path / "state",
             read_claude_code=(cc or {}).get,
@@ -366,3 +367,20 @@ def test_claude_code_versions_come_from_the_binary_path(tmp_path, monkeypatch):
     (bin_dir / "claude").write_text("#!/bin/sh\necho '2.1.401 (Claude Code)'\n")
     (bin_dir / "claude").chmod(0o755)
     assert sr.installed_claude_code() == "2.1.401"
+
+
+@pytest.mark.parametrize(
+    ("markers", "environ", "role"),
+    [
+        ([], {"WE_ROLE": "master", "WESIDE_COMPANION": "Ada"}, "master"),
+        ([], None, "worker"),
+        ([], {"WE_ROLE": "master", "WESIDE_COMPANION": "otto"}, "worker"),
+        ([], {"WE_ROLE": "worker", "WESIDE_COMPANION": "ada"}, "worker"),
+        ([{"name": "ada"}], {"WE_ROLE": "master", "WESIDE_COMPANION": "ada"}, "worker"),
+    ],
+)
+def test_a_background_session_without_settings_is_a_member_by_its_own_environment(
+    markers, environ, role
+):
+    row = {"name": "ada", "kind": "background"}
+    assert sr.role_of(row, markers, environ, {}) == role

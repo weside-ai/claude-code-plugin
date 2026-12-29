@@ -90,20 +90,35 @@ def launched_env(state: Path, name: str) -> dict[str, str]:
     return env if isinstance(env, dict) else {}
 
 
+def member_role(
+    name: str, markers: list[dict], launched: dict, environ: dict[str, str] | None
+) -> str | None:
+    """The role key of a background session that is a crew member, None for a worker; the one
+    place of the rule (``we-worker is-worker`` asks it by the ``member`` verb). A member's settings
+    file sets ``WE_ROLE=master`` (``start.py launch``), or, without one (``/bg``), its process has
+    ``WE_ROLE=master`` and a ``WESIDE_COMPANION`` equal to the session's name: the process may
+    carry the daemon's values, another companion's. A worker's marker of the name wins."""
+    if any(m.get("name") == name for m in markers):
+        return None
+    if launched:
+        member, env = launched.get("WE_ROLE") == "master", launched
+    else:
+        env = environ or {}
+        pin = str(env.get("WESIDE_COMPANION") or "")
+        member = env.get("WE_ROLE") == "master" and pin.lower() == name.lower() != ""
+    return (env.get("WE_ROLE_ID") or "master") if member else None
+
+
 def role_of(
-    row: dict, marker: dict | None, environ: dict[str, str] | None, launched: dict | None = None
+    row: dict, markers: list[dict], environ: dict[str, str] | None, launched: dict | None = None
 ) -> str:
-    """The rule of ``we-worker is-worker``: a background session is a worker unless its settings
-    file sets ``WE_ROLE=master`` (a crew member ``start.py launch`` started; its role key then
-    comes from that file, the daemon's environment says nothing about it)."""
-    launched = launched or {}
-    member = row.get("kind") == "background" and launched.get("WE_ROLE") == "master"
-    if (row.get("kind") == "background" and not member) or (
-        marker and marker.get("name") == row.get("name")
-    ):
+    """A background session's role is ``member_role``, else worker; a window session is a worker
+    by its marker, else what its environment says."""
+    name = str(row.get("name") or "")
+    if row.get("kind") == "background":
+        return member_role(name, markers, launched or {}, environ) or "worker"
+    if any(m.get("name") == row.get("name") for m in markers):
         return "worker"
-    if member:
-        return launched.get("WE_ROLE_ID") or "master"
     environ = environ or {}
     return environ.get("WE_ROLE_ID") or environ.get("WE_ROLE") or "?"
 
@@ -225,6 +240,7 @@ def roll_call(
     env: Any = None,
     now: float | None = None,
     read_marker: Callable = worker_launch.read_marker,
+    read_markers: Callable = worker_launch.read_markers,
     read_env: Callable = startlib.env_values,
     state: Path | None = None,
     read_claude_code: Callable = claude_code_of,
@@ -246,7 +262,7 @@ def roll_call(
             continue
         name = str(row.get("name") or row.get("sessionId") or pid)
         cwd = row.get("cwd")
-        role = role_of(row, read_marker(cwd), read_env(pid), launched_env(state, name))
+        role = role_of(row, read_markers(cwd), read_env(pid), launched_env(state, name))
         loaded = plugin_install.loaded_versions(pid, roots)
         old = loaded[-1] if loaded else None
         entry = plugin_install.install_for(cwd or "/", env, entries) if cwd else None
@@ -425,11 +441,20 @@ def main(argv: list[str] | None = None) -> int:
     ls = sub.add_parser("list")
     ls.add_argument("--json", action="store_true")
     ls.add_argument("--due", action="store_true")
+    mb = sub.add_parser("member", help="exit 0 when the background session is a crew member")
+    mb.add_argument("name")
+    mb.add_argument("pid")
+    mb.add_argument("cwd")
     pl = sub.add_parser("plan")
     pl.add_argument("name")
     pl.add_argument("--from", dest="start")
     pl.add_argument("--board", type=Path, help="the board file (default: the crew's)")
     args = parser.parse_args(argv)
+    if args.verb == "member":
+        launched = launched_env(worker_supervisor.state_dir(), args.name)
+        markers = worker_launch.read_markers(None if args.cwd == "-" else args.cwd)
+        environ = startlib.env_values(args.pid)
+        return 0 if member_role(args.name, markers, launched, environ) else 1
     try:
         rows = roll_call()
     except worker_launch.LaunchError as exc:
