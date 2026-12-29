@@ -759,17 +759,17 @@ def test_a_text_that_only_names_git_dir_is_no_refusal(world):
         # a push inside a nested shell
         ("bash -c 'git push'", "worker"),
         # a config option that moves the work tree
-        ("git -c core.worktree={tree} -C {tree} push origin feat/ABC-12-tree", "worker"),
+        ("git -c core.worktree={tree} -C {tree} push origin HEAD", "worker"),
         # the `command` builtin in front of git
-        ("command git -C {tree} push origin feat/ABC-12-tree", "worker"),
+        ("command git -C {tree} push origin HEAD", "worker"),
         # a backslash that skips an alias
-        ("\\git -C {tree} push origin feat/ABC-12-tree", "worker"),
+        ("\\git -C {tree} push origin HEAD", "worker"),
         # an absolute path to git
-        ("/usr/bin/git -C {tree} push origin feat/ABC-12-tree", "worker"),
+        ("/usr/bin/git -C {tree} push origin HEAD", "worker"),
         # an environment assignment in front of git (GIT_DIR=…)
-        ("X=1 git -C {tree} push origin feat/ABC-12-tree", "worker"),
+        ("X=1 git -C {tree} push origin HEAD", "worker"),
         # a variable the gate cannot expand
-        ("git -C $TREE push origin feat/ABC-12-tree", "worker"),
+        ("git -C $TREE push origin HEAD", "worker"),
         # an open quote: the `shlex` error
         ("git -C '{tree} push origin feat/ABC-12-tree", "worker"),
     ],
@@ -781,6 +781,23 @@ def test_a_push_whose_tree_the_text_hides_keeps_the_cwd_in(world, command, owner
     main, tree = _main_checkout_with_tree(world, owner=owner)
     decision, reason = hook(world, command.format(tree=tree), cwd=main)
     assert decision == "deny" and "main (a git push from main:" in reason, reason
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git -c core.worktree={tree} -C {tree} push origin feat/ABC-12-tree",
+        "command git -C {tree} push origin feat/ABC-12-tree",
+        "\\git -C {tree} push origin feat/ABC-12-tree",
+        "/usr/bin/git -C {tree} push origin feat/ABC-12-tree",
+        "X=1 git -C {tree} push origin feat/ABC-12-tree",
+        "git -C $TREE push origin feat/ABC-12-tree",
+    ],
+)
+def test_a_hidden_tree_passes_where_the_push_names_another_branch(world, command):
+    main, tree = _main_checkout_with_tree(world, owner="worker")
+    decision, reason = hook(world, command.format(tree=tree), cwd=main)
+    assert decision != "deny", reason
 
 
 def test_cumulative_c_dirs_are_resolved_against_the_cwd(world):

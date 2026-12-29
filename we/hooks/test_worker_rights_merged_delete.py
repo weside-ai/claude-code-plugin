@@ -204,3 +204,78 @@ def test_a_branch_unknown_here_is_fetched_and_judged(repo, monkeypatch):
 def test_an_unreadable_origin_still_refuses(repo, tmp_path):
     (tmp_path / "origin.git").rename(tmp_path / "away.git")
     assert "git ls-remote origin failed" in never(repo, f"{PUSH} --delete feat/gone")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "env {p} --delete feat/done",
+        "timeout 60 {p} -d feat/done",
+        "GH_X=1 {p} :feat/done",
+        'bash -c "{p} --delete feat/done"',
+        "echo $(date) && {p} --delete feat/done",
+        "git -c advice.pushUpdateRejected=false push origin --delete feat/done",
+        "cd {repo} && env {p} --delete feat/done",
+    ],
+)
+def test_a_merged_branch_passes_in_any_spelling(repo, command):
+    assert never(repo, command.format(p=PUSH, repo=repo)) is None
+
+
+@pytest.mark.parametrize(
+    ("command", "reason"),
+    [
+        ("env {p} --delete feat/open", "feat/open ("),
+        ('bash -c "{p} --delete feat/open"', "feat/open ("),
+        ("timeout 60 {p} --delete main", "main is a protected branch"),
+        ("env {p} --delete $B", "names no branch"),
+        ("{p} --delete $B", "names no branch"),
+        ("cd $X && env {p} --delete feat/done", "only as a plain"),
+        ("cd sub && env {p} --delete feat/done", "only as a plain"),
+        ("GIT_DIR=/x {p} --delete feat/done", "only as a plain"),
+        ("git -c remote.origin.url=/x push origin --delete feat/done", "only as a plain"),
+        ("env {p} --delete feat/done && env {p} feat/mine", "only as a plain"),
+    ],
+)
+def test_another_spelling_is_judged_like_the_plain_one(repo, command, reason):
+    found = never(repo, command.format(p=PUSH))
+    assert found and found.startswith("delete (git push ") and reason in found, found
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd $WT && {p} feat/mine",
+        "env {p} -u feat/mine",
+        "cd $WT && {p} HEAD:feat/mine 2>&1 | tail -3",
+        'git -C "$WT" push --force-with-lease origin feat/mine',
+    ],
+)
+def test_an_unread_tree_passes_a_named_other_branch(repo, command):
+    _git(repo, "checkout", "-q", "main")
+    assert never(repo, command.format(p=PUSH)) is None
+
+
+@pytest.mark.parametrize(
+    ("command", "item"),
+    [
+        ("cd $WT && git push", "main (a git push from main"),
+        ("cd $WT && {p} HEAD", "main (a git push from main"),
+        ("cd $WT && {p} $B", "main (a git push from main"),
+        ("cd $WT && {p} feat/mine && git push", "main (a git push from main"),
+        ("cd $WT && {p} v1.2.3", "main (a git push from main"),
+        ("cd $WT && {p} --all", "main (git push --all)"),
+        ("cd $WT && {p} main", "main (git push to main)"),
+        ("cd $WT && {p} HEAD:refs/heads/main", "main (git push to main)"),
+        ("env {p} +feat/mine:main", "main (git push to main)"),
+        ("cd $WT && {p} tag v1", "guard bypass (git push of a tag)"),
+        ("cd $WT && git commit --no-verify -m x && {p} feat/mine", "guard bypass (git commit"),
+        ("cd $WT && gh secret set X && {p} feat/mine", "secrets (gh secret)"),
+        ("cd $WT && {p} feat/mine && gh pr merge 1 --admin", "merge (gh pr merge --admin)"),
+        ("cd {repo} && {p} feat/mine", "main (a git push from main"),
+    ],
+)
+def test_an_unread_tree_keeps_its_refusals(repo, command, item):
+    _git(repo, "checkout", "-q", "main")
+    found = never(repo, command.format(p=PUSH, repo=repo))
+    assert found and found.startswith(item), found

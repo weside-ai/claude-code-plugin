@@ -17,9 +17,11 @@ write on a `/secrets`, `/variables` or `/environments` path, the crew's `deny_co
 (`gh <noun> delete…`, `--delete-branch`, `gh pr close -d`, `gh api` with method DELETE, `git push
 --delete|-d` and a `:<ref>` refspec unless the branches are merged: a plain `git push origin
 --delete <branch>…`, alone or in a chain, whose branches are not protected and are gone from origin, or have
-their head there in `origin/<default>` and head no open PR, `merged_delete_refusal`); main (a `git push` naming the default branch, `main` or `master`,
+their head there in `origin/<default>` and head no open PR, `merged_delete_refusal`; other
+spellings pass too where `_spelled_deletions` reads every branch and place); main (a `git push` naming the default branch, `main` or `master`,
 a ref pattern, `--all`, `--mirror`, `--branches`, any `git push` from a checkout on one of them,
-judged where git runs it: `git -C`, `--git-dir`, `--work-tree` and any `cd` count, and the session's
+judged where git runs it; where the text does not show the tree, a push that names its remote and
+non-default branches passes: `git -C`, `--git-dir`, `--work-tree` and any `cd` count, and the session's
 cwd stays in unless the command shows where each push runs: one simple
 `git [-C|--git-dir|--work-tree <p>]… push` (`push_form`, `simple_push`) or a chain of plain commands
 (`read_chain`, `chain_pushes`), so an environment prefix (`GIT_DIR=…`), `cd <p>;`, `eval` or a path
@@ -746,6 +748,85 @@ def normalised(text: str) -> str:
     return re.sub(r"""\$(?=['"])|['"\\]""", "", text)
 
 
+# what moves a push's repo or remote past what its words show
+_HIDDEN_PLACE = re.compile(
+    r"GIT_\w+=|--git-dir|--work-tree|--chdir|--config-env|\benv\s+-C\b|\bcd\s*(?:[;&|\n]|$)"
+    r"|\b(?:eval|source|popd|xargs|insteadof)\b|-c\s*['\"]?(?:remote|url)\.",
+    re.IGNORECASE,
+)
+_PLACE_WORD = re.compile(r"(?:\b(?:cd|pushd)|\s-C)\s+(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|()'\"]+)")
+_PUSH_FLAG = re.compile(r"-u|--set-upstream|-f|--force|--force-with-lease(=.*)?|-q|--quiet|-v")
+
+
+def _push_parts(text: str, depth: int = 0) -> list[list[str]]:
+    """Each `git … push` of `text` that is a command of its own, also behind a wrapper, an
+    assignment, a keyword or in a `bash -c` string."""
+    out: list[list[str]] = []
+    for part in segments(_OUTPUT_REDIRECT.sub(" ", text)):
+        argv = strip_keywords(part)
+        while argv and (ASSIGNMENT.fullmatch(argv[0]) or os.path.basename(argv[0]) in WRAPPERS):
+            argv = argv[1:]
+            while argv and re.fullmatch(r"-\S+|\d+[smhd]?", argv[0]):
+                argv = argv[1:]
+        if not argv:
+            continue
+        name = os.path.basename(argv[0])
+        if name in SHELLS and "-c" in argv[:-1] and depth < MAX_DEPTH:
+            out += _push_parts(argv[argv.index("-c") + 1], depth + 1)
+        elif name == "git" and _git_globals(argv)[0][:1] == ["push"]:
+            out.append(argv)
+    return out
+
+
+def _every_push(text: str) -> list[list[str]]:
+    """`_push_parts` when they are all the pushes `text` names, else []."""
+    parts = _push_parts(text)
+    named = len(re.findall(_GIT_PUSH, _OUTPUT_REDIRECT.sub(" ", text)))
+    return parts if len(parts) == named else []
+
+
+def _spelled_deletions(text: str, cwd: str | None) -> list[tuple[list[str], list[Where]]]:
+    """The deletions of a text no chain reading takes: every push it names is a deletion, and
+    every directory it names is an absolute literal git tree. Each branch is then judged in the
+    cwd and in all of them: a place too many only refuses more."""
+    pushes = _every_push(text)
+    if not pushes or not all(map(_deletes, pushes)) or _HIDDEN_PLACE.search(text):
+        return []
+    places: list[Where] = [cwd or "."]
+    for word in _PLACE_WORD.findall(text):
+        target = os.path.expanduser(word.strip("'\""))
+        if _SHELL_PLACE.search(target) or not os.path.isabs(target):
+            return []
+        if _git(target, "rev-parse", "--git-dir") is None:
+            return []
+        places.append(target)
+    return [(argv, places) for argv in pushes]
+
+
+def _names_other_branches(text: str, cwd: str | None) -> bool:
+    """Every push of `text` names its remote and each branch it sends, none a default one or a
+    tag: it lands on no default branch, whatever tree it runs in."""
+    pushes = _every_push(text)
+    protected = protected_branches(cwd) | set(MAIN_NAMES)
+    for argv in pushes:
+        args = _git_globals(argv)[0][1:]
+        words = [w for w in args if not w.startswith("-")]
+        flags = [w for w in args if w.startswith("-")]
+        if len(words) < 2 or not all(_PUSH_FLAG.fullmatch(w) for w in flags):
+            return False
+        for ref in words[1:]:
+            name = ref.lstrip("+").rpartition(":")[2].removeprefix("refs/heads/")
+            if (
+                not re.fullmatch(r"[\w./-]+", name)
+                or name in protected
+                or name == "HEAD"
+                or name.startswith("refs/")
+                or re.fullmatch(r"v?\d+(\.\d+)+.*", name)
+            ):
+                return False
+    return bool(pushes)
+
+
 def _never_row(text: str, cwd: str | None) -> tuple[str | None, bool]:
     """(the `NEVER` item `text` hits in `cwd`, else None; whether it is a merged-branch deletion
     that held, `merged_delete_refusal`)."""
@@ -784,6 +865,8 @@ def never(command: str, cwd: str | None, rights: dict | None = None) -> str | No
             branch = current_branch(where)
             if branch and branch in protected_branches(where):
                 read = _plain_pushes(text, cwd)
+                if not read and _names_other_branches(text, cwd):
+                    continue
                 why = f"the tree it runs in is on {branch}" if read else UNREAD_PUSH
                 return (
                     f"main (a git push from {branch}: {why}; name your tree with "
@@ -851,7 +934,7 @@ def _delete_targets(argv: list[str]) -> tuple[str | None, list[str]]:
             return f"{ref} is no deletion: {DELETE_ONLY}", []
         name = ref[0 if flagged else 1 :]
         name = name[len("refs/heads/") :] if name.startswith("refs/heads/") else name
-        if not name or name.startswith("-") or re.search(r"[:+*?\[\s]", name):
+        if not name or name.startswith("-") or re.search(r"[:+*?\[\s$`{}]", name):
             return f"{ref} names no branch", []
         branches.append(name)
     return None, branches
@@ -913,6 +996,7 @@ def merged_delete_refusal(text: str, cwd: str | None) -> str | None:
     (`_plain_pushes`) is judged alone, in every place it may run."""
     deadline = time.monotonic() + MERGE_LINE_BUDGET_S
     deletions = [(a, places) for a, places in _plain_pushes(text, cwd) if _deletes(a)]
+    deletions = deletions or _spelled_deletions(text, cwd)
     if not deletions:
         return DELETE_ONLY
     for argv, places in deletions:
