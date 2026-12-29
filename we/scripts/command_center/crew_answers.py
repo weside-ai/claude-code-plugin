@@ -193,9 +193,18 @@ def find_question(state, key: str) -> tuple:
 class Applier:
     """The entries of every circle in `folder`; its memory is only when to try one again."""
 
-    def __init__(self, folder: Path, log, run=None, clock=time.monotonic, home=lambda: None):
+    def __init__(
+        self,
+        folder: Path,
+        log,
+        run=None,
+        clock=time.monotonic,
+        home=lambda: None,
+        takes=lambda: None,
+    ):
         self.folder, self.log, self.run, self.clock = folder, log, run, clock
         self.home = home  # the circle of the crew's own repo, or None
+        self.takes = takes  # `crew_document.takes_target`: True, False, None for not told
         self.later: dict = {}  # entry id → not before
         self.go_tries: dict = {}  # entry id → how often its go comment failed
         self.asked_gh = False
@@ -285,6 +294,15 @@ class Applier:
         except RefusedError as exc:
             self.log(f"entry {file.stem}: refused, {exc}")
             self.lay(file, "refused", exc.detail)
+            return
+        takes = self.takes()
+        if takes is None:
+            raise AwayError("whether the crew takes a target is not told yet")
+        if not takes:  # no `applied` could ever follow
+            written = (load_target.read() or {}).get("entry_id") == file.stem
+            if not written:
+                self.log(f"entry {file.stem}: refused, the crew takes no target")
+            self.lay(file, "applied" if written else "refused", None)
             return
         tap = file.stat().st_mtime - entry["age_ms"] / 1000
         if load_target.apply(file.stem, circle, entry["percent"], created, tap) == "superseded":

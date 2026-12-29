@@ -443,8 +443,9 @@ def test_the_name_adds_no_number_or_link_to_the_go_comment(world, name, shown):
 def machine(world, tmp_path, monkeypatch):
     """A world with a state directory of its own, whose home circle is 5."""
     monkeypatch.setenv("WE_STATE_DIR", str(tmp_path / "state"))
-    world.home = 5
+    world.home, world.takes = 5, True
     world.applier.home = lambda: world.home
+    world.applier.takes = lambda: world.takes
 
     def target(percent=40, created=10, age_ms=0, **more) -> Path:
         eid = str(uuid.uuid4())
@@ -463,6 +464,7 @@ def machine(world, tmp_path, monkeypatch):
         doc.write_text(json.dumps({"items": [], "load": load}))
 
     world.target, world.document = target, document
+    document(65)
     return world
 
 
@@ -580,3 +582,28 @@ def test_a_target_entry_is_read_strictly(machine, bad):
     file = machine.target(**bad)
     machine.turn()
     assert result(file) == ("refused", "unreadable") and lt.read() is None
+
+
+def test_a_crew_that_takes_no_target_ends_the_entry_and_writes_none(machine):
+    machine.takes = False
+    file = machine.target(40)
+    machine.turn()
+    assert result(file) == ("refused", None) and lt.read() is None
+
+
+def test_an_entry_waits_while_nobody_can_tell_whether_the_crew_takes_one(machine):
+    machine.takes = None
+    file = machine.target(40)
+    machine.turn()
+    assert result(file) is None and lt.read() is None
+    machine.takes = True
+    machine.turn(ca.RETRY_S)
+    assert lt.read()["percent"] == 40
+
+
+def test_an_entry_written_before_the_crew_lost_its_target_ends_applied(machine):
+    file = machine.target(40)
+    machine.turn()
+    machine.takes = False
+    machine.turn()
+    assert result(file) == ("applied", None) and lt.target() == 40

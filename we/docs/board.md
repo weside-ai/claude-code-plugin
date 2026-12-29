@@ -1215,8 +1215,9 @@ A file that cannot be read is the gap `missing` or `failed` with no line of it i
 `scripts/command_center/crew_brief.py` prints what is wrong or old: a line older than seven days, or
 one whose source, a file of the repo, was committed after it.
 
-**The owner's answer from weside** is an entry of kind `answer`, the only thing from outside that takes
-effect here. The collector's loop looks every two seconds and applies it as a click on the board (§ Where
+Two kinds of entry from outside take effect here, `answer` and `load_target`; any other is `refused`.
+
+**The owner's answer from weside** is an entry of kind `answer`. The collector's loop looks every two seconds and applies it as a click on the board (§ Where
 an answer takes effect); the document with the outcome follows within seconds. An entry holds these
 names and no other:
 
@@ -1286,6 +1287,28 @@ effect at the first try.
   and, for a silence (kind `carrier`), `after.silent_from` and `after.silent_until`.
 - Every text in it comes from outside: a reader strips control characters before it prints one. A
   reader that meets another `schema_version` shows the local state and says so.
+
+**The load target from weside** is an entry of kind `load_target` (§ Limits), applied by the same loop:
+
+| Name | Value |
+|---|---|
+| `entry_id`, `kind`, `created_at` | the file's name, `load_target`, when the target was set; it rises from one target to the next |
+| `percent` | a whole number from 0 to 100 |
+| `age_ms` | the milliseconds since it was set, at the hand-over |
+| `client_entry_id` | weside's own string |
+| `target`, `text`, `expires_at` | null: it never lapses |
+| `author`, `document_id`, `moved_at` | as for an answer; `author` is not read |
+
+| `result` | `detail` | When |
+|---|---|---|
+| `applied` | null | the file holds it and the circle's document carries the file's target |
+| `superseded` | null | not newer than the last applied one, or older than a value set at the terminal |
+| `refused` | `unreadable` | an unknown or missing name, or a value outside the above |
+| `refused` | null | the entry is for another circle than the crew's own, or the crew takes no target (no limits command, or it prints no `pod.safe`); the file is not written |
+
+No result yet, tried again after a minute: the crew's circle cannot be read, or nobody can tell whether
+it takes a target (not measured yet, or the command fails and never told). It waits also until the
+document carries the target.
 
 ## Requirements
 

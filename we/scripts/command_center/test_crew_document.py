@@ -1808,3 +1808,18 @@ def test_a_crew_whose_command_prints_no_safe_reports_no_target(steered):
     load = steered.write(2)[5]["load"]
     assert "target_percent" not in load and "state" not in load
     assert "safe" not in load["machine"]
+
+
+def test_whether_the_crew_takes_a_target_is_no_until_its_command_told(steered):
+    takes = lambda: cd.takes_target(steered.app)  # noqa: E731
+    assert takes() is None  # not measured yet
+    steered.measure("exit 1")
+    assert takes() is None  # failing, and it never told
+    steered.measure(PRINTED, 2)
+    assert takes() is False
+    steered.measure(safe_printed(), 4)
+    assert takes() is True
+    steered.measure("exit 1", 6)
+    assert takes() is True
+    set_command(steered, None)
+    assert takes() is False

@@ -1802,11 +1802,30 @@ def home_circle(cwd: Path) -> int | None:
         return None
 
 
+def takes_target(cwd: Path) -> bool | None:
+    """Whether the crew takes a load target: no without a limits command or when its last good run
+    printed no safe limits; None while nobody can tell."""
+    try:
+        path, _ = _crew(cwd)
+    except DocumentError:
+        return None
+    found = limits.last(path) if path else {"off": True}
+    if found == {"off": True}:
+        return False
+    if found is None or "at" not in found:
+        return None
+    if found.get("safe"):
+        return True
+    return False if "printed" in found else None
+
+
 def loop(cwd: Path) -> int:
     import crew_answers  # noqa: PLC0415  (it computes a question's key with this file)
 
     log, begun, folder = Log(), _installed(), _folder(cwd)
-    applier = crew_answers.Applier(folder, log, home=lambda: home_circle(cwd))
+    applier = crew_answers.Applier(
+        folder, log, home=lambda: home_circle(cwd), takes=lambda: takes_target(cwd)
+    )
     watch = _watch(cwd)
     with lock(folder), measuring(cwd, log) as measure_beside:
         while _installed() == begun:
