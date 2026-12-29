@@ -431,7 +431,7 @@ def profiled(crew, monkeypatch):
     row = {**crew.agents[0], "status": "busy", "pid": os.getpid()}
     monkeypatch.setattr(board, "_agent_rows", LISTING)
     monkeypatch.setattr(board.wl, "sessions", list)
-    monkeypatch.setattr(board.wl, "profile_rows", lambda _f: [row], raising=False)
+    monkeypatch.setattr(board.session_listing, "profile_rows", lambda _f: [row])
     crew.lines = [{"name": "Ada", "session_id": "sid-old", "cwd": str(crew.repo)}]
     crew.lay()
     return crew

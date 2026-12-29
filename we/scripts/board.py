@@ -326,6 +326,7 @@ import lens_verdict  # noqa: E402
 import member_state  # noqa: E402
 import plan_tier  # noqa: E402
 import ready_gate  # noqa: E402
+import session_listing  # noqa: E402
 import ticket_adapter  # noqa: E402
 import worker_launch as wl  # noqa: E402  (the one reader of `claude agents --json`)
 
@@ -1390,7 +1391,7 @@ def cmd_log(state, args, crew, now):
 
 def _agent_rows(verb="blocked"):
     try:
-        return wl.all_sessions()
+        return session_listing.all_sessions()
     except wl.LaunchError as exc:
         raise BoardError(f"board.py {verb}: {exc}") from None
 

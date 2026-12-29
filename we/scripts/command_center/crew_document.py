@@ -57,7 +57,7 @@ Two gaps stand beside `read: true` (`is_read`): `warming_up` on a part of the lo
 row stands and nobody may take the silence for green.
 
 **Sessions of a profile of their own.** `claude agents` lists a session only under its own config
-folder, so the listing is asked once per claude-swap profile too (`worker_launch.listings`, `Run.listing`).
+folder, so the listing is asked once per claude-swap profile too (`session_listing.listings`, `Run.listing`).
 Every row then takes the one way through `place_sessions`. The rows each profile listed last stay
 on the machine, in `PROFILES` beside the documents: while a profile cannot be read they say which
 sessions are its, and those stay as last read as long as their process runs.
@@ -113,6 +113,7 @@ import identity_cache  # noqa: E402
 import limits  # noqa: E402
 import open_ends  # noqa: E402
 import plugin_install  # noqa: E402
+import session_listing  # noqa: E402
 import session_refresh  # noqa: E402
 import start  # noqa: E402
 import ticket_snapshot  # noqa: E402
@@ -1004,7 +1005,7 @@ class Run:
     def listing(self) -> tuple:
         """(the default listing with the sessions only an extra profile lists, the ids among them
         that are from a profile's last answer). All are asked at the same time, within one limit."""
-        rows, read = worker_launch.listings()
+        rows, read = session_listing.listings()
         path = crew_circle.folder(crew_mod.state_dir(self.crew_path, self.crew)) / PROFILES
         last: dict = {}
         with contextlib.suppress(OSError, ValueError, TypeError):
@@ -1017,9 +1018,9 @@ class Run:
             if unread:
                 self.log(f"sessions of profile {profile}: not read ({found})")
                 found = last.get(profile)
-            found = worker_launch.profile_listed(found)
+            found = session_listing.profile_listed(found)
             seen[profile] = [{f: row.get(f) for f in ROW_FIELDS} for row in found]
-            added = worker_launch.add_profile_rows(rows, found)
+            added = session_listing.add_profile_rows(rows, found)
             held |= set(added) if unread else set()
         # nothing is written until a circle is named (module docstring)
         if seen != last and self.members_of - {None}:

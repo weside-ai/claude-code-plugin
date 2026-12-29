@@ -60,6 +60,7 @@ we/                               plugin root
                                   check-plan-identifiers.py, check-instruction-budget.py
     rules                         rule_loading.py, load-rules.py, probe-rule-loading.py, probe-hook-cap.py (fixtures/)
     sessions                      crew_view.py (the crew's read-only document: live sessions, work, waits, age),
+                                  session_listing.py (the sessions of every claude-swap profile in one listing),
                                   session_refresh.py (roll-call of the live sessions' plugin versions, refresh plan),
                                   plugin_install.py (loaded and installed version, the compact handover)
     launch                        wclaude, we-worker, install_launcher.py, worker_launch.py, worker_rights.py,

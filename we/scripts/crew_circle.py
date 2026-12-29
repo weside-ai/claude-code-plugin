@@ -8,8 +8,7 @@ Usage:
 
 A crew's sessions, questions and state texts leave the machine for the circle this module names and
 for no other (`command_center/crew_document.py`), so a wrong answer here shows one circle's work in
-another. Every doubt therefore ends in "no circle", which sends nothing. (One exception to the rule below, for a member's
-state text alone: `text_circle`.)
+another. Every doubt therefore ends in "no circle", which sends nothing.
 
 The rule. The repo names its circle in `.weside/config.json`, `weside.circle_id`, a bare number. It
 opens nothing: only the circle's creator may write to its board. What counts is the repo's **main
@@ -19,6 +18,8 @@ without it. Only a checkout without that file, or a folder that is no repo, take
 above. A file that cannot be read, or whose `circle_id` is there and no positive
 number, ends the search too and raises `CircleUnreadableError`: a caller
 that keeps a document must not read a half-written file as "this repo left its circle".
+
+One exception to the rule, for a member's state text alone: `text_circle`.
 
 `asker_checkout` is what `board.py` writes beside a question: both outlive their session, so the
 place they were written in is kept, not the session. `carries` keeps a board line, which goes over
