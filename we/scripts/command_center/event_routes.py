@@ -54,8 +54,9 @@ too and, without any running receiver, the coordinator at once (``event_poller.p
 
 The line (``render``) is built from fixed words, integers, validated tags, workflow, check, job
 and deployment names and GitHub URLs built from ids; a PR or issue title never enters it (the
-line lands in a session as a user turn). The one exception is a local check's own line, written
-by a host command its owner configured. A ``main_red`` addressed to ``epic_master`` ends with the
+line lands in a session as a user turn). The exceptions: the title of an issue whose author is in
+``rc.trusted_authors`` (``name_of``), and a local check's own line, written by a host command its
+owner configured. A ``main_red`` addressed to ``epic_master`` ends with the
 receiving sessions (``· owner <session>``, board names validated as tokens) or ``· owner delta:
 coordinator · <epic>``; a dispatched run's line ends ``· by <token>`` when the poller read the
 requester from the run's title (``requested_by``).
@@ -83,8 +84,10 @@ from event_sources import (
     GH,
     KINDS,
     PROD_TAG,
+    RETIRED_KINDS,
     SESSIONS_INTERVAL_S,
     epoch,
+    name_of,
     repo_ok,
     run_url,
     session_label,
@@ -184,9 +187,7 @@ def validate(block: Any, crew: dict[str, Any] | None) -> dict[str, Any]:  # noqa
     _validate_rate_limit(sources.get("rate_limit"))
     _validate_prod_release(sources.get("prod_release"))
     out["push"] = _validate_push(out.get("push"))
-    routes = {} if out.get("routes") is None else out["routes"]
-    if not isinstance(routes, dict):
-        raise EventsError("events: routes must be an object")
+    routes = _live_routes(out.get("routes"))
     known = crew_targets(crew) | {EPIC_MASTER}
     _validate_owner_sources(sources)
     for kind, route in routes.items():
@@ -213,9 +214,25 @@ def validate(block: Any, crew: dict[str, Any] | None) -> dict[str, Any]:  # noqa
     return out
 
 
+def _live_routes(routes: Any) -> dict[str, Any]:
+    """The block's routes without the retired kinds."""
+    routes = {} if routes is None else routes
+    if not isinstance(routes, dict):
+        raise EventsError("events: routes must be an object")
+    return {kind: route for kind, route in routes.items() if kind not in RETIRED_KINDS}
+
+
 def _validate_owner_sources(sources: dict[str, Any]) -> None:
     """``pulls``, ``rc.trusted_authors`` and every ``requested_by_rx``."""
     _validate_pulls(sources.get("pulls"))
+    for entry in sources.get("red") or []:
+        prefix = entry.get("repair_branch_prefix") if isinstance(entry, dict) else None
+        if prefix is not None and not (isinstance(prefix, str) and prefix.strip()):
+            raise EventsError("events: sources.red.repair_branch_prefix must be a branch prefix")
+    issues = sources.get("issues") if isinstance(sources.get("issues"), dict) else {}
+    labels = issues.get("skip_labels", [])
+    if not isinstance(labels, list) or not all(isinstance(x, str) and x for x in labels):
+        raise EventsError("events: sources.issues.skip_labels must be a list of labels")
     rc = sources.get("rc") if isinstance(sources.get("rc"), dict) else {}
     authors = rc.get("trusted_authors", [])
     if not isinstance(authors, list) or not all(isinstance(a, str) and a for a in authors):
@@ -535,7 +552,8 @@ def line(row: dict[str, Any]) -> str:  # noqa: PLR0911, PLR0912
     if k == "main_red" and f.get("origin") == "marker":
         ids = [i for i in f.get("failing") or [] if isinstance(i, str) and _NODE_ID.match(i)]
         failing = ", ".join(ids) if ids else "ids unreadable"
-        return f"main red {repo} · {f.get('sha')} · failing: {failing} · run {run}"
+        lane = {"rc": " · RC suite", "night": " · night suite"}.get(str(f.get("lane")), "")
+        return f"main red {repo}{lane} · {f.get('sha')} · failing: {failing} · run {run}"
     if k == "main_red":
         return f"main red {repo} · {f.get('workflow')} ({f.get('event')}, {f.get('sha')}, {f.get('why')}) · run {run}"
     if k in PR_WORDS or k == "pr_review_verdict":
@@ -545,14 +563,10 @@ def line(row: dict[str, Any]) -> str:  # noqa: PLR0911, PLR0912
             f"run queued {_int(f.get('mins'))} min · {repo} {f.get('workflow')} "
             f"({f.get('event')}, {f.get('branch')}) · run {run}{_by(f)}"
         )
-    if k == "dispatch_superseded":
-        why = (
-            "newer one queued" if f.get("why") == "newer" else f"> {_int(f.get('hours'))} h queued"
-        )
-        return f"dispatch superseded ({f.get('branch')}, {why}) · run {run}{_by(f)}"
     if k == "issue_new":
         n = _int(f.get("number"))
-        return f"new issue {repo}#{n} · {GH}/{repo}/issues/{n}"
+        title = f" · {name_of(f['title'])}" if f.get("title") else ""
+        return f"new issue {repo}#{n}{title} · {GH}/{repo}/issues/{n}"
     if k == "rate_limit":
         back = " · recovered" if f.get("recovered") else ""
         return f"rate_limit core remaining {_int(f.get('remaining'))}{back}"

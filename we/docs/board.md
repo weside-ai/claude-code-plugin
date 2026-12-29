@@ -895,7 +895,8 @@ by hand with `event_poller.py ensure`): it reads GitHub and the cluster for the 
 queue, new issues) and routes each event kind to crew roles (`event_routes.py` owns the block's
 schema). Each member's session runs a tail
 (`event_tail.py`, whose docstring owns folding, digests and the line text) that writes the lines
-routed to its roles into its own inbox; a line never carries a title. A session in a repo without
+routed to its roles into its own inbox; a line carries a title only for an issue of an author in
+`rc.trusted_authors`. A session in a repo without
 the block whose `config.json` points at that crew's file (`"crew": "../<repo>/.weside/crew.json"`)
 gets the tail of the crew file's repo, never a poller of its own. A running session starts its
 tail without a restart: `hooks/events_on_start.py`, run in the project with `{"session_id": "<its id>"}` on stdin.
@@ -918,7 +919,11 @@ source reads one GraphQL query per repo and round and gives one line per transit
 · <what> · <check or head> · <url>`. A pull request's run queued past its limit (`pr_run_queued_long`) goes to the epic's master too, in its hourly digest, unless a route of its own says else; a run without a story key (a fork, a branch without a key) takes the `run_queued_long` route instead, since it has no epic to find. A `main_red` with failing test ids comes from the RC suite's
 issue marker (`event_sources.py`) and ends `· owner <session>`; without a running master of its
 epic it lands in the delta as `owner delta: coordinator · <epic>`, and a parked master still gets
-it (damage to its own epic). `event_poller.py owners --since 24h` lists every red event of the
+it (damage to its own epic). One red run is one message per receiver: whoever got
+`rc_verdict_red` gets no `main_red` for it, and the other way round. A marker's line names its suite
+(RC or night). `issue_new` stays quiet for a marker's issue and for `issues.skip_labels`; with a
+`red[].repair_branch_prefix` a red run waits for the automatic repair from such a branch
+(`event_sources.py`). `event_poller.py owners --since 24h` lists every red event of the
 window with its owner: the receiving session and its delivery time, the delta row, or `owner none`.
 
 An open prompt in any session on the host (a permission prompt, sandbox request, open dialog or an MCP tool's `input needed` confirmation,

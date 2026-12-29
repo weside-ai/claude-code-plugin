@@ -780,3 +780,36 @@ def test_an_older_poller_hands_over_to_the_installed_one(tmp_path):
     finally:
         for pid in running():
             os.kill(pid, signal.SIGTERM)
+
+
+@pytest.mark.parametrize("order", ["same round", "verdict first", "marker first"])
+def test_one_message_per_run_and_receiver(tmp_path, monkeypatch, order):
+    """``rc_verdict_red`` and the marker's ``main_red`` name the same run: a receiver of both
+    hears once, the epic's master keeps its ``main_red``."""
+    routes = {**MASTER_ROUTES, "rc_verdict_red": {"to": ["machinery"]}}
+    root = ter.project(tmp_path, routes)
+    folder = tmp_path / "events"
+    crew_board(tmp_path, monkeypatch)
+    master_presence(folder, "sock-master-1", "sid-master-1")
+    machinery = ter.CREW["roles"]["machinery"]
+    master_presence(folder, "sock-machine", "sid-machine")
+    path = folder / "presence" / "sock-machine.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "member": machinery}))
+    verdict = es.Event(
+        "rc_verdict_red",
+        "rc:acme/app:9001",
+        "run:9001",
+        es.iso(NOW),
+        {"repo": "acme/app", "tag": "v1.2.3-rc.1", "verdict": "red", "run_id": 9001},
+    )
+    rounds = {
+        "same round": [[verdict, marker_red()]],
+        "verdict first": [[verdict], [marker_red()]],
+        "marker first": [[marker_red()], [verdict]],
+    }[order]
+    for found in rounds:
+        ter.poller(tmp_path, root, found, monkeypatch).round()
+    rows = ter.rows(folder, "events.jsonl")
+    heard = [(a["session"], r["kind"]) for r in rows for a in r["to"]]
+    assert [s for s, _ in heard].count("sock-machine") == 1
+    assert ("sock-master-1", "main_red") in heard
