@@ -306,3 +306,27 @@ def test_settled_rows_move_to_the_archive_after_30_days(tmp_path):
     assert not any(r in left for r in go)
     again = run(tmp_path, s, "--plugin-prs-json", str(prs)).stdout
     assert "archived" not in again and (s / "LEDGER-archive.md").read_text() == moved
+
+
+def test_an_overdue_text_row_is_not_measured_unless_it_must_stay(tmp_path):
+    s = store(tmp_path)
+
+    def applied(key, target, evidence="e", review_by="2026-11-16"):
+        return (
+            f"| 2026-10-01 | {key} | {target} | applied | {evidence} | recurrence |"
+            f" 2 → pending | {review_by} | c |\n"
+        )
+
+    ledger = s / "LEDGER.md"
+    ledger.write_text(
+        ledger.read_text()
+        + applied("due", "AGENTS.md")
+        + applied("script", "scripts/x.py")
+        + applied("money", "AGENTS.md", "mandatory: money")
+        + applied("not-yet", "AGENTS.md", review_by="2026-11-17")
+        + applied("gap--rules-x-md", "AGENTS.md")
+    )
+    out = run(tmp_path, s).stdout
+    assert [x for x in out.splitlines() if x.startswith("not measured")] == ["not measured due"]
+    assert "| 2 → not measured |" in ledger.read_text()
+    assert ledger.read_text().count("2 → pending |") >= 4

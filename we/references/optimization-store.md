@@ -126,7 +126,10 @@ The quoted line, why it no longer fits, and the proposed replacement text.
 - `metric`: what shows the effect (the adapter command, or the re-check of a repo fact); every
   applied row that adds or rewords text has one. An applied removal has `—` here and in `review_by`.
 - `before → after`: the metric's numbers; `after` is `pending` until step 4 of `/we:optimize`
-  measures it.
+  measures it. An applied instruction-text row past `review_by` still `pending` becomes `not measured`
+  (`optimization_close.py`; never a success); a new finding under its key opens it again. A row of a mandatory
+  class (money, tenant isolation or authorization, data or deletion, secrets, release) names it in `evidence` as
+  `mandatory: <class>` and stays.
 - `review_by`: applied rows that add or reword text, the date plus `optimization.review_days`;
   after it, `/we:optimize` step 4 proposes the removal of a change that did not pay off.
 - An applied `sunset--` row sets the row it names to `removed` with `review_by` `—`,
@@ -163,7 +166,7 @@ line: `before` is its count of `retro` evidence lines at apply (the ledger row k
 inbox file, a retro that sees the failure again writes a fresh file under the old key (the ledger
 row is the stable-key match); `/we:optimize` step 4 reads that file as the row's `after` before it
 decides it as a candidate. Zero after `review_by` shows that the failure did not return, not that
-the line stopped it: no measured effect (`/we:optimize` § 4, Unproven). An
+the line stopped it: no measured effect. An
 audit or gate entry without retro evidence has no recurrence metric. A plugin skill is measured with `claude plugin eval` (or
 the `skill-creator` plugin's evals) instead; an unused skill shows up in `/skill-doctor`.
 

@@ -155,6 +155,9 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import slot_lock
+
 PLACEHOLDERS = ("name", "agent", "brief", "lane", "model")
 REQUIRED = ("name", "brief")
 SUBAGENT = "subagent"
@@ -383,6 +386,10 @@ PCT_KEY = "max_active_5h_percent"
 UTILITY_KEY = "max_utility_sessions"
 RATIO_KEY = "max_working_set_ratio"
 PRESSURE_KEY = "max_pressure_full_avg60"
+# a repo's `workers` block alone sets these; off when unset
+ANON_KEY = "max_anon_gib"
+WAITING_KEY = "max_waiting_test_runs"
+ROOM_KEYS = (ANON_KEY, WAITING_KEY)
 POOL_DEFAULTS = {
     POOL_KEY: 8,
     PCT_KEY: 80,
@@ -466,7 +473,7 @@ def repo_limits(repo: Path) -> dict[str, float]:
     """The pool keys the repo's `.weside/config.json` `workers` block sets (`{}` without them); a
     value that is no positive number refuses (exit 2)."""
     block = workers_block(repo)
-    return {k: _limit(block[k], f"workers.{k}") for k in REPO_KEYS if k in block}
+    return {k: _limit(block[k], f"workers.{k}") for k in (*REPO_KEYS, *ROOM_KEYS) if k in block}
 
 
 def cap_limits(
@@ -477,7 +484,7 @@ def cap_limits(
     value above the machine's gets one stderr line: it is not read. A `sources` dict gets, per
     key, where the value came from (the repo's config or the machine's `pool.json`)."""
     machine, own = pool_limits(), repo_limits(repo)
-    limits = {}
+    limits = {k: own[k] for k in ROOM_KEYS if k in own}
     for key, value in machine.items():
         limits[key] = min(value, own.get(key, value))
         if sources is not None:
@@ -754,6 +761,19 @@ def _pressure_full_avg60(cgroup: Path | None) -> float | None:
     return None
 
 
+def _anon(cgroup: Path | None) -> int | None:
+    """`anon` of `memory.stat` in bytes, None when unreadable."""
+    if cgroup is None:
+        return None
+    try:
+        for line in (cgroup / "memory.stat").read_text().splitlines():
+            if line.startswith("anon "):
+                return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
 def resources(
     limits: dict[str, float],
     cgroup: Path | None = None,
@@ -767,6 +787,28 @@ def resources(
     ws = working_set(group, _host("/proc/meminfo") if meminfo is None else meminfo)
     pressure = _pressure_full_avg60(group)
     ratio = None if ws is None else ws[0] / ws[1]
+    extra = []
+    if ANON_KEY in limits:
+        anon = _anon(group)
+        gib = None if anon is None else anon / MIB / 1024
+        extra.append(
+            {
+                "what": "anon",
+                "value": None if gib is None else f"{gib:.1f} GiB",
+                "want": f"< {limits[ANON_KEY]:g} GiB",
+                "ok": gib is None or gib < limits[ANON_KEY],
+            }
+        )
+    if WAITING_KEY in limits:
+        waiting = len(slot_lock.waiters(locks=_host("/proc/locks")))
+        extra.append(
+            {
+                "what": "waiting test runs",
+                "value": str(waiting),
+                "want": f"< {limits[WAITING_KEY]:g}",
+                "ok": waiting < limits[WAITING_KEY],
+            }
+        )
     return [
         {
             "what": "working set",
@@ -782,6 +824,7 @@ def resources(
             "want": f"< {limits[PRESSURE_KEY]:g}",
             "ok": pressure is None or pressure < limits[PRESSURE_KEY],
         },
+        *extra,
     ]
 
 

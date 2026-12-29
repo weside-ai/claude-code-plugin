@@ -441,6 +441,11 @@ async function deliverOne($: $, c: Deliverer, d: Delivery) {
     let sent: { isDelivered: boolean; reason?: string }
     try {
       sent = await $.session.send({ to: d.to, text })
+      // Two sessions of the asker's name: the question's `asker_id` says which one asked.
+      const sessionId = d.role === 'asker' ? c.board.queue.find(q => q.id === d.line.id)?.asker_id : undefined
+      if (!sent.isDelivered && sessionId && /agents are named/.test(sent.reason ?? '')) {
+        sent = await $.session.send({ to: { sessionId }, text })
+      }
     } catch (err) {
       sent = { isDelivered: false, reason: err instanceof Error ? err.message : String(err) }
     }

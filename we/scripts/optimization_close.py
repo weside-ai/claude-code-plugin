@@ -44,6 +44,11 @@ in place, its evidence gains the PR or the age. Prints one line per closed row (
 `closed …` line, then `upstream: <a> applied, <r> rejected, <e> expired, <o> open`. A failed search
 or an unreadable `plugin.json` prints `upstream: not checked (<reason>)` and keeps exit 0.
 
+Then an `applied` row on instruction text (its `target` names a `.md` file) whose `review_by` has
+passed with a `pending` after gets `not measured` (never a success). A row stays as it is when its
+key is in the inbox (the failure came back) or its evidence names `mandatory: <class>`. Prints
+`not measured <key>` per row.
+
 Between the two, the settled rows older than `ARCHIVE_DAYS` move from `LEDGER.md` to `LEDGER-archive.md` (same
 table, newest on top), so a run reads only what is open: `rejected`, `removed` and `expired` rows by
 their date, an `applied` row whose `after` is no longer pending by its `review_by` (its date where it
@@ -411,6 +416,30 @@ def close_upstream(
     return out
 
 
+def unmeasured(store: Path, today: datetime.date) -> list[str]:
+    """Close the measurement of overdue instruction-text rows as `not measured`."""
+    ledger = store / "LEDGER.md"
+    if not ledger.exists():
+        return []
+    lines = ledger.read_text().splitlines(keepends=True)
+    out = []
+    for i, line in enumerate(lines):
+        cells = _cells(line)
+        if not cells or cells[3] != "applied" or "pending" not in cells[6]:
+            continue
+        key, due = cells[1].replace("\\|", "|"), _date(cells[7])
+        if due is None or due >= today or ".md" not in cells[2] or "mandatory:" in cells[4]:
+            continue
+        if any((store / "inbox").glob(f"*-{key}.md")):
+            continue
+        cells[6] = cells[6].replace("pending", "not measured")
+        lines[i] = "| " + " | ".join(cells) + " |\n"
+        out.append(f"not measured {key}")
+    if out:
+        ledger.write_text("".join(lines))
+    return out
+
+
 def _settled(cells: list[str]) -> datetime.date | None:
     """The day a ledger row was settled, or None for one that stays open."""
     if cells[3] in ("rejected", "removed", "expired"):
@@ -465,6 +494,8 @@ def main(argv: list[str] | None = None) -> int:
         for line in close(args.store, prs, today, expire_days, review_days, before):
             print(line)
         for line in archive(args.store, today):
+            print(line)
+        for line in unmeasured(args.store, today):
             print(line)
         for line in close_upstream(
             args.store / "LEDGER.md", today, review_days, args.plugin_prs_json
