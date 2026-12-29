@@ -3,7 +3,7 @@
 ## Install
 
 ```text
-/plugin marketplace add weside-ai/claude-code-plugin
+/plugin marketplace add weside-ai/weside-crew
 /plugin install we@weside-ai
 ```
 
