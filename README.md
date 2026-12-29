@@ -22,7 +22,7 @@ their own machines. It works with Jira, GitHub Issues or no tracker, and needs n
 ## Install
 
 ```text
-/plugin marketplace add weside-ai/claude-code-plugin
+/plugin marketplace add weside-ai/weside-crew
 /plugin install we@weside-ai
 /we:setup
 ```
@@ -110,5 +110,5 @@ verb works without an account. [docs/companion.md](docs/companion.md)
 
 - [Agentic Product Ownership](https://www.leadingcompanions.ai/agentic-product-ownership): the concept
 - [Agentic Company](https://www.leadingcompanions.ai/agentic-company): how we work this way ourselves, with numbers
-- [Issues](https://github.com/weside-ai/claude-code-plugin/issues)
+- [Issues](https://github.com/weside-ai/weside-crew/issues)
 - [AGENTS.md](AGENTS.md) — developer guide for this repo

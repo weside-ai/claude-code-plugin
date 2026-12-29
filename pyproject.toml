@@ -1,5 +1,5 @@
 [project]
-name = "claude-code-plugin-we"
+name = "weside-crew-we"
 description = "Agentic Product Ownership toolkit for Claude Code"
 requires-python = ">=3.9"
 
