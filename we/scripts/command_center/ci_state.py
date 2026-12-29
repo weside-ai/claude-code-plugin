@@ -111,7 +111,9 @@ def main_state(
         return {"state": "unread", "line": "main state: not read (no source)", "fetched_at": None}
     # the repo it runs in belongs to the key: two crews with one relative command differ
     digest = hashlib.sha256(f"{cwd}\n{command}".encode()).hexdigest()[:16]
-    path = cache / f"main-state-{digest}-{int(now.timestamp()) // MAIN_TTL_S}.json"
+    # Every plugin version on the machine shares this cache: a new way to read the answer takes a new
+    # name, or an older session's reading stands here as this one's.
+    path = cache / f"main-verdict-{digest}-{int(now.timestamp()) // MAIN_TTL_S}.json"
     try:
         ci_source.own_cache(cache)
         if path.is_file():
