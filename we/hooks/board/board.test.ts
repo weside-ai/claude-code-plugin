@@ -355,19 +355,23 @@ test('a master in state active runs: the pane knows every state board.py set tak
   expect(countBoard(sessions)).toEqual({ masters: 1, runs: 1, waits: 0, quiet: 0, ci: 0 })
 })
 
-// The load's colour is its place in the target band: under 0.8 more is possible, 0.8–1 is right, above 1 a limit comes.
-test('limitsLine colours the load by the target band and stays off without the setting', () => {
-  const view = (value: number | null) => ({
+// With a target the line says measured against it, coloured by the state the machine names; without one
+// it keeps the ratio, uncoloured.
+test('limitsLine shows the target in the colour of its state and stays off without the setting', () => {
+  const view = (target?: { percent: number; measured: number | null; tightest: 'memory' | null; state: 'off' | 'above' | 'reached' | 'below' | null }) => ({
     at: 0,
-    load: { value, quota: { ratio: value, window: '7d' }, pod: { ratio: 0.5, sessions: 3, max_sessions: 9 }, resets: [] },
+    load: { value: 0.9, quota: { ratio: 0.9, window: '7d' }, pod: { ratio: 0.5, sessions: 3, max_sessions: 9 }, resets: [], target },
   })
-  const head = (value: number | null) => limitsLine(view(value))![0]![0]!
-  expect(head(0.5)).toEqual({ text: 'Load 0.50', bold: true, color: 'warning' })
-  expect(head(0.8).color).toBe('success')
-  expect(head(1).color).toBe('success')
-  expect(head(1.01).color).toBe('error')
-  expect(head(null)).toEqual({ text: 'Load ?', bold: true, color: 'warning' })
-  expect(limitsLine(view(0.9))![0]!.map(p => p.text).join('')).toBe('Load 0.90 (quota 7d 0.90 · pod 0.50)')
+  const text = (v: ReturnType<typeof view>) => limitsLine(v)![0]!.map(p => p.text).join('')
+  const head = (state: 'off' | 'above' | 'reached' | 'below') => limitsLine(view({ percent: 65, measured: 55, tightest: 'memory', state }))![0]![0]!
+  expect(text(view({ percent: 65, measured: 55, tightest: 'memory', state: 'below' }))).toBe('Load 55% of 65% (memory · quota 7d 0.90)')
+  expect(head('below').color).toBe('warning')
+  expect(head('reached').color).toBe('success')
+  expect(head('above').color).toBe('error')
+  expect(head('off').color).toBe('warning')
+  expect(text(view({ percent: 40, measured: null, tightest: null, state: null }))).toBe('Load ? of 40% (quota 7d 0.90)')
+  expect(limitsLine(view())![0]![0]).toEqual({ text: 'Load 0.90', bold: true })
+  expect(text(view())).toBe('Load 0.90 (quota 7d 0.90 · pod 0.50)')
   expect(limitsLine({ at: 0, off: true })).toBeUndefined()
   expect(limitsLine(null)).toBeUndefined()
 })

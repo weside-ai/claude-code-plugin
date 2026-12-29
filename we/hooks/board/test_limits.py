@@ -311,3 +311,56 @@ def test_each_window_has_its_accounts_switch_point(tmp_path, own_machine, genera
 def test_without_the_setting_no_account_is_read(tmp_path, own_machine):
     assert limits.measure(_crew(tmp_path, None)) == {"off": True}
     assert not (own_machine / "calls").exists() and not (tmp_path / "state").exists()
+
+
+def test_a_crew_with_safe_limits_shows_its_target_and_one_without_does_not(tmp_path):
+    safe = {
+        "memory_bytes": 16,
+        "cpu_share": 0.5,
+        "memory_window_s": 1800,
+        "cpu_window_s": 1800,
+        "settle_s": 0,
+    }
+    printed = {**PRINTED, "pod": {**PRINTED["pod"], "safe": safe, "anon_bytes": 8}}
+    crew, _ = _counting(tmp_path, printed)
+    got = limits.run(crew)["load"]
+    assert got["target"] == {"percent": 65, "measured": 50, "tightest": "memory", "state": "below"}
+    (tmp_path / "other").mkdir()
+    crew, _ = _counting(tmp_path / "other")
+    assert "target" not in limits.run(crew)["load"]
+
+
+def test_board_load_prints_one_line_and_sets_the_target(tmp_path):
+    board = Path(limits.__file__).resolve().parents[2] / "scripts" / "board.py"
+
+    def load(*args):
+        done = subprocess.run(
+            [sys.executable, str(board), "load", *args],
+            capture_output=True,
+            text=True,
+            cwd=tmp_path,
+            check=False,
+        )
+        return done.returncode, done.stdout.strip()
+
+    code, out = load()
+    assert code == 0 and json.loads(out)["target"] is None  # no crew, nothing measured
+    safe = {
+        "memory_bytes": 16,
+        "cpu_share": 0.5,
+        "memory_window_s": 1800,
+        "cpu_window_s": 1800,
+        "settle_s": 0,
+    }
+    _counting(tmp_path, {**PRINTED, "pod": {**PRINTED["pod"], "safe": safe, "anon_bytes": 8}})
+    code, out = load("--set", "40")
+    got = json.loads(out)
+    assert code == 0 and "\n" not in out
+    assert (got["target"], got["measured"], got["state"], got["may_start"]) == (
+        40,
+        50,
+        "above",
+        False,
+    )
+    assert got["memory_now"] == {"percent": 50, "used": 8, "limit": 16}
+    assert load("--set", "101")[0] != 0 and json.loads(load()[1])["target"] == 40

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -14,6 +15,7 @@ import pytest
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import crew_answers as ca  # noqa: E402
+import load_target as lt  # noqa: E402
 from test_crew_document import entry  # noqa: E402
 
 MACHINE = "machine-0001"
@@ -432,3 +434,149 @@ def test_the_name_adds_no_number_or_link_to_the_go_comment(world, name, shown):
     [said] = [x for x in world.comments[-1].splitlines() if x.startswith("\u2014 ")]
     assert said.endswith(f", in weside, through {shown}" if shown else ", in weside")
     assert world.answers()[0]["through"] == name
+
+
+# --- the load target -------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def machine(world, tmp_path, monkeypatch):
+    """A world with a state directory of its own, whose home circle is 5."""
+    monkeypatch.setenv("WE_STATE_DIR", str(tmp_path / "state"))
+    world.home = 5
+    world.applier.home = lambda: world.home
+
+    def target(percent=40, created=10, age_ms=0, **more) -> Path:
+        eid = str(uuid.uuid4())
+        frame = {"document_id": MACHINE, "moved_at": None, "entry_id": eid, "kind": "load_target"}
+        frame.update(target=None, text=None, author={"user": 1}, expires_at=None)
+        frame.update(created_at=f"2026-01-01T10:00:{created:02d}.000001Z", age_ms=age_ms)
+        frame.update(percent=percent, client_entry_id=str(uuid.uuid4()))
+        file = world.entries / f"{eid}.json"
+        file.write_text(json.dumps({**frame, **more}))
+        return file
+
+    def document(percent=None, circle=5):
+        """What the collector writes: the target the file holds, unless `percent` says else."""
+        doc = world.entries.with_name(f"{circle}.json")
+        load = {"target_percent": lt.target() if percent is None else percent}
+        doc.write_text(json.dumps({"items": [], "load": load}))
+
+    world.target, world.document = target, document
+    return world
+
+
+def test_a_target_is_stored_and_applied_once_the_document_carries_it(machine):
+    machine.document(65)
+    file = machine.target(40)
+    machine.turn()
+    assert lt.target() == 40 and result(file) is None  # written, not yet in the document
+    machine.turn(2)
+    assert result(file) is None
+    machine.document()
+    machine.turn(2)
+    assert result(file) == ("applied", None)
+
+
+def test_the_same_entry_twice_writes_once_and_a_terminal_value_in_between_stays(machine):
+    file = machine.target(40)
+    machine.turn()
+    lt.set_target(70)
+    machine.document()
+    machine.turn()
+    assert lt.target() == 70 and result(file) == ("applied", None)
+    file.with_name(f"{file.stem}.result.json").unlink()
+    machine.turn()
+    assert lt.target() == 70 and result(file) == ("applied", None)
+
+
+def test_a_terminal_value_between_file_and_document_still_ends_the_entry(machine):
+    file = machine.target(40)
+    machine.turn()
+    machine.document(40)
+    lt.set_target(70)
+    machine.turn()
+    assert result(file) is None  # the document does not carry what the file holds now
+    machine.document()
+    machine.turn()
+    assert result(file) == ("applied", None)
+
+
+@pytest.mark.parametrize("created", [10, 5])
+def test_an_entry_that_is_not_newer_is_superseded(machine, created):
+    machine.target(40, created=10)
+    machine.turn()
+    old = machine.target(90, created=created)
+    machine.turn()
+    assert result(old) == ("superseded", None) and lt.target() == 40
+
+
+def test_the_newest_of_two_waiting_values_counts(machine):
+    old, new = machine.target(90, created=1), machine.target(40, created=2)
+    machine.turn()
+    machine.document()
+    machine.turn()
+    assert lt.target() == 40
+    assert result(new) == ("applied", None) and result(old)[0] in ("applied", "superseded")
+
+
+def test_an_entry_older_than_the_terminals_value_is_superseded_also_the_second_time(machine):
+    lt.set_target(70, now=time.time() - 10)
+    for _ in range(2):
+        file = machine.target(40, age_ms=60_000)
+        machine.turn()
+        assert result(file) == ("superseded", None) and lt.target() == 70
+    later = machine.target(30, age_ms=0, created=20)
+    machine.turn()
+    machine.document()
+    machine.turn()
+    assert result(later) == ("applied", None) and lt.target() == 30
+    again = machine.target(80, created=15)  # older than the applied one, after a terminal value
+    lt.set_target(55)
+    machine.turn()
+    assert result(again) == ("superseded", None) and lt.target() == 55
+
+
+def test_a_terminal_time_in_the_future_does_not_count(machine):
+    lt.set_target(70, now=4_000_000_000.0)
+    machine.target(40, age_ms=60_000)
+    machine.turn()
+    assert lt.target() == 40
+
+
+def test_an_entry_of_another_circle_is_refused(machine):
+    machine.home = 7
+    file = machine.target(40)
+    machine.turn()
+    assert result(file) == ("refused", None)
+    assert lt.read() is None
+
+
+def test_an_unreadable_home_circle_waits(machine):
+    machine.home = None
+    file = machine.target(40)
+    machine.turn()
+    assert result(file) is None and lt.read() is None
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"percent": -1},
+        {"percent": 101},
+        {"percent": 6.5},
+        {"percent": True},
+        {"percent": None},
+        {"age_ms": -1},
+        {"age_ms": 1.5},
+        {"created_at": "soon"},
+        {"expires_at": "2026-01-01T10:00:00Z"},
+        {"client_entry_id": 5},
+        {"target": {"kind": "question", "key": "u1"}},
+        {"force": True},
+    ],
+)
+def test_a_target_entry_is_read_strictly(machine, bad):
+    file = machine.target(**bad)
+    machine.turn()
+    assert result(file) == ("refused", "unreadable") and lt.read() is None

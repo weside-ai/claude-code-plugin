@@ -111,6 +111,7 @@ import flow_report as fr  # noqa: E402
 import gh_source  # noqa: E402
 import identity_cache  # noqa: E402
 import limits  # noqa: E402
+import load_target  # noqa: E402
 import open_ends  # noqa: E402
 import plugin_install  # noqa: E402
 import session_listing  # noqa: E402
@@ -572,7 +573,10 @@ def load_of(found: dict | None, until: datetime) -> tuple:
     empty = {"value": None, "bound_by": None, "machine": None, "accounts": None}
     if found is None:
         return empty, dict.fromkeys(LOAD_SOURCES, (None, "not_measured"))
+    got = load_target.answer(found, until.timestamp())  # None: a crew without a target
     if "printed" not in found:
+        if got:
+            empty.update(target_percent=got["target"], state=None)
         return empty, dict.fromkeys(LOAD_SOURCES, (None, "failed"))
     printed, older = found["printed"], limits.age(found, until.timestamp())
     parts = limits.load(printed, older=older)
@@ -581,6 +585,10 @@ def load_of(found: dict | None, until: datetime) -> tuple:
     ratio = number(pod["ratio"], RATIO_MAX, 2)
     gap = limits.code(printed.get("pod"), pod) or (None if ratio is not None else "not_measured")
     measured = until - timedelta(seconds=max(0, pod.get("age_s", older)))
+    if got:  # the machine's part is the safe shares; the ratio of `pod` says nothing about it
+        gap = got["gap"]
+        if got["age_s"] is not None:
+            measured = until - timedelta(seconds=got["age_s"])
     sources = {"load_machine": (None if gap == "failed" else iso(measured), gap)}
     cpu_gap = pod.get("cpu_gap")
     machine = {
@@ -618,6 +626,11 @@ def load_of(found: dict | None, until: datetime) -> tuple:
         "machine": machine if is_read(sources["load_machine"][1]) else None,
         "accounts": accounts if is_read(gap) else None,
     }
+    if got:
+        if load["machine"]:
+            load["machine"]["safe"] = got["safe"]
+        load["target_percent"] = got["target"]
+        load["state"] = got["state"] if load["machine"] else None
     ratios = {k: load[k]["ratio"] for k in ("accounts", "machine") if load[k]}
     if len(ratios) == 2 and None not in ratios.values():
         load["bound_by"] = max(ratios, key=ratios.get)
@@ -1735,7 +1748,12 @@ def _marks(board: Path, texts: Path) -> tuple:
     out = []
     state = boardlib.StateDir(board)
     logs = [state.answers_path, state.deliveries_path]
-    for f in [board, *logs, *(sorted(texts.glob("*.json")) if texts.is_dir() else [])]:
+    for f in [
+        board,
+        load_target.path(),
+        *logs,
+        *(sorted(texts.glob("*.json")) if texts.is_dir() else []),
+    ]:
         with contextlib.suppress(OSError):
             out.append((str(f), f.stat().st_mtime_ns))
     return tuple(out)
@@ -1775,11 +1793,20 @@ def measuring(cwd: Path, log):
             thread.join(limits.TIMEOUT_S + 2)
 
 
+def home_circle(cwd: Path) -> int | None:
+    """The circle the crew's own repo names; None: none, or it cannot be told."""
+    try:
+        path, _ = _crew(cwd)
+        return crew_circle.circle_of(path.parent.parent) if path else None
+    except (DocumentError, crew_circle.CircleUnreadableError):
+        return None
+
+
 def loop(cwd: Path) -> int:
     import crew_answers  # noqa: PLC0415  (it computes a question's key with this file)
 
     log, begun, folder = Log(), _installed(), _folder(cwd)
-    applier = crew_answers.Applier(folder, log)
+    applier = crew_answers.Applier(folder, log, home=lambda: home_circle(cwd))
     watch = _watch(cwd)
     with lock(folder), measuring(cwd, log) as measure_beside:
         while _installed() == begun:

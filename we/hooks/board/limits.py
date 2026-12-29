@@ -7,6 +7,9 @@ and passes on the known fields. The load is the larger ratio, null while either 
 reading is missing or older than STALE_S shows `?` and its age, never a guess. Each reset gets a
 `label` (weekday and time) in the crew's time zone.
 
+Where the command prints `pod.safe` it also keeps the samples the target is measured from, and
+`load` gets `target` (`scripts/command_center/load_target.py`).
+
 **One owner of the measurement.** `measure` writes its result, a failure too, to
 `<state dir>/crew/load.json` (mode 600) and gives that back while it is younger than FRESH_S; the
 /board pane and the crew document's collector both ask here, so the command runs once a minute
@@ -52,6 +55,7 @@ sys.path.insert(0, str(SCRIPTS))
 import accounts as accountslib  # noqa: E402
 import crew as crewlib  # noqa: E402
 import crew_circle  # noqa: E402
+import load_target  # noqa: E402
 
 # Below the pane's own wait on this script, so a slow command ends here with an error line.
 TIMEOUT_S = 15
@@ -342,7 +346,13 @@ def _measured(job: _Job, before: dict | None) -> dict:
     )
     out = got.get("command") or {"error": "limits command: not read"}
     last = before.get("cpu") if before else None
+    # a failed run keeps what the last good one told of the safe limits
+    safe = before.get("safe") if before else None
+    samples = before.get("samples") if before else None
     if "printed" in out:
+        pod = out["printed"].get("pod")
+        safe = load_target.safe_of(pod)
+        samples = load_target.keep(samples, at, pod, safe) if safe else []
         printed = {k: out["printed"].get(k) for k in ("quota", "pod", "resets")}
         if isinstance(printed["pod"], dict):
             cpu, last = _cpu(printed["pod"], at, last)
@@ -357,6 +367,8 @@ def _measured(job: _Job, before: dict | None) -> dict:
         "at": at,
         **out,
         "cpu": last,
+        "safe": safe,
+        "samples": samples,
         "accounts": _accounts(read, got.get("points")),
         "accounts_gap": read["gap"],
     }
@@ -456,7 +468,14 @@ def run(crew_path: Path) -> dict:
     if "printed" not in found:
         return {k: found[k] for k in ("off", "error") if k in found}
     zone = crewlib.time_zone(crew_path.resolve().parent.parent)
-    return {"load": load(found["printed"], zone, age(found, clock()))}
+    out = load(found["printed"], zone, age(found, clock()))
+    got = load_target.answer(found, clock())
+    if got:
+        out["target"] = {
+            "percent": got["target"],
+            **{k: got[k] for k in ("measured", "tightest", "state")},
+        }
+    return {"load": out}
 
 
 def main(argv: list[str]) -> int:

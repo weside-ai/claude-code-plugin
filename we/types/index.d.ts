@@ -218,6 +218,13 @@ export type LimitsLoad = {
   quota: LimitsPart
   pod: LimitsPart
   resets: { name: string; at: string; label: string }[]
+  // With the crew's safe limits: the machine's load target and what is measured against it.
+  target?: {
+    percent: number
+    measured: number | null
+    tightest: 'memory' | 'cpu' | null
+    state: 'off' | 'above' | 'reached' | 'below' | null
+  }
 }
 
 // The last run of hooks/board/limits.py: `off` without the crew's `board.limits_command`, else the

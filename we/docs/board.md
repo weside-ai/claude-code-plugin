@@ -971,20 +971,39 @@ issues can forge or close one.
 ## Limits
 
 With the crew's `board.limits_command` set (`scripts/crew.py`), the header carries a load line in place
-of the masters counter: one number normalised to 1, so the owner can tell the coordinator to scale up
-or down.
+of the masters counter: how full the machine is against the target its owner set, so that new work
+starts only while there is room.
 
 ```text
-Load 0.72 more possible (quota 7d 0.72 · pod 0.58) · Sessions 14/≈19 · next resets: account 4 Tue 06:00, account 14 Sat 22:00
+Load 55% of 65% (memory · quota 7d 0.72) · Sessions 14/≈19 · next resets: account 4 Tue 06:00, account 14 Sat 22:00
 ```
 
-The load is the larger of two ratios the command measures: the **quota** (its burn until the resets
-over the headroom left; `window` names the window that binds) and the **pod** (the sessions' memory
-over the usable memory, with the sessions that memory holds at the measured memory per session). The
-target band is 0.8 to 1: green inside it, yellow below 0.8 (`more possible`: the crew builds slower
-than it could), red above 1 (it runs into a limit). A part whose reading is missing or older than an
-hour shows `?` with its reason or age, and the load `?` with it; a failed command shows `Load ?
-(limits unread)`, never the older value.
+**The target** is a whole number from 0 to 100, one for the machine, in `<state dir>/crew/target.json`
+(`$WE_STATE_DIR`, else `~/.claude/we-state`; never a crew's own `state_dir`). weside sets it through an
+entry (§ The crew in weside), `board.py load --set <0..100>` at the terminal; without either it is 65.
+`scripts/command_center/load_target.py` alone reads and writes the file and owns the rules below.
+**Measured** is the larger of two shares of the safe limits, in whole percent: the mean of the memory
+samples over `memory_window_s` against `memory_bytes`, and the CPU counter's rise over `cpu_window_s`
+against `cpu_share` of `cpu_limit_cores`. There is none before `settle_s` has passed, nor when the last
+sample is over 5 minutes old; a counter that fell drops the samples before it.
+
+| State | When, first match | New work may start |
+|---|---|---|
+| `off` | target 0 | no |
+| none | no measurement | unknown: the caller decides |
+| `above` | measured over target + 5 | no |
+| `reached` | measured at the target or over, or at 100 | no |
+| `below` | else | yes |
+
+`board.py load` prints one JSON line: `target`, `measured`, `tightest`, `state`, `may_start`, `gap`
+(`warming_up`, `stale`, `not_measured`), `age_s`, and `memory_now`, the memory of the last sample alone.
+`target` is null on a machine that takes none. `--set` writes the target first.
+
+A command that prints no `pod.safe` means the crew has no target: the line shows the larger of two
+ratios instead, `Load 0.72 (quota 7d 0.72 · pod 0.58)`, the **quota** (its burn until the resets over
+the headroom left; `window` names the window that binds) and the **pod** (the sessions' memory over the
+usable memory). A part whose reading is missing or older than an hour shows `?` with its reason or age,
+and the load `?` with it; a failed command shows `Load ? (limits unread)`, never the older value.
 
 `hooks/board/limits.py` runs the command in the crew's repo (15 s timeout). Without the setting no
 process runs and the header stays as it is. The command prints one JSON object with the parts `quota`,
@@ -1000,6 +1019,8 @@ process runs and the header stays as it is. The command prints one JSON object w
 | `sessions`, `max_sessions` | `pod` | the running sessions, and how many the usable memory holds |
 | `memory_used_bytes`, `memory_usable_bytes`, `memory_reserved_bytes` | `pod` | optional: the bytes behind the ratio, and what is kept free of sessions |
 | `cpu_limit_cores`, `cpu_usage_usec` | `pod` | optional: the CPU's limit in cores, and its counter of used microseconds. The mean between two readings is made by `limits.py` |
+| `anon_bytes` | `pod` | optional: the memory of this moment that cannot be given back |
+| `safe` | `pod` | optional, and with it the crew has a target: `memory_bytes`, `cpu_share` (above 0, up to 1), `memory_window_s`, `cpu_window_s`, `settle_s` |
 | `name`, `at` | each of the list `resets` | the next quota resets, `at` an ISO time |
 
 A value the command could not read is left out, never 0.
@@ -1114,6 +1135,7 @@ never sees half of one.
 | `<circle id>.weside.json` | the carrier | weside's board as last read, and whether weside can be reached |
 | `<circle id>.entries/<entry id>.json` | the carrier | one entry from weside as it came, with `document_id` and the board's `moved_at` as the carrier knew them; `target` and `text` are there also when null |
 | `<circle id>.entries/<entry id>.result.json` | the collector (`crew_answers.py`) | `result`, `at`, `detail`; the carrier sends it and deletes both files once weside confirmed it |
+| `target.json`, `target.lock` | `load_target.py`, for an entry of weside or `board.py load --set` | the load target of the machine (§ Limits); it lies in the machine's state directory, also where the crew names its own |
 | `<circle id>.entries/stopped/` | the carrier | entries a move of the board ended; nobody applies them |
 | `profiles.last` | the collector | the sessions each claude-swap profile listed last; it stays on the machine |
 | `load.json`, `load.lock` | `hooks/board/limits.py`, for the collector or an open `/board` | the last measurement of the load (§ Limits), and the lock of the one that measures |
@@ -1159,8 +1181,8 @@ never sees half of one.
 
 | Part of `load` | Fields, each null where not known |
 |---|---|
-| itself | `value` (the larger ratio, null while one is null), `bound_by` (`machine`, `accounts`), `machine`, `accounts` |
-| `machine` | `ratio`, `memory_used_bytes`, `memory_usable_bytes`, `memory_reserved_bytes`, `cpu_used_cores`, `cpu_limit_cores`, `cpu_gap` (why there is no `cpu_used_cores`: `first_reading`, `counter_reset`, `not_read`), `sessions`, `sessions_max` |
+| itself | `value` (the larger ratio, null while one is null), `bound_by` (`machine`, `accounts`), `machine`, `accounts`; only with a target: `target_percent` (there also while the machine is null) and `state` (§ Limits; null with `machine`) |
+| `machine` | `ratio`, `memory_used_bytes`, `memory_usable_bytes`, `memory_reserved_bytes`, `cpu_used_cores`, `cpu_limit_cores`, `cpu_gap` (why there is no `cpu_used_cores`: `first_reading`, `counter_reset`, `not_read`), `sessions`, `sessions_max`; only with a target: `safe`: `percent`, `tightest` (`memory`, `cpu`), `window_minutes`, `memory` and `cpu` each with `percent`, `used`, `limit` (bytes, cores) |
 | `accounts` | `ratio`, `window_hours` (the window that binds), `items`: `number`, `active`, `enabled`, `measured_at`, `windows`: `hours` (5, 168), `used_percent`, `resets_at`, `line_percent` (the switch point) |
 
 The load's age and gap stand at two sources, `load_machine` (`every_s` 120) and `load_accounts` (`every_s`

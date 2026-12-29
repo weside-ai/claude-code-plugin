@@ -44,3 +44,5 @@ path we/hooks/board/answer.py
 path we/hooks/board/deliver.ts
 # Not here yet: a later PR adds the file under exactly this name and shows the hit.
 path we/scripts/command_center/crew_answers.py
+# A value from outside steers the machine through it: how much the crew may start.
+path we/scripts/command_center/load_target.py

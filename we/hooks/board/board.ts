@@ -214,33 +214,36 @@ export const parseBoard = (text: string): BoardFile => {
   }
 }
 
-// The target band of the load (docs/board.md § Limits): below LOAD_LOW the crew builds slower than it
-// could, above 1 it runs into a limit.
-export const LOAD_LOW = 0.8
-
 const ratioText = (r: number) => r.toFixed(2)
-const loadColor = (r: number) => (r > 1 ? 'error' : r >= LOAD_LOW ? 'success' : 'warning')
+// The state the machine names against its target (docs/board.md § Limits).
+const STATE_COLOR = { off: 'warning', below: 'warning', reached: 'success', above: 'error' } as const
 const ageText = (s: number) => (s >= 5_400 ? `${Math.round(s / 3_600)} h` : `${Math.max(1, Math.round(s / 60))} min`)
 const partText = (name: string, p: LimitsPart) =>
   p.ratio === null
     ? `${name} ?${p.age_s !== undefined && p.why === 'reading stale' ? ` (${ageText(p.age_s)})` : p.why ? ` (${p.why})` : ''}`
     : `${name}${p.window ? ` ${p.window}` : ''} ${ratioText(p.ratio)}`
 
-// The header's load line (docs/board.md § Limits): one number normalised to 1, the larger of the
-// quota's and the pod's ratio, coloured by the target band, then the sessions the pod holds and the
-// next resets. Undefined while the crew sets no limits command (or before its first run): the header
-// stays as it was. A failed run, a missing or a stale part shows `?`, never an older value.
+// The header's load line (docs/board.md § Limits): with a target, the measured percent of it in the
+// colour of the state; without one, the larger of the quota's and the pod's ratio. Then the sessions
+// the pod holds and the next resets. Undefined while the crew sets no limits command (or before its
+// first run): the header stays as it was. A failed run, a missing or a stale part shows `?`, never an
+// older value.
 export const limitsLine = (view: LimitsView | null | undefined): Part[][] | undefined => {
   if (!view || view.off) return undefined
   if (view.error || !view.load) return [[{ text: 'Load ?', bold: true, color: 'warning' }, { text: ' (limits unread)', dim: true }]]
-  const { value, quota, pod, resets } = view.load
-  const out: Part[][] = [
-    [
-      value === null ? { text: 'Load ?', bold: true, color: 'warning' } : { text: `Load ${ratioText(value)}`, bold: true, color: loadColor(value) },
-      ...(value !== null && value < LOAD_LOW ? [{ text: ' more possible', color: 'warning' }] : []),
-      { text: ` (${partText('quota', quota)} · ${partText('pod', pod)})`, dim: true },
-    ],
-  ]
+  const { value, quota, pod, resets, target } = view.load
+  const head: Part[] = target
+    ? [
+        target.measured === null
+          ? { text: `Load ? of ${target.percent}%`, bold: true, color: 'warning' }
+          : { text: `Load ${target.measured}% of ${target.percent}%`, bold: true, color: target.state ? STATE_COLOR[target.state] : undefined },
+        { text: ` (${target.tightest ? `${target.tightest} · ` : ''}${partText('quota', quota)})`, dim: true },
+      ]
+    : [
+        value === null ? { text: 'Load ?', bold: true, color: 'warning' } : { text: `Load ${ratioText(value)}`, bold: true },
+        { text: ` (${partText('quota', quota)} · ${partText('pod', pod)})`, dim: true },
+      ]
+  const out: Part[][] = [head]
   if (pod.sessions !== undefined) out.push([{ text: `Sessions ${pod.sessions}/${pod.max_sessions === undefined ? '?' : `≈${pod.max_sessions}`}` }])
   if (resets.length) out.push([{ text: `next resets: ${resets.map(r => `${r.name} ${r.label}`).join(', ')}`, dim: true }])
   return out

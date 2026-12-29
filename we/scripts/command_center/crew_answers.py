@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""The owner's answers from weside, applied on this machine: the only way from outside into it.
+"""The owner's answers and load targets from weside, applied on this machine: the only way from
+outside into it.
 
 The carrier of the `weside` CLI lays each entry of a circle down as a file and takes a result back
 (docs/board.md § The crew in weside: the files, the entry `answer`, the results). The collector's loop
 (`crew_document.py loop`) calls `Applier.turn` every two seconds; under its lock, so one process per
 machine applies. This file decides whether an entry may be read as an answer and which question it
 means. Whether the answer takes effect is `hooks/board/answer.py` `apply`'s, as for a click.
+A `load_target` entry is read here as strictly; order and file are `load_target.py`'s.
 
 - **Read strictly.** Every name in the file is known and every value is one of the contract's, or the
   entry ends as `refused` with a `detail` and changes nothing. An unknown name could carry a condition this
@@ -52,15 +54,17 @@ sys.path.insert(0, str(HERE.parents[1] / "hooks" / "board"))
 import answer as answerlib  # noqa: E402
 import board as boardlib  # noqa: E402
 import crew_document as cd  # noqa: E402
+import load_target  # noqa: E402
 
 FOLDER = re.compile(r"[1-9]\d*\.entries")
 ENTRY = re.compile(r"([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\.json")
 # what the carrier adds, the envelope every entry has, and the kind's own fields
-FIELDS = {
+ENVELOPE = {
     *("document_id", "moved_at"),
     *("entry_id", "kind", "target", "text", "author", "created_at", "expires_at"),
-    *("answer", "client_answer_id", "answered_from"),
 }
+FIELDS = ENVELOPE | {"answer", "client_answer_id", "answered_from"}
+TARGET_FIELDS = ENVELOPE | {"percent", "client_entry_id", "age_ms"}
 KIND = "answer"
 ANSWERS = ("accept", "deny", "followup", "update")
 ANSWERED_FROM = ("app", "cli", "companion")  # the last: the owner told it, it passes the words on
@@ -132,6 +136,37 @@ def read_entry(entry: dict, entry_id: str) -> dict:
     return entry
 
 
+def read_target(entry: dict, entry_id: str) -> datetime:
+    """The `created_at` of a `load_target` entry that fits the contract, or `RefusedError`."""
+    unknown = sorted(set(entry) - TARGET_FIELDS)
+    if unknown:
+        raise RefusedError(f"field {_named(unknown[0])} is not known")
+    created = cd.fi.parse_ts(entry.get("created_at"))
+    fits = {
+        "entry_id": entry.get("entry_id") == entry_id,
+        "target": entry.get("target") is None,
+        "text": entry.get("text") is None,
+        "percent": load_target.whole(entry.get("percent"), 100),
+        "client_entry_id": isinstance(entry.get("client_entry_id"), str),
+        "age_ms": load_target.whole(entry.get("age_ms")),
+        "created_at": created is not None,
+        "expires_at": entry.get("expires_at") is None,
+    }
+    wrong = [name for name, ok in fits.items() if not ok]
+    if wrong:
+        raise RefusedError(f"field {wrong[0]} has no value of the contract")
+    return created
+
+
+def carried(circle_document: Path) -> int | None:
+    """The target the circle's document on disk carries."""
+    try:
+        doc = json.loads(circle_document.read_text(encoding="utf-8"))
+        return doc["load"]["target_percent"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def in_circle(file: Path, key: str) -> bool:
     """Whether the document of the entry's circle, `<circle>.json` beside its folder, has the question."""
     path = file.parent.with_name(f"{file.parent.name.split('.')[0]}.json")
@@ -158,8 +193,9 @@ def find_question(state, key: str) -> tuple:
 class Applier:
     """The entries of every circle in `folder`; its memory is only when to try one again."""
 
-    def __init__(self, folder: Path, log, run=None, clock=time.monotonic):
+    def __init__(self, folder: Path, log, run=None, clock=time.monotonic, home=lambda: None):
         self.folder, self.log, self.run, self.clock = folder, log, run, clock
+        self.home = home  # the circle of the crew's own repo, or None
         self.later: dict = {}  # entry id → not before
         self.go_tries: dict = {}  # entry id → how often its go comment failed
         self.asked_gh = False
@@ -234,7 +270,32 @@ class Applier:
         self.log(f"entry {file.stem}: the file names no machine; left alone")
         return None
 
+    def target(self, file: Path, entry: dict) -> None:
+        """A `load_target` entry. `applied` only once the circle's document on disk carries the
+        target the file holds now, whoever set it: weside would else show it beside the old one."""
+        home, circle = self.home(), int(file.parent.name.split(".")[0])
+        if home is None:
+            raise AwayError("the crew's circle is not read")
+        if circle != home:  # without a result it would come back for good
+            self.log(f"entry {file.stem}: refused, a target for another circle")
+            self.lay(file, "refused", None)
+            return
+        try:
+            created = read_target(entry, file.stem)
+        except RefusedError as exc:
+            self.log(f"entry {file.stem}: refused, {exc}")
+            self.lay(file, "refused", exc.detail)
+            return
+        tap = file.stat().st_mtime - entry["age_ms"] / 1000
+        if load_target.apply(file.stem, circle, entry["percent"], created, tap) == "superseded":
+            self.lay(file, "superseded", None)
+        elif carried(file.parent.with_name(f"{circle}.json")) == load_target.target():
+            self.lay(file, "applied", None)
+
     def one(self, state, file: Path, entry: dict) -> None:
+        if entry.get("kind") == load_target.KIND:
+            self.target(file, entry)
+            return
         try:
             asked = read_entry(entry, file.stem)
         except RefusedError as exc:
