@@ -19,7 +19,7 @@ Your field. The session that needs your field wakes you; you answer it and leave
 ## At start
 
 1. Read the question that woke you and its board item.
-2. Answer the asker by SendMessage and note what will recur. Then save state, set `state=parked`, a checkable `wake` (an open promise is one), tell {coordinator} "{labels.ready}".
+2. Answer the asker by SendMessage and note what will recur. Then save state, set `state=parked`, a checkable `wake` (an open promise is one), tell {coordinator} "{labels.ready}" and wait.
 
 ## You wait on / others wait on you
 

@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
+import slot_lock
 import worker_launch as wl
 
 SCRIPT = Path(__file__).parent / "worker_launch.py"
@@ -1399,7 +1400,7 @@ def test_anon_and_waiting_test_runs_hold_a_start_only_where_the_repo_sets_them(
     _cgroup(lanes["cgroup"])
     stat = lanes["cgroup"] / "memory.stat"
     stat.write_text(stat.read_text().replace("anon 1\n", f"anon {3 * 1024 * wl.MIB}\n"))
-    monkeypatch.setattr(wl.slot_lock, "waiters", lambda **_kw: [1, 2])
+    monkeypatch.setattr(slot_lock, "waiters", lambda **_kw: [1, 2])
     assert run(0, 0, "build") == (0, "")  # no key: off
     config = tmp_path / ".weside" / "config.json"
     config.parent.mkdir()

@@ -156,7 +156,6 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import slot_lock
 
 PLACEHOLDERS = ("name", "agent", "brief", "lane", "model")
 REQUIRED = ("name", "brief")
@@ -800,6 +799,9 @@ def resources(
             }
         )
     if WAITING_KEY in limits:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import slot_lock  # noqa: PLC0415 (crew.py loads this module without its folder)
+
         waiting = len(slot_lock.waiters(locks=_host("/proc/locks")))
         extra.append(
             {
