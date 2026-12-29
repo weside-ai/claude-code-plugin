@@ -389,10 +389,12 @@ def _remind(
     cwd: str | Path, session_id: str, now: datetime, env: Any, board: Path | None, parked: bool
 ) -> str | None:
     companion = bound_companion(session_id, env)
-    if companion is None or crew_circle.circle_of(cwd) is None:
+    if companion is None:
         return None
     member = find_member(cwd, companion, board)
     if member is None or _is_another_crews(member):
+        return None
+    if crew_circle.text_circle(crew_circle.checkout_of(cwd), member.crew_file)[0] is None:
         return None
     seen = _seen(member, _written_at(member), now)
     if not parked:

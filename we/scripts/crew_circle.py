@@ -15,8 +15,11 @@ opens nothing: only the circle's creator may write to its board. What counts is 
 checkout** (`checkout_of`), never the worktree a session stands in: a branch cut
 before the key was set would lose it. A `.weside/config.json` there ends the search, with the key or
 without it. Only a checkout without that file, or a folder that is no repo, takes the nearest one
-above. A file that cannot be read ends the search too and raises `CircleUnreadableError`: a caller
+above. A file that cannot be read, or whose `circle_id` is there and no positive
+number, ends the search too and raises `CircleUnreadableError`: a caller
 that keeps a document must not read a half-written file as "this repo left its circle".
+
+One exception to the rule, for a member's state text alone: `text_circle`.
 
 `asker_checkout` is what `board.py` writes beside a question: both outlive their session, so the
 place they were written in is kept, not the session. `carries` keeps a board line, which goes over
@@ -136,11 +139,44 @@ def circle_of(cwd: str | Path | None) -> int | None:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise CircleUnreadableError(f"{path}: {type(exc).__name__}") from None
-    block = data.get("weside") if isinstance(data, dict) else None
+    block = data.get("weside", {}) if isinstance(data, dict) else None
+    if isinstance(block, dict) and "circle_id" not in block:
+        return None
     number = block.get("circle_id") if isinstance(block, dict) else None
     if isinstance(number, bool) or not isinstance(number, int) or number <= 0:
-        return None
+        raise CircleUnreadableError(f"{path}: weside.circle_id is no circle's number")
     return number
+
+
+def text_circle(checkout: str | Path, crew_file: Path) -> tuple[int | None, str]:
+    """(the circle a state text written in `checkout` goes to, "") for a member of the crew of
+    `crew_file`, or (None, why it goes to none). The repo's own circle comes first; a repo of this
+    crew that names none takes the circle of the repo that holds the crew file. Only for the state
+    text: sessions, lines and questions go by `circle_of` alone. Raises `CircleUnreadableError`
+    where that cannot be told right now, so what was sent stays."""
+    here = Path(checkout).expanduser()
+    if not here.is_dir():
+        raise CircleUnreadableError(f"{here}: the folder is gone")
+    own = circle_of(here)
+    start = checkout_of(here)
+    try:
+        found = crew_mod.find(start)
+        if found is None:
+            if own is not None:
+                return own, ""
+            if crew_mod.declaring_root(start) is not None:
+                raise CircleUnreadableError(f"{start}: the crew file it points to is not there")
+            return None, f"{start} belongs to no crew and names no circle"
+        crew_file = Path(crew_file).resolve()
+        if found.resolve() != crew_file and crew_mod.crew_id(found) != crew_mod.crew_id(crew_file):
+            return None, f"{start} belongs to another crew"
+    except (crew_mod.CrewError, OSError) as exc:
+        raise CircleUnreadableError(f"{start}: {exc}") from None
+    if own is not None:
+        return own, ""
+    home = checkout_of(crew_file.parent)
+    number = circle_of(home)
+    return number, "" if number is not None else f"neither {start} nor {home} names a circle"
 
 
 def folder(state_dir: Path) -> Path:

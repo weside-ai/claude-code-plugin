@@ -22,7 +22,8 @@ What may leave the machine is decided here, twice, and nowhere else:
   (who holds an open end, who asked) goes only where every session it can mean is; one nobody can
   place stays here, and so does a board line that a session shares its name with only (`Run.where`).
   Tickets, escalations, the main verdict and a question asked before `board.py` wrote its place
-  belong to the circle of the repo that holds the crew file. So does the load, and no other
+  belong to the circle of the repo that holds the crew file. So does a member's state text written in
+  a repo of the crew that names none (`crew_circle.text_circle`). So does the load, and no other
   document has it or its two sources.
 - **By field.** `FACTS` and `TEXT` are the contract's fields per kind; `_item` drops every other one,
   then `redact` runs over every string. Of the load (`load_of`) only numbers, times, two flags and
@@ -56,7 +57,7 @@ Two gaps stand beside `read: true` (`is_read`): `warming_up` on a part of the lo
 row stands and nobody may take the silence for green.
 
 **Sessions of a profile of their own.** `claude agents` lists a session only under its own config
-folder, so the listing is asked once per claude-swap profile too (`profile_rows`, `Run.listing`).
+folder, so the listing is asked once per claude-swap profile too (`session_listing.listings`, `Run.listing`).
 Every row then takes the one way through `place_sessions`. The rows each profile listed last stay
 on the machine, in `PROFILES` beside the documents: while a profile cannot be read they say which
 sessions are its, and those stay as last read as long as their process runs.
@@ -86,13 +87,11 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -103,7 +102,6 @@ sys.path.insert(0, str(HERE.parent))
 import board as boardlib  # noqa: E402
 import ci_source  # noqa: E402
 import ci_state  # noqa: E402
-import claude_home  # noqa: E402
 import crew as crew_mod  # noqa: E402
 import crew_brief  # noqa: E402
 import crew_circle  # noqa: E402
@@ -115,6 +113,7 @@ import identity_cache  # noqa: E402
 import limits  # noqa: E402
 import open_ends  # noqa: E402
 import plugin_install  # noqa: E402
+import session_listing  # noqa: E402
 import session_refresh  # noqa: E402
 import start  # noqa: E402
 import ticket_snapshot  # noqa: E402
@@ -291,42 +290,6 @@ def stamp(value) -> str | None:
     return iso(fi.parse_ts(value)) if isinstance(value, str) else None
 
 
-def profile_tag(folder: Path) -> str:
-    """A profile's name in the log and in `PROFILES`: its folder's holds the account's address."""
-    number = re.match(r"\d+-", folder.name)
-    digest = hashlib.sha256(folder.name.encode("utf-8", "surrogateescape")).hexdigest()[:8]
-    return f"{number.group(0) if number else ''}{digest}"
-
-
-def listed(rows) -> list:
-    """The rows of an extra profile that count; none of a value of another shape."""
-    found = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
-    return [r for r in found if r.get("status") and r.get("sessionId")]
-
-
-def profile_rows(folder: Path) -> list | str:
-    """The sessions `claude agents` lists under one profile, checked as `worker_launch.sessions`
-    checks the default's; a text says why they are not known."""
-    limit = worker_launch.AGENTS_TIMEOUT_S
-    try:
-        out = subprocess.run(
-            ["claude", "agents", "--json"],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=limit,
-            env={**worker_launch.claude_env(), "CLAUDE_CONFIG_DIR": str(folder)},
-        )
-        rows = json.loads(out.stdout) if out.returncode == 0 else None
-    except subprocess.TimeoutExpired:
-        return f"timed out after {limit} s"
-    except (OSError, ValueError) as exc:
-        return type(exc).__name__
-    if not isinstance(rows, list):
-        return f"exit {out.returncode}" if out.returncode else "no list"
-    return rows
-
-
 # --- where an item belongs ---------------------------------------------------------------------
 
 
@@ -356,6 +319,16 @@ class Places:
         if folder not in self.known:
             self.known[folder] = self._read(folder)
         return self.known[folder]
+
+    def of_text(self, folder) -> int | None | object:
+        """A member's state text (`crew_circle.text_circle`): its circle, None, or UNKNOWN."""
+        if not isinstance(folder, str) or not folder:
+            return None
+        try:
+            return crew_circle.text_circle(folder, self.crew_path)[0]
+        except crew_circle.CircleUnreadableError as exc:
+            self.log(str(exc))
+            return UNKNOWN
 
     def _read(self, folder: str):
         if not Path(folder).is_dir():
@@ -1032,17 +1005,12 @@ class Run:
     def listing(self) -> tuple:
         """(the default listing with the sessions only an extra profile lists, the ids among them
         that are from a profile's last answer). All are asked at the same time, within one limit."""
-        folders = claude_home.swap_profiles()
-        with ThreadPoolExecutor(max_workers=len(folders) or 1) as pool:
-            asked = {profile_tag(f): pool.submit(profile_rows, f) for f in folders}
-            rows = worker_launch.sessions()
+        rows, read = session_listing.listings()
         path = crew_circle.folder(crew_mod.state_dir(self.crew_path, self.crew)) / PROFILES
         last: dict = {}
         with contextlib.suppress(OSError, ValueError, TypeError):
             last = dict(json.loads(path.read_text(encoding="utf-8")))
-        there = {str(r.get("sessionId")) for r in crew_view.live_rows(rows)}
         rows, held, seen = list(rows), set(), {}
-        read = {profile: job.result() for profile, job in asked.items()}
         # a profile that answered comes first: another one's last answer is older
         for profile in sorted(read, key=lambda p: isinstance(read[p], str)):
             found = read[profile]
@@ -1050,14 +1018,10 @@ class Run:
             if unread:
                 self.log(f"sessions of profile {profile}: not read ({found})")
                 found = last.get(profile)
-            found = listed(found)
+            found = session_listing.profile_listed(found)
             seen[profile] = [{f: row.get(f) for f in ROW_FIELDS} for row in found]
-            for row in crew_view.live_rows(found):
-                sid = str(row["sessionId"])
-                if sid not in there:
-                    there.add(sid)
-                    rows.append(row)
-                    held |= {sid} if unread else set()
+            added = session_listing.add_profile_rows(rows, found)
+            held |= set(added) if unread else set()
         # nothing is written until a circle is named (module docstring)
         if seen != last and self.members_of - {None}:
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -1326,7 +1290,7 @@ class Run:
                 return "failed"
             read.append((slug, entry, data))
         for slug, entry, data in read:
-            circle = self.places.of(data.get("checkout"))
+            circle = self.places.of_text(data.get("checkout"))
             if circle is UNKNOWN:
                 self.keep("member_state", slug)
                 continue
@@ -1778,7 +1742,7 @@ def _marks(board: Path, texts: Path) -> tuple:
 
 
 def _installed() -> list:
-    return sorted(str(e.get("version")) for e in plugin_install.installs())
+    return plugin_install.versions()
 
 
 def measure(cwd: Path, log) -> None:

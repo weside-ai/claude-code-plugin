@@ -31,6 +31,23 @@ os.environ["WE_WORKER_HOST_ROOT"] = tempfile.mkdtemp(prefix="we-host-root-")
 os.environ["WE_TEST_RUN"] = "1"  # the launcher warns on a host root set outside a test run
 
 
+@pytest.fixture(autouse=True)
+def _no_live_profiles(monkeypatch):
+    """The session listing also asks every claude-swap profile: under the real home, none."""
+    try:
+        claude_home = importlib.import_module("claude_home")
+    except ImportError:  # a test that does not put we/scripts on the path lists no session
+        return
+    real, home = claude_home.swap_sessions, os.environ.get("HOME")
+
+    def guarded(env=None):
+        if (os.environ if env is None else env).get("HOME") == home:
+            return Path(os.environ["WE_WORKER_HOST_ROOT"]) / "no-profiles"
+        return real(env)
+
+    monkeypatch.setattr(claude_home, "swap_sessions", guarded)
+
+
 @pytest.fixture
 def own_state_dir(tmp_path, monkeypatch):
     """A `WE_STATE_DIR` of the test's own; returns it."""

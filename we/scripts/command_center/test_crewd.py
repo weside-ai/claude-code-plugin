@@ -323,6 +323,15 @@ def test_the_crew_loop_outlives_a_failing_check(monkeypatch, capsys):
     assert "we-crewd: crew check failed: OSError" in capsys.readouterr().err
 
 
+def test_the_server_ends_once_the_installed_plugin_changed(monkeypatch):
+    seen = iter([["1.0.0"], ["1.0.1"]])
+    monkeypatch.setattr(crewd.plugin_install, "versions", lambda: next(seen))
+    ended = threading.Event()
+    server = type("Server", (), {"shutdown": lambda _self: ended.set()})()
+    crewd.update_loop(server, threading.Event(), ["1.0.0"], every_s=0.01)
+    assert ended.is_set()
+
+
 def test_serve_starts_the_crew_loop_beside_the_server(monkeypatch, capsys):
     """T2 panel on #309: `serve()` starts the thread that reads the crew file again; without it a
     fixed `zentrale.peers` never reaches the running server. Socket and server are faked."""

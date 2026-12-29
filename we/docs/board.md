@@ -210,7 +210,9 @@ link from the crew's `zentrale.web_url` (none while it is unset) and whether `we
 this host (`scripts/command_center/crewd.py probe`). `we-crewd` serves the same document and the
 flow page read-only, for a browser or a phone behind the network's own gate; its docstring owns the
 bind rule, the field allowlist, the redaction and the headers, and a launcher of the host starts it
-with `crewd.py serve --bind "$(crewd.py pod-ip)"`. Until `/board` runs in a session the pane polls
+with `crewd.py serve --bind "$(crewd.py pod-ip)"`. The server
+ends with code 0 once the installed plugin changes; the launcher starts it again after every end, not
+only after a failure. Until `/board` runs in a session the pane polls
 nothing; the deliverer (§ Answers) checks the board file every three seconds in every session, pane or not, and acts only in the one that holds the mark (§ Who delivers). Once open, the pane checks the file's modification time every three seconds and re-reads it
 when it moved; every minute it re-reads the file and the live column whatever happened.
 
@@ -614,7 +616,9 @@ nothing is written.
 A crew member's session keeps one short text for the same companion in weside: `board.py state-text`
 stores it or prints its form, and the session hears when it has gone stale. The parts, the limits,
 who may write, what makes it stale and the files: `scripts/member_state.py`. It leaves the machine
-only through the collector (§ The crew in weside). A second crew on one machine needs a `state_dir` of
+only through the collector (§ The crew in weside), to the circle of the repo it was written in; a repo
+of the crew without `weside.circle_id` uses the circle of the repo that holds the crew file, for the
+state text alone (`scripts/crew_circle.py` `text_circle`). A second crew on one machine needs a `state_dir` of
 its own, else a member of the same name can be told the other crew's question number.
 
 ### Pruning

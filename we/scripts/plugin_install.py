@@ -90,6 +90,11 @@ def installs(env: Any = None) -> list[dict]:
         return []
 
 
+def versions() -> list:
+    """The installed versions: a change means a long-running reader has to start again."""
+    return sorted(str(e.get("version")) for e in installs())
+
+
 def _holds(entry: dict, here: Path) -> Path | None:
     if entry.get("scope") not in ("project", "local") or not entry.get("projectPath"):
         return None

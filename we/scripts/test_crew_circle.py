@@ -66,10 +66,21 @@ def test_the_main_checkout_names_the_circle(tmp_path):
         assert crew_circle.circle_of(gone) is None
 
 
-@pytest.mark.parametrize("value", ["7", 0, -3, True, 7.0, [7], {"id": 7}])
-def test_only_a_positive_number_is_a_circle(tmp_path, value):
-    config(tmp_path, value)
-    assert crew_circle.circle_of(tmp_path) is None
+@pytest.mark.parametrize(
+    "block",
+    [{"circle_id": v} for v in ("7", 0, -3, True, 7.0, [7], {"id": 7}, None)] + ["7", None],
+)
+def test_a_circle_that_is_there_and_wrong_is_a_doubt(tmp_path, block):
+    (tmp_path / ".weside").mkdir()
+    (tmp_path / ".weside" / "config.json").write_text(json.dumps({"weside": block}))
+    with pytest.raises(crew_circle.CircleUnreadableError):
+        crew_circle.circle_of(tmp_path)
+
+
+def test_without_the_key_there_is_no_circle(tmp_path):
+    for doc in ({}, {"weside": {}}, {"crew": "x.json"}):
+        config(tmp_path, **doc)
+        assert crew_circle.circle_of(tmp_path) is None
 
 
 def test_a_doubt_is_no_answer(tmp_path):
