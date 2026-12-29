@@ -21,6 +21,7 @@ import store_conversation_hook as hook  # noqa: E402
 SAMPLES = [
     "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----",
     "AGE-SECRET-KEY-1" + "Q" * 40,
+    "postgresql://app:" + "Zz9!" * 4 + "@postgres:5432/db",
     "sk-ant-" + "b" * 40,
     "ghs_" + "c" * 36,
     "github_pat_" + "d" * 40,
@@ -35,6 +36,7 @@ SAMPLES = [
     "wh" + "sec_" + "k" * 32,
     "sb_" + "secret_" + "l" * 31,
     "GOC" + "SPX-" + "m" * 28,
+    "pp" + "lx-" + "s" * 40,
     "npm" + "_" + "n" * 36,
     "h" + "f_" + "o" * 34,
     "snt" + "rys_" + "p" * 60,
@@ -55,6 +57,9 @@ MORE = [
     "rk_" + "test_" + "j" * 24,
     "snt" + "ryu_" + "p" * 64,
     "gl" + "dt-" + "q" * 20,
+    "gs" + "k_" + "s" * 40,
+    "xa" + "i-" + "s" * 40,
+    "ph" + "x_" + "s" * 40,
 ]
 
 
@@ -92,6 +97,12 @@ ASSIGNED = [
     '{"client_' + 'secret":"' + VALUE + '"}',
     '{\\"access_' + 'token\\": \\"' + VALUE + '\\"}',
     "aws_secret_access_" + "key = " + VALUE,
+    "pass" + "word=$ABC!" + VALUE,
+    "API_" + "KEY=/abc/" + VALUE,
+    "Pass" + "wort: " + VALUE,
+    "Kenn" + "wort=" + VALUE,
+    "DB_" + "PWD=" + VALUE,
+    "pass" + "phrase: " + VALUE,
     "COMMIT_" + "TOKEN=" + "0123456789abcdef" * 2 + "01234567",
 ]
 
@@ -109,6 +120,12 @@ UNTOUCHED = [
     "cache_key=board:questions:open, primary_key: member_identifier",
     "see we/scripts/redaction.py and ABC-1234",
     "npm_config_registry, hf_hub_download, task_live_" + "j" * 24,
+    "https://host:8080/pfad and postgres://localhost:5432/db",
+    "http://host:8080/node_modules/@scope/pkg",
+    "redis://$USER:$PASSWORD@host",
+    "postgresql://app:<password>@db:5432/x",
+    "PWD=/home/user/Projects/App",
+    "password: ${DB_PASSWORD}, token: os.environ.get(",
     WRONG_IBAN,
     grouped(WRONG_IBAN),
     iban("DE", "1234567800000123"),  # check digits fit, the length for the country does not
@@ -153,6 +170,9 @@ def test_text_without_a_secret_is_untouched(text):
         "a\u200b.",
         "de12 ",
         "no1234",
+        "a://a:",
+        "password=$A.",
+        "a://:",
         "secret" + " " * 50,
     ],
 )
@@ -161,6 +181,23 @@ def test_long_input_stays_linear(unit):
     start = time.perf_counter()
     redaction.redact(text)
     assert time.perf_counter() - start < 5
+
+
+PW = "p4ss!" + "#w/rd" * 2
+
+
+@pytest.mark.parametrize(
+    "before, secret, after",
+    [
+        ("postgresql://app:", "Zz9" * 8, "@postgres:5432/db"),
+        ("redis://:", "Zz9" * 8, "@redis:6379"),
+        ("DATABASE_URL=postgres://app:", PW, "@db.example.com:5432/db"),
+        ("amqp://u:", "a@b" + "c!d", "@rabbit/v"),
+        ("https://u:", "x1", "@host"),
+    ],
+)
+def test_only_the_password_of_a_connection_address_goes(before, secret, after):
+    assert redaction.redact(before + secret + after) == before + "[REDACTED]" + after
 
 
 @pytest.mark.parametrize("number", IBANS)

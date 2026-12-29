@@ -16,12 +16,21 @@ INVISIBLE = re.compile(
     "\\u202a-\\u202e\\u2060-\\u206f\\ufe00-\\ufe0f\\ufeff\\U000e0000-\\U000e007f]"
 )
 
-# a value that only names where the secret is: `<token>`, `$TOKEN`, `${…}`, `{{…}}`, `***`,
-# a path, or a read of the environment
+# A value that only names where the secret is: `<token>`, `$TOKEN`, `${…}`, `{{…}}`, `***`, a path
+# or a read of the environment. It has to be the whole value: `$ABC!x9` is a password.
 _PLACEHOLDER = (
-    r"<[A-Za-z0-9_. -]*>|\$\{|\$[A-Z_][A-Z0-9_]*(?![A-Za-z0-9])|\{\{|\*{3}"
-    r"|(?:~|\.{1,2})/|/[a-z0-9._-]+/|os\.environ|os\.getenv|process\.env|secrets\."
+    r"(?:<[A-Za-z0-9_. -]*>"
+    r"|\$[A-Z_][A-Z0-9_]*"
+    r"|\$\{[^}\s\"']{0,200}\}"
+    r"|\$?\{\{[^{}\n]{0,200}\}\}"
+    r"|\*{3,}"
+    r"|(?:~|\.{1,2})/[A-Za-z0-9._/-]*"
+    r"|/(?:home|Users|etc|var|usr|opt|run|tmp|mnt|srv|root|app|data|secrets)/[A-Za-z0-9._/-]*"
+    r"|/(?:[a-z0-9._-]+/)+[a-z0-9._-]*"
+    r"|(?:os\.environ|os\.getenv|process\.env|secrets)(?:\.[A-Za-z_]\w*)*(?:[\[(][^\s\"']*)?)"
 )
+# what may follow a placeholder that is the whole value
+_VALUE_END = r"(?=[.,;:!?)\]}`]*(?:[\s\"'\\]|$))"
 
 # IBAN length by country (IBAN registry)
 _IBAN_LENGTHS = {
@@ -163,6 +172,17 @@ KINDS = (
         re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S),
     ),
     ("a private key", re.compile(r"AGE-SECRET-KEY-1[0-9A-Z]{20,}")),
+    (
+        # `scheme://name:password@host`, the name optional; only the password goes. Before the
+        # assignment and e-mail patterns, which would take a part of it or the host with it.
+        # A port (`host:8080/…`) is no password; the length bound keeps it linear.
+        "a password, secret, token or key",
+        re.compile(
+            r"(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]{0,30}://[^\s/:@\"']{0,256}:"
+            rf"(?!{_PLACEHOLDER}@)"
+            r"(?P<hide>[^\s\"'/]{1,256}(?=@)|(?![0-9]{1,5}[/?#])[^\s\"']{1,256}(?=@))"
+        ),
+    ),
     # `sk-…` keys, `sk-ant-…` and `sk-proj-…` included
     ("an API key", re.compile(r"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}")),
     # GitHub: ghp_, gho_, ghs_ (the gh shim's installation tokens), ghu_, ghr_, and fine-grained PATs
@@ -185,6 +205,8 @@ KINDS = (
     ("a webhook secret", re.compile(r"\bwhsec_[A-Za-z0-9+/]{24,}=*")),
     ("an API key", re.compile(r"\bsb_secret_[A-Za-z0-9_-]{20,}")),
     ("a client secret", re.compile(r"\bGOCSPX-[A-Za-z0-9_-]{20,}")),
+    # Perplexity, Groq, xAI, PostHog personal keys
+    ("an API key", re.compile(r"\b(?:pplx-|gsk_|xai-|phx_)[A-Za-z0-9]{30,}")),
     # no `_` in the rest, so `npm_config_…` and `hf_hub_download` stay
     ("an access token", re.compile(r"\bnpm_[A-Za-z0-9]{30,}")),
     ("an access token", re.compile(r"\bhf_[A-Za-z0-9]{30,}")),
@@ -203,10 +225,11 @@ KINDS = (
         "a password, secret, token or key",
         re.compile(
             r"(?<![A-Za-z0-9_-])"
-            r"(?:(?i:[A-Za-z0-9_-]*(?:password|passwd|secret|token|api[_-]?key"
+            r"(?:(?i:[A-Za-z0-9_-]*(?:password|passwd|passwort|kennwort|passphrase|pwd"
+            r"|secret|token|api[_-]?key"
             r"|(?:secret|access|private)[_-]key))|[A-Z0-9_-]*[_-]KEY)"
             r"(?:\\{0,3}[\"'])?\s*[:=]\s*(?:\\{0,3}[\"'])?"
-            rf"(?!{_PLACEHOLDER})[^\s\"']{{12,}}"
+            rf"(?!{_PLACEHOLDER}{_VALUE_END})[^\s\"']{{12,}}"
         ),
     ),
     ("an IBAN", _Checked(_IBAN, _mod97)),
@@ -218,21 +241,28 @@ KINDS = (
 PATTERNS = tuple(pattern for _kind, pattern in KINDS)
 
 
+def _span(match: re.Match) -> tuple[int, int]:
+    """What of a match is replaced: its group `hide`, else all of it."""
+    return match.span("hide" if "hide" in match.re.groupindex else 0)
+
+
 def _replace(pattern, marker: str, text: str) -> tuple[str, int]:
     """`text` with the hits of `pattern` replaced, and their number; then once more as if
     `INVISIBLE` characters were not there."""
     parts, done = [], 0
     for match in pattern.finditer(text):
-        parts += [text[done : match.start()], marker]
-        done = match.end()
+        start, end = _span(match)
+        parts += [text[done:start], marker]
+        done = end
     text, hits = "".join(parts) + text[done:], len(parts) // 2
     if not INVISIBLE.search(text):
         return text, hits
     at = [i for i, char in enumerate(text) if not INVISIBLE.match(char)]
     parts, done = [], 0
     for match in pattern.finditer("".join(text[i] for i in at)):
-        parts += [text[done : at[match.start()]], marker]
-        done = at[match.end() - 1] + 1
+        start, end = _span(match)
+        parts += [text[done : at[start]], marker]
+        done = at[end - 1] + 1
     return "".join(parts) + text[done:], hits + len(parts) // 2
 
 
