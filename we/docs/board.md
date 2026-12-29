@@ -210,7 +210,9 @@ link from the crew's `zentrale.web_url` (none while it is unset) and whether `we
 this host (`scripts/command_center/crewd.py probe`). `we-crewd` serves the same document and the
 flow page read-only, for a browser or a phone behind the network's own gate; its docstring owns the
 bind rule, the field allowlist, the redaction and the headers, and a launcher of the host starts it
-with `crewd.py serve --bind "$(crewd.py pod-ip)"`. Until `/board` runs in a session the pane polls
+with `crewd.py serve --bind "$(crewd.py pod-ip)"`. The server
+ends with code 0 once the installed plugin changes; the launcher starts it again after every end, not
+only after a failure. Until `/board` runs in a session the pane polls
 nothing; the deliverer (§ Answers) checks the board file every three seconds in every session, pane or not, and acts only in the one that holds the mark (§ Who delivers). Once open, the pane checks the file's modification time every three seconds and re-reads it
 when it moved; every minute it re-reads the file and the live column whatever happened.
 
