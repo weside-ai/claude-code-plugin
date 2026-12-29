@@ -17,9 +17,7 @@ write on a `/secrets`, `/variables` or `/environments` path, the crew's `deny_co
 (`gh <noun> delete…`, `--delete-branch`, `gh pr close -d`, `gh api` with method DELETE, `git push
 --delete|-d` and a `:<ref>` refspec unless the branches are merged: a plain `git push origin
 --delete <branch>…`, alone or in a chain, whose branches are not protected and are gone from origin, or have
-their head there in `origin/<default>` and head no open PR, `merged_delete_refusal`; other
-spellings pass too where `_spelled_deletions` reads every branch and place and the text holds no
-`git config` or `git remote`); main (a `git push` naming the default branch, `main` or `master`,
+their head there in `origin/<default>` and head no open PR, `merged_delete_refusal`); main (a `git push` naming the default branch, `main` or `master`,
 a ref pattern, `--all`, `--mirror`, `--branches`, any `git push` from a checkout on one of them,
 judged where git runs it: `git -C`, `--git-dir`, `--work-tree` and any `cd` count, and the session's
 cwd stays in unless the command shows where each push runs: one simple
@@ -757,7 +755,6 @@ _HIDDEN_PLACE = re.compile(
     r"|\binclude(?:\.path|if\.)|\b(?:HOME|XDG_CONFIG_HOME)=",
     re.IGNORECASE,
 )
-_PLACE_WORD = re.compile(r"(?:\b(?:cd|pushd)|\s-C)\s+(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|()'\"]+)")
 _PUSH_FLAG = re.compile(r"-u|--set-upstream|-f|--force|--force-with-lease(=.*)?|-q|--quiet|-v")
 
 
@@ -786,30 +783,6 @@ def _every_push(text: str) -> list[list[str]]:
     parts = _push_parts(text)
     named = len(re.findall(_GIT_PUSH, _OUTPUT_REDIRECT.sub(" ", text)))
     return parts if len(parts) == named else []
-
-
-# a command that may repoint the remote the gate reads before the push deletes on it
-_REMOTE_COMMAND = re.compile(r"\bgit\b[^;&|\n]*?\s(?:config|remote)(?![\w./-])")
-
-
-def _spelled_deletions(text: str, cwd: str | None) -> list[tuple[list[str], list[Where]]]:
-    """The deletions of a text no chain reading takes: every push it names is a deletion, and
-    every directory it names is an absolute literal git tree. Each branch is then judged in the
-    cwd and in all of them: a place too many only refuses more."""
-    pushes = _every_push(text)
-    if not pushes or not all(map(_deletes, pushes)):
-        return []
-    if _HIDDEN_PLACE.search(text) or _REMOTE_COMMAND.search(text):
-        return []
-    places: list[Where] = [cwd or "."]
-    for word in _PLACE_WORD.findall(text):
-        target = os.path.expanduser(word.strip("'\""))
-        if _SHELL_PLACE.search(target) or not os.path.isabs(target):
-            return []
-        if _git(target, "rev-parse", "--git-dir") is None:
-            return []
-        places.append(target)
-    return [(argv, places) for argv in pushes]
 
 
 def _names_other_branches(text: str, cwd: str | None) -> bool:
@@ -1008,7 +981,6 @@ def merged_delete_refusal(text: str, cwd: str | None) -> str | None:
     (`_plain_pushes`) is judged alone, in every place it may run."""
     deadline = time.monotonic() + MERGE_LINE_BUDGET_S
     deletions = [(a, places) for a, places in _plain_pushes(text, cwd) if _deletes(a)]
-    deletions = deletions or _spelled_deletions(text, cwd)
     if not deletions:
         return DELETE_ONLY
     for argv, places in deletions:

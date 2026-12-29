@@ -206,43 +206,9 @@ def test_an_unreadable_origin_still_refuses(repo, tmp_path):
     assert "git ls-remote origin failed" in never(repo, f"{PUSH} --delete feat/gone")
 
 
-@pytest.mark.parametrize(
-    "command",
-    [
-        "env {p} --delete feat/done",
-        "timeout 60 {p} -d feat/done",
-        "GH_X=1 {p} :feat/done",
-        'bash -c "{p} --delete feat/done"',
-        "echo $(date) && {p} --delete feat/done",
-        "git -c advice.pushUpdateRejected=false push origin --delete feat/done",
-        "cd {repo} && env {p} --delete feat/done",
-    ],
-)
-def test_a_merged_branch_passes_in_any_spelling(repo, command):
-    assert never(repo, command.format(p=PUSH, repo=repo)) is None
-
-
-@pytest.mark.parametrize(
-    ("command", "reason"),
-    [
-        ("env {p} --delete feat/open", "feat/open ("),
-        ('bash -c "{p} --delete feat/open"', "feat/open ("),
-        ("timeout 60 {p} --delete main", "main is a protected branch"),
-        ("env {p} --delete $B", "names no branch"),
-        ("{p} --delete $B", "names no branch"),
-        ("cd $X && env {p} --delete feat/done", "only as a plain"),
-        ("cd sub && env {p} --delete feat/done", "only as a plain"),
-        ("GIT_DIR=/x {p} --delete feat/done", "only as a plain"),
-        ("git -c remote.origin.url=/x push origin --delete feat/done", "only as a plain"),
-        ("env {p} --delete feat/done && env {p} feat/mine", "only as a plain"),
-        ("git remote set-url origin /x && env {p} --delete feat/done", "only as a plain"),
-        ("git config remote.origin.url /x && env {p} --delete feat/done", "only as a plain"),
-        ("git -C /x remote -v && env {p} --delete feat/done", "only as a plain"),
-    ],
-)
-def test_another_spelling_is_judged_like_the_plain_one(repo, command, reason):
-    found = never(repo, command.format(p=PUSH))
-    assert found and found.startswith("delete (git push ") and reason in found, found
+@pytest.mark.parametrize("target", ["$B", "feat/{a,b}"])
+def test_a_branch_name_the_shell_expands_is_refused(repo, target):
+    assert "names no branch" in never(repo, f"{PUSH} --delete {target}")
 
 
 @pytest.mark.parametrize(
