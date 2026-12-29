@@ -207,3 +207,17 @@ def test_a_verdict_as_json_goes_by_its_state(tmp_path, printed, code, state, lin
     script.chmod(0o755)
     got = ci_state.main_state(str(script), UNTIL, tmp_path / "c")
     assert (got["state"], got["line"]) == (state, line)
+
+
+def test_an_answer_an_older_reader_kept_is_not_taken(tmp_path):
+    """Sessions with an older plugin share the cache, and one read every JSON verdict by its exit code."""
+    script = tmp_path / "verdict"
+    script.write_text("#!/bin/sh\nprintf '%s' '{\"state\": null}'\nexit 1\n")
+    script.chmod(0o755)
+    cache = tmp_path / "c"
+    assert ci_state.main_state(str(script), UNTIL, cache)["state"] == "awaiting"
+    (kept,) = cache.glob("main-*.json")
+    older = kept.with_name(kept.name.replace("main-verdict-", "main-state-"))
+    kept.unlink()
+    older.write_text(json.dumps({"state": "red", "line": "main: {}", "fetched_at": None}))
+    assert ci_state.main_state(str(script), UNTIL, cache)["state"] == "awaiting"
