@@ -687,12 +687,12 @@ def status_records(
     rows: list[dict], key: str | None, projects: Path, state: Path, now: float
 ) -> list[dict]:
     """The loop of `we-worker status` as objects: one per worker (background, or a window worker)
-    `{name, id, pid, state, alive, last, end, time_limit, window, resume, waits, lane, model}`; `state` is the
+    `{name, id, pid, state, alive, last, end, time_limit, window, resume, waits, lane, model, why}`; `state` is the
     row's state, `exited(<state>)` when the process is gone; `end` the `api_mark`; `resume` the
     resume command of an exited worker with a resumable end, else null; `waits` is `test-slot`
     while a process of the worker is blocked on the host's test slot (it counts as busy and does
     no work), else null; `model` the model id the transcript shows (`transcript.session_model`),
-    else null."""
+    else null; `why` the start's `--why`."""
     out = []
     slot_waits = _slot_waiting(rows)
     for row in rows:
@@ -732,6 +732,7 @@ def status_records(
                 "waits": "test-slot" if not gone and pid in slot_waits else None,
                 "lane": wl.lane_of(state, row.get("name"), row.get("cwd")),
                 "model": session_model(projects, row.get("sessionId")),
+                "why": wl.why_of(state, row.get("name"), row.get("cwd")),
             }
         )
     return out
@@ -763,6 +764,8 @@ def status_lines(
         ]
         head = [r["id"], r["name"], f"pid={r['pid']}", r["state"], f"last={r['last']}"]
         head.append(f"model={r['model'] or '?'}")
+        if r["why"]:
+            extra.append(f'why="{r["why"]}"')
         out.append(" ".join([*head, *extra]))
         if r["resume"]:
             when = "the reset" if r["end"] == "usage-limit" else "the login is back"

@@ -76,7 +76,8 @@ the background nobody answers a prompt (`default`: no `--permission-mode`); a wi
 the default mode, a `--permission-mode` you pass wins, and `permissions.deny`/`ask` and the
 plugin's guards still hold under bypass.
 
-**Workers.** `we-worker <name> [--bg] "<brief>"` starts a worker session on the global login:
+**Workers.** `we-worker <name> --model <model> [--bg] "<brief>"` starts a worker session on the global login
+(a new start without `--model` is refused; `--resume` keeps the session's):
 every `CLAUDE*` variable, `WESIDE_COMPANION` and `WE_ROLE_ID` of the caller dropped, `WE_HUMAN` kept,
 `WE_ROLE=worker` set; in a tmux window by default, as a background session with `--bg` (steered with
 `SendMessage`), with a time limit (`--limit`, default 3h). `we-worker status`, `logs` and `waiting`

@@ -64,13 +64,14 @@ A plain `claude` is unpinned and acts as the account's selected companion.
 the chain). `WESIDE_COMPANION=<Name> claude --bg` is therefore not pinned.
 
 A companion session, a short one too (one person to consult, a role a master needs for an hour),
-starts with `scripts/start.py launch <role|member> [--brief <file>] [--fresh] [--consult]` from any
+starts with `scripts/start.py launch <role|member> --model opus [--brief <file>] [--fresh] [--consult]` from any
 session, in the background and without tmux: the `claude --bg` call of
 `we-worker --bg`, the member's name, pin (`$WCLAUDE_PIN` for a member with `"pin": true`) and
 workplace from the crew, `WESIDE_COMPANION`, `WE_ROLE` and `WE_ROLE_ID` in its `--settings` env
 (a `--bg` session has the daemon's environment, not yours), the brief as first message (default:
 read your state). `--consult` makes it a consultation, not a master (`WE_ROLE=worker`; L0 §Sessions, kind from `session_kind()` in `scripts/crew.py`). A member that runs already
-is refused with its name: SendMessage to it instead.
+is refused with its name: SendMessage to it instead. A new session without `--model` is refused
+(exit 2); a resumed one keeps its own model unless `--model` is given.
 
 ## Name and binding
 
@@ -212,7 +213,7 @@ by the kind of question; nobody batches or relays it:
   is an addendum under its size budget. The board's news are the human's, not the owner's. A confirmation changes nothing and costs the wait; a reversible step can be undone.
 - **The owner's judgment in their field** (wording, a legal or UX call, approving a plan of their
   backlog, anything irreversible or outward-facing): start the owner fresh, now, with the question
-  in the first message: `start.py launch <member> --fresh --consult --brief <file>` (§ Launch and pin). The role card, the
+  in the first message: `start.py launch <member> --model opus --fresh --consult --brief <file>` (§ Launch and pin). The role card, the
   role notes (`.weside/roles/<slug>.md`) and the companion's memory carry the continuity. The owner
   answers by SendMessage, notes what will recur (role notes or card) and ends their process. A fresh start costs one
   cold start; resuming an old session reloads its whole history uncached.
@@ -240,7 +241,7 @@ between the two versions changed `process/`, `roles/` or `hooks/`, or the sessio
 is older than the installed one. `session_refresh.py plan <name>` prints
 the steps: the message that makes it save its state and reply with the crew's `labels.ready`, how
 it stops (a background session `claude stop`; the human's own window `/exit` by the human), how it
-starts fresh (`start.py launch <role> --fresh`; the coordinator `wclaude --start --fresh` in the
+starts fresh (`start.py launch <role> --model opus --fresh`; the coordinator `wclaude --start --fresh` in the
 human's terminal; a session outside the crew `claude --name <name>` with a "read your state"
 brief that names it: the session, no companion, its board line, and its memory notes from the
 line's `memory`, because the memory directory is shared per repo and a window title can carry

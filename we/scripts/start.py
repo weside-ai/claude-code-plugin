@@ -18,13 +18,15 @@ Usage:
                                          crew, and whether the board's deliverer can send (not as a
                                          background job); exit 1 on a mismatch
   start.py restore [--from DIR]          the crew's ``launch.restore`` command, exit 1 when unset
-  start.py launch <role|member> [--brief FILE] [--fresh] [--consult] [--from DIR]
+  start.py launch <role|member> [--model M] [--brief FILE] [--fresh] [--consult] [--from DIR]
                                          starts that member's session in the background
                                          (``launch_command``): its name, ``WESIDE_COMPANION``,
                                          ``WE_ROLE`` (``master``; ``worker`` with ``--consult``, a
                                          consultation), ``WE_ROLE_ID``, workplace and pin from the
                                          crew, the brief (default ``READ_STATE``) as first message,
-                                         ``--resume`` of its last session unless ``--fresh``; exit 3
+                                         ``--resume`` of its last session unless ``--fresh``; a new
+                                         session needs ``--model`` (exit 2), a resumed one keeps
+                                         its own unless it is given; exit 3
                                          while it runs (steer it with SendMessage instead)
 
 The crew decides, never this code: whose machine this is (``crew.current_human``: ``WE_HUMAN``,
@@ -72,6 +74,10 @@ class StartError(Exception):
 
 class RunningError(StartError):
     """The companion runs already: ``plan`` exits 3, ``wclaude`` starts no second one."""
+
+
+class ModelError(StartError):
+    """A new session without ``--model``: ``launch`` exits 2."""
 
 
 class Target(NamedTuple):
@@ -489,6 +495,7 @@ def launch_command(
     consult: bool = False,
     env: Any = None,
     sessions: Any = None,
+    model: str | None = None,
 ) -> tuple[list[str], dict[str, str], Path, dict, Path]:
     """(argv, environment, settings file, settings, cwd) that start ``who`` in the background, the way ``we-worker
     --bg`` starts a worker: ``claude --bg -n <name> --settings <file>``, the start's variables in the
@@ -543,6 +550,13 @@ def launch_command(
     sid = "" if fresh else last_session(t.name, place, projects_dir(env))
     if sid:
         argv += ["--resume", sid]
+    elif not model:
+        raise ModelError(
+            f"a new session of {t.name} names its model: add --model <model> (a resumed one keeps "
+            "its own); nothing started"
+        )
+    if model:
+        argv += ["--model", model]
     argv.append(text)
     child = {k: v for k, v in env.items() if not k.startswith("CLAUDE")}
     return argv, child, settings_file, settings, place
@@ -557,9 +571,10 @@ def launch(
     env: Any = None,
     sessions: Any = None,
     runner: Any = subprocess.run,
+    model: str | None = None,
 ) -> str:
     argv, child, settings_file, settings, place = launch_command(
-        start, who, brief, fresh, consult, env, sessions
+        start, who, brief, fresh, consult, env, sessions, model
     )
     settings_file.parent.mkdir(parents=True, exist_ok=True)
     settings_file.write_text(json.dumps(settings, indent=2) + "\n")
@@ -574,8 +589,9 @@ def launch(
 
 
 def _launch(start: str | None, rest: list[str]) -> int:
+    rest = [p for a in rest for p in (a.split("=", 1) if a.startswith("--model=") else [a])]
     args = [a for a in rest if not a.startswith("--")]
-    for flag in ("--from", "--brief"):
+    for flag in ("--from", "--brief", "--model"):
         if flag in rest[:-1]:
             args.remove(rest[rest.index(flag) + 1])
     if len(args) != 1:
@@ -587,7 +603,13 @@ def _launch(start: str | None, rest: list[str]) -> int:
             brief = Path(rest[rest.index("--brief") + 1]).read_text(encoding="utf-8")
         except OSError as exc:
             raise StartError(f"brief not readable: {exc}") from exc
-    print(launch(start, args[0], brief, "--fresh" in rest, "--consult" in rest))
+    model = None
+    if "--model" in rest:
+        model = next(iter(rest[rest.index("--model") + 1 :]), None)
+        if not model or model.startswith("--"):
+            print("start: --model needs a model", file=sys.stderr)
+            return 2
+    print(launch(start, args[0], brief, "--fresh" in rest, "--consult" in rest, model=model))
     return 0
 
 
@@ -613,6 +635,9 @@ def main(argv: list[str] | None = None) -> int:
     except RunningError as exc:
         print(f"wclaude: {exc}", file=sys.stderr)
         return 3
+    except ModelError as exc:
+        print(f"start: {exc}", file=sys.stderr)
+        return 2
     except StartError as exc:
         print(f"start: {exc}", file=sys.stderr)
         return 1

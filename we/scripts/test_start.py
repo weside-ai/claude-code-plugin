@@ -299,10 +299,20 @@ def test_launch_starts_a_member_in_the_background_with_its_settings(tmp_path, mo
         "WESIDE_COMPANION": "Samu",
     }
     ran = Ran()
-    out = start.launch(root, "Ada", brief, False, True, env, no_agents, ran)
+    out = start.launch(root, "Ada", brief, False, True, env, no_agents, ran, model="sonnet")
     argv, kw = ran.calls[0]
     settings = tmp_path / "state" / "Ada.settings.json"
-    assert argv == ["claude", "--bg", "-n", "Ada", "--settings", str(settings), brief]
+    assert argv == [
+        "claude",
+        "--bg",
+        "-n",
+        "Ada",
+        "--settings",
+        str(settings),
+        "--model",
+        "sonnet",
+        brief,
+    ]
     assert kw["cwd"] == str(root) and kw["env"] == {
         "HOME": str(tmp_path),
         "PATH": "/bin",
@@ -333,10 +343,12 @@ def test_launch_by_role_pins_resumes_and_reads_state_by_default(tmp_path, monkey
     assert argv[:4] == ["cswap", "run", "main", "--"]
     assert argv[-3:] == ["--resume", "last", start.READ_STATE]
     ran = Ran()
-    start.launch(root, "coordinator", None, True, False, env, no_agents, ran)
-    assert "--resume" not in ran.calls[0][0]
+    with pytest.raises(start.ModelError, match="names its model"):
+        start.launch(root, "coordinator", None, True, False, env, no_agents, Ran())
+    start.launch(root, "coordinator", None, True, False, env, no_agents, ran, model="opus")
+    assert "--resume" not in ran.calls[0][0] and "--model" in ran.calls[0][0]
     with pytest.raises(start.StartError, match="WCLAUDE_PIN is not set"):
-        start.launch(root, "Lea", None, True, False, {}, no_agents, Ran())
+        start.launch(root, "Lea", None, True, False, {}, no_agents, Ran(), model="opus")
 
 
 def test_launch_refuses_a_running_member_and_names_it_for_sendmessage(tmp_path):
@@ -347,3 +359,11 @@ def test_launch_refuses_a_running_member_and_names_it_for_sendmessage(tmp_path):
         start.launch(root, "po", None, True, False, {}, lambda: [{"name": "Ada", "pid": 7}], Ran())
     with pytest.raises(start.StartError, match="neither a role key nor a member"):
         start.launch(root, "nobody", None, True, False, {}, no_agents, Ran())
+
+
+def test_launch_takes_the_model_in_both_spellings(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(start, "launch", lambda *_a, **kw: seen.append(kw["model"]) or "")
+    for flag in (["--model", "opus"], ["--model=opus"]):
+        assert start.main(["launch", "Ada", *flag, "--from", str(tmp_path)]) == 0
+    assert seen == ["opus", "opus"]
