@@ -1,7 +1,7 @@
 {
   "ticketing": {
     "tool": "github-issues",
-    "project_key": "weside-ai/claude-code-plugin"
+    "project_key": "weside-ai/weside-crew"
   },
   "stack": [
     "markdown",

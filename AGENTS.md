@@ -1,4 +1,4 @@
-# claude-code-plugin — developer guide
+# weside-crew — developer guide
 
 Repository of the Claude Code plugin `we` (Agentic Product Ownership plus build pipeline) by
 [weside.ai](https://weside.ai). User-facing overview: [README.md](README.md).

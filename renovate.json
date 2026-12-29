@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Renovate configuration for claude-code-plugin (Claude Code plugin with Python tooling)",
+  "description": "Renovate configuration for weside-crew (Claude Code plugin with Python tooling)",
   "extends": [
     "config:recommended",
     ":dependencyDashboard",
