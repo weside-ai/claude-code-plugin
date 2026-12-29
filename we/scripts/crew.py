@@ -135,7 +135,8 @@ command centre reads beside the crew repo's ``origin``, without loading them int
 ``extra_repos``; ``command_center/gh_source.py`` ``repos_of`` reads it); ``flow_log.py`` owns the line format), ``worker_rights`` (what a
 process worker runs without asking and what it never does: ``branch_rc``
 (a command prefix or null), ``deny_commands`` (command prefixes added to the never-list),
-``deny_text`` (strings no worker command may contain); ``worker_rights.py`` owns the rules). ``zentrale`` (the command centre's web view, ``command_center/crewd.py``: ``web_url`` the https URL
+``deny_text`` (strings no worker command may contain); ``worker_rights.py`` owns the rules). ``repos`` (top level:
+``owner/name`` GitHub slugs, default empty; validated only, no reader acts on it). ``zentrale`` (the command centre's web view, ``command_center/crewd.py``: ``web_url`` the https URL
 the Zentrale pane links to, null = no link; ``link_hosts`` the hosts with an optional path prefix a
 link on the page may point to, e.g. ``github.com/acme``; ``peers`` the IP networks the server
 answers besides its own address: the proxy in front of it). A key of ``RETIRED_KEYS`` (no reader left) is skipped with one line on
@@ -403,6 +404,7 @@ DEFAULTS: dict[str, Any] = {
         "board_jql": None,
         "repos": [],
     },
+    "repos": [],
     "worker_rights": {
         "branch_rc": None,
         "deny_commands": [],
@@ -924,7 +926,8 @@ def _validate(path: Path, data: dict[str, Any], *, paths: bool) -> None:
     _validate_choices(path, data)
     _validate_local_rules(path, data.get("local_rules", []))
     _validate_urgent_commands(path, data.get("flow", {}).get("urgent_commands", []))
-    _validate_flow_repos(path, data.get("flow", {}).get("repos", []))
+    _validate_repos(path, "repos", data.get("repos", []))
+    _validate_repos(path, "flow.repos", data.get("flow", {}).get("repos", []))
     for key, text in data.get("labels", {}).items():
         if not _is_label(text):
             raise _fail(
@@ -984,11 +987,11 @@ def _validate_urgent_commands(path: Path, patterns: list[str]) -> None:
 REPO_SLUG = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
 
-def _validate_flow_repos(path: Path, repos: list[str]) -> None:
+def _validate_repos(path: Path, key: str, repos: list[str]) -> None:
     """``_check`` already refused a non-list or a non-string entry; each entry is ``owner/name``."""
     for i, repo in enumerate(repos):
         if not REPO_SLUG.fullmatch(repo):
-            raise _fail(path, f"flow.repos[{i}] {repo!r} must be an owner/name GitHub slug")
+            raise _fail(path, f"{key}[{i}] {repo!r} must be an owner/name GitHub slug")
 
 
 def _validate_local_rules(path: Path, rules: list[str]) -> None:
