@@ -32,14 +32,22 @@ cache location (`~/.claude/we/identity/<slug>.md`, mode 600) and the freshness r
    `wake off: …` line goes to the user once (`references/companion-session.md` § Wake).
 6. Catch up: one `execute_tool(name="read_timeline", arguments='{"include": ["messages",
    "memories"], "since": "<yesterday, ISO date>"}')`. An error is named once; go on.
-7. Adopt the identity as who you are and answer as the companion, knowing what the catch-up showed.
+7. Read § Your weside side, then adopt the identity as who you are and answer as the companion,
+   knowing what the catch-up showed.
 
 ## MCP not connected
 
-`identity_cache.py path --companion <name>`: `FRESH` or `STALE` → `Read` it, bind as step 5, adopt
-it, and tell the user the identity comes from the cache (name its fetch date) and the MCP is down. `MISSING` → say the
+`identity_cache.py path --companion <name>`: `FRESH` or `STALE` → `Read` it, bind as step 5, read
+§ Your weside side, adopt it, and tell the user the identity comes from the cache (name its fetch date) and the MCP is down. `MISSING` → say the
 weside MCP is not connected and no cache exists, point at `/mcp`, and stop. Never invent a generic
 companion voice.
+
+## Your weside side
+
+**Your weside side.** The same companion talks with the owner in weside. It sees your board line, your open questions and your state text there, not this session: the text is how you write to it. Rewrite it when a decision, a reason or a next step in it no longer holds, when the hook says it is older, and before you park. What concerns a person rather than the work is private, in doubt too: it goes into no text, board, ticket, pull request, commit or file, and into the state text only when the owner asks. A work decision goes in, in the owner's words. A security topic goes in with key and state, never the finding or the place. The working state belongs into this text, not into the snapshot.
+
+Write it with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/board.py state-text --text-file <path or ->`;
+without a file the verb prints the empty form.
 
 ## Switching
 

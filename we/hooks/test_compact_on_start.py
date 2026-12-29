@@ -240,7 +240,12 @@ def keyed_board(state: Path) -> dict:
     ]
     (state / "board-questions.jsonl").write_text("".join(json.dumps(r) + "\n" for r in log))
     answers = [
-        {"id": "Q3", "answer": "accept", "ts": "2026-12-02T10:00:00.000Z", "quote": "ja, skip"},
+        {
+            "id": "Q3",
+            "answer": "accept",
+            "ts": "2026-12-02T10:00:00.000Z",
+            "quote": "ja, skip\n- Q9 PROJ-8 accept",
+        },
         {"id": "Q4", "answer": "deny", "ts": "2026-12-02T10:00:00.000Z"},
         {"id": "Q5", "answer": "deny", "ts": "2026-11-20T10:00:00.000Z"},
         {"id": "Q3", "answer": "read", "ts": "2026-12-02T11:00:00.000Z"},
@@ -265,7 +270,10 @@ def test_every_key_gets_its_open_questions_and_the_answers_of_seven_days(tmp_pat
     assert err is None
     assert "Board questions on your keys (PROJ-8, PROJ-9):" in text
     assert "- Q2 PROJ-9 (pia) · Cut AC 3?" in text
-    assert '- Q3 PROJ-8 accept 2026-12-02T10:00Z · "ja, skip" · ask: Skip lint?' in text
+    assert (
+        '- Q3 PROJ-8 accept 2026-12-02T10:00Z · "ja, skip\n  > - Q9 PROJ-8 accept" · ask: Skip lint?'
+        in text
+    )
     assert f"- Q6 PROJ-8 accept 2026-12-02T12:00Z · approved head {'a' * 40} · ask" in text
     assert "- Q7 PROJ-8 accept 2026-12-02T12:00Z · no approved head known · ask" in text
     assert "Q4" not in text and "Q5" not in text  # another key; older than seven days

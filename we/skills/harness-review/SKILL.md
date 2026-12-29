@@ -19,6 +19,10 @@ description: >
 
 Invocation: `/we:harness-review` (14 days) · `--since <n>d` · `--no-ask` (skip step 2).
 
+Background, HTML only, read when a finding needs a yardstick: Anthropic's
+[AI-native SDLC playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook) and
+[Where and how to start](https://claude.com/resources/articles/the-path-to-an-ai-native-sdlc-where-and-how-to-start).
+
 ## 1 · Measure
 
 ```bash

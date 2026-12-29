@@ -48,7 +48,8 @@ we/                               plugin root
     attention                     tmux_attention (window title white while the session waits, grey at rest)
   scripts/
     crew                          crew.py (the one reader of .weside/crew.json), crew_circle.py (which weside circle a
-                                  directory belongs to), render_process.py, start.py,
+                                  directory belongs to), member_state.py (a member's state text and when it is stale),
+                                  render_process.py, start.py,
                                   state_move.py, council_lens.py
     board                         board.py, board_humans.py, board_staging.py, cold_reader.py,
                                   accept.py, ticket_adapter.py, epic_state.py
@@ -86,6 +87,9 @@ we/                               plugin root
                                   poller's one webhook post to the human),
                                   crew_document.py (what one weside circle sees of this machine: the collector, one
                                   file per circle, nothing without one),
+                                  crew_brief.py (the crew's brief as lines of that document, and which line is old),
+                                  crew_answers.py (the owner's answers from weside: which entry is one, for which
+                                  question, and its result; hooks/board/answer.py applies it),
                                   weside_view.py (the Zentrale's rows, sessions and lanes from the file the
                                   weside carrier keeps, or why the machine's own are shown),
                                   transcript.py (a session's last tool call: the one a prompt waits on)
@@ -174,6 +178,6 @@ the human included), or the Version Bump Check blocks it; bump the others when t
 
 The plugin reaches the weside backend only through the `weside-mcp` server. One exception, for a repo that
 names a circle: the plugin writes the crew document to a local file and the `weside` CLI carries it
-out and weside's board back in (`we/docs/board.md` § The crew in weside); the plugin itself calls no
+out and weside's board and the owner's answers back in (`we/docs/board.md` § The crew in weside); the plugin itself calls no
 weside address and holds no token. A change to an MCP tool
 signature needs both the backend implementation and the skills that call the tool updated.

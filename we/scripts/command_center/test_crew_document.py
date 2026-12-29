@@ -7,23 +7,24 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
 import time
+import uuid
 from datetime import timedelta
 from pathlib import Path
-from unittest.mock import Mock
 
 import pytest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
-sys.path.insert(0, str(HERE.parents[1] / "hooks" / "board"))
-import answer  # noqa: E402
+import crew_answers  # noqa: E402
 import crew_circle  # noqa: E402
 import crew_document as cd  # noqa: E402
+from test_accounts import PAYLOAD, fake_cswap  # noqa: E402
 from test_open_ends import UNTIL, at, ctx, jsonl, pr  # noqa: E402
 
 CREW = {
@@ -162,6 +163,14 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setenv("WE_STATE_DIR", str(w.state))
     monkeypatch.setattr(cd.worker_supervisor.wl, "_pid_lives", lambda pid: int(pid) > 0)
     return w
+
+
+def entry(key, entry_id, machine, **more) -> dict:
+    """An answer of weside as the carrier lays it down."""
+    out = {"document_id": machine, "moved_at": None, "entry_id": entry_id, "kind": "answer"}
+    out.update(target={"kind": "question", "key": key}, text=None, author={"role": "creator"})
+    out.update(created_at=at(20), expires_at=None, answer="accept", answered_from="app")
+    return {**out, "client_answer_id": "c-1", **more}
 
 
 def items(doc, kind) -> dict:
@@ -354,6 +363,7 @@ def test_what_wakes_a_parked_story_goes_with_its_title(world):
 
 
 CONTRACT = {
+    "brief": "topic member line_no written_from | line",
     "session": "name role member crew_role is_companion state activity keys waiting_on blocked_kind"
     " since said_at started_by | doing",
     "member_state": "name written_by | state_text",
@@ -361,8 +371,9 @@ CONTRACT = {
     "change_request": "keys checks checks_since url title_withheld | title",
     "open_end": "section end_kind item holder for since red title_withheld | title",
     "question": "question_id session session_name key cause question_kind urgent one_way change_url"
-    " head state asked_at closed_at title_withheld"
-    " | ask recommendation key_title skipped_finding skipped_finding_reason",
+    " head state asked_at closed_at title_withheld answer answered_at answered_via delivered_to"
+    " delivered_as delivered_at"
+    " | ask recommendation key_title skipped_finding skipped_finding_reason answer_text",
 }
 
 
@@ -381,7 +392,7 @@ def test_only_the_contracts_fields_leave(world):
         assert list(item) == ["kind", "key", "source", "written_at", "facts", "text"]
         assert list(item["facts"]) == facts.split() and list(item["text"]) == text.split()
         seen.add(item["kind"])
-    assert seen == set(CONTRACT) - {"member_state"}
+    assert seen == set(CONTRACT) - {"member_state", "brief"}
     raw = (world.folder / "5.json").read_text()
     assert TOKEN not in raw and raw.count("[REDACTED]") >= 3
     assert str(world.app) not in raw and "m-1" not in raw
@@ -394,6 +405,7 @@ def test_only_the_contracts_fields_leave(world):
         "members",
         "settings",
         "without_circle",
+        "load",
     ]
     assert docs[5]["members"] == [{"key": "ada", "name": "Ada"}, {"key": "bo", "name": "Bo"}]
     assert docs[5]["settings"] == {
@@ -680,6 +692,192 @@ def test_an_activity_leaves_in_the_contracts_words(world, monkeypatch, kind, act
     assert (facts["activity"], facts["waiting_on"]) == (activity, on)
 
 
+@pytest.mark.parametrize("asks", [False, True])
+@pytest.mark.parametrize("kind", ["waiting:human", "waiting:architecture", "blocked"])
+def test_a_parked_session_waits_only_through_an_open_question(world, monkeypatch, kind, asks):
+    """Its line still names whom it waited for, and an open blocked event says the same."""
+    line = {"now": "x", "state": "parked", "waiting_on": "human", "since": at(90)}
+    world.session("Ada", world.app, {**line, "blocked": {"kind": "chat", "since": at(80)}})
+    if asks:
+        world.ask("Q1", minutes=30, uid="u1", checkout=str(world.app))
+    act = {"sid-Ada": {"kind": kind, "since": at(80)}}
+    monkeypatch.setattr(cd.Run, "activity", lambda _self: act)
+    doc = world.write()[5]
+    facts = items(doc, "session")["sid-Ada"]["facts"]
+    got = (facts["activity"], facts["waiting_on"], facts["blocked_kind"], facts["since"])
+    if asks:
+        assert got == ("waiting:human", "human", None, at(30))
+    else:
+        assert got == ("idle", None, None, at(90))
+    assert {i["facts"]["end_kind"] for i in items(doc, "open_end").values()} == (
+        {"question"} if asks else set()
+    )
+
+
+@pytest.mark.parametrize("asker, activity", [("sid-Ada", "waiting:human"), ("sid-old", "idle")])
+def test_a_namesakes_question_is_no_wait_of_a_parked_session(world, monkeypatch, asker, activity):
+    """The session that asked had the same name and is another one."""
+    world.session("Ada", world.app, {"now": "x", "state": "parked", "since": at(90)})
+    world.ask("Q1", uid="u1", checkout=str(world.app), asker_id=asker)
+    act = {"sid-Ada": {"kind": "waiting:human", "since": at(30)}}
+    monkeypatch.setattr(cd.Run, "activity", lambda _self: act)
+    assert items(world.write()[5], "session")["sid-Ada"]["facts"]["activity"] == activity
+
+
+FAKE_CLAUDE = """#!/bin/sh
+[ "$1" = agents ] || exit 1
+dir="${CLAUDE_CONFIG_DIR:-$HOME}"
+[ -f "$dir/hangs" ] && exec sleep 30
+cat "$dir/agents.json"
+"""
+
+
+@pytest.fixture
+def profiles(world, tmp_path, monkeypatch):
+    """`lay(rows, a=rows, b=rows)`: what `claude agents` lists by default and per profile folder;
+    `run(minutes)`: one run that asks it."""
+    (tmp_path / "bin").mkdir()
+    claude = tmp_path / "bin" / "claude"
+    claude.write_text(FAKE_CLAUDE)
+    claude.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{claude.parent}{os.pathsep}{os.environ['PATH']}")
+    root = cd.claude_home.swap_sessions()
+
+    def lay(default, **more):
+        for folder, rows in [(world.home, default), *((root / k, v) for k, v in more.items())]:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "agents.json").write_text(json.dumps(rows))
+
+    def run(minutes=0):
+        world.lay()
+        until = UNTIL + timedelta(minutes=minutes)
+        cd.write(world.folder, world.app, until, cd.Log(), cache=world.cache)
+        return {int(f.stem): json.loads(f.read_text()) for f in world.folder.glob("[0-9].json")}
+
+    return lay, run, root
+
+
+def launched_by_ada(world) -> None:
+    folder = cd.worker_supervisor.state_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    line = {"name": "ABC-7-build", "key": "ABC-7", "starter": "Ada", "starter_session": "sid-Ada"}
+    jsonl(folder / "launched.jsonl", [{**line, "ts": at(60)}])
+
+
+def test_a_session_of_an_extra_profile_is_there_once(world, profiles):
+    """Two profiles list it, the default one lists it as ended; each session goes by its own place."""
+    lay, run, _root = profiles
+    world.session("ABC-7-build", world.app, kind="background")
+    world.session("Ada", world.app)
+    world.session("site-chat", world.site)
+    world.session("wanderer", world.plain)
+    world.session("lab-master", world.other)
+    launched_by_ada(world)
+    worker, ada, site, plain, lab = world.agents
+    ended = {**ada, "pid": 0, "status": None, "kind": "background", "state": "done"}
+    old = {**worker, "name": "old", "sessionId": "sid-old", "status": None}
+    site = {**site, "state": "blocked"}
+    lay([worker, ended], a=[ada, site, plain, lab, old], b=[ada, {**worker, "name": "twice"}])
+    docs = run()
+    assert [i["facts"]["name"] for i in docs[5]["items"] if i["kind"] == "session"] == [
+        "ABC-7-build",
+        "Ada",
+    ]
+    assert items(docs[5], "session")["sid-ABC-7-build"]["facts"]["started_by"] == "sid-Ada"
+    assert items(docs[6], "session")["sid-site-chat"]["facts"]["state"] == "blocked"
+    assert names(docs[6]) == {"site-chat"} and docs[5]["without_circle"] == 1
+    assert not items(docs[5], "open_end")  # the ended row is no died worker while it runs
+    for hidden in ("wanderer", "lab-master", "twice", "sid-old"):
+        assert hidden not in json.dumps(docs)
+
+
+@pytest.mark.parametrize("breaks", ["broken", "hangs"])
+def test_an_unread_profile_hides_no_session(world, profiles, monkeypatch, capsys, breaks):
+    """Its own stay as last read while they run, the others are read; it is one line on the terminal."""
+    lay, run, root = profiles
+    world.session("ABC-7-build", world.app, kind="background")
+    world.session("Ada", world.app, {"now": "leads"})
+    world.session("gone", world.app)
+    world.session("newcomer", world.app)
+    world.session("moved", world.site)
+    launched_by_ada(world)
+    worker, ada, gone, newcomer, moved = world.agents
+    lay([worker], a=[ada, gone, moved], b=[])
+    first = run()
+    assert names(first[5]) == {"ABC-7-build", "Ada", "gone"} and names(first[6]) == {"moved"}
+    lay([worker, newcomer], b=[])
+    if breaks == "broken":
+        (root / "a" / "agents.json").write_text("{")
+    else:
+        monkeypatch.setattr(cd.worker_launch, "AGENTS_TIMEOUT_S", 2)
+        (root / "a" / "hangs").write_text("")
+    dead = gone["pid"]
+    monkeypatch.setattr(cd.worker_supervisor.wl, "_pid_lives", lambda p: int(p) not in (0, dead))
+    world.lines[0]["now"] = "says more"
+    name(world.site, None)  # its place counts for a kept session too
+    second = run(1)
+    assert names(second[5]) == {"ABC-7-build", "Ada", "newcomer"} and not names(second[6])
+    kept = items(second[5], "session")
+    assert kept["sid-Ada"] == items(first[5], "session")["sid-Ada"]
+    assert kept["sid-ABC-7-build"]["facts"]["started_by"] == "sid-Ada"
+    assert second[5]["sources"]["sessions"]["read"] is True
+    assert capsys.readouterr().err.count("sessions of profile") == 1
+    # read again, it says what is so now; a profile that is gone keeps nothing
+    lay([worker], a=[ada])
+    (root / "a" / "hangs").unlink(missing_ok=True)
+    assert items(run(2)[5], "session")["sid-Ada"]["text"]["doing"] == "says more"
+    shutil.rmtree(root / "a")
+    assert names(run(3)[5]) == {"ABC-7-build"}
+
+
+@pytest.mark.parametrize("held", ["[1]", '{"TAG": 3}', '{"TAG": [3, null]}', '{"TAG": {"x": 1}}'])
+def test_a_misshapen_last_listing_ends_no_run(world, profiles, held):
+    lay, run, root = profiles
+    world.session("Ada", world.app)
+    lay(world.agents, **{"1-a": []})
+    (root / "1-a" / "agents.json").write_text("{")
+    world.folder.mkdir()
+    (world.folder / cd.PROFILES).write_text(held.replace("TAG", cd.profile_tag(root / "1-a")))
+    assert names(run()[5]) == {"Ada"}
+
+
+def test_a_profiles_name_and_its_other_fields_stay_out(world, profiles, capsys):
+    """The folder is named after an account; what the listing adds one day is not kept here."""
+    lay, run, root = profiles
+    world.session("Ada", world.app, prompt="private words")
+    lay([], **{"3-me@example.com": world.agents, "me@example.org": []})
+    run()
+    raw = (world.folder / cd.PROFILES).read_text()
+    assert "private words" not in raw and "sid-Ada" in raw
+    for folder in root.iterdir():
+        (folder / "agents.json").write_text("{")
+    assert names(run(1)[5]) == {"Ada"}
+    err = capsys.readouterr().err
+    assert "sessions of profile 3-" in err and err.count("not read") == 2
+    assert "example" not in err + (world.folder / cd.PROFILES).read_text()
+
+
+# --- the main verdict ----------------------------------------------------------------------------
+
+
+def test_no_test_result_yet_is_a_gap_of_a_read_source_and_no_red_row(world):
+    red = {"state": "red", "line": "main: tests red", "fetched_at": at(1)}
+    world.main = red
+    first = world.write()[5]
+    assert "red:main:main" in items(first, "open_end")
+    world.main = {**red, "state": "awaiting", "line": "main: no test result yet"}
+    doc = world.write(1)[5]
+    source = doc["sources"]["main"]
+    assert (source["read"], source["gap"]) == (True, "awaiting_verdict")
+    assert source["collected_at"] == at(1) and not items(doc, "open_end")
+    world.main["fetched_at"] = at(500)
+    source = world.write(2)[5]["sources"]["main"]
+    assert (source["read"], source["gap"]) == (False, "stale")
+    world.main = {**red, "state": "green", "line": "green"}
+    source = world.write(3)[5]["sources"]["main"]
+    assert (source["read"], source["gap"]) == (True, None)
+
+
 # --- questions: AC 18 ----------------------------------------------------------------------------
 
 
@@ -723,25 +921,89 @@ def test_a_question_says_how_it_ended(world):
     assert got == {**want, "Q8": ("open", None)}  # closed ones for 30 days
 
 
-def test_what_the_head_check_writes_adds_no_word_to_the_document(world):
-    """A yes on a moved head and one on a merged change request leave in the words that were there."""
-    link = "https://github.com/acme/app/pull/"
-    pre = {"cause": "merge-go", "one_way": "money", "head": "a" * 40, "checkout": str(world.app)}
-    for n in (1, 2):
-        world.ask(f"Q{n}", pr_url=f"{link}{n}", uid=f"u{n}", **pre)
-    [before, _] = items(world.write()[5], "question").values()
-    state = cd.boardlib.StateDir(world.state / "board.json")
-    for n, pr_state, outcome in ((1, "OPEN", "stale_head"), (2, "MERGED", "already_merged")):
-        out = json.dumps({"state": pr_state, "headRefOid": "b" * 40})
-        gh = subprocess.CompletedProcess([], 0, stdout=out, stderr="")
-        got = answer.apply(state, f"Q{n}", "accept", "foxy", ts=at(1), run=Mock(return_value=gh))
-        assert got["outcome"] == outcome
-    doc = world.write(1)[5]
-    moved, merged = (items(doc, "question")[k] for k in ("u1", "u2"))
-    assert moved["facts"] == before["facts"] and moved["text"] == before["text"]
-    assert merged["facts"]["state"] == "superseded"  # as after `board.py close-merged`
-    raw = json.dumps(doc)
-    assert not [w for w in ("stale_head", "already_merged", "b" * 40) if w in raw]
+def replied(world, qid, **more) -> dict:
+    """The question's facts and text after one answer line and the ledger rows `rows`."""
+    rows = more.pop("rows", ())
+    line = {"id": qid, "answer": "accept", "ts": at(10), "session": "pane", **more}
+    jsonl(world.state / "board-answers.jsonl", [line])
+    ledger = [{"id": qid, "answer_ts": at(10), "delivered": True, "ts": at(9), **r} for r in rows]
+    jsonl(world.state / "board-deliveries.jsonl", ledger)
+    [q] = items(world.write()[5], "question").values()
+    return {**q["facts"], **q["text"]}
+
+
+@pytest.mark.parametrize("answer", ["accept", "followup", "stale_head", "pr_merged"])
+@pytest.mark.parametrize("via", [None, "chat", "ticket", "weside"])
+def test_a_question_brings_its_answer_whoever_wrote_it(world, answer, via):
+    world.ask("Q1", checkout=str(world.app), uid="u1")
+    more = {"answered_at": at(700)} if via == "weside" else {}
+    if answer == "pr_merged" and via:
+        more["detail"] = "already_merged"
+    got = replied(world, "Q1", answer=answer, via=via, quote=f"with {TOKEN}", **more)
+    by = None if answer == "pr_merged" else "board"  # `board.py close-merged`: nobody answered
+    assert (got["answer"], got["answered_via"]) == (answer, via or by)
+    assert got["answered_at"] == (at(700) if via == "weside" else at(10))
+    assert got["answer_text"] == "with [REDACTED]"
+    assert (got["delivered_to"], got["delivered_as"], got["delivered_at"]) == (None, None, None)
+
+
+def test_a_press_on_a_merged_change_request_was_made_on_the_board(world):
+    world.ask("Q1", checkout=str(world.app), uid="u1")
+    got = replied(world, "Q1", answer="pr_merged", detail="already_merged")
+    assert got["answered_via"] == "board"
+
+
+def test_the_answer_that_closed_it_stands_not_the_last_line(world):
+    world.ask("Q1", checkout=str(world.app), uid="u1")
+    lines = [("followup", 12), ("deny", 11), ("update", 10)]
+    rows = [{"id": "Q1", "answer": a, "ts": at(m)} for a, m in lines]
+    jsonl(world.state / "board-answers.jsonl", rows)
+    [q] = items(world.write()[5], "question").values()
+    assert (q["facts"]["answer"], q["facts"]["answered_at"]) == ("deny", at(11))
+
+
+@pytest.mark.parametrize(
+    ("rows", "want"),
+    [
+        ([{"role": "asker", "to": "Ada"}], ("Ada", "asker")),
+        ([{"role": "asker", "to": "Ada", "delivered": False}], (None, None)),
+        # a notice took the delivery back, the starter got it instead
+        (
+            [
+                {"role": "asker", "to": "Ada"},
+                {"role": "asker", "to": "Ada", "delivered": False, "ts": at(8)},
+                {"role": "starter", "to": "Bo", "ts": at(7)},
+            ],
+            ("Bo", "starter"),
+        ),
+        ([{"role": "route", "to": "Cy"}], (None, "route")),  # a session of another circle
+        ([{"role": "coordinator", "to": "Bo"}, {"role": "owner", "to": "Bo"}], (None, None)),
+        ([{"role": "coordinator", "to": "Ada"}], ("Ada", "asker")),  # it asked itself
+    ],
+)
+def test_a_question_says_which_session_has_the_answer(world, rows, want):
+    world.session("Ada", world.app)
+    world.session("Bo", world.app)
+    world.session("Cy", world.site)
+    world.ask("Q1", checkout=str(world.app), uid="u1", asker_id="sid-Ada")
+    got = replied(world, "Q1", rows=rows)
+    assert (got["delivered_to"], got["delivered_as"]) == want
+    when = max((r.get("ts", at(9)) for r in rows if r.get("delivered", True)), default=None)
+    assert got["delivered_at"] == (when if want[1] else None)
+    world.agents.clear()  # the sessions ended: who got it does not change
+    [q] = items(world.write(1)[5], "question").values()
+    assert q["facts"]["delivered_to"] == want[0]
+
+
+def test_an_answer_in_the_askers_own_chat_is_with_it(world):
+    world.session("Ada", world.app)
+    world.ask("Q1", checkout=str(world.app), uid="u1", asker_id="sid-Ada")
+    got = replied(world, "Q1", session="Ada", via="chat")
+    assert (got["delivered_to"], got["delivered_as"], got["delivered_at"]) == (
+        "Ada",
+        "asker",
+        at(10),
+    )
 
 
 def test_the_board_keeps_its_names_the_document_has_the_contracts(world):
@@ -818,6 +1080,22 @@ def test_one_collector_and_it_ends_when_the_plugin_changes(world, monkeypatch, c
     world.ask("Q1", uid="u1", checkout=str(world.app))
     world.lay()
     wait_for(lambda: '"u1"' in (world.folder / "5.json").read_text())
+    # an answer from weside takes effect here, and the document tells it; a turn that fails ends nothing
+    turn, failed = crew_answers.Applier.turn, []
+
+    def fails_once(self, board):
+        if not failed:
+            failed.append(1)
+            raise RecursionError
+        turn(self, board)
+
+    monkeypatch.setattr(crew_answers.Applier, "turn", fails_once)
+    entries, eid = world.folder / "5.entries", str(uuid.uuid4())
+    entries.mkdir()
+    machine = json.loads((world.folder / "5.json").read_text())["document_id"]
+    (entries / f"{eid}.json").write_text(json.dumps(entry("u1", eid, machine)))
+    wait_for((entries / f"{eid}.result.json").is_file)
+    wait_for(lambda: '"answered_via": "weside"' in (world.folder / "5.json").read_text())
     versions[0] = "1.1"
     thread.join(20)
     assert done == [0] and not crew_circle.collector_runs(world.state)
@@ -1174,3 +1452,278 @@ def test_a_circle_given_later_takes_no_question_from_a_place_without_one(world):
     name(world.app, 5)
     got = items(world.write(1)[5], "question").values()
     assert [i["facts"]["question_id"] for i in got] == ["Q3"]
+
+
+# --- the load --------------------------------------------------------------------------------------
+
+LOAD_SOURCES = {"load_machine", "load_accounts"}
+PRINTED = {
+    "quota": {"ratio": 1.94, "window": "7d", "age_s": 120, "why": "words of a tool"},
+    "pod": {
+        "ratio": 0.93,
+        "sessions": 14,
+        "max_sessions": 15,
+        "age_s": 0,
+        "memory_used_bytes": 30,
+        "memory_usable_bytes": 32,
+        "memory_reserved_bytes": 7,
+        "cpu_limit_cores": 16.0,
+        "cpu_usage_usec": 5_000_000,
+        "host": "box-1.example.org",
+    },
+    "resets": [{"name": "account 1", "at": at(-60)}],
+}
+
+
+@pytest.fixture
+def loaded(world, tmp_path, monkeypatch):
+    """The world whose crew measures; `measure(printed, minutes)` is one run of its command."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    payload = json.loads(json.dumps(PAYLOAD))
+    payload["accounts"][1].update(disabled=True, storeFetchedAt=at(90))
+    fake_cswap(tools, payload=payload)
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    world.payload = lambda doc: fake_cswap(tools, payload=doc)
+    script = tmp_path / "measure.sh"
+    set_command(world, f"sh {script}")
+
+    def measure(printed=PRINTED, minutes=0.0):
+        text = printed if isinstance(printed, str) else f"echo '{json.dumps(printed)}'"
+        script.write_text(text + "\n")
+        now = (UNTIL + timedelta(minutes=minutes)).timestamp()
+        monkeypatch.setattr(cd.limits, "clock", lambda: now)
+        return cd.limits.measure(world.app / ".weside" / "crew.json")
+
+    world.measure = measure
+    return world
+
+
+def set_command(world, command) -> None:
+    crew = {**CREW, "board": {**CREW["board"], "limits_command": command}}
+    (world.app / ".weside" / "crew.json").write_text(json.dumps(crew))
+
+
+def test_the_load_leaves_as_numbers_times_and_two_flags(loaded):
+    """AC 8, 9: an account is its number; one held out of use keeps its time and loses its shares."""
+    loaded.measure()
+    doc = loaded.write(1)[5]
+    assert doc["load"] == {
+        "value": 1.94,
+        "bound_by": "accounts",
+        "machine": {
+            "ratio": 0.93,
+            "memory_used_bytes": 30,
+            "memory_usable_bytes": 32,
+            "memory_reserved_bytes": 7,
+            "cpu_used_cores": None,
+            "cpu_limit_cores": 16.0,
+            "cpu_gap": "first_reading",
+            "sessions": 14,
+            "sessions_max": 15,
+        },
+        "accounts": {
+            "ratio": 1.94,
+            "window_hours": 168,
+            "items": [
+                {
+                    "number": 1,
+                    "active": True,
+                    "enabled": True,
+                    "measured_at": at(2),
+                    "windows": [
+                        {
+                            "hours": 5,
+                            "used_percent": 40.0,
+                            "resets_at": at(-120),
+                            "line_percent": 80.0,
+                        },
+                        {
+                            "hours": 168,
+                            "used_percent": 70.0,
+                            "resets_at": "2026-04-05T10:00:00Z",
+                            "line_percent": None,
+                        },
+                    ],
+                },
+                {
+                    "number": 2,
+                    "active": False,
+                    "enabled": False,
+                    "measured_at": at(90),
+                    "windows": [],
+                },
+            ],
+        },
+    }
+    read = {"read": True, "gap": None}
+    assert {n: s for n, s in doc["sources"].items() if n in LOAD_SOURCES} == {
+        "load_machine": {"collected_at": at(0), "every_s": 120, **read},
+        "load_accounts": {"collected_at": at(2), "every_s": 600, **read},
+    }
+    for hidden in ("dev", "token_expired", "words of a tool", "box-1", "Max 5x", "one@"):
+        assert hidden not in json.dumps([doc["load"], doc["sources"]]), hidden
+
+
+def test_the_load_is_in_the_home_circles_document_alone_and_moves_with_it(loaded):
+    """AC 5, and the crew that moves: the old document lives on without a load."""
+    loaded.session("site-build", loaded.site)
+    loaded.measure()
+    docs = loaded.write()
+    assert docs[5]["load"] and docs[6]["load"] is None
+    assert not LOAD_SOURCES & set(docs[6]["sources"])
+    name(loaded.app, 7)
+    docs = loaded.write(1)
+    assert docs[7]["load"] and set(docs[7]["sources"]) >= LOAD_SOURCES
+    assert docs[5]["load"] is None and not LOAD_SOURCES & set(docs[5]["sources"])
+    set_command(loaded, None)
+    doc = loaded.write(2)[7]
+    assert doc["load"] is None and not LOAD_SOURCES & set(doc["sources"])
+
+
+@pytest.mark.parametrize(
+    ("printed", "accounts", "machine"),
+    [
+        ("exit 1", "failed", "failed"),
+        ("echo nonsense", "failed", "failed"),
+        ("sleep 60", "failed", "failed"),
+        ({**PRINTED, "pod": {**PRINTED["pod"], "cpu_usage_usec": 10**400}}, "failed", "failed"),
+        ({**PRINTED, "resets": [{"name": "\ud800"}]}, "failed", "failed"),
+        ({**PRINTED, "pod": {"ratio": 1e308}}, None, "not_measured"),
+        ({"quota": 3, "pod": {"ratio": "much", "code": "words"}}, "not_measured", "not_measured"),
+        ({**PRINTED, "quota": {"ratio": None, "code": "stale"}}, "stale", None),
+        ({**PRINTED, "quota": {"ratio": 0.4, "age_s": 4000}}, "stale", None),
+        ({**PRINTED, "quota": {"ratio": None, "code": "warming_up"}}, "warming_up", None),
+        ({**PRINTED, "pod": {"ratio": None, "code": "failed"}}, None, "failed"),
+    ],
+)
+def test_a_part_without_a_number_says_why(loaded, monkeypatch, printed, accounts, machine):
+    """AC 10: a reason of the closed list, no old value, and the number never of one part alone."""
+    monkeypatch.setattr(cd.limits, "TIMEOUT_S", 1)
+    loaded.measure()
+    first = loaded.write()[5]
+    loaded.measure(printed, 2)
+    assert not list(loaded.folder.glob(".load.json.*"))
+    doc = loaded.write(2)[5]
+    load, sources = doc["load"], doc["sources"]
+    assert (load["value"], load["bound_by"]) == (None, None)
+    for part, gap in (("accounts", accounts), ("machine", machine)):
+        source = sources[f"load_{part}"]
+        assert (source["gap"], source["read"]) == (gap, gap in (None, "warming_up")), part
+        assert (load[part] is None) is not source["read"], part
+    if machine == "failed":
+        assert sources["load_machine"]["collected_at"] == at(0)  # when it was last read
+    if accounts == "warming_up":
+        assert load["accounts"]["ratio"] is None
+        assert load["accounts"]["items"] == first["load"]["accounts"]["items"]
+
+
+@pytest.mark.parametrize("breaks", ["reading", "list"])
+def test_no_ratio_without_the_accounts_behind_it(loaded, breaks):
+    """An enabled account nobody has read, and a listing that fails beside a sound ratio."""
+    payload = json.loads(json.dumps(PAYLOAD))
+    if breaks == "reading":
+        del payload["accounts"][1]["storeFetchedAt"], payload["accounts"][1]["storeAgeSeconds"]
+    else:
+        payload["storeOnly"] = False
+    loaded.payload(payload)
+    loaded.measure()
+    doc = loaded.write()[5]
+    assert doc["load"]["accounts"] is None and doc["load"]["value"] is None
+    want = "not_measured" if breaks == "reading" else "failed"
+    assert doc["sources"]["load_accounts"]["gap"] == want
+
+
+def test_a_load_is_no_change_of_the_document(loaded):
+    first = loaded.write()[5]  # nothing measured yet: said, not taken for "no command"
+    assert first["load"]["machine"] is None
+    assert first["sources"]["load_machine"]["gap"] == "not_measured"
+    loaded.measure()
+    second = loaded.write(1)[5]
+    assert second["load"]["value"] == 1.94 and second["revision"] == first["revision"]
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        "[" * 200_000 + "]" * 200_000,
+        {"at": 10**400},
+        {"cpu": {"at": 10**400, "usage_usec": 1}},
+        {"accounts": ["x"]},
+        {"accounts_gap": [[]]},
+    ],
+    ids=["deep", "at", "cpu", "accounts", "gap"],
+)
+def test_a_broken_result_costs_no_document_and_is_replaced(loaded, broken):
+    loaded.measure()
+    path = loaded.folder / cd.limits.RESULT
+    if isinstance(broken, dict):
+        broken = json.dumps({**json.loads(path.read_text()), **broken})
+    path.write_text(broken)
+    load = loaded.write(2)[5]["load"]
+    assert load["machine"] is None and load["accounts"] is None
+    loaded.measure(minutes=3)
+    assert loaded.write(3)[5]["load"]["value"] == 1.94
+
+
+def test_a_value_outside_every_reading_is_not_read_and_a_list_is_cut(loaded):
+    loaded.measure({**PRINTED, "pod": {**PRINTED["pod"], "memory_used_bytes": 1e308}})
+    found = cd.limits.last(loaded.app / ".weside" / "crew.json")
+    one = found["accounts"][0]
+    one["windows"] = [{**one["windows"][0], "used_percent": 1e9}] * 9
+    load, _sources = cd.load_of({**found, "accounts": [one] * 60}, UNTIL)
+    assert load["machine"]["memory_used_bytes"] is None and load["machine"]["ratio"] == 0.93
+    items = load["accounts"]["items"]
+    assert (len(items), len(items[0]["windows"])) == (50, 4)
+    assert items[0]["windows"][0]["used_percent"] is None
+
+
+def test_a_broken_crew_file_keeps_the_last_load(loaded):
+    """Null would say that the crew has no command."""
+    loaded.measure()
+    first = loaded.write()[5]
+    (loaded.app / ".weside" / "crew.json").write_text('{"version": 2, "members": 3}')
+    second = loaded.write(1, lay=False)[5]
+    assert second["load"] == first["load"] and second["load"]["value"] == 1.94
+    assert {second["sources"][n]["gap"] for n in LOAD_SOURCES} == {"failed"}
+
+
+def test_a_hanging_command_never_holds_the_document(loaded, monkeypatch, capsys):
+    """AC 10 in the running collector; `once` waits for the measurement."""
+    monkeypatch.setattr(cd, "POLL_S", 0.01)
+    monkeypatch.setattr(cd, "EVERY_S", 0.2)
+    monkeypatch.setattr(cd.worker_launch, "sessions", list)
+    monkeypatch.setattr(cd.limits, "TIMEOUT_S", 3)
+    versions = ["1.0"]
+    monkeypatch.setattr(cd, "_installed", versions.copy)
+    monkeypatch.setattr(cd.limits, "FRESH_S", 0)  # one after the other: one runs when it ends
+    pid = loaded.state / "pid"
+    set_command(loaded, f"sh -c 'echo $$ > {pid}; exec sleep 60'")
+    loaded.lay()
+    thread = threading.Thread(target=cd.loop, args=(loaded.app,), daemon=True)
+    thread.start()
+
+    def gap():
+        path = loaded.folder / "5.json"
+        doc = json.loads(path.read_text()) if path.is_file() else {"sources": {}}
+        return (doc["sources"].get("load_machine") or {}).get("gap")
+
+    wait_for(gap)
+    assert gap() == "not_measured"  # written while the command still ran
+    wait_for(lambda: gap() == "failed")
+    versions[0] = "1.1"
+    thread.join(20)
+    assert not thread.is_alive()
+    with pytest.raises(ProcessLookupError):  # no command outlives the collector
+        os.kill(int(pid.read_text()), 0)
+    (loaded.folder / cd.limits.RESULT).unlink()
+    set_command(loaded, f"echo '{json.dumps(PRINTED)}'")
+    assert cd.main(["once", "--from", str(loaded.app)]) == 0
+    assert json.loads((loaded.folder / "5.json").read_text())["load"]["machine"]["ratio"] == 0.93
+
+
+def test_a_crew_repo_without_a_circle_measures_nothing(loaded):
+    name(loaded.app, None)
+    name(loaded.site, None)
+    assert cd.main(["once", "--from", str(loaded.app)]) == 0
+    assert not loaded.folder.exists()

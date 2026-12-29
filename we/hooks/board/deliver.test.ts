@@ -3,7 +3,7 @@ import type { TestBody } from 'claude-code/testing'
 
 import { answerLines, askerName, askerText, brokenDelivery, BUSY_MAX_MS, deliveryLine, isFinal, keyOf, ledgerState, markerRows, noticeMatches, rebuildWaits, transcriptVerdict, versionAtLeast, writerNote } from './deliver'
 import type { Awaiting } from './deliver'
-import { markOf, nextStep } from './lease'
+import { firstSeen, markOf, nextStep } from './lease'
 
 type T$ = Parameters<TestBody>[0]
 type TOn = Parameters<TestBody>[1]
@@ -862,6 +862,14 @@ test('an owner who is the asker or the writer gets no second copy', async ($, on
   expect(h.sent.map(s => s.to)).toEqual(['asker'])
 })
 
+test('an answer a companion passed on names it where the answer was written', async () => {
+  const line = { id: 'Q4', answer: 'accept', ts: '2026-11-03T16:00:00.000Z', session: null, via: 'weside', entryId: 'e-9' }
+  expect(writerNote({ ...line, through: 'Ada' })).toBe(' (answered in weside, through Ada, entry e-9)')
+  expect(writerNote(line)).toBe(' (answered in weside, entry e-9)')
+  const [read] = answerLines(JSON.stringify({ ...line, through: 'Ada' }))
+  expect(read!.through).toBe('Ada')
+})
+
 test('a reply read from a ticket names the ticket as where it was written', async () => {
   const line = { id: 'Q4', answer: 'accept', ts: '2026-11-03T16:00:00.000Z', session: 'ticket PROJ-12 (bob)' }
   expect(writerNote({ ...line, via: 'ticket' })).toBe(' (answered on ticket PROJ-12 (bob))')
@@ -1224,6 +1232,8 @@ test('nextStep: the coordinator first, each place five seconds later, a deputy t
   expect(markOf('{"holder": "s-0", "expi', T0)).toBeUndefined()
   // The clock was set back: a mark that ends further ahead than one lasts holds nobody up.
   expect(at('s-0', T0, T0 + 60_001, T0)).toBeUndefined()
+  // Nor does a line first seen by the clock of before: it counts from now, not from after the jump.
+  expect([firstSeen(undefined, T0), firstSeen(T0 - 9_000, T0), firstSeen(T0 + 3_600_000, T0)]).toEqual([T0, T0 - 9_000, T0])
 })
 
 test('a gone coordinator: the deputy waits for the mark, delivers once within two minutes, and leaves the coordinator its copy', async ($, on) => {

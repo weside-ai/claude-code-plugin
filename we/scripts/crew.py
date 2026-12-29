@@ -92,8 +92,8 @@ of these, ``board_humans.py``; ``select_unlabel``: labels ``board.py select`` re
 in its carry, e.g. the owner's release label once the story is Selected; ``answer_to``: ``asker``
 (null: the default) or ``coordinator``, who receives a board answer, over the repo's own value;
 ``limits_command``: a command line (split like a shell's, no shell runs it; a relative first word
-counts from the crew's repo) that prints the capacity readings the /board header shows
-(``hooks/board/limits.py``), null = the header shows none; ``work_item_url``: null or the ``https`` address
+counts from the crew's repo) that prints the capacity readings the /board header and the crew
+document show (``hooks/board/limits.py``), null = neither has any; ``work_item_url``: null or the ``https`` address
 of a ticket with ``{key}`` in it once, and ``change_word``: null or the crew's word for a change request,
 1 to ``CHANGE_WORD_CHARS`` letters; both go out with the crew document), ``sla``, ``limits``, ``naming``, ``launch`` (``worker``: the command template that
 starts a process worker, the one owner of it in a repo with a crew (``worker_launch.backend``);
@@ -122,8 +122,10 @@ reader stays silent), ``stale_min`` (minutes after which the newest line counts 
 for the human), ``urgent_commands`` (regexes; a blocked command matching one is to mark its
 question urgent, never whether it is asked); ``load`` validates both, but no reader acts on them
 yet: the part-1b detector will; ``main_state_command`` (null or a command line whose exit code and
-first line are the default branch's verdict: exit 0 green, else red; the command centre's
-``command_center/ci_state.py`` runs it); ``tickets_stale_min`` (minutes after which the ticket snapshot
+first line are the default branch's verdict: exit 0 green, exit 2 without output unknown, else red;
+or that prints one JSON object
+``{"state": "success" | "failure" | "pending" | "error" | null, "line": …}``, which can also say that
+there is no result yet; the command centre's ``command_center/ci_state.py`` runs it); ``tickets_stale_min`` (minutes after which the ticket snapshot
 ``command_center/ticket_snapshot.py`` writes counts as stale); ``tickets_jql`` (null or the JQL
 ``command_center/ticket_fetch.py`` takes that snapshot's stories with); ``epics_jql`` (null or the JQL
 of the open epics it adds with their status; null fetches no epics); ``board_jql`` (null or the JQL of
@@ -150,7 +152,9 @@ is no member slug; a ``ready_lenses``/``t2_panel`` entry that is no lens (an und
 ``FORMER_DEFAULT_LENSES`` entry is left out of its set with a line on stderr instead); ``local_rules`` over
 ``LOCAL_RULES_MAX`` entries or one entry over ``LOCAL_RULE_CHARS`` characters or with a newline; a
 path under ``files``, ``lenses.*.questions``, ``lenses.*.t2_questions`` or ``lenses.*.registry``
-that does not exist relative to the repo holding the crew file. It then merges the file over ``DEFAULTS`` one level into each
+that does not exist relative to the repo holding the crew file (not ``files.brief``: that one
+is a gap of the crew document, ``command_center/crew_brief.py``). It then merges the file over
+``DEFAULTS`` one level into each
 object (each lens over its default lens, ``board.states`` over the default states; a list
 replaces), so every reader sees the defaults without knowing them.
 
@@ -340,7 +344,7 @@ DEFAULTS: dict[str, Any] = {
         "shared_accounts": [],
         "select_unlabel": [],
         "answer_to": None,  # ``asker`` (the default when null) or ``coordinator`` (board.py ask)
-        "limits_command": None,  # the /board header's capacity readings (hooks/board/limits.py)
+        "limits_command": None,  # the capacity readings of /board and the crew document (hooks/board/limits.py)
         "work_item_url": None,  # https, `{key}` once; opened on the reader's device
         "change_word": None,
     },
@@ -382,7 +386,7 @@ DEFAULTS: dict[str, Any] = {
         "process_inbox": "weekly",
         "goal_file": "monthly",
     },
-    "files": {"goals": None, "dod": None, "verify": None},
+    "files": {"goals": None, "dod": None, "verify": None, "brief": None},
     # refresh_after_days: a session started that many days ago is offered a fresh start
     # (session_refresh.py), whatever changed
     "sessions": {"refresh_after_days": 3},
@@ -1142,7 +1146,7 @@ _LENS_PATHS = ("questions", "t2_questions", "registry")
 def _validate_paths(path: Path, data: dict[str, Any]) -> None:
     """Fail-closed: every path a reader will open exists now."""
     root = path.parent.parent
-    named = [(f"files.{k}", v) for k, v in data.get("files", {}).items()]
+    named = [(f"files.{k}", v) for k, v in data.get("files", {}).items() if k != "brief"]
     for key, lens in data.get("lenses", {}).items():
         named += [(f"lenses.{key}.{f}", lens.get(f)) for f in _LENS_PATHS]
     for dotted, value in named:

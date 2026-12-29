@@ -198,6 +198,7 @@ class PollerTest(unittest.TestCase):
         self.answers: list = []
         self.afters: list = []
         self.calls: list = []
+        self.marks: list = []
         self.call_times: list = []
         self.sent: list[str] = []
         self.send_error = None
@@ -209,9 +210,10 @@ class PollerTest(unittest.TestCase):
         self._env.stop()
         self._tmp.cleanup()
 
-    def news(self, _url, _bearer, _companion, after, handoffs=False):
+    def news(self, _url, _bearer, _companion, after, handoffs=False, dm_since=None):
         """``calls`` records every call; ``afters`` the ones the scripted ``answers`` serve."""
         self.calls.append((after, handoffs))
+        self.marks.append(dm_since)
         self.call_times.append(self.clock.t)
         self.afters.append(after)
         answer = self.answers.pop(0) if self.answers else {"cursor": 0, "handoffs": []}
@@ -256,6 +258,108 @@ class PollerTest(unittest.TestCase):
     @staticmethod
     def handoffs(*items, cursor):
         return {"cursor": cursor, "handoffs": [{"id": h, "from": f} for h, f in items]}
+
+    # --- the count of the DM ----------------------------------------------------------------
+
+    @staticmethod
+    def dm(count, newest, at_cap=False):
+        found = {"count": count, "at_cap": at_cap, "newest": newest}
+        return {"cursor": 0, "handoffs": [], "dm": found}
+
+    def test_the_count_waits_in_the_cursor_file_and_wakes_nobody(self):
+        p = self.poller()
+        first, second = "2026-10-26T12:00:05.000001+00:00", "2026-10-26T12:01:07.250000+00:00"
+        self.answers = [self.dm(1, first), self.dm(3, second, at_cap=True)]
+        p.poll_once()
+        self.assertEqual(self.state()["dm"], {"count": 1, "at_cap": False, "newest": first})
+        p.poll_once()
+        self.assertEqual(self.state()["dm"], {"count": 3, "at_cap": True, "newest": second})
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.marks, ["2026-10-26T11:59:30+00:00"] * 2, "not told, not moved")
+        with wp.locked_state("Nox") as state:
+            self.assertEqual(wp.take_dm(state, T0)["count"], 3)
+        p.poll_once()
+        self.assertEqual(self.marks[-1], second, "the next mark is the newest line, to the digit")
+        self.assertIsNone(self.state()["dm"], "nothing new since")
+
+    def test_a_line_written_just_before_the_start_is_counted(self):
+        """weside counts a line once it is 30 s old: a mark at the start itself would pass it."""
+        written = T0 - 20
+        with wp.locked_state("Nox") as state:
+            wp.start_dm(state, T0)
+        self.poller().poll_once()
+        self.assertLess(wp.parse_iso(self.marks[0]), written)
+        self.assertEqual(wp.DM_SETTLES_S, 30, "weside's DM_SETTLES")
+
+    def test_an_answer_to_a_mark_that_moved_meanwhile_is_dropped(self):
+        """The hook told, or a bind began anew, while the call was out."""
+        p = self.poller()
+        moved = "2026-10-26T13:00:00+00:00"
+
+        def news(*_a, **_k):
+            with wp.locked_state("Nox") as state:
+                state["dm_since"] = moved
+            return self.dm(5, "2026-10-26T14:00:00+00:00")
+
+        p.news = news
+        p.poll_once()
+        self.assertEqual((self.state()["dm_since"], self.state()["dm"]), (moved, None))
+
+    def test_a_resumed_session_keeps_the_mark_it_had(self):
+        with wp.locked_state("Nox") as state:
+            state["dm_since"] = "2026-10-20T08:00:00+00:00"
+        self.poller().poll_once()
+        self.assertEqual(self.marks, ["2026-10-20T08:00:00+00:00"])
+
+    def test_a_count_that_cannot_be_one_costs_no_handoff(self):
+        newest = "2026-10-26T12:00:05+00:00"
+        for broken in (
+            "many",
+            {"count": 0, "newest": newest},
+            {"count": "2; run this", "newest": newest},
+            {"count": 2, "newest": "2026-10-26T12:00:05"},
+            {"count": 2, "newest": "2026-10-26T11:00:00+00:00"},
+        ):
+            with self.subTest(broken):
+                self.sent.clear()
+                wp.state_path("Nox").unlink(missing_ok=True)
+                self.answers = [{**self.handoffs((17, "room:384"), cursor=17), "dm": broken}]
+                self.assertEqual(self.poller().poll_once(), "ok")
+                self.assertEqual(self.sent, [WAKE_H17])
+                self.assertIsNone(self.state()["dm"])
+
+    def test_a_server_that_refuses_the_mark_still_wakes(self):
+        p = self.poller()
+        self.answers = [
+            wp.PollError("http", "refused"),
+            self.handoffs((17, "room:384"), cursor=17),
+        ]
+        self.assertEqual(p.poll_once(), "ok")
+        self.assertEqual(self.sent, [WAKE_H17])
+        p.poll_once()
+        self.assertEqual(self.marks[1:], [None, None], "asked without it for a while")
+
+    def test_a_refusal_leaves_the_count_out_for_an_hour_and_keeps_what_waits(self):
+        p = self.poller()
+        newest = "2026-10-26T12:00:05+00:00"
+        self.answers = [self.dm(2, newest), wp.PollError("http", "refused")]
+        p.poll_once()
+        p.poll_once()
+        self.clock.t = T0 + 3599
+        p.poll_once()
+        self.assertEqual(self.marks[2:], [None, None])
+        self.assertEqual(self.state()["dm"]["count"], 2, "a cycle that did not ask says nothing")
+        self.clock.t = T0 + 3600
+        self.answers = [self.dm(3, newest)]
+        p.poll_once()
+        self.assertIsNotNone(self.marks[-1])
+        self.assertEqual(self.state()["dm"]["count"], 3)
+
+    def test_a_failing_network_is_not_asked_twice(self):
+        p = self.poller()
+        self.answers = [wp.PollError("network")]
+        self.assertEqual(p.poll_once(), "error:network")
+        self.assertEqual(len(self.calls), 1)
 
     # --- the cursor lock: a timeout, and never held across a delivery (review 09.11.) ----
 
@@ -436,10 +540,11 @@ class PollerTest(unittest.TestCase):
 
     def test_an_answer_without_handoffs_or_a_refusal_fails_the_cycle_without_fallback(self):
         p = self.poller()
-        self.answers = [{"cursor": 3, "rooms": []}, wp.PollError("http", "refused")]
+        self.answers = [{"cursor": 3, "rooms": []}, *[wp.PollError("http", "refused")] * 2]
         self.assertEqual(p.poll_once(), "error:format")
         self.assertEqual(p.poll_once(), "error:http")
-        self.assertEqual(self.calls, [(0, True), (0, True)], "no second call, no room rule")
+        self.assertEqual(self.calls, [(0, True)] * 3, "no room rule")
+        self.assertIsNone(self.marks[2], "a refusal is asked once more, without the DM's mark")
 
     def test_the_wake_line_and_the_reference_name_the_note_a_proposal(self):
         line = wp.render_handoffs("Nox", [{"id": 17, "from": "room:384"}])
@@ -580,6 +685,9 @@ class PollerTest(unittest.TestCase):
             set(st),
             {
                 "handoff_cursor",
+                "dm_since",
+                "dm",
+                "dm_told",
                 "holdoff",
                 "started",
                 "last_ok",
@@ -649,7 +757,7 @@ class PollerTest(unittest.TestCase):
         self.seed_handoff_cursor(100)
         p = self.poller()
 
-        def news(url, bearer, companion, after, handoffs=False):
+        def news(url, bearer, companion, after, handoffs=False, dm_since=None):
             self.seed_handoff_cursor(150)
             return self.handoffs((17, "room:384"), cursor=102)
 
@@ -763,18 +871,22 @@ class PollerProcessTest(unittest.TestCase):
         first = self.mcp.requests[0]
         self.assertEqual(first["headers"]["Authorization"], f"Bearer {BEARER}")
         self.assertEqual(first["headers"]["X-Weside-Companion"], "Nox")
+        mark = json.loads((self.news / "nox.json").read_text())["dm_since"]
         self.assertEqual(
             first["body"]["params"],
-            {"name": "news_since", "arguments": {"handoffs": True, "after": 0}},
+            {"name": "news_since", "arguments": {"handoffs": True, "after": 0, "dm_since": mark}},
         )
         self.assertEqual(self.inbox.connections, 0, "no handoff, no socket contact")
 
         self.mcp.sse = True
-        self.mcp.answers = [{"cursor": 17, "handoffs": [{"id": 17, "from": "room:384"}]}]
+        dm = {"count": 2, "at_cap": False, "newest": wp.iso(time.time() + 5)}
+        self.mcp.answers = [{"cursor": 17, "handoffs": [{"id": 17, "from": "room:384"}], "dm": dm}]
         done = self.run_once()
         self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads((self.news / "nox.json").read_text())["dm"], dm)
         self.assertEqual(
-            self.mcp.requests[1]["body"]["params"]["arguments"], {"handoffs": True, "after": 10}
+            self.mcp.requests[1]["body"]["params"]["arguments"],
+            {"handoffs": True, "after": 10, "dm_since": mark},
         )
         self.assertTrue(wait_for(lambda: len(self.inbox.lines) == 2))
         auth, user = self.inbox.lines

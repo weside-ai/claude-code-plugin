@@ -16,7 +16,8 @@ Sources and holders:
 - `question`: `board.open_questions` (open by `question_status`; obsolete ones only counted);
   holder `to_name` for a question to another human, else `owner`; since the item's `ts`, else
   its `since` day.
-- `wait`: each board line with `waiting_on`: `human` → `owner`, a role key → the line of the
+- `wait`: each board line with `waiting_on` that is not `parked` (what is parked is owed by nobody
+  now; the field may hold again when it wakes): `human` → `owner`, a role key → the line of the
   member `roles.<role>` names, else `<role> (no session)`; since the line's `since`.
 - `escalation`: each record of `board.fold_escalations` still open; holder the session of its
   `waiting_on` role.
@@ -227,7 +228,7 @@ def wait_rows(who: Crew, until) -> list:
     out = []
     for x in who.lines:
         waiting = x.get("waiting_on")
-        if not waiting or not x.get("name"):
+        if not waiting or not x.get("name") or x.get("state") == "parked":
             continue
         since, note = _since(x.get("since"), who.zone)
         holder = who.role_holder(str(waiting))

@@ -199,7 +199,9 @@ older than 5 min starts one refresh in the background. Below it come the story l
 session works on, when the session names a key. The board's **Zentrale** button opens the
 command centre in six sections: **With the owner**, **Red**, **Waiting**, **Working**, **CI** and
 **Accounts**. In a repo that names a weside circle its head says whether rows and lanes come from
-weside or from this machine, and why (§ The crew in weside; `weside_view.py`). It renders
+weside or from this machine, and why (§ The crew in weside; `weside_view.py`). weside's strips also show the times nothing is known of, as `?`, where an empty cell says that nobody
+ran; an ongoing one is judged from the crew document and the carrier's `read_at`, not from the board's
+`heard_at` in the file, which is as old as its last new log row. It renders
 `scripts/command_center/zentrale.py --json`; that script's docstring owns
 what each section holds, its sources, thresholds and `schema_version`, and `open_ends.py` owns the
 row contract. **Swimlanes** draws `scripts/flow_intervals.py --json` as one lane per session (keys
@@ -327,6 +329,7 @@ and its status, the read before any session repeats it or writes the same answer
 | `via`, `quote` | only on a line `board.py answer` wrote (`chat`, and the owner's own words when given), `board.py signals` read from a ticket (`ticket`, and the reply; § Several humans) or weside sent (`weside`, and the message) |
 | `pr` | also on every Accept of a `merge-go`: the PR it lets go |
 | `head`, `head_now` | on an Accept of a `merge-go` the head the question was asked for, the one the yes approves; on `stale_head` also the PR's head then |
+| `answered_from`, `through` | on a line from weside: the entry's `answered_from`, and for `companion` its name: one line, letters, digits, space, `-`, `.` and apostrophes, at most 60 characters; left out when nothing remains. `board.py show` prints both |
 | `entry_id`, `answered_at` | on a line from weside: the answer's id there, by which a repeat is found, and when it was given; `ts` is when it took effect here |
 
 The file only grows (`answer.py` and `board.py` append with `O_APPEND`, nothing rewrites it);
@@ -351,7 +354,7 @@ The head is read before the board's lock is taken, so a hanging `gh` holds nobod
 comparison is seconds old when the line is written. It spares a yes that is void already; it binds
 none. The approved head therefore stands in the delivered text, whatever `answer_prompts` says, and
 the session that arms compares it. A merge question asked without a head says there that none is
-known. Nothing hands an answer from weside in yet; the function is ready for one.
+known.
 
 **Accept**, **Deny** and **Withdraw** close the question at once: the card stays dim with the question struck
 through, no buttons, the stamp and the delivery line under it, below the open questions for ten minutes
@@ -381,7 +384,7 @@ failed (`owner` copies aside); the event poller pushes that once per outage (`de
 
 | Recipient (`role`) | When | Carrier | Delivered when |
 |---|---|---|---|
-| `coordinator` (the orchestrator) | always, unless the line came from its own chat (`via: chat`, `session` = the orchestrator) or goes to its asker directly (`answer_to: asker`; a Follow-up still names whom to talk to) | a prompt as if typed: `<id>: proposal accepted` (an Accept on a one-way `merge-go` with its PR, **Go**: ``<id>: the owner's go on <pr_url> — the asking session arms that PR with `arm_pr.sh`; `board.py show <id>` keeps the go``; **Taken** on a task: `<id>: taken — the owner does this task; do not do it yourself`), `<id>: proposal denied`, `<id>: follow-up. Complete the question with what it lacks (options, consequences, recommendation) and offer to talk it over.` or `<id>: please check whether this question is still current and correctly worded (goal still active? needs an update?)`, then where it was written (`(answered from the board pane in <session>)`, `(answered in the chat of <session>)` `(answered on ticket <KEY> (<human>))` or `(answered in weside, entry <id>)` after a space: transparency, no check), then on lines of their own the question (`The question: "<ask>"`), its recommendation (`The recommendation accepted: "…"`, `denied` on a Deny) the owner's words when the line has a `quote`, on an Accept of a `merge-go` the approved head in full with the request to compare it before arming, and on any other answer from weside that an entry id seen before is a repetition | the session stored the prompt as a user row |
+| `coordinator` (the orchestrator) | always, unless the line came from its own chat (`via: chat`, `session` = the orchestrator) or goes to its asker directly (`answer_to: asker`; a Follow-up still names whom to talk to) | a prompt as if typed: `<id>: proposal accepted` (an Accept on a one-way `merge-go` with its PR, **Go**: ``<id>: the owner's go on <pr_url> — the asking session arms that PR with `arm_pr.sh`; `board.py show <id>` keeps the go``; **Taken** on a task: `<id>: taken — the owner does this task; do not do it yourself`), `<id>: proposal denied`, `<id>: follow-up. Complete the question with what it lacks (options, consequences, recommendation) and offer to talk it over.` or `<id>: please check whether this question is still current and correctly worded (goal still active? needs an update?)`, then where it was written (`(answered from the board pane in <session>)`, `(answered in the chat of <session>)` `(answered on ticket <KEY> (<human>))` or `(answered in weside, entry <id>)` (`in weside, through <name>, entry <id>` when a companion passed it on) after a space: transparency, no check), then on lines of their own the question (`The question: "<ask>"`), its recommendation (`The recommendation accepted: "…"`, `denied` on a Deny) the owner's words when the line has a `quote`, on an Accept of a `merge-go` the approved head in full with the request to compare it before arming, and on any other answer from weside that an entry id seen before is a repetition | the session stored the prompt as a user row |
 | `asker` (`owner_queue[].session`; the live name of its `asker_id` when a live session has that id) | unless the line was written in the asker's own session, or the asker is the coordinator (its `coordinator` prompt carries the answer, and its delivered row lets `prune` drop the question); a question no longer on the board has none | a message to that session: the same text, for **Update** `check whether <id> is still current and well worded; re-ask it with a new id or withdraw it` | the engine queued it there |
 | `owner` (`owner_queue[].owner`) | unless it is the coordinator, the asker or the session that wrote the line | a message to that session: the coordinator's text plus `(copy for the owner of this subject)`; a refusal is a ledger row only, no routing line | the engine queued it there |
 | `starter` (`owner_queue[].starter`) | only on a question with `answer_to: asker`, once the asker refused or was not reached | a message to the asker's starter: the asker's text plus `(for <asker>, which did not take it: carry it on or act on it)` | the engine queued it there |
@@ -481,7 +484,7 @@ the question stays open on the pane.
 one PR comment through `gh` (the session's GitHub identity), from every answer path (`answer.py`
 `post_go`). Its first line is exactly
 `<!-- board-go Q<n> head=<the question's 40-hex head sha> -->`, then the owner's answer quoted (the
-chat's `--quote` or the message from weside, else `Go (Accept on the board)`), the finding and the asking session's reason. A
+chat's `--quote` or the message from weside, else `Go (Accept on the board)`; words a companion passed on never go there, the fixed line stands in their place, and its name stands as code without its digits), the finding and the asking session's reason. A
 CI job counts that marker on the PR's current head as the skip; a question superseded by a new head
 never reaches it. The marker records the answer the board holds; it is no proof of who gave it, since
 any session with the same identity could post the line (the crew does not guard against its own
@@ -605,6 +608,14 @@ is the coordinator's: one line `{type: "correction", ts, session, kind, by}` in 
 (`scripts/flow_log.py` owns its path `<flow.log_dir>/sampler-<day>.jsonl` and its line schema).
 `kind` is one lower-case token; another role, another kind or an unset `flow.log_dir` is refused and
 nothing is written.
+
+### The state text
+
+A crew member's session keeps one short text for the same companion in weside: `board.py state-text`
+stores it or prints its form, and the session hears when it has gone stale. The parts, the limits,
+who may write, what makes it stale and the files: `scripts/member_state.py`. It leaves the machine
+only through the collector (§ The crew in weside). A second crew on one machine needs a `state_dir` of
+its own, else a member of the same name can be told the other crew's question number.
 
 ### Pruning
 
@@ -966,9 +977,30 @@ than it could), red above 1 (it runs into a limit). A part whose reading is miss
 hour shows `?` with its reason or age, and the load `?` with it; a failed command shows `Load ?
 (limits unread)`, never the older value.
 
-`hooks/board/limits.py` runs the command at most once a minute while the pane is open (15 s timeout),
-in the crew's repo, and owns the schema it reads (its docstring). Without the setting no process runs
-and the header stays as it is.
+`hooks/board/limits.py` runs the command in the crew's repo (15 s timeout). Without the setting no
+process runs and the header stays as it is. The command prints one JSON object with the parts `quota`,
+`pod` and `resets`; a field `limits.py` does not know is dropped:
+
+| Field | In | Value |
+|---|---|---|
+| `ratio` | `quota`, `pod` | the part's load normalised to 1, null when unknown |
+| `age_s` | `quota`, `pod` | the age of the reading in seconds |
+| `why` | `quota`, `pod` | why the ratio is null, in free text; it stays on the machine |
+| `code` | `quota`, `pod` | optional: why the ratio is null: `not_measured`, `warming_up` (the use is measured for too short a time), `stale`, `failed`; anything else counts as `not_measured` |
+| `window` | `quota` | the window that binds: `5h`, `7d` |
+| `sessions`, `max_sessions` | `pod` | the running sessions, and how many the usable memory holds |
+| `memory_used_bytes`, `memory_usable_bytes`, `memory_reserved_bytes` | `pod` | optional: the bytes behind the ratio, and what is kept free of sessions |
+| `cpu_limit_cores`, `cpu_usage_usec` | `pod` | optional: the CPU's limit in cores, and its counter of used microseconds. The mean between two readings is made by `limits.py` |
+| `name`, `at` | each of the list `resets` | the next quota resets, `at` an ISO time |
+
+A value the command could not read is left out, never 0.
+
+**One measurement for every caller.** The result, a failure too, lies in `<state dir>/crew/load.json`
+(mode 600) and is given back while it is younger than a minute, so however many boards are open, and
+with the collector beside them (§ The crew in weside), the command runs once a minute. While one caller
+measures (`load.lock`), another one gets the last result with its age and does not wait; before the
+first result ever that is `Load ? (limits unread)`. Beside the command `limits.py` reads the accounts
+and their switch points from claude-swap's own store; no call of it renews a token.
 
 ## The live column
 
@@ -1072,37 +1104,113 @@ never sees half of one.
 | `<circle id>.json` | the collector | the crew document, always the whole state |
 | `<circle id>.weside.json` | the carrier | weside's board as last read, and whether weside can be reached |
 | `<circle id>.entries/<entry id>.json` | the carrier | one entry from weside as it came, with `document_id` and the board's `moved_at` as the carrier knew them; `target` and `text` are there also when null |
-| `<circle id>.entries/<entry id>.result.json` | who applied the entry | its result; the carrier sends it and deletes both files once weside confirmed it |
+| `<circle id>.entries/<entry id>.result.json` | the collector (`crew_answers.py`) | `result`, `at`, `detail`; the carrier sends it and deletes both files once weside confirmed it |
 | `<circle id>.entries/stopped/` | the carrier | entries a move of the board ended; nobody applies them |
+| `profiles.last` | the collector | the sessions each claude-swap profile listed last; it stays on the machine |
+| `load.json`, `load.lock` | `hooks/board/limits.py`, for the collector or an open `/board` | the last measurement of the load (§ Limits), and the lock of the one that measures |
 | `collector.lock` | the collector | held (`flock`) while it runs, one per machine |
 
 **The document.** `schema_version` (1), `document_id`, `revision`, `sources`, `items`, `members`,
-`settings`, `without_circle`.
+`settings`, `without_circle`, `load`.
 
 - `document_id`: this machine's id, one line in `~/.weside/crew/document_id` (8 to 64 characters
   `A-Z a-z 0-9 _ -`), made once and read anew for every document, so the CLI may replace that file
   when the board moves here. A file that cannot be read stops the collector's writing; it never
   makes a second id.
 - `revision`: a number that rises by one with every change of the content. A document that differs
-  only in a source's `collected_at` keeps it. It is not the number of a batch to weside, which the
+  only in a source's `collected_at`, or in the load and its two sources, keeps it. It is not the number of a batch to weside, which the
   carrier counts itself. It starts again at 1 when the document was lost.
 - `sources`: name → `collected_at` (when it was last read, null: never), `every_s`, `read`, `gap`
   (`failed`, `stale`, `missing` or null). The items of a source with `read: false` stand there as last
-  read. A source with `read: true` and no items has none any more.
+  read. Two gaps stand beside `read: true`: `warming_up` on a part of the load (below) and
+  `awaiting_verdict` on `main`, whose tests have no result yet; there is no red row then, and it is not
+  green either. A source with `read: true` and no items has none any more.
 - `items`: `kind`, `key`, `source`, `written_at` (when the value last changed), `facts`, `text`. The
-  kinds are `session`, `member_state`, `work_item`, `change_request`, `open_end`, `question`; their
+  kinds are `session`, `member_state`, `work_item`, `change_request`, `open_end`, `question`, `brief`; their
   fields are `FACTS` and `TEXT` in `crew_document.py`, every one there, null where not known.
 - A question's `key` is the `uid` of its `posted` line in `board-questions.jsonl`; for a question from
   before the log had one, a hash of its number and time (`crew_document.py` `question_key`). Who
   applies an answer finds the question by computing the same key over the log's lines. No crew id
   and no address is part of it.
+- A question also says what became of its answer, from weside or the terminal alike: `answer` (the one
+  that closed it, else the last: `accept`, `deny`, `followup`, `update`, `withdraw`, `pr_merged`,
+  `pr_closed`, `stale_head`), `answered_at`, `answered_via` (`board`, `chat`, `ticket`, `weside`; null
+  where `board.py close-merged` closed it and nobody answered), the
+  owner's words as `answer_text`, and the session that has it: `delivered_to` (null where that session's
+  name stays on the machine), `delivered_as` (`asker`, `starter`, `route`), `delivered_at`.
 - `members`: `key` and `name` of each member of the crew file; missing when that file could not be
   read, which is not the same as empty.
 - `settings`: `work_item_url` and `change_word` from the crew's `board` block.
+- A session under a claude-swap profile stands there like every other, once. While its profile cannot be
+  read it stays as last read. A parked session waits for nobody but through an open question of its own.
 - `without_circle`: how many live sessions of the machine name no circle. They stand nowhere else.
+- `load`: how full the machine and the accounts are, as last measured; the fields below. It stands in the
+  document of the circle the crew's own repo names and is null in every other one, and null without a
+  limits command. The collector starts the measurement beside the writing and never waits for it.
 
-What stays on the machine: paths, host names, a session's directory, model and plugin version, an
-error's own words (stderr of the collector), and the title of anything labelled `security`.
+| Part of `load` | Fields, each null where not known |
+|---|---|
+| itself | `value` (the larger ratio, null while one is null), `bound_by` (`machine`, `accounts`), `machine`, `accounts` |
+| `machine` | `ratio`, `memory_used_bytes`, `memory_usable_bytes`, `memory_reserved_bytes`, `cpu_used_cores`, `cpu_limit_cores`, `cpu_gap` (why there is no `cpu_used_cores`: `first_reading`, `counter_reset`, `not_read`), `sessions`, `sessions_max` |
+| `accounts` | `ratio`, `window_hours` (the window that binds), `items`: `number`, `active`, `enabled`, `measured_at`, `windows`: `hours` (5, 168), `used_percent`, `resets_at`, `line_percent` (the switch point) |
+
+The load's age and gap stand at two sources, `load_machine` (`every_s` 120) and `load_accounts` (`every_s`
+600, `collected_at` = the oldest reading of an enabled account). Their `gap` is a `code` of § Limits. A
+part whose source has `read: false` is null; `warming_up` is the one gap of the load with `read: true`, and only the
+ratio is null then. `accounts` needs claude-swap: where its accounts cannot be read, `load_accounts` is
+`failed` and `accounts` and `value` are null, also with a `quota.ratio` printed, because the source's age is
+that of the accounts; the `/board` header still shows the quota. An account held out of use whose reading is over an hour old has no `windows`. A
+crew file that cannot be read keeps the last load, both sources `failed`. A number no reading has is
+null (`RATIO_MAX` and its neighbours in `crew_document.py`), and at most 50 accounts with 4 windows each go out.
+
+What stays on the machine: an account's alias, address, plan and state, paths, host names, a session's
+directory, model and plugin version, an error's own words (stderr of the collector), and the title of
+anything labelled `security`. The one path that leaves is what a line of the brief names as its source (`written_from`).
+
+**The brief** is the kind `brief`, from the source `brief`, only where the crew file names a file in
+`files.brief`: facts `topic` (`roles`, `decides`, `question_path`, `order`), `member` (null: for
+all), `line_no`, `written_from`; text `line`; `written_at` is the day the line was written. It goes
+into the document of the crew file's circle alone. The file lies inside the repo that holds the crew
+file, at most 32 KiB, one line a sentence under `## decides`, `## question_path` or `## order`:
+
+```
+- <member>: <sentence> (<source>, <YYYY-MM-DD>)
+```
+
+Without `<member>:` the line is for all; a sentence for all does not start with `word:`, which reads as a
+member. A line without source or date, under another heading or for
+no member stays on the machine. The `roles` lines come from the crew file, dated by its last commit.
+A file that cannot be read is the gap `missing` or `failed` with no line of it in the document.
+`scripts/command_center/crew_brief.py` prints what is wrong or old: a line older than seven days, or
+one whose source, a file of the repo, was committed after it.
+
+**The owner's answer from weside** is an entry of kind `answer`, the only thing from outside that takes
+effect here. The collector's loop looks every two seconds and applies it as a click on the board (§ Where
+an answer takes effect); the document with the outcome follows within seconds. An entry holds these
+names and no other:
+
+| Name | Value |
+|---|---|
+| `entry_id`, `kind`, `created_at` | the file's name, `answer`, when the owner answered |
+| `target` | `{"kind": "question", "key": <the question's key>}` |
+| `answer` | `accept`, `deny`, `followup` or `update` |
+| `text` | the owner's message, at most 4,000 characters, or null |
+| `answered_from`, `client_answer_id` | `app`, `cli` or `companion` (the owner told a companion in weside, which passed the words on), all of the same effect; weside's own string |
+| `author` | `{"role": "creator"}`, and with `answered_from: companion` the companion's name as `through`; only that name is read |
+| `expires_at` | null: an answer counts a day late too; any other value refuses the entry |
+| `document_id`, `moved_at` | from the carrier; an entry under another `document_id` is left alone |
+
+| `result` | `detail` | When |
+|---|---|---|
+| `applied` | null, or `already_merged` | it took effect; the change request was merged before, nothing is left to do |
+| `stale_head` | null | the change request has another head than the question; the asker is told to ask again |
+| `superseded` | null | the question was closed first |
+| `refused` | `question_unknown`, `unreadable` | the document of the entry's own circle holds no question with that key; an unknown kind, name or value, or a longer text. Nothing changed; stderr of the collector names the kind or the name |
+
+No result yet: the board, its question log or the circle's document cannot be read, the head of the
+change request cannot, or the go comment it owes is not posted. Each is tried again after a minute, the
+comment after ever longer waits; after about an hour the result goes out without it, since the answer took
+effect at the first try.
 
 **The carrier's file** `<circle id>.weside.json`, which `weside_view.py` reads for the Zentrale:
 

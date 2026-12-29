@@ -22,7 +22,7 @@ import {
   storedHits, transcriptVerdict, versionAtLeast,
 } from './deliver'
 import type { Awaiting, Delivery, Ledger, Seen } from './deliver'
-import { DEPUTY_WAITS_MS, cannotSend, isHeldBy, markOf, markPathOf, nextStep } from './lease'
+import { DEPUTY_WAITS_MS, cannotSend, firstSeen, isHeldBy, markOf, markPathOf, nextStep } from './lease'
 import { buildWork, groupKeys, layoutWork, storiesInScope, storyKey, storyPhase, widthOf, workOf } from './work'
 import type { Part } from './work'
 import { matchesKey } from '../flow/phase'
@@ -558,7 +558,7 @@ async function deliverTick($: $, file: string) {
     const now = await $.clock.now()
     for (const d of pendingLines(lines, ledger, c.coordinator, askerOf, ownerOf, now, acceptOf, routeOf)) {
       const line = keyOf(d.line.id, d.line.ts, '')
-      if (!delivery.seenAt.has(line)) delivery.seenAt.set(line, now)
+      delivery.seenAt.set(line, firstSeen(delivery.seenAt.get(line), now))
       if (c.place === 0 || now - delivery.seenAt.get(line)! >= DEPUTY_WAITS_MS) await deliverOne($, c, d)
     }
     await checkAwaiting($)
@@ -975,7 +975,7 @@ export const registerBoard = (on: On, options: PluginOptions) => {
             ]
         : []
       const answered = last
-        ? `✓ ${q.kind === 'task' && last.answer === 'accept' ? 'taken' : ANSWER[last.answer].label} ${last.ts.slice(11, 16)} UTC${last.session ? ` (${last.session})` : ''}`
+        ? `✓ ${q.kind === 'task' && last.answer === 'accept' ? 'taken' : ANSWER[last.answer].label} ${last.ts.slice(11, 16)} UTC${last.through ? ` (in weside, through ${last.through})` : last.session ? ` (${last.session})` : ''}`
         : undefined
       // Buttons and the last answer share a row while they fit; the answer moves under them when not.
       const row = [...buttons.map(b => ({ ...b, width: b.label.length + 4 })), ...(answered ? [{ key: 'answered', label: answered, width: answered.length }] : [])]

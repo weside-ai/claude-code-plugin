@@ -260,6 +260,26 @@ class WakeBindTest(unittest.TestCase):
         self.inbox.close()
         self.assertTrue(wait_for(lambda: not wp.lock_held(self.inbox.path), timeout=4))
 
+    def test_a_pinned_bind_starts_the_dm_count_anew_but_keeps_one_that_waits(self):
+        """No catch-up follows a bind while the MCP is down: what waits must still be told."""
+        old = {"dm_since": "2026-10-20T08:00:00+00:00"}
+        old["dm"] = {"count": 4, "at_cap": False, "newest": "2026-10-21T08:00:00+00:00"}
+        with wp.locked_state("Nox") as state:
+            state.update(old)
+        os.environ.pop("CLAUDE_CODE_MESSAGING_SOCKET")  # no poller: the bind alone
+        os.environ.pop("WESIDE_COMPANION")
+        self.bind()
+        self.assertEqual({k: wp.read_state("Nox")[k] for k in old}, old)
+        os.environ["WESIDE_COMPANION"] = "Nox"
+        self.bind()
+        self.assertEqual({k: wp.read_state("Nox")[k] for k in old}, old, "not told yet")
+        with wp.locked_state("Nox") as state:
+            state["dm"] = None
+        before = time.time()
+        self.bind()
+        state = wp.read_state("Nox")
+        self.assertAlmostEqual(wp.parse_iso(state["dm_since"]), before - 30, delta=5)
+
     # AC 9
     def test_an_unpinned_bind_starts_none(self):
         os.environ.pop("WESIDE_COMPANION")

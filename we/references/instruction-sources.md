@@ -22,7 +22,9 @@ source's previous lock entry. The lock format: `references/optimization-store.md
 | `https://code.claude.com/docs/en/plugin-evals.md` | `claude plugin eval` for measuring skills |
 | `https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices.md` | progressive disclosure, references one level deep, tables of contents |
 | `https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices.md` | prompt wording for current models |
-| `https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-5.md` | target-model specifics; swap for the page of the configured `target_model` |
+| `https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6.md` | target-model specifics; swap for the page of the configured `target_model` |
+| `https://claude.dev/blog/rethinking-claude-code-best-practices.md` | what moved from the prompt into the setup, what to stop doing |
+| `https://claude.dev/blog/getting-the-most-out-of-opus-5-6.md` | working with the target model in Claude Code; swap with `target_model` |
 
 ```bash
 mkdir -p ~/.cache/we/sources
@@ -32,5 +34,5 @@ SHA=$( (sha256sum "$SRC" 2>/dev/null || shasum -a 256 "$SRC") | cut -d' ' -f1)
 mv "$SRC" ~/.cache/we/sources/"$SHA".md
 ```
 
-Two fetches of one page returned the same hash for every source above (2026-10-02), so a changed
+Two fetches of one page returned the same hash for every source above (2026-10-02, the two blog pages 2026-12-29), so a changed
 hash means the page changed.

@@ -8,8 +8,10 @@ Usage:
 - **Main verdict** (`main_state`): the crew's `flow.main_state_command` runs (no shell, timeout
   `MAIN_TIMEOUT_S`); exit 0 is green (nothing red), any other exit is red with the command's first
   line (`main: <line>`; a leading GitHub annotation `::error::`, `::warning::` or `::notice::` is cut),
-  a timeout or a start failure is `main state: unknown (<why>)`, never
-  green. The answer is kept `MAIN_TTL_S` in `ci_source`'s cache directory. Without the key:
+  a timeout, a start failure or exit 2 without output is `main state: unknown (<why>)`, never
+  green. A command that prints one JSON object with `state` is read by that, not by its exit code:
+  `success` green, `failure` red, `pending`, `error` (the test machinery failed, no test did) and null
+  are `awaiting` (`main: no test result yet`), any other value unknown; the text is its `line`. The answer is kept `MAIN_TTL_S` in `ci_source`'s cache directory. Without the key:
   `main state: not read (no source)`.
 - **Workers** (`worker_rows`): `worker_supervisor.status_records`; an exited worker, and one whose
   last answer is a `usage-limit` or `auth` end, is red with its kind and its resume command.
@@ -48,6 +50,13 @@ import worker_supervisor  # noqa: E402
 SCHEMA_VERSION = 1
 MAIN_TIMEOUT_S = 30
 MAIN_TTL_S = 300
+VERDICTS = {
+    "success": "green",
+    "failure": "red",
+    "pending": "awaiting",
+    "error": "awaiting",
+    None: "awaiting",
+}
 ANNOTATION = re.compile(r"^::(?:error|warning|notice)(?: [^:]*)?::")
 RED_ENDS = worker_supervisor.RESUMABLE  # usage-limit, auth
 
@@ -56,15 +65,55 @@ def iso(ts: datetime) -> str:
     return ts.astimezone(timezone.utc).strftime(ci_source.ISO)
 
 
+def _unknown(why, now: datetime) -> dict:
+    return {"state": "unknown", "line": f"main state: unknown ({why})", "fetched_at": iso(now)}
+
+
+def _json_verdict(printed: str) -> dict | None:
+    """The JSON form of a verdict; None for any other output."""
+    try:
+        said = json.loads(printed)
+    except ValueError:
+        return None
+    return said if isinstance(said, dict) and "state" in said else None
+
+
+def _first_line(text) -> str:
+    """The first line with words, without a GitHub annotation's prefix: that is no verdict text."""
+    lines = text.splitlines() if isinstance(text, str) else []
+    return ANNOTATION.sub("", next((x.strip() for x in lines if x.strip()), ""), count=1)
+
+
+def _verdict(printed: str, code: int) -> tuple:
+    """(state, line) of what the command printed and its exit code; an unknown one's line is why."""
+    said = _json_verdict(printed)
+    if said is None:
+        first = _first_line(printed)
+        if code == 2 and not first:  # its own refusal: it could not read its source
+            return "unknown", "exit 2"
+        return ("red", f"main: {first or f'exit {code}'}") if code else ("green", first)
+    value = said["state"]
+    state = VERDICTS.get(value) if value is None or isinstance(value, str) else None
+    text = _first_line(said.get("line")) or f"tests {state}"
+    return {
+        "green": ("green", text),
+        "red": ("red", f"main: {text}"),
+        "awaiting": ("awaiting", "main: no test result yet"),
+    }.get(state, ("unknown", "no known state"))
+
+
 def main_state(
     command: str | None, now: datetime, cache: Path = ci_source.CACHE, cwd=None
 ) -> dict:
-    """`{state: green|red|unknown|unread, line, fetched_at}` (module docstring § Main verdict)."""
+    """`{state: green|red|awaiting|unknown|unread, line, fetched_at}` (module docstring § Main
+    verdict)."""
     if not command:
         return {"state": "unread", "line": "main state: not read (no source)", "fetched_at": None}
     # the repo it runs in belongs to the key: two crews with one relative command differ
     digest = hashlib.sha256(f"{cwd}\n{command}".encode()).hexdigest()[:16]
-    path = cache / f"main-state-{digest}-{int(now.timestamp()) // MAIN_TTL_S}.json"
+    # Every plugin version on the machine shares this cache: a new way to read the answer takes a new
+    # name, or an older session's reading stands here as this one's.
+    path = cache / f"main-verdict-{digest}-{int(now.timestamp()) // MAIN_TTL_S}.json"
     try:
         ci_source.own_cache(cache)
         if path.is_file():
@@ -81,23 +130,13 @@ def main_state(
             cwd=cwd,
         )
     except subprocess.TimeoutExpired:
-        return {
-            "state": "unknown",
-            "line": "main state: unknown (timeout)",
-            "fetched_at": iso(now),
-        }
+        return _unknown("timeout", now)
     except (OSError, ValueError) as exc:
-        return {"state": "unknown", "line": f"main state: unknown ({exc})", "fetched_at": iso(now)}
-    first = next((x.strip() for x in out.stdout.splitlines() if x.strip()), "")
-    first = ANNOTATION.sub("", first, count=1)  # a GitHub annotation's prefix is no verdict text
-    if out.returncode == 0:
-        doc = {"state": "green", "line": first, "fetched_at": iso(now)}
-    else:
-        doc = {
-            "state": "red",
-            "line": f"main: {first or 'exit ' + str(out.returncode)}",
-            "fetched_at": iso(now),
-        }
+        return _unknown(exc, now)
+    state, line = _verdict(out.stdout, out.returncode)
+    if state == "unknown":
+        return _unknown(line, now)
+    doc = {"state": state, "line": line, "fetched_at": iso(now)}
     if path is not None:
         with contextlib.suppress(OSError):
             path.write_text(json.dumps(doc), encoding="utf-8")
