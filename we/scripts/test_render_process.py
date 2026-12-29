@@ -407,7 +407,7 @@ def test_the_master_card_carries_the_effort_rule():
         "use a read-only\n  subagent for a wide read or a review",
         "give a story to one worker (the default)",
         "two to\n  four workers only for independent chunks",
-        "Parked, you end your process instead of idling with your context",
+        "To park: save state, `state=parked` with a checkable `wake`",
     ):
         assert phrase in card, phrase
 

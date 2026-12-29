@@ -12,7 +12,7 @@
 //                row `resubmitted`; still none: `delivered: false`. A turn that ends meanwhile is no
 //                miss: the prompt may wait in the queue behind it, and a resubmit then lands twice.
 //   asker        `$.session.send` to the live name of the question's `asker_id` (`askerName`), else the
-//                name it asked under; `isDelivered: false` (no such name, several, gone) or a held notice
+//                name it asked under (a name several sessions hold: again to `asker_id`); `isDelivered: false` (no such name, gone) or a held notice
 //                later: `delivered: false` with the reason, and a routing prompt to the coordinator
 //                (role `route`, confirmed like the coordinator's).
 //   owner        the question's `owner` (`board.py ask --owner/--component`), `$.session.send` like the

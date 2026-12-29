@@ -19,7 +19,7 @@
     "scrum",
     "ai-companion"
   ],
-  "version": "9.99.0",
+  "version": "9.101.0",
   "skills": "./skills",
   "types": "./types/index.d.ts",
   "userConfig": {

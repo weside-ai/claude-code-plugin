@@ -105,6 +105,7 @@ def test_finish_line_counts_done_keys_open_extensions_and_age():
         "extensions": 2,
         "age": 9,
         "reached": False,
+        "closed": None,
     }
     assert es.line_summary(line) == "1/2 line done · 2 extensions open · 9 d old"
 
@@ -120,6 +121,20 @@ def test_the_line_is_reached_when_every_key_is_done():
     line = es.finish_line(LINED, states, dt.date(2026, 1, 10))
     assert line["reached"] and line["open"] == []
     assert es.line_summary(line).endswith(" · finish line reached")
+
+
+def test_a_closed_epic_does_not_report_its_line_as_reached():
+    states = {"PROJ-71": "done", "PROJ-72": "done"}
+    answered = LINED + "\n## Updates Log\n\n- 2026-01-09 — good as is? answered (Q7): good\n"
+    asked = LINED + "\n## Updates Log\n\n- 2026-01-09 — good as is? asked (Q7)\n"
+    for text, closed in (
+        (answered, "good as is? answered"),
+        (LINED.replace("status: approved", "status: parked"), "status parked"),
+        (asked, None),
+    ):
+        line = es.finish_line(text, states, dt.date(2026, 1, 10))
+        assert line["closed"] == closed
+        assert ("finish line reached" in es.line_summary(line)) is (closed is None)
 
 
 def test_an_epic_without_line_has_no_finish_line():
@@ -168,3 +183,8 @@ def test_waves_view_next_wave_first_then_no_wave():
         "no wave: A-4, A-5",
     ]
     assert es.waves_view(keys, stories, {"source": None}) == []
+
+
+def test_a_word_name_without_epic_is_told_to_set_it(tmp_path):
+    with pytest.raises(es.EpicError, match="set `epic` on your board line"):
+        es.resolve({"name": "zentrale"}, [tmp_path])
