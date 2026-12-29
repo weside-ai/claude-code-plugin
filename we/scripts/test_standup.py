@@ -16,6 +16,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import crew as crew_mod  # noqa: E402
 import standup  # noqa: E402
+import standup as su  # noqa: E402
 import worker_launch  # noqa: E402
 import worker_supervisor  # noqa: E402
 from command_center import zentrale  # noqa: E402
@@ -934,3 +935,16 @@ def test_orchestration_view_finds_a_resumed_master_by_name(tree, monkeypatch):
     edit_json(tree / "board" / "board.json", lambda d: d["sessions"][0].update(session_id="old"))
     doc, _ = _orch(tree, monkeypatch, session="old")
     assert [m["master"] for m in doc["orchestration"]["masters"]] == ["m-9001"]
+
+
+@pytest.mark.parametrize(
+    ("name", "line", "leads"),
+    [
+        ("zentrale", {}, False),
+        ("zentrale", {"epic": "PROJ-7"}, True),
+        ("kleinzeug-3013", {}, True),
+    ],
+)
+def test_a_word_template_counts_the_epic_field_and_numbered_names(name, line, leads):
+    ctx = {"crew": {"naming": {"master": "<word>"}}, "lines": [{"name": name, **line}]}
+    assert su._leads_epic(ctx, name) is leads

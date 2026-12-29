@@ -5,8 +5,7 @@ Read by ``hooks/compact_on_start.py`` (the epic block after a compaction) and
 ``hooks/epic_age_precompact.py`` (is the Updates Log stale?).
 
 - ``resolve(board_line, roots)``: the epic number is the board line's ``epic`` field (a key or a
-  number), else the trailing number of its ``name`` (the crew's ``naming.master``,
-  ``<word>-<number>``); the plan is the one ``docs/plans/*-epic.md`` under ``roots`` whose
+  number), else the trailing number of a numbered ``name`` (``<word>-<number>``); the plan is the one ``docs/plans/*-epic.md`` under ``roots`` whose
   frontmatter ``ticket:`` ends in ``-<number>`` or whose ``linked_epics`` lists such a key. No
   match or two → ``EpicError`` with ``NOT_FOUND``.
 - ``updates_log(text)``: the entries ``- YYYY-MM-DD — …`` under ``## Updates Log``, oldest first

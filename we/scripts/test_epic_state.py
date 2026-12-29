@@ -183,3 +183,8 @@ def test_waves_view_next_wave_first_then_no_wave():
         "no wave: A-4, A-5",
     ]
     assert es.waves_view(keys, stories, {"source": None}) == []
+
+
+def test_a_word_name_without_epic_is_told_to_set_it(tmp_path):
+    with pytest.raises(es.EpicError, match="set `epic` on your board line"):
+        es.resolve({"name": "zentrale"}, [tmp_path])
