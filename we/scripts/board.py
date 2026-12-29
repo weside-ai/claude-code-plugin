@@ -1077,6 +1077,21 @@ def _restamped(name, fields, crew):
     return own
 
 
+def _wake_notice(wake, crew):
+    """A wake trigger that waits on a crew human needs that human's question on the board."""
+    if not wake or re.search(r"\bQ\d+\b", wake):
+        return None
+    for slug, human in crew_mod.humans(crew).items():
+        for name in (slug, human.get("name")):
+            if name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", wake, re.IGNORECASE):
+                return (
+                    f"board.py set: notice: wake names {name} and no question: post it with "
+                    "`board.py ask --key <KEY> --key-title <title> --ask <question> "
+                    "--recommendation <…> --cause <…>` and name its Q<n> in wake"
+                )
+    return None
+
+
 def cmd_set(state, args, crew, now):
     fields, failures, fixed = _parse_assignments(args.assignments, crew)
     if failures and fixed:
@@ -1103,6 +1118,7 @@ def cmd_set(state, args, crew, now):
                 "`--for <name>`"
             )
     ended = []
+    notice = _wake_notice(fields.get("wake"), crew)
 
     def mutate(board):
         left = []
@@ -1134,6 +1150,8 @@ def cmd_set(state, args, crew, now):
             ensure_ascii=False,
         )
     )
+    if notice:
+        print(notice, file=sys.stderr)
     if args.for_ is None and fields.get("state") == "parked":
         reminder = member_state.on_parked(own_cwd, session_id, now, state.board_path)
         if reminder:
@@ -1850,6 +1868,7 @@ def _pr_fields(args, pr_url):
     if finding:
         out["codex_finding"] = finding
         out["codex_reason"] = args.codex_reason.strip()
+    _codex_notice(out, pr_url)
     return out
 
 
@@ -1956,6 +1975,29 @@ def _required_checks(pr_url):
             shown = "" if bucket in ("pass", "skipping") else f" ({', '.join(names)})"
             parts.append(f"{len(names)} {word}{shown}")
     return "required checks: " + ", ".join(parts)
+
+
+def _codex_red(pr_url):
+    """Whether the head's `Codex Review` check failed; an unreadable answer is no."""
+    argv = ["gh", "pr", "checks", *_gh_argv(pr_url), "--json", "name,bucket"]
+    try:
+        done = subprocess.run(
+            argv, capture_output=True, text=True, timeout=GH_TIMEOUT, check=False
+        )
+        checks = json.loads(done.stdout)
+        return any(c.get("name") == "Codex Review" and c.get("bucket") == "fail" for c in checks)
+    except (OSError, subprocess.TimeoutExpired, ValueError, TypeError, AttributeError):
+        return False
+
+
+def _codex_notice(fields, pr_url):
+    """A one-way question on a head with a red Codex Review and no named finding says so."""
+    if fields.get("one_way") and not fields.get("codex_finding") and _codex_red(pr_url):
+        print(
+            "board.py ask: notice: Codex Review is red on the head and no --codex-finding is "
+            "named; a skipped finding goes into --codex-finding and --codex-reason",
+            file=sys.stderr,
+        )
 
 
 def _key_owner(crew, owner, component):

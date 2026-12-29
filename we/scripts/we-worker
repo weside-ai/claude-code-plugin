@@ -91,7 +91,9 @@
 #            set (memory.current - memory.stat file + memory.stat shmem) below `max_working_set_ratio`
 #            (0.84) of memory.max (MemTotal without a limit), memory.pressure `full avg60` below
 #            `max_pressure_full_avg60` (1); an unreadable one counts
-#            as met (`n/a`). Without room a --bg start waits in its lane's queue, --queue or not, and
+#            as met (`n/a`). A repo's `.weside/config.json` `workers.max_anon_gib` (memory.stat anon)
+#            and `workers.max_waiting_test_runs` (runs blocked on the test slot) add two
+#            conditions, off when unset. Without room a --bg start waits in its lane's queue, --queue or not, and
 #            names the missed condition; a window start exits 4
 #   Tree: without --tree or --here a start stays where the caller stands; only under `.weside/config.json`
 #   `workers.tree: own` a start from the main checkout gets its own worktree (`worker_launch.py tree`:
