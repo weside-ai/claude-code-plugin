@@ -8,7 +8,7 @@ module names no repo, workflow, job, status context, tag or namespace. Each find
 
 Kinds and their config keys (``events.sources.<key>``):
 
-``main_red`` (``red``: a list of ``{repo, relevant, never_red, branch}``)
+``main_red`` (``red``: a list of ``{repo, relevant, never_red, branch, repair_branch_prefix}``)
     Per repo the newest red ``push`` or ``schedule`` run per workflow on the branch (default
     ``main``), younger than 24 h, never a workflow of ``never_red``; it counts when the workflow
     name matches ``relevant`` (a regex, default none), else when one of its red jobs is a required
@@ -18,6 +18,9 @@ Kinds and their config keys (``events.sources.<key>``):
     call per new red run): its number and story key (``Round.key_rx`` on its head branch, else its
     title) ride in the event for the ``epic_master`` target (``epic_owner.py``); an unreadable
     culprit leaves both out (the route then says ``epic unknown``).
+    With ``repair_branch_prefix`` a red run waits while a pull request from such a branch of the
+    repo itself, opened after the run, is open or merged, up to ``REPAIR_WAIT_S`` (30 min) after
+    its opening; a green run of the workflow in that time drops the finding.
     The RC suite's open issue by an author of ``rc.trusted_authors`` whose body carries the marker
     ``<!-- we-event {"kind":"main_red","sha":…,"run":…,"failing":[…],"epics":[…]} -->`` is a
     ``main_red`` too (``&lt;``, ``&gt;`` and ``&amp;`` in it unescaped), once per marker run id, read from the open-issue list of ``rc.repo`` (shared
@@ -41,24 +44,21 @@ Kinds and their config keys (``events.sources.<key>``):
     PR). The first round per repo records silently. Each event carries the PR's story key from its
     head branch, else its title (the title only matches, it never enters a field).
 ``run_queued_long`` (``queued``: ``{repo, limit_min, limits, recheck_max}``)
-    A run queued longer than ``limit_min`` (default 60) or ``limits[<workflow name>]``; a superseded
-    dispatch (below) is not one. The queued list also returns finished runs: each candidate past
+    A run queued longer than ``limit_min`` (default 60) or ``limits[<workflow name>]``. The queued list also returns finished runs: each candidate past
     its limit is read once by its id and counts only while that read says ``queued`` and none of
     its jobs has started (a run reads ``queued`` while one job waits for a runner and the others
     run); at most ``recheck_max`` (default 5) such reads a round, the rest wait for the next round.
     A pull request's run is ``pr_run_queued_long`` instead, with ``story`` from a head branch of
     the repo itself: to the epic's master as a digest unless a route of its own says else
     (``event_routes.py``). A fork's run shows its workflow id and branch ``?``, never its names.
-``dispatch_superseded`` (``dispatch``: ``{repo, workflow, stale_h}``)
-    A queued ``workflow_dispatch`` run of the workflow file when a newer dispatch of the same ref
-    is queued, or when it waited longer than ``stale_h`` (default 6) hours. Read from the same
-    queued list as ``run_queued_long`` (one call), so both need the same repo.
-``requested_by_rx`` (optional, on ``rc``, ``queued``, ``dispatch`` and ``rc_cut``)
+``requested_by_rx`` (optional, on ``rc``, ``queued`` and ``rc_cut``)
     A regex whose group 1 reads the requester from a run's ``display_title`` (a workflow whose
     ``run-name`` ends ``· <requested_by or event>``); one plain token becomes ``by`` and the line
     ends ``· by <token>``.
-``issue_new`` (``issues``: ``{repos, skip_authors}``)
-    A new open issue (never a pull request, never one of ``skip_authors``). The first round per
+``issue_new`` (``issues``: ``{repos, skip_authors, skip_labels}``)
+    A new open issue (never a pull request, never one of ``skip_authors``, never one with a label
+    of ``skip_labels``, never one of ``rc.repo`` that is a ``main_red`` marker's). The title of an
+    author of ``rc.trusted_authors`` rides along; any other issue is its number. The first round per
     repo records the open issues silently: only what comes after is news. An issue older than the
     14-day dedupe window is never news (its seen key aged out, the issue did not).
 ``rc_verdict_red`` / ``rc_verdict_green`` (``rc``: ``{repo, workflow, plan_job, status_contexts,
@@ -133,7 +133,7 @@ wait_min}``)
 
 An event carries only ids, numbers, names of workflows, checks, jobs and deployments, validated
 tags, and URLs built from ids (``event_routes.render`` builds the line from them). A PR or issue
-title, a body, a log line or a condition message never enters one.
+title (but an ``rc.trusted_authors`` issue's), a body, a log line or a condition message never enters one.
 """
 
 from __future__ import annotations
@@ -157,7 +157,6 @@ KINDS = (
     "main_red",
     "run_queued_long",
     "pr_run_queued_long",
-    "dispatch_superseded",
     "issue_new",
     "rc_verdict_red",
     "rc_verdict_green",
@@ -180,6 +179,8 @@ KINDS = (
     "crew_command",
 )
 COMMAND = "crew_command"
+# kinds an older config may still route: the route is ignored, never refused
+RETIRED_KINDS = ("dispatch_superseded",)
 PR_KINDS = ("pr_checks_red", "pr_conflict", "pr_review_verdict", "pr_green", "pr_merged")
 DAMAGE_KINDS = ("prod_gate_blocked",)  # damage by nature; a route may mark more
 RATE_BELOW = 1000
@@ -209,6 +210,7 @@ PROD_TAG = r"^v\d+\.\d+\.\d+$"
 WAITING = ("permission prompt", "sandbox request", "dialog open", "input needed")
 SESSIONS_INTERVAL_S = 60
 REPEAT_FIRST_S = 30 * 60
+REPAIR_WAIT_S = 30 * 60
 REPEAT_EVERY_S = 2 * 3600
 _SESSION_ID = re.compile(r"^[A-Za-z0-9-]{8,80}$")
 _SESSION_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
@@ -562,7 +564,7 @@ class Round:
             except Exception as exc:
                 self.errors.append(f"source sessions: {type(exc).__name__}")
         for key, step in steps if main else []:
-            if self.src.get(key) or (key == "queued" and self.src.get("dispatch")):
+            if self.src.get(key):
                 try:
                     step()
                 except Exception as exc:
@@ -628,6 +630,9 @@ class Round:
                         self.seen[key] = self.now
                         continue
                     why = "required: " + ", ".join(name_of(h) for h in hit)
+                prefix = entry.get("repair_branch_prefix")
+                if prefix and self.under_repair(repo, branch, prefix, run, key):
+                    continue
                 self.new(key)
                 self.emit(
                     "main_red",
@@ -642,6 +647,31 @@ class Round:
                     run_id=int(run["id"]),
                     **self.culprit(repo, run.get("head_sha")),
                 )
+
+    def under_repair(self, repo: str, branch: str, prefix: str, run: dict, key: str) -> bool:
+        """Whether a red run is held back for an automatic repair; a green run settles it."""
+        pulls = self.gh(f"repos/{repo}/pulls?state=all&sort=created&direction=desc&per_page=20")
+        red_at = str(run.get("created_at") or "")
+        ages = [
+            self.age_s(p.get("created_at"))
+            for p in (pulls if isinstance(pulls, list) else [])
+            if str((p.get("head") or {}).get("ref") or "").startswith(prefix)
+            and ((p.get("head") or {}).get("repo") or {}).get("full_name") == repo
+            and (p.get("state") == "open" or p.get("merged_at"))
+            and str(p.get("created_at") or "") >= red_at
+        ]
+        if not ages:
+            return False
+        # read also past the wait: a run that went green in between is no news any more
+        later = self.gh(
+            f"repos/{repo}/actions/workflows/{int(run.get('workflow_id') or 0)}/runs"
+            f"?branch={branch}&status=success&per_page=1"
+        )
+        green = ((later or {}).get("workflow_runs") or [{}])[0]
+        if str(green.get("created_at") or "") > red_at:
+            self.seen[key] = self.now
+            return True
+        return min(ages) < REPAIR_WAIT_S
 
     def by(self, source: str, run: dict) -> dict[str, str]:
         """``{by: <token>}`` from the run's title through ``sources.<source>.requested_by_rx``
@@ -698,24 +728,32 @@ class Round:
                 continue
             if "pull_request" in issue or (issue.get("user") or {}).get("login") not in trusted:
                 continue
-            # one marker per lane (rc, night) in the same issue: each lane rewrites only its own block
-            for found in _MARKER.finditer(str(issue.get("body") or "")):
-                self._red_marker(repo, issue, found)
+            for doc in self.main_red_docs(issue):
+                self._red_marker(repo, issue, doc)
 
-    def _red_marker(self, repo: str, issue: dict, found: re.Match) -> None:
-        """One ``main_red`` for one marker block of the issue, unless its run was seen."""
-        try:
+    @staticmethod
+    def main_red_docs(issue: dict) -> list[dict]:
+        """The ``main_red`` markers of an issue that name a run."""
+        docs = []
+        # one marker per lane (rc, night) in the same issue: each lane rewrites only its own block
+        for found in _MARKER.finditer(str(issue.get("body") or "")):
             # the writer escapes < and > in the issue body (an HTML comment ends at the first >)
             text = found.group(1)
             text = text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
-            doc = json.loads(text)
-        except ValueError:
-            doc = None
-        if not isinstance(doc, dict) or doc.get("kind") != "main_red":
-            return
-        run = doc.get("run")
-        if not isinstance(run, int) or isinstance(run, bool) or run <= 0:
-            return
+            try:
+                doc = json.loads(text)
+            except ValueError:
+                continue
+            if not isinstance(doc, dict) or doc.get("kind") != "main_red":
+                continue
+            run = doc.get("run")
+            if isinstance(run, int) and not isinstance(run, bool) and run > 0:
+                docs.append(doc)
+        return docs
+
+    def _red_marker(self, repo: str, issue: dict, doc: dict) -> None:
+        """One ``main_red`` for one marker block of the issue, unless its run was seen."""
+        run = doc["run"]
         key = f"marker:{repo}:{run}"
         if not self._say(key, False):
             return  # seen (and refreshed while the issue stays open)
@@ -740,6 +778,7 @@ class Round:
             epics=[e for e in epics if isinstance(e, str) and _KEY.match(e)][:5]
             if isinstance(epics, list)
             else [],
+            lane=token_of(doc.get("lane")),
             origin="marker",
         )
 
@@ -921,69 +960,32 @@ class Round:
 
     def queued(self) -> None:
         cfg = self.src.get("queued") or {}
-        dis = self.src.get("dispatch") or {}
-        repo = cfg.get("repo") or dis.get("repo")
+        repo = cfg["repo"]
         data = self.gh(f"repos/{repo}/actions/runs?status=queued&per_page=100")
         runs = (data or {}).get("workflow_runs", [])
-        wf = dis.get("workflow")
-        loops = [
-            r
-            for r in runs
-            if wf and (r.get("path") or "").endswith(wf) and r.get("event") == "workflow_dispatch"
-        ]
-        superseded = {
-            r["id"]
-            for r in loops
-            if any(
-                o.get("head_branch") == r.get("head_branch") and o["created_at"] > r["created_at"]
-                for o in loops
-            )
-        }
-        if cfg:
-            limits = cfg.get("limits") or {}
-            checks = int(cfg.get("recheck_max", 5))
-            # The repo's own runs spend the re-read budget first: a full queue of pull request runs
-            # (a digest) never delays a stuck push or schedule run (a line of its own).
-            for run in sorted(runs, key=lambda r: r.get("event") not in TRUSTED_EVENTS):
-                if run["id"] in superseded:
-                    continue  # reported as dispatch_superseded, not as a hang
-                mins = int(self.age_s(run.get("created_at")) // 60)
-                limit = limits.get(run.get("name"), cfg.get("limit_min", 60))
-                key = f"hang:{repo}:{run['id']}"
-                if mins <= limit or key in self.seen:
-                    continue
-                # The queued list carries runs that already finished: one read of the run itself
-                # decides, for at most ``recheck_max`` candidates a round (the rest wait a round).
-                if checks <= 0:
-                    continue
-                checks -= 1
-                still = self._still_queued(repo, run)
-                if still is None:
-                    continue  # unreadable: the next round reads again
-                if not still:
-                    self.seen[key] = self.now  # never a hang: not read again
-                    continue
-                if self.new(key):
-                    self._hang(repo, run, key, mins)
-        if dis:
-            stale = float(dis.get("stale_h", 6)) * HOUR
-            for run in loops:
-                newer = run["id"] in superseded
-                old = self.age_s(run.get("created_at")) > stale
-                key = f"stale:{repo}:{run['id']}"
-                if (newer or old) and self.new(key):
-                    self.emit(
-                        "dispatch_superseded",
-                        key,
-                        f"run:{run['id']}",
-                        run.get("created_at"),
-                        repo=repo,
-                        branch=token_of(run.get("head_branch")),
-                        why="newer" if newer else "stale",
-                        hours=int(float(dis.get("stale_h", 6))),
-                        run_id=int(run["id"]),
-                        **self.by("dispatch", run),
-                    )
+        limits = cfg.get("limits") or {}
+        checks = int(cfg.get("recheck_max", 5))
+        # The repo's own runs spend the re-read budget first: a full queue of pull request runs
+        # (a digest) never delays a stuck push or schedule run (a line of its own).
+        for run in sorted(runs, key=lambda r: r.get("event") not in TRUSTED_EVENTS):
+            mins = int(self.age_s(run.get("created_at")) // 60)
+            limit = limits.get(run.get("name"), cfg.get("limit_min", 60))
+            key = f"hang:{repo}:{run['id']}"
+            if mins <= limit or key in self.seen:
+                continue
+            # The queued list carries runs that already finished: one read of the run itself
+            # decides, for at most ``recheck_max`` candidates a round (the rest wait a round).
+            if checks <= 0:
+                continue
+            checks -= 1
+            still = self._still_queued(repo, run)
+            if still is None:
+                continue  # unreadable: the next round reads again
+            if not still:
+                self.seen[key] = self.now  # never a hang: not read again
+                continue
+            if self.new(key):
+                self._hang(repo, run, key, mins)
 
     def _hang(self, repo: str, run: dict, key: str, mins: int) -> None:
         """One queued run past its limit: ``run_queued_long`` for a run of the repo's own events,
@@ -1015,6 +1017,9 @@ class Round:
     def issues(self) -> None:
         cfg = self.src.get("issues") or {}
         skip = set(cfg.get("skip_authors") or [])
+        quiet = set(cfg.get("skip_labels") or [])
+        rc = self.src.get("rc") or {}
+        trusted = set(rc.get("trusted_authors") or [])
         for repo in cfg.get("repos") or []:
             data = self.open_items(repo)
             if data is None:
@@ -1027,7 +1032,10 @@ class Round:
                 if self.age_s(i.get("created_at")) > KEEP_S - HOUR:
                     self.seen[key] = self.now  # older than the dedupe window: never news again
                     continue
-                if self.new(key) and not first:
+                by_bot = (i.get("user") or {}).get("login") in trusted
+                marked = by_bot and repo == rc.get("repo") and self.main_red_docs(i)
+                labels = {x.get("name") for x in i.get("labels") or [] if isinstance(x, dict)}
+                if self.new(key) and not first and not marked and not labels & quiet:
                     self.emit(
                         "issue_new",
                         key,
@@ -1035,6 +1043,7 @@ class Round:
                         i.get("created_at"),
                         repo=repo,
                         number=int(i["number"]),
+                        **({"title": name_of(i.get("title"))} if by_bot else {}),
                     )
             self.seeded[repo] = True
 
