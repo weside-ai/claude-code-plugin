@@ -264,6 +264,7 @@ def test_an_unread_tree_passes_a_named_other_branch(repo, command):
         ("cd $WT && {p} $B", "main (a git push from main"),
         ("cd $WT && {p} feat/mine && git push", "main (a git push from main"),
         ("cd $WT && {p} v1.2.3", "main (a git push from main"),
+        ("cd $WT && {p} release-1", "main (a git push from main"),
         ("cd $WT && {p} --all", "main (git push --all)"),
         ("cd $WT && {p} main", "main (git push to main)"),
         ("cd $WT && {p} HEAD:refs/heads/main", "main (git push to main)"),

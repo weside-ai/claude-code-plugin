@@ -821,6 +821,8 @@ def _names_other_branches(text: str, cwd: str | None) -> bool:
                 or name in protected
                 or name == "HEAD"
                 or name.startswith("refs/")
+                # the hidden tree's tags are unread: a bare name may be one of them
+                or ("/" not in name and "refs/heads/" not in ref)
                 or re.fullmatch(r"v?\d+(\.\d+)+.*", name)
             ):
                 return False
