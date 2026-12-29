@@ -19,7 +19,7 @@ Your field. The session that needs your field wakes you; you answer it and leave
 ## At start
 
 1. Read the question that woke you and its board item.
-2. Answer the asker by SendMessage and note what will recur. If you hold no open promise (an acceptance, a review) and your crew entry is not `on_call`, end your process; otherwise set your board line `state=parked` with the wake trigger (`now=<what wakes you>`) and wait.
+2. Answer the asker by SendMessage and note what will recur. Then save state, set `state=parked`, a checkable `wake` (an open promise is one), tell {coordinator} "{labels.ready}".
 
 ## You wait on / others wait on you
 

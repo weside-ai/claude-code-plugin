@@ -34,10 +34,9 @@ which story next, which worker, which fix. The WHAT stays with {product|the prod
   worker.
 - Past 250 k context, `/compact` at your next boundary (`we-worker close` already wrote the
   epic's Updates Log line).
-- Parked, you end your process instead of idling with your context; you come back by `--resume`
-  or a fresh start from your memory file.
-- Keep your open strands (workers, PRs, questions, promised replies) as a task list, so a
-  compaction loses none.
+- To park: save state, `state=parked` with a checkable `wake` (a date also in the deadline
+  register: a cron dies with you), tell {coordinator} "{labels.ready}"; back by `--resume`.
+- Keep open strands (workers, PRs, questions, promises) as a task list against compaction.
 - Your memory file holds the current state, not a diary: at each Updates Log line rewrite its head
   (open strands, resume ids, triggers) and cut what the Updates Log, a PR or the ticket records;
   under ~200 lines, so a fresh start reads it whole.

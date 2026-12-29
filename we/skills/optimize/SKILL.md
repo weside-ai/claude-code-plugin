@@ -79,7 +79,7 @@ inbox as it is.
   (`source: sunset`) when its measured `after` shows no improvement over `before`, when its failure recurred
   after the apply date (an evidence line for its key), or when a gate now enforces the same thing.
 - **Not measured.** The script writes it on an overdue instruction-text row (store reference § Ledger row);
-  it is no improvement and no `remove` reason by itself.
+  it is no improvement and no `remove` reason by itself, and step 4 does not measure it again.
 - **Probe.** Whether sessions still need a loaded instruction shows a deletion probe, not a reading: per instruction,
   three fresh headless sessions on the crew's worker model do a small task its failure would show in, with only that
   text removed (check that nothing else is missing). All three fine → `remove` candidate; one fails → three runs with

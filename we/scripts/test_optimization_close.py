@@ -330,3 +330,6 @@ def test_an_overdue_text_row_is_not_measured_unless_it_must_stay(tmp_path):
     assert [x for x in out.splitlines() if x.startswith("not measured")] == ["not measured due"]
     assert "| 2 → not measured |" in ledger.read_text()
     assert ledger.read_text().count("2 → pending |") >= 4
+    (s / "inbox" / "2026-11-17-due.md").write_text(entry("due", "2026-11-17 retro pr-12: back"))
+    assert "reopened due" in run(tmp_path, s).stdout
+    assert "not measured |" not in ledger.read_text()

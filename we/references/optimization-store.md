@@ -127,7 +127,7 @@ The quoted line, why it no longer fits, and the proposed replacement text.
   applied row that adds or rewords text has one. An applied removal has `—` here and in `review_by`.
 - `before → after`: the metric's numbers; `after` is `pending` until step 4 of `/we:optimize`
   measures it. An applied instruction-text row past `review_by` still `pending` becomes `not measured`
-  (`optimization_close.py`; never a success); a new finding under its key opens it again. A row of a mandatory
+  (`optimization_close.py`; never a success); a new finding under its key sets it back to `pending`. A row of a mandatory
   class (money, tenant isolation or authorization, data or deletion, secrets, release) names it in `evidence` as
   `mandatory: <class>` and stays.
 - `review_by`: applied rows that add or reword text, the date plus `optimization.review_days`;

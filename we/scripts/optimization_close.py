@@ -46,8 +46,8 @@ or an unreadable `plugin.json` prints `upstream: not checked (<reason>)` and kee
 
 Then an `applied` row on instruction text (its `target` names a `.md` file) whose `review_by` has
 passed with a `pending` after gets `not measured` (never a success). A row stays as it is when its
-key is in the inbox (the failure came back) or its evidence names `mandatory: <class>`. Prints
-`not measured <key>` per row.
+key is in the inbox (the failure came back) or its evidence names `mandatory: <class>`. A later inbox entry under
+the key sets `not measured` back to `pending` (`reopened <key>`). Prints `not measured <key>` per row.
 
 Between the two, the settled rows older than `ARCHIVE_DAYS` move from `LEDGER.md` to `LEDGER-archive.md` (same
 table, newest on top), so a run reads only what is open: `rejected`, `removed` and `expired` rows by
@@ -416,6 +416,10 @@ def close_upstream(
     return out
 
 
+def _in_inbox(store: Path, key: str) -> bool:
+    return any((store / "inbox").glob(f"*-{key}.md"))
+
+
 def unmeasured(store: Path, today: datetime.date) -> list[str]:
     """Close the measurement of overdue instruction-text rows as `not measured`."""
     ledger = store / "LEDGER.md"
@@ -425,16 +429,22 @@ def unmeasured(store: Path, today: datetime.date) -> list[str]:
     out = []
     for i, line in enumerate(lines):
         cells = _cells(line)
-        if not cells or cells[3] != "applied" or "pending" not in cells[6]:
+        if not cells or cells[3] != "applied":
             continue
         key, due = cells[1].replace("\\|", "|"), _date(cells[7])
-        if due is None or due >= today or ".md" not in cells[2] or "mandatory:" in cells[4]:
-            continue
-        if any((store / "inbox").glob(f"*-{key}.md")):
-            continue
-        cells[6] = cells[6].replace("pending", "not measured")
+        if _in_inbox(store, key):
+            if "not measured" not in cells[6]:
+                continue
+            cells[6] = cells[6].replace("not measured", "pending")
+            out.append(f"reopened {key}")
+        else:
+            if "pending" not in cells[6] or due is None or due >= today:
+                continue
+            if ".md" not in cells[2] or "mandatory:" in cells[4]:
+                continue
+            cells[6] = cells[6].replace("pending", "not measured")
+            out.append(f"not measured {key}")
         lines[i] = "| " + " | ".join(cells) + " |\n"
-        out.append(f"not measured {key}")
     if out:
         ledger.write_text("".join(lines))
     return out
@@ -460,6 +470,8 @@ def archive(store: Path, today: datetime.date) -> list[str]:
         cells = _cells(line)
         day = _settled(cells) if cells else None
         old = day is not None and (today - day).days > ARCHIVE_DAYS
+        if old and "not measured" in cells[6]:
+            old = not _in_inbox(store, cells[1].replace("\\|", "|"))  # stays to be reopened
         (moved if old else keep).append(line)
     if not moved:
         return []
