@@ -709,6 +709,37 @@ def test_flow_repos_of_owner_name_slugs_passes_strict(tmp_path):
     assert json.loads(run(core, "show").stdout)["flow"]["repos"] == ["acme/infra", "Acme/Web.site"]
 
 
+@pytest.mark.parametrize(
+    ("repos", "message"),
+    [
+        (["not a slug", 3], "repos must be a list of strings"),
+        (["not a slug"], "repos[0] 'not a slug' must be an owner/name GitHub slug"),
+        (["acme/infra", "acme"], "repos[1] 'acme' must be an owner/name GitHub slug"),
+        ("acme/infra", "repos must be a list"),
+    ],
+)
+def test_top_level_repos_is_refused_on_every_load_unless_owner_name_slugs(
+    tmp_path, repos, message
+):
+    core, _ = workspace(tmp_path, with_(repos=repos))
+    path = core / ".weside" / "crew.json"
+    with pytest.raises(crew.CrewError) as exc:
+        crew.load(path)
+    assert str(exc.value) == f"{path}: {message}"
+    for args in (("validate",), ("validate", "--strict")):
+        out = run(core, *args)
+        assert out.returncode == 1 and message in out.stderr, (args, out.stderr)
+
+
+def test_top_level_repos_passes_strict_and_defaults_to_empty(tmp_path):
+    core, _ = workspace(tmp_path, with_(repos=["acme/infra", "acme/web.site"]))
+    out = run(core, "validate", "--strict")
+    assert out.returncode == 0 and out.stderr == "", out.stderr
+    assert json.loads(run(core, "show").stdout)["repos"] == ["acme/infra", "acme/web.site"]
+    bare, _ = workspace(tmp_path / "bare", CREW)
+    assert json.loads(run(bare, "show").stdout)["repos"] == []
+
+
 def test_the_flow_block_defaults_merges_and_is_typed(tmp_path):
     minimal = {"version": 2, "roles": CREW["roles"], "members": CREW["members"]}
     core, _ = workspace(tmp_path, minimal)
