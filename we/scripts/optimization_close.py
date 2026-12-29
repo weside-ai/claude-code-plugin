@@ -454,7 +454,8 @@ def _settled(cells: list[str]) -> datetime.date | None:
     """The day a ledger row was settled, or None for one that stays open."""
     if cells[3] in ("rejected", "removed", "expired"):
         return _date(cells[0])
-    if cells[3] == "applied" and cells[6] and "pending" not in cells[6]:
+    # a `not measured` row stays: a later finding under its key reopens it
+    if cells[3] == "applied" and cells[6] and not re.search("pending|not measured", cells[6]):
         return _date(cells[7]) or _date(cells[0])
     return None
 
@@ -470,8 +471,6 @@ def archive(store: Path, today: datetime.date) -> list[str]:
         cells = _cells(line)
         day = _settled(cells) if cells else None
         old = day is not None and (today - day).days > ARCHIVE_DAYS
-        if old and "not measured" in cells[6]:
-            old = not _in_inbox(store, cells[1].replace("\\|", "|"))  # stays to be reopened
         (moved if old else keep).append(line)
     if not moved:
         return []

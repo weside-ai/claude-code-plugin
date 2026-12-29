@@ -137,7 +137,7 @@ The quoted line, why it no longer fits, and the proposed replacement text.
 - `change`: the commit SHA or PR that carries it.
 - **Archive.** `optimization_close.py` moves a settled row to `LEDGER-archive.md` once it is 30 days old:
   `rejected`, `removed`, `expired`, and an `applied` one whose `after` is measured, counted from its
-  `review_by`. An `upstream` row, a pending `after` and a row before its `review_by` stay.
+  `review_by`. An `upstream` row, a pending or `not measured` `after` and a row before its `review_by` stay.
 - A ledger without the `metric` and `review_by` columns keeps its rows; `/we:optimize` fills
   `review_by` for applied rows and writes `—` where a column does not apply.
 

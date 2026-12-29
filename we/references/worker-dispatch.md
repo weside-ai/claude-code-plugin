@@ -426,6 +426,8 @@ by hand in a covered file, a new caller of a covered function. Who asks names th
 The verdict goes on the PR or the board item, never into a ticket the worker files. A security card verdict is a PR
 comment for the human and the security owner: the marker `<!-- security-card-review -->`, the heading
 ``## Security card review — #<N> @ `<head sha>` `` and `**Overall: PASS**` or `BLOCKING`. It is no merge condition.
+In a public repo the comment carries only the marker, the heading and `Overall:`; the findings go straight to the
+building session.
 The worker writes it to the file its brief names under `## Ausgabe`/`## Output` (marker, heading, `Overall:` last)
 and sends the path to its starter: `worker_rights_gate.py` denies it a comment on another branch's PR. **The starter
 posts the verdict**, unchanged (`gh pr comment <N> --body-file <file>`), after checking the marker, the file's mtime

@@ -333,3 +333,14 @@ def test_an_overdue_text_row_is_not_measured_unless_it_must_stay(tmp_path):
     (s / "inbox" / "2026-11-17-due.md").write_text(entry("due", "2026-11-17 retro pr-12: back"))
     assert "reopened due" in run(tmp_path, s).stdout
     assert "not measured |" not in ledger.read_text()
+
+
+def test_a_not_measured_row_is_never_archived(tmp_path):
+    s = store(tmp_path)
+    ledger = s / "LEDGER.md"
+    ledger.write_text(
+        ledger.read_text()
+        + "| 2026-01-01 | old | AGENTS.md | applied | e | recurrence | 2 → not measured | 2026-02-01 | c |\n"
+    )
+    run(tmp_path, s)
+    assert "| old |" in ledger.read_text()
