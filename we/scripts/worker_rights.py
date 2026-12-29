@@ -751,7 +751,7 @@ def normalised(text: str) -> str:
 # what moves a push's repo or remote past what its words show
 _HIDDEN_PLACE = re.compile(
     r"GIT_\w+=|--git-dir|--work-tree|--chdir|--config-env|\benv\s+-C\b|\bcd\s*(?:[;&|\n]|$)"
-    r"|\b(?:eval|source|popd|xargs|insteadof)\b|-c\s*['\"]?(?:remote|url)\.",
+    r"|\b(?:eval|source|popd|xargs|parallel|insteadof)\b|-c\s*['\"]?(?:remote|url)\.",
     re.IGNORECASE,
 )
 _PLACE_WORD = re.compile(r"(?:\b(?:cd|pushd)|\s-C)\s+(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|()'\"]+)")
@@ -806,7 +806,8 @@ def _spelled_deletions(text: str, cwd: str | None) -> list[tuple[list[str], list
 def _names_other_branches(text: str, cwd: str | None) -> bool:
     """Every push of `text` names its remote and each branch it sends, none a default one or a
     tag: it lands on no default branch, whatever tree it runs in."""
-    pushes = _every_push(text)
+    # a command that hands the push more words, or another repo, hides what it sends
+    pushes = [] if _HIDDEN_PLACE.search(text) else _every_push(text)
     protected = protected_branches(cwd) | set(MAIN_NAMES)
     for argv in pushes:
         args = _git_globals(argv)[0][1:]
