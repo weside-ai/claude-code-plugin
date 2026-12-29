@@ -11,7 +11,8 @@ as a fallback either. A cswap that refuses the flag (exit 2 naming it) gives `ac
 (cswap without --store-only)`, a missing one `accounts: not read (no cswap)`.
 
 Each account passes `allow` and carries only `ALLOWED`: `name` (the alias, else `account <n>` from cswap's slot
-number; never the email, which the web view redacts to one indistinguishable marker),
+number; never the email, which the web view redacts to one indistinguishable marker), `number` (that
+slot, null without one: the crew document's only name for an account),
 `active`, `in_rotation` (not `disabled`), `five_hour` and `seven_day` (`{pct, resets_at}`),
 `threshold`, `status` (cswap's `usageStatus`), `measured_at` and `age_s` (the store entry's
 `storeFetchedAt`/`storeAgeSeconds`, null without one). Every other key (tokens, organisation,
@@ -40,6 +41,7 @@ ACCOUNTS_STALE = timedelta(minutes=30)
 ARGV = ("list", "--json", "--store-only")
 ALLOWED = (
     "name",
+    "number",
     "active",
     "in_rotation",
     "five_hour",
@@ -69,9 +71,11 @@ def allow(raw: dict) -> dict:
     age = int(age) if isinstance(age, (int, float)) else None
     threshold = raw.get("threshold")
     number = raw.get("number")
-    slot = number if isinstance(number, int) and not isinstance(number, bool) else "?"
+    number = number if isinstance(number, int) and not isinstance(number, bool) else None
+    slot = "?" if number is None else number
     return {
         "name": alias if isinstance(alias, str) and alias else f"account {slot}",
+        "number": number,
         "active": raw.get("active") is True,
         "in_rotation": raw.get("disabled") is not True,
         "five_hour": window(raw.get("usage") or {}, "fiveHour"),

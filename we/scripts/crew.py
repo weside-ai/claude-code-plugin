@@ -92,8 +92,8 @@ of these, ``board_humans.py``; ``select_unlabel``: labels ``board.py select`` re
 in its carry, e.g. the owner's release label once the story is Selected; ``answer_to``: ``asker``
 (null: the default) or ``coordinator``, who receives a board answer, over the repo's own value;
 ``limits_command``: a command line (split like a shell's, no shell runs it; a relative first word
-counts from the crew's repo) that prints the capacity readings the /board header shows
-(``hooks/board/limits.py``), null = the header shows none; ``work_item_url``: null or the ``https`` address
+counts from the crew's repo) that prints the capacity readings the /board header and the crew
+document show (``hooks/board/limits.py``), null = neither has any; ``work_item_url``: null or the ``https`` address
 of a ticket with ``{key}`` in it once, and ``change_word``: null or the crew's word for a change request,
 1 to ``CHANGE_WORD_CHARS`` letters; both go out with the crew document), ``sla``, ``limits``, ``naming``, ``launch`` (``worker``: the command template that
 starts a process worker, the one owner of it in a repo with a crew (``worker_launch.backend``);
@@ -344,7 +344,7 @@ DEFAULTS: dict[str, Any] = {
         "shared_accounts": [],
         "select_unlabel": [],
         "answer_to": None,  # ``asker`` (the default when null) or ``coordinator`` (board.py ask)
-        "limits_command": None,  # the /board header's capacity readings (hooks/board/limits.py)
+        "limits_command": None,  # the capacity readings of /board and the crew document (hooks/board/limits.py)
         "work_item_url": None,  # https, `{key}` once; opened on the reader's device
         "change_word": None,
     },
