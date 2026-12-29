@@ -661,11 +661,22 @@ def test_epic_master_is_a_target_of_every_crew():
             event_routes.validate({"sources": bad}, CREW)
 
 
+def test_a_retired_kind_in_an_older_config_is_ignored():
+    block = event_routes.validate(
+        {
+            "routes": {"dispatch_superseded": {"to": ["machinery"], "mode": "digest"}},
+            "sources": {"dispatch": {"repo": "a/b", "workflow": "x.yml", "stale_h": 6}},
+        },
+        CREW,
+    )
+    assert block["routes"] == {}
+
+
 def test_dispatch_by(tmp_path):
     """The run's title names its requester: the line ends `· by <token>`; a token that is no
     plain word, or no regex, adds nothing."""
     rx = r"· ([^ ]+)$"
-    srcs = {"rc": {"requested_by_rx": rx}, "dispatch": {"requested_by_rx": rx}}
+    srcs = {"rc": {"requested_by_rx": rx}}
     rnd = es.Round(srcs, {}, NOW, root=str(tmp_path), env={"PATH": os.environ["PATH"]})
     assert rnd.by("rc", {"display_title": "Main loop · Smoketest"}) == {"by": "Smoketest"}
     assert rnd.by("rc", {"display_title": "Main loop · schedule"}) == {"by": "schedule"}
@@ -677,11 +688,6 @@ def test_dispatch_by(tmp_path):
         "fields": {"repo": "acme/app", "tag": "v1.2.3-rc.1", "run_id": 5, "by": "Smoketest"},
     }
     assert event_routes.render(green) == f"RC v1.2.3-rc.1 green · run {run} · by Smoketest"
-    sup = {
-        "kind": "dispatch_superseded",
-        "fields": {"repo": "acme/app", "branch": "main", "why": "newer", "run_id": 5, "by": "a b"},
-    }
-    assert event_routes.render(sup) == f"dispatch superseded (main, newer one queued) · run {run}"
     queued = {
         "kind": "run_queued_long",
         "fields": {

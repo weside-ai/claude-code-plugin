@@ -236,21 +236,13 @@ PARITY_RULES = [
         True,
         {"mins": 181},
     ),
-    ("a superseded dispatch is no hang", "run_queued_long", "run:311", False, None),
+    ("an older dispatch under its limit is no hang", "run_queued_long", "run:311", False, None),
     (
-        "superseded dispatch: a newer one of the same ref",
-        "dispatch_superseded",
-        "run:311",
-        True,
-        {"why": "newer"},
-    ),
-    ("superseded dispatch: the newest is not", "dispatch_superseded", "run:312", False, None),
-    (
-        "superseded dispatch: queued over 6 h with no newer one",
-        "dispatch_superseded",
+        "a dispatch queued for hours is a hang, however many wait",
+        "run_queued_long",
         "run:313",
         True,
-        {"why": "stale"},
+        {"mins": 420},
     ),
     ("a new issue", "issue_new", "issue:acme/app#50", True, {"number": 50}),
     ("renovate's issues are skipped", "issue_new", "issue:acme/app#54", False, None),
@@ -285,9 +277,11 @@ def test_parity_with_home_watch(parity, rule, kind, obj, present, check):
 def test_parity_with_home_watch_same_findings(parity):
     """Every finding of the recorded watcher round is one event, and nothing else is."""
     data, events = parity
-    assert collections.Counter((e.kind, e.object) for e in events) == home_findings(
-        data["home_round"]["lines"]
-    )
+    want = home_findings(data["home_round"]["lines"])
+    # the watcher's "superseded dispatch" is gone: only a run past its queue limit is reported
+    del want[("dispatch_superseded", "run:311")]
+    del want[("dispatch_superseded", "run:313")]
+    assert collections.Counter((e.kind, e.object) for e in events) == want
 
 
 def test_parity_disk_line_comes_from_the_local_check(tmp_path):
@@ -1526,3 +1520,171 @@ def test_a_pr_new_this_round_gets_no_green_before_its_required_flags_are_read(tm
     first = _pulls_round(tmp_path, answer, state, T0)
     assert "pr_green" not in [e.kind for e in first]
     assert [e.kind for e in _pulls_round(tmp_path, answer, state, T0 + 300)] == ["pr_green"]
+
+
+# --- messages without news -------------------------------------------------------------------
+
+
+def test_queued_dispatches_of_one_ref_are_each_a_hang_and_nothing_else(tmp_path):
+    """Two waiting dispatches of one ref may be different suites or commits: an older config's
+    ``dispatch`` source reports nothing of its own and hides no hang."""
+    run = {
+        "event": "workflow_dispatch",
+        "head_branch": "main",
+        "name": "CI",
+        "path": ".github/workflows/loop.yml",
+    }
+    runs = [
+        run | {"id": 1, "created_at": es.iso(T0 - 4000)},
+        run | {"id": 2, "created_at": es.iso(T0 - 3900)},
+    ]
+    gh = {"repos/acme/app/actions/runs?status=queued&per_page=100": {"workflow_runs": runs}}
+    for r in runs:
+        one = f"repos/acme/app/actions/runs/{r['id']}"
+        gh[one] = {"status": "queued"}
+        gh[f"{one}/jobs?filter=latest&per_page=100"] = {"total_count": 1, "jobs": []}
+    srcs = {
+        "queued": {"repo": "acme/app"},
+        "dispatch": {"repo": "acme/app", "workflow": "loop.yml"},
+    }
+    events = run_round(tmp_path, {"now": T0, "tags": "", "gh": gh}, {}, srcs=srcs)
+    assert [(e.kind, e.object) for e in events] == [
+        ("run_queued_long", "run:1"),
+        ("run_queued_long", "run:2"),
+    ]
+
+
+def test_issue_new_is_quiet_where_another_source_speaks(tmp_path):
+    marker = '<!-- we-event {"kind":"main_red","lane":"rc","run":9001} -->'
+    bot, other = {"login": "acme-bot[bot]"}, {"login": "someone"}
+
+    def issue(n: int, user: dict, **more) -> dict:
+        return {"number": n, "user": user, "created_at": es.iso(T0 - 60), "title": f"t{n}", **more}
+
+    listed = [
+        issue(1, bot, body=marker),
+        issue(2, bot, labels=[{"name": "staging-acceptance"}]),
+        issue(3, bot, title="nightly <b>broke</b>"),
+        issue(4, other, body=marker),
+    ]
+    gh = {"repos/acme/app/issues?state=open&sort=created&direction=desc&per_page=30": listed}
+    srcs = {
+        "issues": {"repos": ["acme/app"], "skip_labels": ["staging-acceptance"]},
+        "rc": {"repo": "acme/app", "trusted_authors": ["acme-bot[bot]"]},
+    }
+    rnd = es.Round(
+        srcs,
+        {"seeded": {"acme/app": True}},
+        T0,
+        root=str(tmp_path),
+        env=fake_env(tmp_path, {"now": T0, "tags": "", "gh": gh}),
+    )
+    rnd.issues()
+    assert lines_of(rnd.events, T0) == [
+        "new issue acme/app#3 · nightly bbroke/b · https://github.com/acme/app/issues/3",
+        # another author's marker raises no main_red, so its issue stays news, by number only
+        "new issue acme/app#4 · https://github.com/acme/app/issues/4",
+    ]
+
+
+@pytest.mark.parametrize(
+    "lane, suite", [("rc", " · RC suite"), ("night", " · night suite"), (None, "")]
+)
+def test_the_marker_line_names_its_suite(tmp_path, lane, suite):
+    doc = {"kind": "main_red", "run": 9001, "sha": "abc1234", "failing": []}
+    if lane:
+        doc["lane"] = lane
+    rnd = es.Round({}, {}, T0, root=str(tmp_path), env={})
+    issue = {"user": {"login": "b"}, "body": f"<!-- we-event {json.dumps(doc)} -->"}
+    for found in rnd.main_red_docs(issue):
+        rnd._red_marker("acme/app", issue, found)
+    assert lines_of(rnd.events, T0) == [
+        f"main red acme/app{suite} · abc1234 · failing: ids unreadable · "
+        "run https://github.com/acme/app/actions/runs/9001"
+    ]
+
+
+RED_AT = T0 - 600
+REPAIR = "chore/repair-"
+
+
+def repair_round(
+    tmp: Path, state: dict, now: float, pr: dict | None, green: float | None = None, **run
+):
+    red = {"id": 5, "workflow_id": 77, "name": "CI", "event": "push", "head_sha": "a" * 40}
+    red["created_at"] = es.iso(RED_AT)
+    red.update(run)
+    later = [] if green is None else [{"created_at": es.iso(green)}]
+    gh = {
+        "repos/acme/app/actions/runs?branch=main&status=failure&per_page=5": {
+            "workflow_runs": [red]
+        },
+        "repos/acme/app/pulls?state=all&sort=created&direction=desc&per_page=20": [pr]
+        if pr
+        else [],
+        "repos/acme/app/actions/workflows/77/runs?branch=main&status=success&per_page=1": {
+            "workflow_runs": later
+        },
+        f"repos/acme/app/commits/{'a' * 40}/pulls": [],
+    }
+    entry = {"repo": "acme/app", "relevant": "CI", "repair_branch_prefix": REPAIR}
+    events = run_round(
+        tmp, {"now": now, "tags": "", "gh": gh}, state, srcs={"red": [entry]}, now=now
+    )
+    return [e.object for e in events if e.kind == "main_red"]
+
+
+def repair_pr(**more) -> dict:
+    head = {"ref": REPAIR + "abc", "repo": {"full_name": "acme/app"}}
+    return {"head": head, "state": "open", "created_at": es.iso(RED_AT + 60), **more}
+
+
+def test_a_red_run_waits_for_its_automatic_repair(tmp_path):
+    def fresh() -> dict:
+        return {"seeded": {"red:acme/app@main": True}}
+
+    state = fresh()
+    assert repair_round(tmp_path, state, T0, repair_pr()) == []
+    merged = repair_pr(state="closed", merged_at=es.iso(T0))
+    assert repair_round(tmp_path, state, T0 + 300, merged) == []  # its run is still to come
+    assert repair_round(tmp_path, state, T0 + 600, merged, green=RED_AT + 300) == []
+    assert repair_round(tmp_path, state, T0 + 9000, merged) == []  # settled for good
+    # still open 30 min after it was opened: the message comes
+    state = fresh()
+    assert repair_round(tmp_path, state, T0, repair_pr()) == []
+    assert repair_round(tmp_path, state, RED_AT + 60 + 1800, repair_pr()) == ["run:5"]
+
+
+@pytest.mark.parametrize(
+    "pr",
+    [
+        None,
+        repair_pr(state="closed"),  # closed unmerged
+        repair_pr(state="closed", merged_at=es.iso(RED_AT - 60)),  # merged before the run
+        repair_pr(head={"ref": REPAIR + "x", "repo": {"full_name": "fork/app"}}),
+    ],
+)
+def test_a_red_run_without_a_repair_is_news_at_once(tmp_path, pr):
+    state = {"seeded": {"red:acme/app@main": True}}
+    # a later green run settles nothing without a repair: the rule is the repair's alone
+    assert repair_round(tmp_path, state, T0, pr, green=RED_AT + 300) == ["run:5"]
+
+
+def test_a_second_red_run_during_an_open_repair_waits_too(tmp_path):
+    """The repair pull request is older than the second red run; it still covers it."""
+    at = es.epoch
+    opened = "2026-12-29T15:47:32Z"
+    second = {"id": 6, "created_at": "2026-12-29T16:02:00Z", "updated_at": "2026-12-29T16:02:00Z"}
+    state = {"seeded": {"red:acme/app@main": True}}
+    pr = repair_pr(created_at=opened)
+    assert repair_round(tmp_path, state, at("2026-12-29T16:05:00Z"), pr, **second) == []
+    merged = repair_pr(created_at=opened, state="closed", merged_at="2026-12-29T16:07:03Z")
+    assert repair_round(tmp_path, state, at("2026-12-29T16:10:00Z"), merged, **second) == []
+    assert repair_round(tmp_path, state, at("2026-12-29T16:17:32Z"), merged, **second) == ["run:6"]
+
+
+def test_a_red_run_just_finished_waits_a_round_for_its_repair(tmp_path):
+    state = {"seeded": {"red:acme/app@main": True}}
+    done = {"updated_at": es.iso(T0 - 3)}
+    assert repair_round(tmp_path, state, T0, None, **done) == []
+    assert repair_round(tmp_path, state, T0 + 300, None, **done) == ["run:5"]

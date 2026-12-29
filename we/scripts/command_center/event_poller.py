@@ -116,6 +116,7 @@ import plugin_install  # noqa: E402
 from event_sources import (  # noqa: E402
     _SESSION_ID,
     COMMAND,
+    KEEP_S,
     Round,
     epoch,
     event_id,
@@ -329,6 +330,25 @@ def route(
             ]
         escalate = True
     return to, missing, escalate
+
+
+def once_per_run(
+    told: dict, row: dict, to: list[dict], missing: list[str], now: float
+) -> tuple[list[dict], list[str]]:
+    """One message per run and receiver: ``main_red`` and ``rc_verdict_red`` name the same red
+    run, so whoever got the first does not get the other, in this round or a later one."""
+    f = row.get("fields") or {}
+    if row["kind"] not in ("main_red", "rc_verdict_red") or "run_id" not in f:
+        return to, missing
+    for key in [k for k, v in told.items() if now - v["at"] > KEEP_S]:
+        del told[key]
+    entry = told.setdefault(f"{f.get('repo')}:{f['run_id']}", {"at": now, "who": {}})
+    who = entry["who"]
+    to = [a for a in to if who.get(a["session"], row["kind"]) == row["kind"]]
+    missing = [t for t in missing if who.get(f"role:{t}", row["kind"]) == row["kind"]]
+    for name in [a["session"] for a in to] + [f"role:{t}" for t in missing]:
+        who[name] = row["kind"]
+    return to, missing
 
 
 def repeat_receivers(row: dict, block: dict, crew: dict, live: list[dict]) -> list[dict]:
@@ -640,6 +660,7 @@ class Poller:
             to, missing, escalate = route(
                 row, block, self.crew, live, resolver.owners if resolver else None
             )
+            to, missing = once_per_run(state.setdefault("told", {}), row, to, missing, now)
             row["to"] = to
             repeat = routes_mod.is_repeat(row)
             if routes_mod.push(block, ev.kind) and not repeat:
