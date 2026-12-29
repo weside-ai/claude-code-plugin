@@ -115,7 +115,7 @@ def _main_and_accounts(slow: dict, red: list, gaps: list, sources: dict, until) 
     if main is not None:
         sources["main"] = {
             "fetched_at": main.get("fetched_at"),
-            "gap": None if main["state"] in ("green", "red") else main["line"],
+            "gap": None if main["state"] in ("green", "red", "awaiting") else main["line"],
         }
         if main["state"] == "red":
             red = [_row("main", "main", main["line"], "main", until), *red]

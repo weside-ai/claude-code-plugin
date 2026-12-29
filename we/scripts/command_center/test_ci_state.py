@@ -179,3 +179,31 @@ def test_main_state_cuts_an_annotation(tmp_path, first, line):
     script.write_text(f"#!/bin/sh\necho '{first}'\nexit 1\n")
     script.chmod(0o755)
     assert ci_state.main_state(str(script), UNTIL, tmp_path / "c")["line"] == line
+
+
+@pytest.mark.parametrize(
+    ("printed", "code", "state", "line"),
+    [
+        ({"state": "success", "line": "tests green on abc"}, 0, "green", "tests green on abc"),
+        ({"state": "failure", "line": "tests red on abc"}, 1, "red", "main: tests red on abc"),
+        ({"state": "failure"}, 1, "red", "main: tests red"),
+        ({"state": "pending", "line": "no verdict"}, 1, "awaiting", "main: no test result yet"),
+        ({"state": "error", "line": "infra"}, 1, "awaiting", "main: no test result yet"),
+        ({"state": None, "line": "no verdict"}, 1, "awaiting", "main: no test result yet"),
+        ({"state": "frozen"}, 1, "unknown", "main state: unknown (no known state)"),
+        ({"state": ["x"]}, 0, "unknown", "main state: unknown (no known state)"),
+        ("", 2, "unknown", "main state: unknown (exit 2)"),
+        # another crew's command keeps the rule by exit code
+        ("red: run 1", 2, "red", "main: red: run 1"),
+        ("", 1, "red", "main: exit 1"),
+        ({"ok": True}, 0, "green", '{"ok": true}'),
+    ],
+)
+def test_a_verdict_as_json_goes_by_its_state(tmp_path, printed, code, state, line):
+    """No result yet, and a check that could not read its source, once arrived as red."""
+    said = json.dumps(printed) if isinstance(printed, dict) else printed
+    script = tmp_path / "verdict"
+    script.write_text(f"#!/bin/sh\nprintf '%s' '{said}'\nexit {code}\n")
+    script.chmod(0o755)
+    got = ci_state.main_state(str(script), UNTIL, tmp_path / "c")
+    assert (got["state"], got["line"]) == (state, line)

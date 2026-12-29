@@ -303,6 +303,17 @@ def test_waits_stories_tickets(tmp_path):
     assert "ABC-15" not in {r["item"] for r in doc["rows"]}
 
 
+def test_a_parked_line_makes_no_wait_and_its_question_stays(tmp_path):
+    board = make_board(tmp_path, owner_queue=[question("Q1", 30, session="alpha-7")])
+    doc = json.loads(board.read_text())
+    for line in doc["sessions"]:
+        if line["name"] == "alpha-7":
+            line.update(state="parked", waiting_on="human")
+    board.write_text(json.dumps(doc))
+    rows = {(r["kind"], r["item"]) for r in build(board)["rows"]}
+    assert rows == {("wait", "beta-3"), ("question", "Q1")}
+
+
 # --- AC 11 -----------------------------------------------------------------------------------
 
 

@@ -9,6 +9,9 @@ The plugin's shared state (``we-state``, ``we-timing``, ``we/news``, ``we/identi
 stays under ``~/.claude`` on purpose: a pinned master and the unpinned sessions of the same crew
 read one board, one news cursor, one identity cache. Those paths do not come from here.
 
+``swap_profiles()`` lists the config folders claude-swap made for sessions with a profile of their own:
+``claude agents`` lists a session under its own config folder only.
+
 ``plugin_option(key)`` reads a ``userConfig`` option of the we plugin: ``CLAUDE_PLUGIN_OPTION_<KEY>``
 first (Claude Code sets it for the plugin's hooks), else ``pluginConfigs["we@weside-ai"].options``
 in ``config_dir()/settings.json``. Either way a string ``false``/``0``/``no``/``off``/empty reads as
@@ -35,6 +38,20 @@ def config_dir(env: Mapping[str, str] | None = None) -> Path:
         return Path(value).expanduser()
     home = env.get("HOME")
     return (Path(home) if home else Path.home()) / ".claude"
+
+
+def swap_sessions(env: Mapping[str, str] | None = None) -> Path:
+    """The folder claude-swap keeps its profiles in, one config folder each."""
+    home = (os.environ if env is None else env).get("HOME")
+    return (Path(home) if home else Path.home()) / ".local/share/claude-swap/sessions"
+
+
+def swap_profiles(env: Mapping[str, str] | None = None) -> list[Path]:
+    """Every profile's config folder, sorted; none without claude-swap."""
+    try:
+        return sorted(p for p in swap_sessions(env).iterdir() if p.is_dir())
+    except OSError:
+        return []
 
 
 def settings(env: Mapping[str, str] | None = None) -> dict[str, Any]:

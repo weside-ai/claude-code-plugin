@@ -293,6 +293,15 @@ def tree_digest(folder: Path) -> dict:
     }
 
 
+def test_no_test_result_yet_is_a_gap_and_not_red(world, monkeypatch):
+    main = {"state": "awaiting", "line": "main: no test result yet", "fetched_at": at(1)}
+    monkeypatch.setattr(ci_state, "main_state", lambda *_a, **_k: main)
+    doc = zbuild(world)
+    assert "main: no test result yet" in doc["gaps"]
+    assert "main" not in {r["item"] for r in doc["sections"]["red"]}
+    assert doc["sources"]["main"] == {"fetched_at": at(1), "gap": None}
+
+
 def test_schema_snapshots_read_only(world, tmp_path):
     before = tree_digest(world["state"])
     doc = zbuild(world)

@@ -1106,6 +1106,7 @@ never sees half of one.
 | `<circle id>.entries/<entry id>.json` | the carrier | one entry from weside as it came, with `document_id` and the board's `moved_at` as the carrier knew them; `target` and `text` are there also when null |
 | `<circle id>.entries/<entry id>.result.json` | the collector (`crew_answers.py`) | `result`, `at`, `detail`; the carrier sends it and deletes both files once weside confirmed it |
 | `<circle id>.entries/stopped/` | the carrier | entries a move of the board ended; nobody applies them |
+| `profiles.last` | the collector | the sessions each claude-swap profile listed last; it stays on the machine |
 | `load.json`, `load.lock` | `hooks/board/limits.py`, for the collector or an open `/board` | the last measurement of the load (§ Limits), and the lock of the one that measures |
 | `collector.lock` | the collector | held (`flock`) while it runs, one per machine |
 
@@ -1121,7 +1122,9 @@ never sees half of one.
   carrier counts itself. It starts again at 1 when the document was lost.
 - `sources`: name → `collected_at` (when it was last read, null: never), `every_s`, `read`, `gap`
   (`failed`, `stale`, `missing` or null). The items of a source with `read: false` stand there as last
-  read. A source with `read: true` and no items has none any more.
+  read. Two gaps stand beside `read: true`: `warming_up` on a part of the load (below) and
+  `awaiting_verdict` on `main`, whose tests have no result yet; there is no red row then, and it is not
+  green either. A source with `read: true` and no items has none any more.
 - `items`: `kind`, `key`, `source`, `written_at` (when the value last changed), `facts`, `text`. The
   kinds are `session`, `member_state`, `work_item`, `change_request`, `open_end`, `question`, `brief`; their
   fields are `FACTS` and `TEXT` in `crew_document.py`, every one there, null where not known.
@@ -1138,6 +1141,8 @@ never sees half of one.
 - `members`: `key` and `name` of each member of the crew file; missing when that file could not be
   read, which is not the same as empty.
 - `settings`: `work_item_url` and `change_word` from the crew's `board` block.
+- A session under a claude-swap profile stands there like every other, once. While its profile cannot be
+  read it stays as last read. A parked session waits for nobody but through an open question of its own.
 - `without_circle`: how many live sessions of the machine name no circle. They stand nowhere else.
 - `load`: how full the machine and the accounts are, as last measured; the fields below. It stands in the
   document of the circle the crew's own repo names and is null in every other one, and null without a
@@ -1151,7 +1156,7 @@ never sees half of one.
 
 The load's age and gap stand at two sources, `load_machine` (`every_s` 120) and `load_accounts` (`every_s`
 600, `collected_at` = the oldest reading of an enabled account). Their `gap` is a `code` of § Limits. A
-part whose source has `read: false` is null; `warming_up` is the one gap with `read: true`, and only the
+part whose source has `read: false` is null; `warming_up` is the one gap of the load with `read: true`, and only the
 ratio is null then. `accounts` needs claude-swap: where its accounts cannot be read, `load_accounts` is
 `failed` and `accounts` and `value` are null, also with a `quota.ratio` printed, because the source's age is
 that of the accounts; the `/board` header still shows the quota. An account held out of use whose reading is over an hour old has no `windows`. A
