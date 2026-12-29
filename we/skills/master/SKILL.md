@@ -108,8 +108,8 @@ The default for small work (L0 §Units): a fix or change you expect off every ri
 
 ## Refine lane
 
-A refiner is a `we:dev-high` worker `<KEY>-refiner` that you start in a worktree of its own (`we-worker`
-from the main checkout creates it under `workers.tree: own`, else `git worktree add --detach <path>
+A refiner is a `we:dev-high` worker `<KEY>-refiner` that you start in a worktree of its own (`we-worker
+--model opus --why "plan"` from the main checkout creates it under `workers.tree: own`, else `git worktree add --detach <path>
 origin/<default>` and `--tree <path>`; the brief's `Tree:` names it) (L0 §Lifecycle: the epic's
 master starts it; the owner judges, never starts), whose brief (the four headings of `references/worker-dispatch.md`
 § Name and brief) begins under its goal: "Use the Skill tool with skill `we:plan-story` and args `<KEY>`; carry to Selected" (a bare `/we:plan-story` in a subagent prompt is not proven to run the skill, probe 27.09.2026). When the epic's frontmatter says `select: owner`, it reads "carry to Ready (gate and panel green); the owner selects": the refiner's report goes through you to the owner as the select question, and `blocked` is then not an expected end. Refiners may run in parallel (up to three); each writes its plan and, for `receipt` ACs, the staging-check file the plan's `**Staging checks:**` line names. The

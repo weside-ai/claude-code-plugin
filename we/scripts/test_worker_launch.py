@@ -41,7 +41,7 @@ if "--bg" in args:
 sys.exit(9)
 """
 
-TEMPLATE = "claude --bg -n {name} --agent {agent} {brief}"
+TEMPLATE = "claude --bg -n {name} {model} --agent {agent} {brief}"
 BRIEF_TEXT = "## Goal\n\nThe hook denies the never-list.\n\n## Output\n\nOne commit, the report.\n"
 
 
@@ -164,6 +164,8 @@ def test_invalid_template_refuses_and_launches_nothing(env, template, message):
         "KEY-1-w1",
         "--brief-file",
         str(env["brief"]),
+        "--model",
+        "sonnet",
     )
     assert out.returncode == 2 and message in out.stderr
     assert not any("--bg" in c["argv"] for c in _calls(env))
@@ -181,6 +183,8 @@ def test_launch_writes_brief_and_marker_and_runs_in_the_worktree(env):
         "we:dev-medium",
         "--brief-file",
         str(env["brief"]),
+        "--model",
+        "sonnet",
     )
     assert out.returncode == 0, out.stderr
     gd = wl.git_dir(env["wt"])
@@ -197,6 +201,7 @@ def test_launch_writes_brief_and_marker_and_runs_in_the_worktree(env):
         "--bg",
         "-n",
         "KEY-1-w1",
+        "--model=sonnet",
         "--agent",
         "we:dev-medium",
         f"Read {wl.brief_path_of(gd, 'KEY-1-w1')} and follow it.",
@@ -211,9 +216,9 @@ def test_a_claude_bg_template_states_the_worker_env_as_settings(env, monkeypatch
     """`claude --bg` takes the daemon's environment (measured: WE_ROLE=worker and
     another story's key), so the launcher's variables never arrive; the worker's own go in as
     `--settings`. Red arm: without them the worker runs as the daemon's story."""
-    env["configure"]("claude --bg -n {name} {brief}")
+    env["configure"]("claude --bg -n {name} {model} {brief}")
     monkeypatch.setenv("WE_HUMAN", "ana")
-    wl.launch(env["wt"], "KEY-1-w1", env["brief"])
+    wl.launch(env["wt"], "KEY-1-w1", env["brief"], model="sonnet")
     argv = _launch_call(env)["argv"]
     assert "--settings" in argv, f"claude --bg started without --settings: {argv}"
     doc = json.loads(Path(argv[argv.index("--settings") + 1]).read_text())
@@ -239,7 +244,7 @@ def test_a_claude_bg_template_states_the_worker_env_as_settings(env, monkeypatch
     assert not wl.settings_path_of(wl.git_dir(env["wt"]), "KEY-1-w1").exists()
     # a utility worker counts in the utility lane through its tree's settings file, and only
     # under its own name (each worker's settings file in the git dir carries its name)
-    wl.launch(env["wt"], "KEY-1-w2", env["brief"], utility=True)
+    wl.launch(env["wt"], "KEY-1-w2", env["brief"], utility=True, model="sonnet")
     assert wl.lane_of(state, "KEY-1-w2", str(env["wt"])) == "utility"
     assert wl.lane_of(state, "KEY-1-w2") == "build"  # no tree: nothing to read
     assert wl.lane_of(state, "KEY-1-other", str(env["wt"])) == "build"
@@ -253,10 +258,10 @@ def test_a_launcher_template_brings_its_own_settings(env, tmp_path):
     stub = tmp_path / "bin" / "we-worker"
     stub.write_text((tmp_path / "bin" / "claude").read_text())
     stub.chmod(0o755)
-    env["configure"]("we-worker --bg -n {name} {lane} {brief}")
-    wl.launch(env["wt"], "KEY-1-w1", env["brief"])
+    env["configure"]("we-worker --bg -n {name} {lane} {model} {brief}")
+    wl.launch(env["wt"], "KEY-1-w1", env["brief"], model="sonnet")
     assert not {"--settings", "--utility", ""} & set(_launch_call(env)["argv"])
-    wl.launch(env["wt"], "KEY-1-w2", env["brief"], utility=True)
+    wl.launch(env["wt"], "KEY-1-w2", env["brief"], utility=True, model="sonnet")
     argv = [c["argv"] for c in _calls(env) if "--bg" in c["argv"]][-1]
     assert argv[argv.index("KEY-1-w2") + 1] == "--utility"
 
@@ -264,16 +269,16 @@ def test_a_launcher_template_brings_its_own_settings(env, tmp_path):
 def test_a_template_start_hands_the_masters_model_choice_on(env, tmp_path):
     """The master picks Sonnet or Opus per worker (owner 28.11.2026); a crew starts its workers
     through the template, which had no way to pass it (Claude Review on the PR): `{model}` becomes
-    `--model=<m>` and vanishes without one; a `--model` into a template without it refuses."""
+    `--model=<m>`; a launch without a model refuses, as does a `--model` into a template without it refuses."""
     stub = tmp_path / "bin" / "we-worker"
     stub.write_text((tmp_path / "bin" / "claude").read_text())
     stub.chmod(0o755)
     env["configure"]("we-worker --bg -n {name} {model} {brief}")
     wl.launch(env["wt"], "KEY-1-w1", env["brief"], model="sonnet")
     assert "--model=sonnet" in _launch_call(env)["argv"]
-    wl.launch(env["wt"], "KEY-1-w2", env["brief"])
-    argv = [c["argv"] for c in _calls(env) if "--bg" in c["argv"]][-1]
-    assert not [a for a in argv if a.startswith("--model") or a == ""]
+    with pytest.raises(wl.LaunchError, match="a new start names its model") as exc:
+        wl.launch(env["wt"], "KEY-1-w2", env["brief"])
+    assert exc.value.code == 2
     env["configure"]("we-worker --bg -n {name} {brief}")
     with pytest.raises(wl.LaunchError, match=r"no \{model\}") as exc:
         wl.launch(env["wt"], "KEY-1-w3", env["brief"], model="opus")
@@ -284,9 +289,9 @@ def test_a_pinned_lead_reads_and_starts_on_the_global_supervisor(env, monkeypatc
     """a pinned master carries CLAUDE_CONFIG_DIR; `claude agents` under it asks
     another supervisor (too few busy workers, a marker without session_id). Red arm: the
     variable reaches the stub."""
-    env["configure"]("claude --bg -n {name} {brief}")
+    env["configure"]("claude --bg -n {name} {model} {brief}")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/pinned/profile")
-    wl.launch(env["wt"], "KEY-1-w1", env["brief"])
+    wl.launch(env["wt"], "KEY-1-w1", env["brief"], model="sonnet")
     leaked = [c["argv"][:2] for c in _calls(env) if c["config_dir"]]
     assert not leaked, f"CLAUDE_CONFIG_DIR reached claude in {leaked}"
 
@@ -294,16 +299,16 @@ def test_a_pinned_lead_reads_and_starts_on_the_global_supervisor(env, monkeypatc
 def test_agent_placeholder_needs_an_agent(env):
     env["configure"](TEMPLATE)
     with pytest.raises(wl.LaunchError, match="pass --agent") as exc:
-        wl.launch(env["wt"], "KEY-1-w2", env["brief"])
+        wl.launch(env["wt"], "KEY-1-w2", env["brief"], model="sonnet")
     assert exc.value.code == 2 and wl.read_marker(env["wt"]) is None
-    env["configure"]("claude --bg -n {name} {brief}")
-    wl.launch(env["wt"], "KEY-1-w2", env["brief"])
+    env["configure"]("claude --bg -n {name} {model} {brief}")
+    wl.launch(env["wt"], "KEY-1-w2", env["brief"], model="sonnet")
     assert _launch_call(env)["argv"][2:5] == ["--bg", "-n", "KEY-1-w2"]
 
 
 def test_lead_in_the_worker_tree_is_no_worker(env):
     env["configure"](TEMPLATE)
-    wl.launch(env["wt"], "KEY-1-w1", env["brief"], "we:dev-medium")
+    wl.launch(env["wt"], "KEY-1-w1", env["brief"], "we:dev-medium", model="sonnet")
     assert (
         wl.worker_marker({"cwd": str(env["wt"]), "session_id": "s-KEY-1-w1"})["name"] == "KEY-1-w1"
     )
@@ -312,10 +317,10 @@ def test_lead_in_the_worker_tree_is_no_worker(env):
 
 
 def test_unnamed_lead_refuses(env, monkeypatch):
-    env["configure"]("claude --bg -n {name} {brief}")
+    env["configure"]("claude --bg -n {name} {model} {brief}")
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s-unknown")
     with pytest.raises(wl.LaunchError, match="name this session first"):
-        wl.launch(env["wt"], "KEY-1-w1", env["brief"])
+        wl.launch(env["wt"], "KEY-1-w1", env["brief"], model="sonnet")
     assert wl.read_marker(env["wt"]) is None
     assert not any("--bg" in c["argv"] for c in _calls(env))
 
@@ -327,8 +332,8 @@ def test_two_launches_into_one_tree_keep_their_own_brief_and_marker(env, tmp_pat
     env["configure"](TEMPLATE)
     other = tmp_path / "other.md"
     other.write_text('## Goal\nRun Skill("we:develop") for KEY-2.\n')
-    wl.launch(env["wt"], "KEY-1-w1", env["brief"], "we:dev-medium")
-    wl.launch(env["wt"], "KEY-2-w1", other, "we:dev-medium")
+    wl.launch(env["wt"], "KEY-1-w1", env["brief"], "we:dev-medium", model="sonnet")
+    wl.launch(env["wt"], "KEY-2-w1", other, "we:dev-medium", model="sonnet")
     gd = wl.git_dir(env["wt"])
     first, second = (wl.brief_path_of(gd, n) for n in ("KEY-1-w1", "KEY-2-w1"))
     assert "for KEY." in first.read_text() and "for KEY-2." in second.read_text()
@@ -347,10 +352,10 @@ def test_two_launches_into_one_tree_keep_their_own_brief_and_marker(env, tmp_pat
 
 
 def test_failed_launch_removes_its_files(env, monkeypatch):
-    env["configure"]("claude --bg -n {name} {brief}")
+    env["configure"]("claude --bg -n {name} {model} {brief}")
     monkeypatch.setenv("STUB_LAUNCH_FAILS", "1")
     with pytest.raises(wl.LaunchError, match="exited 7: boom"):
-        wl.launch(env["wt"], "KEY-1-w1", env["brief"])
+        wl.launch(env["wt"], "KEY-1-w1", env["brief"], model="sonnet")
     gd = wl.git_dir(env["wt"])
     assert (
         not wl.marker_path(gd, "KEY-1-w1").exists()
@@ -360,12 +365,12 @@ def test_failed_launch_removes_its_files(env, monkeypatch):
 
 def test_launch_refuses_on_the_subagent_backend(env):
     with pytest.raises(wl.LaunchError, match="Agent\\(isolation"):
-        wl.launch(env["wt"], "KEY-1-w1", env["brief"])
+        wl.launch(env["wt"], "KEY-1-w1", env["brief"], model="sonnet")
 
 
 def test_stop_and_alive(env):
     env["configure"](TEMPLATE)
-    wl.launch(env["wt"], "KEY-1-w1", env["brief"], "we:dev-medium")
+    wl.launch(env["wt"], "KEY-1-w1", env["brief"], "we:dev-medium", model="sonnet")
     assert _run("alive", "--name", "KEY-1-w1").returncode == 0
     out = _run("stop", "--name", "KEY-1-w1", "--worktree", str(env["wt"]))
     assert out.returncode == 0, out.stderr
@@ -384,7 +389,7 @@ def test_a_row_whose_process_died_is_not_alive(env):
     """`claude agents` keeps the row of a background worker that died on an auth error; the
     watchdog read it as alive and never reported the end (red arm: alive exited 0)."""
     env["configure"](TEMPLATE)
-    wl.launch(env["wt"], "KEY-1-w1", env["brief"], "we:dev-medium")
+    wl.launch(env["wt"], "KEY-1-w1", env["brief"], "we:dev-medium", model="sonnet")
     rows = _rows(env)
     for r in rows:
         if r["name"] == "KEY-1-w1":
@@ -395,7 +400,7 @@ def test_a_row_whose_process_died_is_not_alive(env):
 
 def test_stop_of_an_ended_session_clears_its_marker(env):
     env["configure"](TEMPLATE)
-    wl.launch(env["wt"], "KEY-1-w1", env["brief"], "we:dev-medium")
+    wl.launch(env["wt"], "KEY-1-w1", env["brief"], "we:dev-medium", model="sonnet")
     env["state"].write_text(json.dumps([r for r in _rows(env) if r["name"] != "KEY-1-w1"]))
     with pytest.raises(wl.LaunchError, match="no running session"):
         wl.stop("KEY-1-w1", env["wt"])
@@ -404,7 +409,7 @@ def test_stop_of_an_ended_session_clears_its_marker(env):
 
 def test_stop_reports_a_session_that_keeps_running(env, monkeypatch):
     env["configure"](TEMPLATE)
-    wl.launch(env["wt"], "KEY-1-w1", env["brief"], "we:dev-medium")
+    wl.launch(env["wt"], "KEY-1-w1", env["brief"], "we:dev-medium", model="sonnet")
     monkeypatch.setenv("STUB_STOP_IGNORED", "1")
     with pytest.raises(wl.LaunchError, match="still running") as exc:
         wl.stop("KEY-1-w1", wait_s=0)
@@ -444,7 +449,7 @@ def _crew(env, launch):
 
 
 def test_the_crew_template_wins_and_a_differing_config_warns_once(env, capsys):
-    env["configure"]("claude --bg -n {name} {brief}")
+    env["configure"]("claude --bg -n {name} {model} {brief}")
     _crew(env, {"worker": TEMPLATE})
     assert wl.backend(env["wt"]) == TEMPLATE
     err = capsys.readouterr().err
@@ -483,8 +488,8 @@ def test_stop_goes_through_the_we_worker_stop_verb(env, tmp_path):
     )
     ww.chmod(0o755)
     env["configure"](TEMPLATE)
-    wl.launch(env["wt"], "KEY-1-w1", env["brief"], "we:dev-medium")
-    _crew(env, {"worker": "we-worker {name} --bg --agent {agent} {brief}"})
+    wl.launch(env["wt"], "KEY-1-w1", env["brief"], "we:dev-medium", model="sonnet")
+    _crew(env, {"worker": "we-worker {name} --bg --agent {agent} {model} {brief}"})
     wl.stop("KEY-1-w1", env["wt"])
     argvs = [c["argv"] for c in _calls(env)]
     assert ["we-worker", "stop", "bg1"] in argvs
@@ -502,8 +507,8 @@ def test_stop_falls_back_to_claude_stop_when_we_worker_is_not_on_path(env, monke
     path = [d for d in os.environ["PATH"].split(os.pathsep) if not Path(d, "we-worker").exists()]
     monkeypatch.setenv("PATH", os.pathsep.join(path))
     env["configure"](TEMPLATE)
-    wl.launch(env["wt"], "KEY-1-w1", env["brief"], "we:dev-medium")
-    _crew(env, {"worker": "we-worker {name} --bg --agent {agent} {brief}"})
+    wl.launch(env["wt"], "KEY-1-w1", env["brief"], "we:dev-medium", model="sonnet")
+    _crew(env, {"worker": "we-worker {name} --bg --agent {agent} {model} {brief}"})
     wl.stop("KEY-1-w1", env["wt"])
     assert ["stop", "bg1"] in [c["argv"] for c in _calls(env)]
 
@@ -590,16 +595,16 @@ def test_a_refused_stop_names_the_pid(env, monkeypatch):
 
 
 def test_an_agent_the_template_cannot_carry_is_named(env, capsys, tmp_path):
-    env["configure"]("claude --bg -n {name} {brief}")
-    wl.launch(env["wt"], "KEY-1-w1", env["brief"], "we:dev-high", utility=True)
+    env["configure"]("claude --bg -n {name} {model} {brief}")
+    wl.launch(env["wt"], "KEY-1-w1", env["brief"], "we:dev-high", utility=True, model="sonnet")
     err = capsys.readouterr().err
     assert "--agent we:dev-high is dropped" in err
     assert "--utility is dropped" not in err  # a claude --bg worker's settings carry the lane
     stub = tmp_path / "bin" / "we-worker"
     stub.write_text((tmp_path / "bin" / "claude").read_text())
     stub.chmod(0o755)
-    env["configure"]("we-worker --bg -n {name} {brief}")
-    wl.launch(env["wt"], "KEY-1-w2", env["brief"], utility=True)
+    env["configure"]("we-worker --bg -n {name} {model} {brief}")
+    wl.launch(env["wt"], "KEY-1-w2", env["brief"], utility=True, model="sonnet")
     assert "--utility is dropped" in capsys.readouterr().err  # we-worker counts it in build
 
 
@@ -682,6 +687,8 @@ class TestCheckName:
             "we:dev-medium",
             "--brief-file",
             str(env["brief"]),
+            "--model",
+            "sonnet",
         )
         assert (
             out.returncode == 2
@@ -714,7 +721,7 @@ class TestCheck:
         one_line = tmp_path / "one-line.md"
         one_line.write_text("fix it")
         monkeypatch.setenv("WE_STATE_DIR", str(state))
-        wl.launch(env["wt"], "KEY-1-w1", one_line, "we:dev-medium")
+        wl.launch(env["wt"], "KEY-1-w1", one_line, "we:dev-medium", model="sonnet")
         assert not (state / "brakes.jsonl").exists()
 
     def test_an_older_we_worker_copy_still_passes_its_brief_flags(self):
@@ -747,7 +754,7 @@ class TestCheck:
 
     def test_the_marker_carries_the_key(self, env):
         env["configure"](TEMPLATE)
-        wl.launch(env["wt"], "KEY-1-w1", env["brief"], "we:dev-medium")
+        wl.launch(env["wt"], "KEY-1-w1", env["brief"], "we:dev-medium", model="sonnet")
         assert wl.read_marker(env["wt"])["key"] == "KEY-1"
 
 
@@ -1848,3 +1855,13 @@ def test_starters_json_snapshot(tmp_path):
     (only,) = doc["starters"]
     assert sorted(only) == ["key", "name", "starter", "starter_session", "ts"]
     assert only["starter"] == "m-2"
+
+
+def test_an_opus_launch_states_its_reason_in_brief_and_env(env, capsys):
+    env["configure"]("claude --bg -n {name} {model} {brief}")
+    wl.launch(env["wt"], "KEY-1-w1", env["brief"], model="opus")
+    assert "without --why" in capsys.readouterr().err
+    wl.launch(env["wt"], "KEY-1-w2", env["brief"], model="opus", why="retries")
+    gd = wl.git_dir(env["wt"])
+    assert "\nWhy opus: retries\n" in wl.brief_path_of(gd, "KEY-1-w2").read_text()
+    assert wl.why_of(env["state"].parent / "none", "KEY-1-w2", str(env["wt"])) == "retries"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # we-worker — start and steer a process worker on the global login (references/worker-dispatch.md).
-#   we-worker <name> [--bg [--queue [--queue-timeout <duration>]]] [--utility] [--limit <duration>] [--tree <path> | --here] [--branch <b>] [--account auto|<name>] [claude args...]
+#   we-worker <name> --model <model> [--why <reason>] [--bg [--queue [--queue-timeout <duration>]]] [--utility] [--limit <duration>] [--tree <path> | --here] [--branch <b>] [--account auto|<name>] [claude args...]
 #                                  start a worker session named <name>
 #   we-worker status [<name|id>] [--restart-waiters]
 #                                  one line per worker, background or window (a session started with
@@ -61,6 +61,11 @@
 # session, the answer address of the worker's questions ("" when the starter has no name).
 #   default  interactive in a tmux window <name> (the caller's tmux session, else the attached one)
 #   --bg     a background session (`claude --bg`): listed in `claude agents`, steered with SendMessage
+#   --model <model>  claude's model for the worker; every new start names one (exit 2 without, no
+#            default), a --resume keeps the session's model unless --model is given
+#            (references/worker-dispatch.md § Choosing the worker: which model)
+#   --why <reason>  why this worker needs Opus: the brief's first line and `why=` in `status`;
+#            a new Opus start without it warns and starts
 #   --limit  the time limit handed to the timer (default 3h; 90m, 2h30m; a bare number is minutes)
 #   --tree <path>  start in that existing worktree (an integration tree, a finisher, a fix round)
 #   --here   start where the caller stands: a worker that only reads (probe, walk, card, pre-sorter)
@@ -138,7 +143,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: we-worker <name> [--bg [--queue [--queue-timeout <duration>]]] [--utility] [--limit <duration>] [--tree <path> | --here] [--branch <b>] [--account auto|<name>] [claude args...] | gc [--apply] | close <KEY> [--pr <ref>] | close --sweep [--apply] | status [<name|id>] | stop <name|id> | checkpoint <name|id> | logs <name|id> [-n N] [--raw] | waiting | amend <name> --brief-file <f> | prio <name> --first|--after <name> | start-now <name> --reason <the owner's word>  (help: we-worker --help)" >&2
+  echo "usage: we-worker <name> --model <model> [--why <reason>] [--bg [--queue [--queue-timeout <duration>]]] [--utility] [--limit <duration>] [--tree <path> | --here] [--branch <b>] [--account auto|<name>] [claude args...] | gc [--apply] | close <KEY> [--pr <ref>] | close --sweep [--apply] | status [<name|id>] | stop <name|id> | checkpoint <name|id> | logs <name|id> [-n N] [--raw] | waiting | amend <name> --brief-file <f> | prio <name> --first|--after <name> | start-now <name> --reason <the owner's word>  (help: we-worker --help)" >&2
   exit 2
 }
 
@@ -458,6 +463,7 @@ tree=""
 here=0
 branch=""
 account=""
+why=${WE_WORKER_WHY:-}
 lane=build
 # we-worker's own flags count in any position before the brief; everything else (claude's flags
 # and their values, the brief) keeps its order for claude
@@ -475,6 +481,8 @@ while [[ $# -gt 0 ]]; do
     --limit=*) limit=${1#--limit=}; shift ;;
     --account) [[ $# -ge 2 && -n "$2" ]] || { echo "we-worker: --account needs auto or an account name" >&2; exit 2; }; account=$2; shift 2 ;;
     --account=*) account=${1#--account=}; shift ;;
+    --why) [[ $# -ge 2 && -n "$2" ]] || { echo "we-worker: --why needs the reason" >&2; exit 2; }; why=$2; shift 2 ;;
+    --why=*) why=${1#--why=}; shift ;;
     --queue) queue=1; shift ;;
     --queue-timeout) [[ $# -ge 2 ]] || { echo "we-worker: --queue-timeout needs a duration (2h, 90m)" >&2; exit 2; }; queue_timeout=$2; shift 2 ;;
     --queue-timeout=*) queue_timeout=${1#--queue-timeout=}; shift ;;
@@ -538,7 +546,7 @@ if [[ -n "$known_flags" && $# -gt 0 ]]; then
     [[ "$arg" == --* ]] || continue
     flag=${arg%%=*}
     if ! grep -qxF -- "$flag" <<<"$known_flags"; then
-      echo "we-worker: $flag is neither a we-worker flag (--bg, --queue, --queue-timeout, --utility, --limit, --tree, --here, --branch, --account) nor one claude knows; to start in another tree: we-worker $name --tree <tree> …" >&2
+      echo "we-worker: $flag is neither a we-worker flag (--bg, --queue, --queue-timeout, --utility, --limit, --tree, --here, --branch, --account, --why) nor one claude knows; to start in another tree: we-worker $name --tree <tree> …" >&2
       exit 2
     fi
   done
@@ -551,19 +559,24 @@ if [[ -z "$wl" || ! -f "$wl" ]]; then
 fi
 resuming=0
 resume_at=0 # the position of --resume/-r: its value is the session, never a brief
+model=""
+model_at=0 # the position of a --model whose value stands apart: that value is no brief either
 i=0
 for a in "$@"; do
   i=$((i + 1))
   case $a in
     --resume | -r) resuming=1; resume_at=$i ;;
     --resume=* | --continue | -c) resuming=1 ;;
+    --model) model_at=$i; [[ $i -ge $# ]] || { j=$((i + 1)); model=${!j}; } ;;
+    --model=*) model=${a#--model=} ;;
   esac
 done
+[[ "$model" != -* ]] || model=""
 brief=""
-[[ $# -gt 0 && "${!#}" != -* && ($resume_at -eq 0 || $# -gt $((resume_at + 1))) ]] && brief=${!#}
+[[ $# -gt 0 && "${!#}" != -* && ($resume_at -eq 0 || $# -gt $((resume_at + 1))) && ($model_at -eq 0 || $# -gt $((model_at + 1))) ]] && brief=${!#}
 # A last argument that is there but blank is a brief that failed to arrive (`"$(cat brief)"` of a file
 # a refused command never wrote): the worker would run without a task, so nothing starts.
-if [[ $resuming -eq 0 && $# -gt 0 && -z "${brief//[[:space:]]/}" && "${!#}" != -* ]]; then
+if [[ $resuming -eq 0 && $# -gt 0 && -z "${brief//[[:space:]]/}" && "${!#}" != -* && ($model_at -eq 0 || $# -gt $((model_at + 1))) ]]; then
   echo "we-worker: the brief is empty (the last argument holds no text); write the brief first, then start $name; no worker started" >&2
   exit 2
 fi
@@ -572,6 +585,16 @@ fi
 if [[ $resuming -eq 0 && $bg -eq 1 && -z "$brief" ]]; then
   echo "we-worker: no brief: the last argument is the worker's brief (we-worker $name … \"\$(cat <brief>)\"); no worker started" >&2
   exit 2
+fi
+# Every new start names its model: forgetting it put the worker on the agent file's or the settings'
+# model, unseen. A --resume keeps the session's.
+if [[ $resuming -eq 0 && -z "$model" ]]; then
+  echo "we-worker: a new start names its model: add --model sonnet (a normal chunk) or --model opus --why \"<reason>\" (a demanding one, references/worker-dispatch.md § Choosing the worker); no worker started" >&2
+  exit 2
+fi
+why=${why//$'\n'/ }
+if [[ $resuming -eq 0 && "$model" == *opus* && -z "$why" ]]; then
+  echo "we-worker: warning: --model $model without --why \"<reason>\"; $name starts anyway" >&2
 fi
 key=$(python3 "$wl" check --name "$name" --prefix we-worker) || exit 2
 # A brief that needs a plugin or MCP server workers.context turns off: refused before anything starts.
@@ -715,12 +738,18 @@ if [[ -n "$timer" ]]; then
   fi
 fi
 
+# The reason for Opus heads the brief, after the account check read its head.
+if [[ -n "$why" && -n "$brief" ]]; then
+  brief="Why $model: $why"$'\n'"$brief"
+  set -- "${@:1:$(($# - 1))}" "$brief"
+fi
+
 # The worker's rights and never-list as its settings file, the timer's hook in it; the brief decides
 # whether the ticketing plugin loads (`worker_launch.py ticketing_unneeded`), read from the worker's
 # own config dir (the global login, without CLAUDE_CONFIG_DIR).
 settings_file="${WE_WORKER_STATE_DIR:-$HOME/.claude/we-state/workers}/$name.settings.json"
 printf '%s' "$brief" | env -u CLAUDE_CONFIG_DIR python3 "$wl" settings --repo "$PWD" --key "$key" --name "$name" --out "$settings_file" --brief-stdin ${hook:+--session-start "$hook"} ${starter:+--starter "$starter"} --lane "$lane" \
-  ${account_file:+--account-file "$account_file"} >/dev/null ||
+  ${why:+--why "$why"} ${account_file:+--account-file "$account_file"} >/dev/null ||
   { echo "we-worker: the settings of $name could not be written; no worker started" >&2; rm -f ${account_file:+"$account_file"}; exit 2; }
 [[ -z "$account_file" ]] || rm -f "$account_file"
 extra+=(--settings "$settings_file")
@@ -735,7 +764,7 @@ if [[ "${WE_WORKER_NO_SUPERVISOR:-}" != 1 ]]; then
 fi
 
 for var in $(compgen -e | grep -E '^CLAUDE' || true); do unset "$var"; done
-unset WESIDE_COMPANION WE_ROLE_ID WE_WORKER_QUEUE_TURN WE_WORKER_OVER_LIMIT
+unset WESIDE_COMPANION WE_ROLE_ID WE_WORKER_QUEUE_TURN WE_WORKER_OVER_LIMIT WE_WORKER_WHY
 export WE_ROLE=worker WE_STORY_KEY="$key" WE_STARTER="${starter:-}" WE_WORKER_NAME="$name" WE_WORKER_LANE="$lane"
 
 if [[ $bg -eq 1 ]]; then

@@ -223,7 +223,7 @@ the crew process L0 (`${CLAUDE_PLUGIN_ROOT}/process/L0.md`) and `${CLAUDE_PLUGIN
    `crew.py validate --strict` (it names every key it refuses, an unknown one too). Propose
    `launch.worker` with `{agent}`, so the worker's effort applies, `{lane}`, so a fix round
    starts in the utility lane, and `{model}`, so the master's model choice applies: `we-worker {name} --bg {lane} {model} --agent {agent} {brief}` (§ 5 installs `we-worker` next to `wclaude`; a user who declines it there gets this line
-   rewritten to `claude --bg -n {name} {model} --agent {agent} {brief}`); an existing crew's template without `{model}` gets it added the same way; the user corrects it (§ Worker launch backend of
+   rewritten to `claude --bg -n {name} {model} --agent {agent} {brief}`); an existing crew's template without `{model}` gets it added the same way, since every launch passes `--model`; the user corrects it (§ Worker launch backend of
    `references/worker-dispatch.md` lists the placeholders). Ask once: "Should every start offer
    bypass mode (Shift+Tab), while the start mode stays your `permissions.defaultMode`?" yes →
    `launch.allow_bypass: true`. Ask once: "Should a background worker start in bypass mode, since

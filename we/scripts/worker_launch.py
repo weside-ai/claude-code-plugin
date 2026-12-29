@@ -128,7 +128,7 @@ Usage:
                                                    without --apply, which appends one line per
                                                    recovered worker with `backfill: <source>`
   worker_launch.py launch --worktree <wt> --name <n> --brief-file <f> [--agent <we:dev-…>] [--utility]
-                          [--model sonnet|opus]
+                          --model sonnet|opus|<id> [--why <reason>]
   worker_launch.py stop --name <n> [--worktree <wt>] exit 0 stopped · 1 failed · 3 still running;
                                                    with --worktree it removes marker and brief;
                                                    several sessions of that name all stop (ids
@@ -406,6 +406,7 @@ REPO_KEYS = (POOL_KEY, PCT_KEY, UTILITY_KEY)
 BUILD, UTILITY = "build", "utility"
 LANES = (BUILD, UTILITY)
 LANE_ENV = "WE_WORKER_LANE"
+WHY_ENV = "WE_WORKER_WHY"
 NAME_ENV = "WE_WORKER_NAME"
 QUEUE_TURN_ENV = "WE_WORKER_QUEUE_TURN"
 # a start past the lane cap and the room rule on the owner's word (`we-worker start-now`); its value
@@ -549,13 +550,13 @@ def _settings_env(path: Path) -> dict | None:
     return env if isinstance(env, dict) else None
 
 
-def lane_of(state: Path, name: object, cwd: object = None) -> str:
-    """The lane a worker was started in: `$WE_WORKER_LANE` of its settings file
-    (`worker_rights.worker_env`): `<state>/<name>.settings.json` (`we-worker` writes it), else the
-    one `launch` writes for a `claude --bg` worker in its tree's git dir (`settings_path_of`, else
-    the unnamed `SETTINGS` when that file names this worker); without one, `build`."""
+def _worker_env_of(state: Path, name: object, cwd: object = None) -> dict:
+    """The env of a worker's settings file (`worker_rights.worker_env`):
+    `<state>/<name>.settings.json` (`we-worker` writes it), else the one `launch` writes for a
+    `claude --bg` worker in its tree's git dir (`settings_path_of`, else the unnamed `SETTINGS`
+    when that file names this worker)."""
     if not isinstance(name, str) or not name or "/" in name or name.startswith("."):
-        return BUILD
+        return {}
     env = _settings_env(state / f"{name}.settings.json")
     if env is None and isinstance(cwd, str) and cwd:
         gd = git_dir(cwd)
@@ -563,7 +564,18 @@ def lane_of(state: Path, name: object, cwd: object = None) -> str:
         if env is None and gd is not None:
             env = _settings_env(gd / SETTINGS)
             env = env if env is not None and env.get(NAME_ENV) == name else None
-    return UTILITY if (env or {}).get(LANE_ENV) == UTILITY else BUILD
+    return env or {}
+
+
+def lane_of(state: Path, name: object, cwd: object = None) -> str:
+    """The lane a worker was started in: `$WE_WORKER_LANE` of its settings file; without one,
+    `build`."""
+    return UTILITY if _worker_env_of(state, name, cwd).get(LANE_ENV) == UTILITY else BUILD
+
+
+def why_of(state: Path, name: object, cwd: object = None) -> str | None:
+    """The reason the worker was started on its model (`--why`), else None."""
+    return _worker_env_of(state, name, cwd).get(WHY_ENV) or None
 
 
 def queue_order(doc: dict) -> float:
@@ -1883,6 +1895,7 @@ def write_settings(
     brief: str | None = None,
     starter: str | None = None,
     lane: str | None = None,
+    why: str | None = None,
 ) -> dict:
     """The worker's `--settings` file (`worker_rights.settings`), with the timer's hook, the
     lean context of `workers.context` (`apply_context`), the chosen account (`apply_account`),
@@ -1891,6 +1904,8 @@ def write_settings(
     import worker_rights  # noqa: PLC0415
 
     doc = worker_rights.settings(repo, key, starter, name, lane)
+    if why:
+        doc.setdefault("env", {})[WHY_ENV] = why
     # A worker writes and reads no auto memory: its index of the repo's memory cost a cold start
     # about 8k tokens (measured 26.11. on 2.1.332), and a worker's lessons go into its report.
     doc["autoMemoryEnabled"] = False
@@ -1965,6 +1980,57 @@ def _template_carries(
         )
 
 
+def _model_reason(name: str, model: str | None, why: str | None) -> str:
+    """A start names its model (exit 2 without); returns `why` on one line, warns for Opus
+    without one."""
+    if not model:
+        raise LaunchError(
+            "a new start names its model: add --model sonnet (a normal chunk) or --model opus "
+            '--why "<reason>" (a demanding one, references/worker-dispatch.md § Choosing the '
+            "worker); no worker started",
+            2,
+        )
+    why = " ".join((why or "").split())
+    if "opus" in model and not why:
+        print(
+            f'worker_launch: warning: --model {model} without --why "<reason>"; {name} starts '
+            "anyway",
+            file=sys.stderr,
+        )
+    return why
+
+
+def _hand_on(
+    argv: list[str],
+    worktree: Path,
+    brief: str,
+    *,
+    gd: Path,
+    name: str,
+    key: str,
+    lead: str,
+    lane: str,
+    why: str,
+) -> None:
+    """Add what the template cannot carry: `--why` for a `we-worker` start, the settings file
+    for a `claude --bg` one."""
+    if why and Path(argv[0]).name == "we-worker":
+        argv.insert(len(argv) - 1, f"--why={why}")  # before the brief, where its flags may stand
+    if Path(argv[0]).name == "claude" and "--bg" in argv and "--settings" not in argv:
+        # a `claude --bg` session takes the daemon's environment, not this one: the worker's
+        # variables go in as settings (`we-worker` writes its own)
+        import worker_rights  # noqa: PLC0415
+
+        settings_path = settings_path_of(gd, name)
+        off = ticketing_unneeded(brief, worktree)  # read on the worker's login, as `claude_env`
+        env = worker_rights.worker_env(key, starter=lead, name=name, lane=lane)
+        if why:
+            env[WHY_ENV] = why
+        doc = turn_off({"env": env}, off, installed_plugin_ids(claude_env()))
+        settings_path.write_text(json.dumps(doc, indent=2) + "\n")
+        argv[1:1] = ["--settings", str(settings_path)]
+
+
 def launch(
     worktree: Path,
     name: str,
@@ -1972,11 +2038,14 @@ def launch(
     agent: str | None = None,
     utility: bool = False,
     model: str | None = None,
+    why: str | None = None,
 ) -> Path:
     """Start one worker through the template; `utility` starts it in the utility lane: `{lane}`
     becomes `--utility` (a `we-worker` template counts it there), and a `claude --bg` worker's
     settings carry the lane. `model` becomes `{model}` as `--model=<model>`: it beats the agent
-    file's `model:` (measured 28.11.2026)."""
+    file's `model:` (measured 28.11.2026). A start names its model (exit 2 without); `why`, the
+    reason for Opus, heads the brief and goes into the worker's env."""
+    why = _model_reason(name, model, why)
     try:
         brief = brief_file.read_text()
     except OSError as exc:
@@ -1989,7 +2058,7 @@ def launch(
             "agents.worker_launch resolves to `subagent` here (the repo has no crew, or its crew sets "
             "`launch.worker` to it): dispatch with "
             'Agent(isolation="worktree"); a master under a crew builds in a process worker '
-            "anyway: `we-worker <name> --bg --tree <worktree>`",
+            "anyway: `we-worker <name> --model <model> --bg --tree <worktree>`",
             2,
         )
     tokens = validate(template)
@@ -2002,7 +2071,9 @@ def launch(
     brief_path, marker_file = brief_path_of(gd, name), marker_path(gd, name)
     brief_path.write_text(
         f"Lead: {lead} — send your report as one SendMessage to it; "
-        f"your plain text never reaches it.\n\n{brief.rstrip()}\n"
+        "your plain text never reaches it.\n"
+        + (f"Why {model}: {why}\n" if why else "")
+        + f"\n{brief.rstrip()}\n"
     )
     marker = {
         "name": name,
@@ -2023,20 +2094,7 @@ def launch(
             "model": f"--model={model}" if model else None,
         },
     )
-    if Path(argv[0]).name == "claude" and "--bg" in argv and "--settings" not in argv:
-        # a `claude --bg` session takes the daemon's environment, not this one: the worker's
-        # variables go in as settings (`we-worker` writes its own)
-        import worker_rights  # noqa: PLC0415
-
-        settings_path = settings_path_of(gd, name)
-        off = ticketing_unneeded(brief, worktree)  # read on the worker's login, as `claude_env`
-        doc = turn_off(
-            {"env": worker_rights.worker_env(key, starter=lead, name=name, lane=lane)},
-            off,
-            installed_plugin_ids(claude_env()),
-        )
-        settings_path.write_text(json.dumps(doc, indent=2) + "\n")
-        argv[1:1] = ["--settings", str(settings_path)]
+    _hand_on(argv, worktree, brief, gd=gd, name=name, key=key, lead=lead, lane=lane, why=why)
     try:
         out = subprocess.run(
             argv, cwd=worktree, capture_output=True, text=True, check=False, env=claude_env()
@@ -2284,6 +2342,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--agent")
     p.add_argument("--utility", action="store_true")
     p.add_argument("--model")
+    p.add_argument("--why")
     p = sub.add_parser("stop")
     p.add_argument("--name", required=True)
     p.add_argument("--worktree", type=Path)
@@ -2331,6 +2390,7 @@ def _settings_parsers(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--brief-stdin", action="store_true")
     p.add_argument("--starter")
     p.add_argument("--lane", choices=LANES, default=BUILD)
+    p.add_argument("--why")
     p = sub.add_parser("account")
     p.add_argument("--repo", type=Path, default=Path.cwd())
     p.add_argument("--account", required=True)
@@ -2366,6 +2426,7 @@ def _settings_verbs(args: argparse.Namespace) -> None:
             brief,
             args.starter,
             args.lane,
+            args.why,
         )
         print(args.out)
 
@@ -2476,6 +2537,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.agent,
                 args.utility,
                 args.model,
+                args.why,
             )
             print(f"launched: {args.name} · marker {marker}")
         elif args.cmd == "stop":

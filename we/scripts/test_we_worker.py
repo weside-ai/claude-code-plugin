@@ -40,7 +40,7 @@ if args[:1] == ["stop"]:
 if args[:1] == ["--help"]:
     if os.environ.get("STUB_NO_HELP"):
         sys.exit(1)
-    print("Options:\n  --bg  --agent <a>  --permission-mode <m>  -n, --name <n>  --resume  --settings  --allow-dangerously-skip-permissions"); sys.exit(0)
+    print("Options:\n  --bg  --agent <a>  --permission-mode <m>  -n, --name <n>  --resume  --settings  --model <m>  --allow-dangerously-skip-permissions"); sys.exit(0)
 if args[:1] == ["logs"]:
     print("\x1b[1mhello\x1b[0m world\r"); sys.exit(0)
 sys.exit(0)
@@ -104,7 +104,15 @@ def setup(tmp_path, rows=(), crew=CREW):
     return project, env
 
 
-def run(project, env, *args):
+VERBS = ("close", "status", "waiting", "is-worker", "checkpoint", "stop", "logs", "amend", "prio",
+         "start-now", "gc")  # fmt: skip
+
+
+def run(project, env, *args, model="sonnet"):
+    """A start names its model unless the test is about that (`model=None`)."""
+    named = any(a == "--model" or a.startswith("--model=") for a in args)
+    if model and not named and args and args[0] not in VERBS and not args[0].startswith("-"):
+        args = (args[0], f"--model={model}", *args[1:])
     return subprocess.run(
         ["bash", str(SCRIPT), *args],
         capture_output=True,
@@ -175,7 +183,9 @@ def test_bg_start_drops_the_callers_claude_variables_and_needs_no_timer(tmp_path
     settings = str(
         tmp_path / "home" / ".claude" / "we-state" / "workers" / "AC-12-impl.settings.json"
     )
-    assert call["argv"] == ["--bg", "-n", "AC-12-impl", "--settings", settings, GO]
+    assert call["argv"] == [
+        "--bg", "-n", "AC-12-impl", "--settings", settings, "--model=sonnet", GO,
+    ]  # fmt: skip
     assert call["role"] == "worker" and call["config_dir"] is None and call["companion"] is None
     assert "warning" not in proc.stderr
 
@@ -1214,7 +1224,7 @@ def test_a_start_over_the_concurrency_cap_is_refused_and_starts_nothing(tmp_path
     entry = json.loads(
         (tmp_path / "home/.claude/we-state/workers/queue/AC-12-impl.json").read_text()
     )
-    assert entry["argv"] == ["AC-12-impl", "--bg"]
+    assert entry["argv"] == ["AC-12-impl", "--model=sonnet", "--bg"]
     assert entry["deadline"] - entry["queued_at"] == 90 * 60
     assert entry["repo_limits"] == {}  # the repo lowers no pool limit
     status = run(project, env, "status").stdout
@@ -1619,3 +1629,49 @@ def test_every_start_lands_in_the_starter_log(tmp_path):
     (line,) = [json.loads(x) for x in log.read_text().splitlines()]
     assert line["name"] == "AC-12-impl" and line["key"] == "AC-12"
     assert line["starter"] == "EPIC-1-master" and line["starter_session"] == "sess-starter"
+
+
+def test_a_new_start_without_a_model_refuses_before_claude(tmp_path):
+    project, env = setup(tmp_path)
+    proc = run(project, env, "AC-12-impl", "--bg", "do the thing", model=None)
+    assert proc.returncode == 2, proc.stderr
+    assert "--model" in proc.stderr
+    assert not started(tmp_path)
+
+
+@pytest.mark.parametrize("flag", [("--model", "sonnet"), ("--model=sonnet",)])
+def test_a_named_model_reaches_claude(tmp_path, flag):
+    project, env = setup(tmp_path)
+    proc = run(project, env, "AC-12-impl", "--bg", *flag, GO)
+    assert proc.returncode == 0, proc.stderr
+    (call,) = started(tmp_path)
+    assert " ".join(flag) in " ".join(call["argv"])
+    assert "warning: --model" not in proc.stderr
+
+
+def test_a_model_value_is_no_brief(tmp_path):
+    project, env = setup(tmp_path)
+    proc = run(project, env, "AC-12-impl", "--bg", "--model", "sonnet")
+    assert proc.returncode == 2 and "no brief" in proc.stderr, proc.stderr
+    assert not started(tmp_path)
+
+
+def test_opus_without_a_reason_warns_and_starts(tmp_path):
+    project, env = setup(tmp_path)
+    proc = run(project, env, "AC-12-impl", "--bg", "--model", "opus", GO)
+    assert proc.returncode == 0, proc.stderr
+    assert "without --why" in proc.stderr and started(tmp_path)
+
+
+def test_the_reason_for_opus_heads_the_brief_and_shows_in_status(tmp_path):
+    project, env = setup(tmp_path)
+    proc = run(project, env, "AC-12-impl", "--bg", "--model", "opus", "--why", "retries", GO)
+    assert proc.returncode == 0, proc.stderr
+    (call,) = started(tmp_path)
+    assert call["argv"][-1].startswith("Why opus: retries\n## Goal")
+    assert "--why" not in call["argv"]
+    state = tmp_path / "home" / ".claude" / "we-state" / "workers"
+    assert (state / "AC-12-impl.brief.md").read_text().startswith("Why opus: retries\n")
+    rows = [{"id": "a1", "name": "AC-12-impl", "kind": "background", "state": "working"}]
+    Path(env["STUB_STATE"]).write_text(json.dumps(rows))
+    assert 'why="retries"' in run(project, env, "status").stdout

@@ -31,10 +31,14 @@ worker cannot rely on reading this file: the Lead's brief carries every rule the
 - **Model of a worker a master starts** (owner 28.11.2026, decided on the 5.5 models): Sonnet for a
   normal chunk, Opus for a demanding one, each the version its alias resolves to; demanding is a chunk with a `dev-high` reason from the list above. The master
   picks it at the start: `we-worker <name> --bg --model sonnet "<brief>"` (the brief stays the last
-  argument), through a template `worker_launch.py launch … --model sonnet`; `--model` beats the
+  argument), through a template `worker_launch.py launch … --model sonnet`. Every new start names its
+  model: `we-worker` and `launch` refuse without `--model` (exit 2), so a forgotten choice starts
+  nothing; a `--resume` keeps the session's model unless `--model` is given. An Opus start also says why,
+  `--why "<reason>"` (the brief's first lines and `why=` in `we-worker status`; missing: a warning).
+  `--model` beats the
   agent file's `model: opus` (measured 28.11.2026), the agent keeps setting the effort. The rule
   covers only those workers: the master itself, companion sessions and lens agents stay on Opus. The
-  choice is the master's, no gate checks it; what the worker really ran on is read from its
+  choice is the master's; what the worker really ran on is read from its
   transcript, never from the brief: `model=` in `we-worker status`, the model in the Zentrale's
   section Working (`crew_view.py`) and the PR body's `Model:` line (`/we:pr`). `haiku` only for a
   chunk the master names mechanical (a rename, a generated file, a gate run).
@@ -87,8 +91,8 @@ template in force; the master's boot check and `/we:accept` read it there.
   {agent}`, so its effort and model apply), `{lane}` (`--utility` for `launch --utility`, nothing
   for a build start; a `we-worker` template only: a `claude` template with it is refused, its
   worker's settings file carries the lane), `{model}` (`--model=<model>` for `launch --model`,
-  nothing without; a `--model` into a template without it is refused). Example: `"claude --bg -n {name} --agent {agent}
-  {brief}"`. The command starts the worker in the Lead's permission mode, or Claude Code may hold
+  nothing without; every launch passes `--model`, so a template without it is refused). Example: `"claude --bg -n {name} {model}
+  --agent {agent} {brief}"`. The command starts the worker in the Lead's permission mode, or Claude Code may hold
   the Lead's messages for approval. With `we-worker`, the crew's `launch.worker_mode: bypass` starts
   a `--bg` worker in bypass (`default`: no `--permission-mode`), a window worker keeps its default
   mode; `launch.allow_bypass: true` adds `--allow-dangerously-skip-permissions`, and in a repo
@@ -108,7 +112,7 @@ sources`, `Grenzen und wann stoppen`/`Limits and when to stop`. Its last line is
 `Worker: <name> · started-by <starter>`: the worker signs its commits and PR body with the same line
 plus its session id (§ Dev-only worker contract, **Signature**).
 
-- Bad: `we-worker AB-12-fix --bg "fix the login bug"`: the worker guesses the tree, the end and whom to tell.
+- Bad: `we-worker AB-12-fix --bg --model sonnet "fix the login bug"`: the worker guesses the tree, the end and whom to tell.
 - Good: `## Goal` the login refuses an expired token, plan `docs/plans/AB-12-story.md` · `## Output` one
   commit on `feat/ab-12`, report to the Lead by `SendMessage` · `## Tools and sources` this worktree,
   `pytest tests/auth` · `## Limits and when to stop` no push, no migration; stop after the commit ·
@@ -139,7 +143,7 @@ owns the rule, the limits and the machine's `pool.json`; a repo's `workers` bloc
 the started line; `we-worker status` comes before a second start of the same name. A worker that shows `waits: test-slot`
 counts as busy.
 
-**Utility lane.** `we-worker <name> --utility …` starts a worker that keeps work already underway
+**Utility lane.** `we-worker <name> --model <model> --utility …` starts a worker that keeps work already underway
 moving: a fix round on an open PR's branch, a card, lens or review worker; a refiner, a read-only
 measurement and a fast-lane fix (no plan file, one repo, one script and its test) start there too,
 as light workers (no test suite, gate or build of their own) that never wait behind full builds.
@@ -148,7 +152,7 @@ Other build work starts without the flag. A utility start counts the utility lan
 `--queue` it waits in its own queue: a fix round never waits behind new build work (measured
 22.11.: one waited over an hour). The 5h check holds for both lanes. A worker belongs to the lane
 it started in (`WE_WORKER_LANE` in its settings file, `lane` in its marker and `launched.jsonl`
-line). The master starts a utility worker with `worker_launch.py launch --utility` (the template's
+line). The master starts a utility worker with `worker_launch.py launch --utility --model <model>` (the template's
 `{lane}`); a full build never.
 
 **Room on the machine.** Both lanes also wait for memory room and, where the repo's `workers` sets
@@ -231,7 +235,7 @@ worker on the key, no story plan, an unbuilt phase). `we-worker gc` removes what
 `we-worker stop` prints the worker's session id and resume command: `we-worker <name> --bg --resume
 <name>` (its kept `<name>.resume.json`, 7 days) or `--resume <id prefix>`.
 
-Under `workers.tree: own` the Lead starts a worker with `we-worker <name> --bg …` from the main checkout and skips steps 1
+Under `workers.tree: own` the Lead starts a worker with `we-worker <name> --bg --model <model> …` from the main checkout and skips steps 1
 and 2. With another template, the Lead:
 
 1. Creates the worktree: `git fetch origin`, then `git worktree add <repo>-<KEY>[-p<N>] -b
@@ -240,7 +244,8 @@ and 2. With another template, the Lead:
    a worktree of a trusted repo is trusted (measured 31.10.2026), a fresh scratch repo is not.
 2. Writes the brief to a file and runs `worker_launch.py launch --worktree <wt> --name <name>
    --agent <we:dev-…> --brief-file <file>` (`--agent` is required when the template has `{agent}`;
-   `--utility` for a member of § Utility lane; `--model sonnet|opus` per § Choosing the worker). It puts `Lead: <this session's name>` as the brief's first line
+   `--utility` for a member of § Utility lane; `--model sonnet|opus` per § Choosing the worker, required,
+   with `--why "<reason>"` for Opus). It puts `Lead: <this session's name>` as the brief's first line
    (an unnamed Lead is refused: `/rename <KEY>` first), writes the brief `we-brief-<name>.md` and the marker `we-worker-<name>.json` into the
    worktree's git dir and runs the command there.
 3. Subscribes with `notify_when_idle: true` on its first message to the worker, again on each
