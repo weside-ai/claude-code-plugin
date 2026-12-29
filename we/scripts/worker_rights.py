@@ -23,7 +23,9 @@ judged where git runs it: `git -C`, `--git-dir`, `--work-tree` and any `cd` coun
 cwd stays in unless the command shows where each push runs: one simple
 `git [-C|--git-dir|--work-tree <p>]… push` (`push_form`, `simple_push`) or a chain of plain commands
 (`read_chain`, `chain_pushes`), so an environment prefix (`GIT_DIR=…`), `cd <p>;`, `eval` or a path
-`git` keeps it); guard bypass on a commit (`--no-verify`, `-n`, `core.hooksPath` or a `SKIP=`
+`git` keeps it; where the text does not show the tree, a push that names its remote and non-default
+branches, each with a `/` in its name, passes; known limit: that tree's tags are unread, so one with
+a `/` in its name passes as a branch); guard bypass on a commit (`--no-verify`, `-n`, `core.hooksPath` or a `SKIP=`
 list naming the secret scan `gitleaks`, each with a `git … commit` in the same span), a `git config`
 write of `core.hooksPath` on its own (any scope; it persists in the `.git/config` every worktree
 shares; reads and `--unset` pass) and a `git push` of a tag; merge (`gh pr merge --admin` or `--auto`; a `gh pr merge` the text holds but no chain part
@@ -746,6 +748,70 @@ def normalised(text: str) -> str:
     return re.sub(r"""\$(?=['"])|['"\\]""", "", text)
 
 
+# what moves a push's repo or remote past what its words show
+_HIDDEN_PLACE = re.compile(
+    r"GIT_\w+=|--git-dir|--work-tree|--chdir|--config-env|\benv\s+-C\b|\bcd\s*(?:[;&|\n]|$)"
+    r"|\b(?:eval|source|popd|xargs|parallel|insteadof)\b|-c\s*['\"]?(?:remote|url)\."
+    r"|\binclude(?:\.path|if\.)|\b(?:HOME|XDG_CONFIG_HOME)=",
+    re.IGNORECASE,
+)
+_PUSH_FLAG = re.compile(r"-u|--set-upstream|-f|--force|--force-with-lease(=.*)?|-q|--quiet|-v")
+
+
+def _push_parts(text: str, depth: int = 0) -> list[list[str]]:
+    """Each `git … push` of `text` that is a command of its own, also behind a wrapper, an
+    assignment, a keyword or in a `bash -c` string."""
+    out: list[list[str]] = []
+    for part in segments(_OUTPUT_REDIRECT.sub(" ", text)):
+        argv = strip_keywords(part)
+        while argv and (ASSIGNMENT.fullmatch(argv[0]) or os.path.basename(argv[0]) in WRAPPERS):
+            argv = argv[1:]
+            while argv and re.fullmatch(r"-\S+|\d+[smhd]?", argv[0]):
+                argv = argv[1:]
+        if not argv:
+            continue
+        name = os.path.basename(argv[0])
+        if name in SHELLS and "-c" in argv[:-1] and depth < MAX_DEPTH:
+            out += _push_parts(argv[argv.index("-c") + 1], depth + 1)
+        elif name == "git" and _git_globals(argv)[0][:1] == ["push"]:
+            out.append(argv)
+    return out
+
+
+def _every_push(text: str) -> list[list[str]]:
+    """`_push_parts` when they are all the pushes `text` names, else []."""
+    parts = _push_parts(text)
+    named = len(re.findall(_GIT_PUSH, _OUTPUT_REDIRECT.sub(" ", text)))
+    return parts if len(parts) == named else []
+
+
+def _names_other_branches(text: str, cwd: str | None) -> bool:
+    """Every push of `text` names its remote and each branch it sends, none a default one or a
+    tag: it lands on no default branch, whatever tree it runs in."""
+    # a command that hands the push more words, or another repo, hides what it sends
+    pushes = [] if _HIDDEN_PLACE.search(text) else _every_push(text)
+    protected = protected_branches(cwd) | set(MAIN_NAMES)
+    for argv in pushes:
+        args = _git_globals(argv)[0][1:]
+        words = [w for w in args if not w.startswith("-")]
+        flags = [w for w in args if w.startswith("-")]
+        if len(words) < 2 or not all(_PUSH_FLAG.fullmatch(w) for w in flags):
+            return False
+        for ref in words[1:]:
+            name = ref.lstrip("+").rpartition(":")[2].removeprefix("refs/heads/")
+            if (
+                not re.fullmatch(r"[\w./-]+", name)
+                or name in protected
+                or name == "HEAD"
+                or name.startswith("refs/")
+                # the hidden tree's tags are unread: a bare name may be one of them
+                or "/" not in name
+                or re.fullmatch(r"v?\d+(\.\d+)+.*", name)
+            ):
+                return False
+    return bool(pushes)
+
+
 def _never_row(text: str, cwd: str | None) -> tuple[str | None, bool]:
     """(the `NEVER` item `text` hits in `cwd`, else None; whether it is a merged-branch deletion
     that held, `merged_delete_refusal`)."""
@@ -784,6 +850,8 @@ def never(command: str, cwd: str | None, rights: dict | None = None) -> str | No
             branch = current_branch(where)
             if branch and branch in protected_branches(where):
                 read = _plain_pushes(text, cwd)
+                if not read and _names_other_branches(text, cwd):
+                    continue
                 why = f"the tree it runs in is on {branch}" if read else UNREAD_PUSH
                 return (
                     f"main (a git push from {branch}: {why}; name your tree with "
@@ -851,7 +919,7 @@ def _delete_targets(argv: list[str]) -> tuple[str | None, list[str]]:
             return f"{ref} is no deletion: {DELETE_ONLY}", []
         name = ref[0 if flagged else 1 :]
         name = name[len("refs/heads/") :] if name.startswith("refs/heads/") else name
-        if not name or name.startswith("-") or re.search(r"[:+*?\[\s]", name):
+        if not name or name.startswith("-") or re.search(r"[:+*?\[\s$`{}]", name):
             return f"{ref} names no branch", []
         branches.append(name)
     return None, branches
