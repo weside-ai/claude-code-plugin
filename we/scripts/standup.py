@@ -1361,9 +1361,13 @@ def _open_questions(ctx) -> dict | None:
 
 
 def _master_name_re(crew: dict) -> re.Pattern:
-    """The crew's `naming.master` template (`<word>-<number>`) as a regex."""
+    """The crew's `naming.master` template as a regex. A template without `<number>` or `<key>`
+    would match every name: then only a numbered name counts, beside the line's `epic`."""
     naming = {**crew_mod.DEFAULTS["naming"], **(crew.get("naming") or {})}
-    parts = re.split(r"(<word>|<number>|<key>)", str(naming["master"]))
+    template = str(naming["master"])
+    if "<number>" not in template and "<key>" not in template:
+        template = "<word>-<number>"
+    parts = re.split(r"(<word>|<number>|<key>)", template)
     fill = {"<word>": r"[A-Za-z][A-Za-z0-9-]*?", "<number>": r"\d+", "<key>": naming["key"]}
     return re.compile("".join(fill.get(x, re.escape(x)) for x in parts), re.IGNORECASE)
 

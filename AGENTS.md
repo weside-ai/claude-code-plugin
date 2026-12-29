@@ -5,6 +5,9 @@ Repository of the Claude Code plugin `we` (Agentic Product Ownership plus build 
 
 This is a public repository. Never commit internal weside architecture, API keys, internal URLs,
 customer data or proprietary business logic.
+Its commits, PR texts and PR comments are public too: they say how the thing behaves and what an
+outside reader needs, never which gap or brake is behind it. Origin, quotes, names and internal
+findings go to the ticket; the ticket key may stay.
 
 ## Binding contract
 

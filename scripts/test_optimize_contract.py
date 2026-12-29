@@ -27,16 +27,9 @@ class SunsetContractTest(unittest.TestCase):
             "an unrecurred, unmeasured change must not become a `remove` candidate: "
             "the change may be why the failure stopped",
         )
-        # Delete first: a due change with no measured effect goes unless its owner names the
-        # damage it catches; no recurrence is no measurement.
-        unproven = bullet(text, "Unproven")
-        for fragment in (
-            "past `review_by` with no measured effect",
-            "no recurrence is no measurement",
-            "is a `remove` candidate",
-            "names in one sentence the damage it catches",
-        ):
-            self.assertIn(fragment, unproven, f"Unproven bullet lacks {fragment}")
+        # no measurement is no reason to remove
+        unmeasured = bullet(text, "Not measured")
+        self.assertIn("no `remove` reason by itself", unmeasured)
         flat = " ".join(text.split())
         self.assertIn(
             "A batch of `remove` candidates, each needing only its reason, is one question with the "
@@ -44,7 +37,7 @@ class SunsetContractTest(unittest.TestCase):
             flat,
         )
 
-    def test_skill_removes_unproven_changes(self):
+    def test_skill_sunsets_applied_changes(self):
         self.check(SKILL.read_text(encoding="utf-8"))
 
 

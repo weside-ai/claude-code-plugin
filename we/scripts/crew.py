@@ -357,7 +357,7 @@ DEFAULTS: dict[str, Any] = {
         "epic_stories": [3, 8],
         "story_days": 1,
     },
-    "naming": {"key": "[A-Z]+-\\d+", "master": "<word>-<number>", "worker": "<key>-<chunk>"},
+    "naming": {"key": "[A-Z]+-\\d+", "master": "<word>", "worker": "<key>-<chunk>"},
     "merge": {
         # session: a session arms with arm_pr.sh; workflow: the repo's own workflow arms every ready
         # PR, so arm_pr.sh refuses and the session's step is `gh pr ready`

@@ -1386,6 +1386,18 @@ class TestMergeQuestion:
         read = json.loads(jsonl(crewless / "reader-calls.jsonl")[-1]["stdin"])
         assert read["ask"] == german
 
+    @pytest.mark.parametrize(("bucket", "noticed"), [("fail", True), ("pass", False)])
+    @pytest.mark.usefixtures("merge_gh")
+    def test_a_one_way_ask_on_a_red_codex_head_says_so_and_still_posts(
+        self, crewless, capsys, bucket, noticed
+    ):
+        data = json.loads((crewless / "gh.json").read_text())
+        data[PR_URL] = {**data[PR_URL], "checks": [{"name": "Codex Review", "bucket": bucket}]}
+        (crewless / "gh.json").write_text(json.dumps(data), encoding="utf-8")
+        answer_with(crewless, CLEAR)
+        assert go(crewless, *self.merge_argv("--pr", "o/r#5"), "--one-way", "money") == 0
+        assert ("Codex Review is red on the head" in capsys.readouterr().err) is noticed
+
     @pytest.mark.usefixtures("merge_gh")
     def test_a_merge_go_on_a_pr_without_required_checks_says_so(self, crewless):
         answer_with(crewless, CLEAR)
@@ -5059,3 +5071,12 @@ def test_the_cold_reader_template_takes_a_step_with_its_release_as_one_decision(
         "is\n   one decision" in text
         and "The release of another change is a\n   second decision" in text
     )
+
+
+@pytest.mark.parametrize(
+    ("wake", "noticed"),
+    [("when Ada answers", True), ("Q12 answered by ada", False), ("CI of #5 is green", False)],
+)
+def test_a_wake_on_a_human_without_a_question_draws_a_notice(wake, noticed):
+    crew = {"humans": {"ada": {"name": "Ada"}}}
+    assert bool(board._wake_notice(wake, crew)) is noticed

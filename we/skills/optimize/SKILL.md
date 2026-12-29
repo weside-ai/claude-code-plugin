@@ -76,13 +76,10 @@ inbox as it is.
   that cannot be measured yet keeps `pending` and names when it can (a plugin change: after release
   and `/plugin update`); a missing `review_by` per store reference § Ledger row.
 - **Sunset.** An `applied` row whose `review_by` has passed becomes a `remove` candidate
-  (`source: sunset`) when its `after` shows no improvement over `before`, when its failure recurred
+  (`source: sunset`) when its measured `after` shows no improvement over `before`, when its failure recurred
   after the apply date (an evidence line for its key), or when a gate now enforces the same thing.
-- **Unproven.** An `applied` instruction-text row past `review_by` with no measured effect (no
-  recurrence is no measurement) and no mandatory class (money, tenant isolation or authorization,
-  data or deletion, secrets, release) is a `remove` candidate (`source: sunset`). It stays one more
-  `review_days` only when the target file's owner (a role file: that role; else the decider) names
-  in one sentence the damage it catches in prod or by mistake ("useful" is not enough).
+- **Not measured.** The script writes it on an overdue instruction-text row (store reference § Ledger row);
+  it is no improvement and no `remove` reason by itself, and step 4 does not measure it again.
 - **Probe.** Whether sessions still need a loaded instruction shows a deletion probe, not a reading: per instruction,
   three fresh headless sessions on the crew's worker model do a small task its failure would show in, with only that
   text removed (check that nothing else is missing). All three fine → `remove` candidate; one fails → three runs with
