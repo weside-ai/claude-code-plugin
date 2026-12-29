@@ -235,6 +235,9 @@ def test_a_merged_branch_passes_in_any_spelling(repo, command):
         ("GIT_DIR=/x {p} --delete feat/done", "only as a plain"),
         ("git -c remote.origin.url=/x push origin --delete feat/done", "only as a plain"),
         ("env {p} --delete feat/done && env {p} feat/mine", "only as a plain"),
+        ("git remote set-url origin /x && env {p} --delete feat/done", "only as a plain"),
+        ("git config remote.origin.url /x && env {p} --delete feat/done", "only as a plain"),
+        ("git -C /x remote -v && env {p} --delete feat/done", "only as a plain"),
     ],
 )
 def test_another_spelling_is_judged_like_the_plain_one(repo, command, reason):

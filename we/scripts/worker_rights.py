@@ -18,14 +18,16 @@ write on a `/secrets`, `/variables` or `/environments` path, the crew's `deny_co
 --delete|-d` and a `:<ref>` refspec unless the branches are merged: a plain `git push origin
 --delete <branch>…`, alone or in a chain, whose branches are not protected and are gone from origin, or have
 their head there in `origin/<default>` and head no open PR, `merged_delete_refusal`; other
-spellings pass too where `_spelled_deletions` reads every branch and place); main (a `git push` naming the default branch, `main` or `master`,
+spellings pass too where `_spelled_deletions` reads every branch and place and the text holds no
+`git config` or `git remote`); main (a `git push` naming the default branch, `main` or `master`,
 a ref pattern, `--all`, `--mirror`, `--branches`, any `git push` from a checkout on one of them,
 judged where git runs it: `git -C`, `--git-dir`, `--work-tree` and any `cd` count, and the session's
 cwd stays in unless the command shows where each push runs: one simple
 `git [-C|--git-dir|--work-tree <p>]… push` (`push_form`, `simple_push`) or a chain of plain commands
 (`read_chain`, `chain_pushes`), so an environment prefix (`GIT_DIR=…`), `cd <p>;`, `eval` or a path
 `git` keeps it; where the text does not show the tree, a push that names its remote and non-default
-branches, each with a `/` in its name, passes); guard bypass on a commit (`--no-verify`, `-n`, `core.hooksPath` or a `SKIP=`
+branches, each with a `/` in its name, passes; known limit: that tree's tags are unread, so one with
+a `/` in its name passes as a branch); guard bypass on a commit (`--no-verify`, `-n`, `core.hooksPath` or a `SKIP=`
 list naming the secret scan `gitleaks`, each with a `git … commit` in the same span), a `git config`
 write of `core.hooksPath` on its own (any scope; it persists in the `.git/config` every worktree
 shares; reads and `--unset` pass) and a `git push` of a tag; merge (`gh pr merge --admin` or `--auto`; a `gh pr merge` the text holds but no chain part
@@ -786,12 +788,18 @@ def _every_push(text: str) -> list[list[str]]:
     return parts if len(parts) == named else []
 
 
+# a command that may repoint the remote the gate reads before the push deletes on it
+_REMOTE_COMMAND = re.compile(r"\bgit\b[^;&|\n]*?\s(?:config|remote)(?![\w./-])")
+
+
 def _spelled_deletions(text: str, cwd: str | None) -> list[tuple[list[str], list[Where]]]:
     """The deletions of a text no chain reading takes: every push it names is a deletion, and
     every directory it names is an absolute literal git tree. Each branch is then judged in the
     cwd and in all of them: a place too many only refuses more."""
     pushes = _every_push(text)
-    if not pushes or not all(map(_deletes, pushes)) or _HIDDEN_PLACE.search(text):
+    if not pushes or not all(map(_deletes, pushes)):
+        return []
+    if _HIDDEN_PLACE.search(text) or _REMOTE_COMMAND.search(text):
         return []
     places: list[Where] = [cwd or "."]
     for word in _PLACE_WORD.findall(text):
