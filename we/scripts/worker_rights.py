@@ -20,12 +20,12 @@ write on a `/secrets`, `/variables` or `/environments` path, the crew's `deny_co
 their head there in `origin/<default>` and head no open PR, `merged_delete_refusal`; other
 spellings pass too where `_spelled_deletions` reads every branch and place); main (a `git push` naming the default branch, `main` or `master`,
 a ref pattern, `--all`, `--mirror`, `--branches`, any `git push` from a checkout on one of them,
-judged where git runs it; where the text does not show the tree, a push that names its remote and
-non-default branches passes: `git -C`, `--git-dir`, `--work-tree` and any `cd` count, and the session's
+judged where git runs it: `git -C`, `--git-dir`, `--work-tree` and any `cd` count, and the session's
 cwd stays in unless the command shows where each push runs: one simple
 `git [-C|--git-dir|--work-tree <p>]… push` (`push_form`, `simple_push`) or a chain of plain commands
 (`read_chain`, `chain_pushes`), so an environment prefix (`GIT_DIR=…`), `cd <p>;`, `eval` or a path
-`git` keeps it); guard bypass on a commit (`--no-verify`, `-n`, `core.hooksPath` or a `SKIP=`
+`git` keeps it; where the text does not show the tree, a push that names its remote and non-default
+branches, each with a `/` in its name, passes); guard bypass on a commit (`--no-verify`, `-n`, `core.hooksPath` or a `SKIP=`
 list naming the secret scan `gitleaks`, each with a `git … commit` in the same span), a `git config`
 write of `core.hooksPath` on its own (any scope; it persists in the `.git/config` every worktree
 shares; reads and `--unset` pass) and a `git push` of a tag; merge (`gh pr merge --admin` or `--auto`; a `gh pr merge` the text holds but no chain part
@@ -751,7 +751,8 @@ def normalised(text: str) -> str:
 # what moves a push's repo or remote past what its words show
 _HIDDEN_PLACE = re.compile(
     r"GIT_\w+=|--git-dir|--work-tree|--chdir|--config-env|\benv\s+-C\b|\bcd\s*(?:[;&|\n]|$)"
-    r"|\b(?:eval|source|popd|xargs|parallel|insteadof)\b|-c\s*['\"]?(?:remote|url)\.",
+    r"|\b(?:eval|source|popd|xargs|parallel|insteadof)\b|-c\s*['\"]?(?:remote|url)\."
+    r"|\binclude(?:\.path|if\.)|\b(?:HOME|XDG_CONFIG_HOME)=",
     re.IGNORECASE,
 )
 _PLACE_WORD = re.compile(r"(?:\b(?:cd|pushd)|\s-C)\s+(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|()'\"]+)")
@@ -823,7 +824,7 @@ def _names_other_branches(text: str, cwd: str | None) -> bool:
                 or name == "HEAD"
                 or name.startswith("refs/")
                 # the hidden tree's tags are unread: a bare name may be one of them
-                or ("/" not in name and "refs/heads/" not in ref)
+                or "/" not in name
                 or re.fullmatch(r"v?\d+(\.\d+)+.*", name)
             ):
                 return False
