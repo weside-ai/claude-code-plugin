@@ -1794,12 +1794,9 @@ def measuring(cwd: Path, log):
 
 
 def home_circle(cwd: Path) -> int | None:
-    """The circle the crew's own repo names; None: none, or it cannot be told."""
-    try:
-        path, _ = _crew(cwd)
-        return crew_circle.circle_of(path.parent.parent) if path else None
-    except (DocumentError, crew_circle.CircleUnreadableError):
-        return None
+    """The circle the crew's own repo names, None when it names none; raises when not told."""
+    path, _ = _crew(cwd)
+    return crew_circle.circle_of(path.parent.parent) if path else None
 
 
 def takes_target(cwd: Path) -> bool | None:

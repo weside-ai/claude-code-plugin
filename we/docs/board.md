@@ -1304,7 +1304,7 @@ effect at the first try.
 | `applied` | null | the file holds it and the circle's document carries the file's target |
 | `superseded` | null | not newer than the last applied one, or older than a value set at the terminal |
 | `refused` | `unreadable` | an unknown or missing name, or a value outside the above |
-| `refused` | null | the entry is for another circle than the crew's own, or the crew takes no target (no limits command, or it prints no `pod.safe`); the file is not written |
+| `refused` | null | the entry is for another circle than the crew's own (or the crew's repo names none), or the crew takes no target (no limits command, or it prints no `pod.safe`); the file is not written |
 
 No result yet, tried again after a minute: the crew's circle cannot be read, or nobody can tell whether
 it takes a target (not measured yet, or the command fails and never told). It waits also until the

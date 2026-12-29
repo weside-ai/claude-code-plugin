@@ -554,8 +554,18 @@ def test_an_entry_of_another_circle_is_refused(machine):
     assert lt.read() is None
 
 
-def test_an_unreadable_home_circle_waits(machine):
+def test_a_crew_repo_without_a_circle_refuses_the_entry(machine):
     machine.home = None
+    file = machine.target(40)
+    machine.turn()
+    assert result(file) == ("refused", None) and lt.read() is None
+
+
+def test_an_unreadable_home_circle_waits(machine):
+    def unreadable():
+        raise ca.cd.crew_circle.CircleUnreadableError("config")
+
+    machine.applier.home = unreadable
     file = machine.target(40)
     machine.turn()
     assert result(file) is None and lt.read() is None
@@ -571,6 +581,7 @@ def test_an_unreadable_home_circle_waits(machine):
         {"percent": None},
         {"age_ms": -1},
         {"age_ms": 1.5},
+        {"age_ms": 10**400},
         {"created_at": "soon"},
         {"expires_at": "2026-01-01T10:00:00Z"},
         {"client_entry_id": 5},

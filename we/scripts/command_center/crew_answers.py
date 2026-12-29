@@ -70,6 +70,7 @@ ANSWERS = ("accept", "deny", "followup", "update")
 ANSWERED_FROM = ("app", "cli", "companion")  # the last: the owner told it, it passes the words on
 TEXT_CHARS = 4000
 RETRY_S, GO_TRIES = 60, 7
+AGE_MS_MAX = 10**15  # beyond any age; a larger number fits no float
 # `apply`'s outcomes as the contract's (result, detail); the others give no result yet
 RESULTS = {
     "applied": ("applied", None),
@@ -148,7 +149,7 @@ def read_target(entry: dict, entry_id: str) -> datetime:
         "text": entry.get("text") is None,
         "percent": load_target.whole(entry.get("percent"), 100),
         "client_entry_id": isinstance(entry.get("client_entry_id"), str),
-        "age_ms": load_target.whole(entry.get("age_ms")),
+        "age_ms": load_target.whole(entry.get("age_ms"), AGE_MS_MAX),
         "created_at": created is not None,
         "expires_at": entry.get("expires_at") is None,
     }
@@ -203,7 +204,9 @@ class Applier:
         takes=lambda: None,
     ):
         self.folder, self.log, self.run, self.clock = folder, log, run, clock
-        self.home = home  # the circle of the crew's own repo, or None
+        self.home = (
+            home  # the circle of the crew's own repo, None: it names none; raises: not read
+        )
         self.takes = takes  # `crew_document.takes_target`: True, False, None for not told
         self.later: dict = {}  # entry id → not before
         self.go_tries: dict = {}  # entry id → how often its go comment failed
@@ -283,8 +286,6 @@ class Applier:
         """A `load_target` entry. `applied` only once the circle's document on disk carries the
         target the file holds now, whoever set it: weside would else show it beside the old one."""
         home, circle = self.home(), int(file.parent.name.split(".")[0])
-        if home is None:
-            raise AwayError("the crew's circle is not read")
         if circle != home:  # without a result it would come back for good
             self.log(f"entry {file.stem}: refused, a target for another circle")
             self.lay(file, "refused", None)

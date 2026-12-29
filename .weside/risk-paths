@@ -37,6 +37,8 @@ path we/scripts/redaction.py
 # What leaves the machine, and for which circle: without these lines a later change to either is
 # graded T0 and merges without a second reader.
 path we/scripts/crew_circle.py
+# Decides which crew and circle a repo belongs to; the file comes with a later PR.
+path we/scripts/crew_lookup.py
 path we/scripts/command_center/crew_document.py
 # What makes the owner's answer take effect: without these lines a later change that lets a yes count
 # for another head, or lets something else than an answer in, merges as T0 without a second reader.

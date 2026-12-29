@@ -178,6 +178,7 @@ def test_glob_grammar_and_order(repo: Path) -> None:
     ("rel", "neighbour"),
     [
         ("we/scripts/crew_circle.py", "we/scripts/sampler_age.py"),
+        ("we/scripts/crew_lookup.py", "we/scripts/sampler_age.py"),
         ("we/scripts/command_center/crew_document.py", "we/scripts/command_center/ci_state.py"),
         ("we/hooks/board/answer.py", "we/hooks/board/board.ts"),
         ("we/hooks/board/deliver.ts", "we/hooks/board/board.ts"),
