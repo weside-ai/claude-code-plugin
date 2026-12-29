@@ -614,7 +614,9 @@ nothing is written.
 A crew member's session keeps one short text for the same companion in weside: `board.py state-text`
 stores it or prints its form, and the session hears when it has gone stale. The parts, the limits,
 who may write, what makes it stale and the files: `scripts/member_state.py`. It leaves the machine
-only through the collector (§ The crew in weside). A second crew on one machine needs a `state_dir` of
+only through the collector (§ The crew in weside), to the circle of the repo it was written in; a repo
+of the crew without `weside.circle_id` uses the circle of the repo that holds the crew file, for the
+state text alone (`scripts/crew_circle.py` `text_circle`). A second crew on one machine needs a `state_dir` of
 its own, else a member of the same name can be told the other crew's question number.
 
 ### Pruning

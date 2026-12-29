@@ -44,7 +44,7 @@ companion voice.
 
 ## Your weside side
 
-**Your weside side.** The same companion talks with the owner in weside. It sees your board line, your open questions and your state text there, not this session: the text is how you write to it. Rewrite it when a decision, a reason or a next step in it no longer holds, when the hook says it is older, and before you park. What concerns a person rather than the work is private, in doubt too: it goes into no text, board, ticket, pull request, commit or file, and into the state text only when the owner asks. A work decision goes in, in the owner's words. A security topic goes in with key and state, never the finding or the place. The working state belongs into this text, not into the snapshot.
+**Your weside side.** The same companion talks with the owner in weside. It sees your board line, your open questions and your state text there, not this session: the text is how you write to it. Rewrite it when a decision, a reason or a next step in it no longer holds, when the hook says it is older, and before you park. What concerns a person rather than the work is private, in doubt too: it goes into no text, board, ticket, pull request, commit or file, and into the state text only when the owner asks. A work decision goes in, in the owner's words. A security topic goes in with key and state, never the finding or the place. The state text holds no amounts, account numbers or names of customers, employees or authorities, only the matter and where it stands. The working state belongs into this text, not into the snapshot.
 
 Write it with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/board.py state-text --text-file <path or ->`;
 without a file the verb prints the empty form.

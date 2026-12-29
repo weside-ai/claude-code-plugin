@@ -23,6 +23,7 @@ def test_the_paragraph_is_read_before_the_companion_answers_with_and_without_the
         "Rewrite it when a decision, a reason or a next step in it no longer holds",
         "and into the state text only when the owner asks",
         "never the finding or the place",
+        "no amounts, account numbers or names of customers, employees or authorities",
         "board.py state-text --text-file",
     ):
         assert duty in here, duty

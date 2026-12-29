@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import socket
 import stat
 import subprocess
@@ -25,6 +26,7 @@ import member_state as ms  # noqa: E402
 from test_crew_document import World, items  # noqa: E402
 
 T0 = datetime(2026, 11, 3, 14, 10, tzinfo=timezone.utc)
+LISTING = board._agent_rows  # the real one, before a fixture replaces it
 CREW = {
     "version": 2,
     "roles": {"coordinator": "ada"},
@@ -293,6 +295,165 @@ def test_the_collector_sends_the_text_for_the_circle_it_was_written_in(tmp_path,
     assert (item["key"], item["text"]) == ("ada", {"state_text": TEXT})
     assert item["facts"] == {"name": "Ada", "written_by": "sid-Ada"}
     assert item["written_at"] == iso(T0)
+
+
+# --- a repo of the crew that names no circle ----------------------------------------------------
+
+
+class Keyless:
+    """The collector's `World` with `site`, a repo of the crew, naming no circle; Ada works there."""
+
+    def __init__(self, tmp_path, monkeypatch):
+        self.world = world = World(tmp_path / "w")
+        self.tmp, self.patch = tmp_path, monkeypatch
+        for name, value in (("HOME", world.home), ("WE_STATE_DIR", world.state)):
+            monkeypatch.setenv(name, str(value))
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.home / ".claude"))
+        monkeypatch.setenv("WE_SESSION_DIR", str(tmp_path / "sessions"))
+        (tmp_path / "sessions").mkdir()
+        (tmp_path / "sessions" / "sid-Ada.json").write_text(json.dumps({"companion": "Ada"}))
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sid-Ada")
+        monkeypatch.setenv("WESIDE_COMPANION", "Ada")
+        self.config({"crew": "../app/.weside/crew.json"})
+        world.session("Ada", world.site, {"now": "says so"})
+        monkeypatch.setattr(board, "_agent_rows", lambda *_a: world.agents)
+        monkeypatch.chdir(world.app)
+
+    def config(self, doc):
+        (self.world.site / ".weside" / "config.json").write_text(json.dumps(doc))
+
+    def write(self, text=TEXT, at=T0):
+        self.world.lay()
+        (self.tmp / "text.md").write_text(text)
+        return board.main(["state-text", "--text-file", str(self.tmp / "text.md")], now=at)
+
+    def texts(self):
+        docs = self.world.write()
+        return {
+            n: [i["text"]["state_text"] for i in items(d, "member_state").values()]
+            for n, d in docs.items()
+        }
+
+
+@pytest.fixture
+def keyless(tmp_path, monkeypatch):
+    return Keyless(tmp_path, monkeypatch)
+
+
+def test_the_text_goes_to_the_crew_files_circle_and_nothing_else_does(keyless, capsys):
+    keyless.world.ask("Q1", session="Ada", checkout=str(keyless.world.site))
+    assert keyless.write() == 0
+    assert "not sent" not in capsys.readouterr().err
+    docs = keyless.world.write()
+    assert [i["text"] for i in items(docs[5], "member_state").values()] == [{"state_text": TEXT}]
+    assert list(docs) == [5]
+    assert not items(docs[5], "session") and not items(docs[5], "question")
+    assert "says so" not in json.dumps(docs[5])
+
+
+def test_a_repo_that_names_its_own_circle_keeps_it(keyless):
+    keyless.config({"crew": "../app/.weside/crew.json", "weside": {"circle_id": 6}})
+    keyless.write()
+    assert keyless.texts() == {5: [], 6: [TEXT]}
+
+
+@pytest.mark.parametrize("broken", ["text", "0", "-1", "true", "half", "gone"])
+def test_a_doubt_sends_nothing_new_and_what_was_sent_stays(keyless, broken):
+    keyless.write()
+    assert keyless.texts()[5] == [TEXT]
+    keyless.write(TEXT + " more", at=later(1))
+    site = keyless.world.site
+    if broken == "gone":
+        site.rename(site.with_name("moved-away"))
+    else:
+        value = {"text": '"5"', "0": "0", "-1": "-1", "true": "true", "half": "5"}[broken]
+        tail = "" if broken == "half" else "}"
+        (site / ".weside" / "config.json").write_text(
+            f'{{"crew": "../app/.weside/crew.json", "weside": {{"circle_id": {value}}}{tail}'
+        )
+    assert keyless.texts()[5] == [TEXT]
+
+
+@pytest.mark.parametrize(
+    ("where", "why"),
+    [("another crew", "belongs to another crew"), ("no crew circle", "names a circle")],
+)
+def test_the_verb_says_why_a_text_stays_here(keyless, capsys, where, why):
+    world = keyless.world
+    if where == "another crew":
+        other = {
+            "version": 2,
+            "roles": {"coordinator": "ada"},
+            "members": {"ada": {"name": "Ada"}},
+        }
+        (world.other / ".weside" / "crew.json").write_text(json.dumps(other))
+        keyless.write()
+        world.agents[0]["cwd"] = str(world.other)
+    else:
+        (world.app / ".weside" / "config.json").write_text("{}")
+    capsys.readouterr()
+    keyless.write(TEXT + " more", at=later(1))
+    err = capsys.readouterr().err
+    if where == "another crew":
+        assert "another crew" in err
+        assert TEXT + " more" not in str(keyless.texts())
+    else:
+        assert why in err
+        assert keyless.texts() == {}
+
+
+def test_a_member_of_two_crews_is_told_why(keyless, capsys):
+    """Two crews, one state directory: the second write is refused and names the reason."""
+    keyless.write()
+    world = keyless.world
+    other = {"version": 2, "roles": {"coordinator": "ada"}, "members": {"ada": {"name": "Ada"}}}
+    (world.other / ".weside" / "crew.json").write_text(json.dumps(other))
+    world.agents[0]["cwd"] = str(world.other)
+    assert keyless.write(TEXT + " more", at=later(1)) == 1
+    assert "another crew's member `ada`" in capsys.readouterr().err
+
+
+def test_the_reminder_speaks_in_a_repo_without_a_circle(keyless):
+    keyless.write()
+    row = {"ts": iso(later(1)), "id": "Q1", "outcome": "posted", "session": "Ada"}
+    (keyless.world.state / "board-questions.jsonl").write_text(json.dumps(row) + "\n")
+    assert "Q1 asked" in ms.on_prompt(keyless.world.site, "sid-Ada", later(2))
+
+
+# --- a session only its own profile lists -------------------------------------------------------
+
+
+@pytest.fixture
+def profiled(crew, monkeypatch):
+    """The default listing is empty; a profile of its own lists Ada's session."""
+    folder = crew.tmp / "home" / ".local/share/claude-swap/sessions" / "1-a"
+    folder.mkdir(parents=True)
+    row = {**crew.agents[0], "status": "busy", "pid": os.getpid()}
+    monkeypatch.setattr(board, "_agent_rows", LISTING)
+    monkeypatch.setattr(board.wl, "sessions", list)
+    monkeypatch.setattr(board.wl, "profile_rows", lambda _f: [row], raising=False)
+    crew.lines = [{"name": "Ada", "session_id": "sid-old", "cwd": str(crew.repo)}]
+    crew.lay()
+    return crew
+
+
+def line(crew):
+    return json.loads((crew.state / "board.json").read_text())["sessions"][0]
+
+
+def test_state_text_finds_a_session_of_its_own_profile(profiled):
+    assert profiled.write() == 0
+    assert profiled.kept()["checkout"] == str(profiled.repo.resolve())
+
+
+def test_set_finds_it_and_renews_the_old_id(profiled):
+    assert board.main(["set", "session_id=self", "now=here"], now=T0) == 0
+    assert line(profiled)["session_id"] == "sid-ada"
+
+
+def test_ask_finds_it(profiled):
+    assert board._listed()[0]["sessionId"] == "sid-ada"
+    assert board.own_session_name(verb="ask") == ("Ada", "sid-ada")
 
 
 # --- when it is stale: AC 10 --------------------------------------------------------------------

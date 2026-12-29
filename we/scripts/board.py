@@ -1179,8 +1179,8 @@ def cmd_state_text(state, args, _crew, now):
         raise BoardError(f"{verb}: crew: {exc}") from None
     if member is None:
         raise BoardError(
-            f"{verb}: refused: {companion} is no member of the crew here; only a member keeps a "
-            "state text"
+            f"{verb}: refused: {companion} is no member of the crew here (no crew, no member of "
+            "that name, or two); only a member keeps a state text"
         )
     try:
         at, redacted = member_state.write(member, args.text, session_id, checkout, now)
@@ -1201,6 +1201,13 @@ def cmd_state_text(state, args, _crew, now):
             "machine; write it again later",
             file=sys.stderr,
         )
+        return 0
+    try:
+        circle, why = crew_circle.text_circle(checkout, member.crew_file)
+    except crew_circle.CircleUnreadableError as exc:
+        circle, why = None, str(exc)
+    if circle is None:
+        print(f"{verb}: the text is not sent: {why}", file=sys.stderr)
     return 0
 
 
@@ -1383,7 +1390,7 @@ def cmd_log(state, args, crew, now):
 
 def _agent_rows(verb="blocked"):
     try:
-        return wl.sessions()
+        return wl.all_sessions()
     except wl.LaunchError as exc:
         raise BoardError(f"board.py {verb}: {exc}") from None
 

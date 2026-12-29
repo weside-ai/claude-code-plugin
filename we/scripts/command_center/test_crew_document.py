@@ -741,7 +741,7 @@ def profiles(world, tmp_path, monkeypatch):
     claude.write_text(FAKE_CLAUDE)
     claude.chmod(0o755)
     monkeypatch.setenv("PATH", f"{claude.parent}{os.pathsep}{os.environ['PATH']}")
-    root = cd.claude_home.swap_sessions()
+    root = cd.worker_launch.claude_home.swap_sessions()
 
     def lay(default, **more):
         for folder, rows in [(world.home, default), *((root / k, v) for k, v in more.items())]:
@@ -837,7 +837,9 @@ def test_a_misshapen_last_listing_ends_no_run(world, profiles, held):
     lay(world.agents, **{"1-a": []})
     (root / "1-a" / "agents.json").write_text("{")
     world.folder.mkdir()
-    (world.folder / cd.PROFILES).write_text(held.replace("TAG", cd.profile_tag(root / "1-a")))
+    (world.folder / cd.PROFILES).write_text(
+        held.replace("TAG", cd.worker_launch.profile_tag(root / "1-a"))
+    )
     assert names(run()[5]) == {"Ada"}
 
 

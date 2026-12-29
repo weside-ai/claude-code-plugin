@@ -2,7 +2,8 @@
 """we-crewd: the command centre as a read-only web page, served from the workspace host.
 
 Usage:
-  crewd.py serve --bind IP [--port 8787]   the server (the launcher passes the pod IP)
+  crewd.py serve --bind IP [--port 8787]   the server (the launcher passes the pod IP); it ends
+                                           once the installed plugin changed
   crewd.py pod-ip                           the address `serve` binds to, for the launcher
   crewd.py probe                            `{url, alive, bind}` for the Zentrale pane
 
@@ -63,6 +64,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 import crew as crew_mod  # noqa: E402
 import flow_intervals as fi  # noqa: E402
+import plugin_install  # noqa: E402
 import redaction  # noqa: E402
 
 PORT = 8787
@@ -848,6 +850,15 @@ def _crew(cwd: Path | None = None) -> dict:
     return crew or crew_mod.DEFAULTS
 
 
+def update_loop(server, stop: threading.Event, begun: list, every_s: float = 30.0) -> None:
+    """Ends the server once the installed plugin changed: the launcher's loop starts the new one."""
+    while not stop.wait(every_s):
+        if plugin_install.versions() != begun:
+            print("we-crewd: the installed plugin changed, ending", file=sys.stderr)
+            server.shutdown()
+            return
+
+
 def serve(bind: str, port: int) -> int:
     try:
         check_bind(bind)
@@ -863,6 +874,9 @@ def serve(bind: str, port: int) -> int:
         target=refresh_loop, args=(state, None, cache_path(), stop), daemon=True
     ).start()
     threading.Thread(target=crew_loop, args=(watch, server, state, stop), daemon=True).start()
+    threading.Thread(
+        target=update_loop, args=(server, stop, plugin_install.versions()), daemon=True
+    ).start()
     print(f"we-crewd: serving http://{bind}:{port}/crew/", file=sys.stderr)
     try:
         server.serve_forever()

@@ -145,6 +145,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -153,9 +154,12 @@ import shutil
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import claude_home
 
 PLACEHOLDERS = ("name", "agent", "brief", "lane", "model")
 REQUIRED = ("name", "brief")
@@ -1020,6 +1024,75 @@ def sessions() -> list[dict]:
     except json.JSONDecodeError as exc:
         raise LaunchError("claude agents --json printed no JSON") from exc
     return [r for r in rows if isinstance(r, dict)]
+
+
+def profile_tag(folder: Path) -> str:
+    """A profile's name in a log or a file: its folder's holds the account's address."""
+    number = re.match(r"\d+-", folder.name)
+    digest = hashlib.sha256(folder.name.encode("utf-8", "surrogateescape")).hexdigest()[:8]
+    return f"{number.group(0) if number else ''}{digest}"
+
+
+def profile_rows(folder: Path) -> list | str:
+    """The sessions `claude agents` lists under one profile; a text says why they are not known."""
+    try:
+        out = subprocess.run(
+            ["claude", "agents", "--json"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=AGENTS_TIMEOUT_S,
+            env={**claude_env(), "CLAUDE_CONFIG_DIR": str(folder)},
+        )
+        rows = json.loads(out.stdout) if out.returncode == 0 else None
+    except subprocess.TimeoutExpired:
+        return f"timed out after {AGENTS_TIMEOUT_S} s"
+    except (OSError, ValueError) as exc:
+        return type(exc).__name__
+    if not isinstance(rows, list):
+        return f"exit {out.returncode}" if out.returncode else "no list"
+    return rows
+
+
+def profile_listed(rows) -> list:
+    """The rows of an extra profile that count; none of a value of another shape."""
+    found = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+    return [r for r in found if r.get("status") and r.get("sessionId")]
+
+
+def listings() -> tuple[list, dict]:
+    """(the default listing, `{profile tag: its rows or why not}`). All are asked at the same time,
+    within one limit; `claude agents` lists a session only under its own config folder."""
+    folders = claude_home.swap_profiles()
+    with ThreadPoolExecutor(max_workers=len(folders) or 1) as pool:
+        asked = {profile_tag(f): pool.submit(profile_rows, f) for f in folders}
+        rows = sessions()
+    return rows, {tag: job.result() for tag, job in asked.items()}
+
+
+def add_profile_rows(rows: list, found: list) -> list:
+    """Appends to `rows` the live sessions of `found` it does not have; returns their ids."""
+    import crew_view  # noqa: PLC0415  (it imports this module)
+
+    there = {str(r.get("sessionId")) for r in crew_view.live_rows(rows)}
+    added = []
+    for row in crew_view.live_rows(profile_listed(found)):
+        sid = str(row["sessionId"])
+        if sid not in there:
+            there.add(sid)
+            rows.append(row)
+            added.append(sid)
+    return added
+
+
+def all_sessions() -> list[dict]:
+    """`sessions()` with the sessions only a profile of its own lists: the one listing by which
+    `board.py` and the crew document find a session."""
+    rows, profiles = listings()
+    rows = list(rows)
+    for found in profiles.values():
+        add_profile_rows(rows, found)
+    return rows
 
 
 def lead_address(rows: list[dict], session_id: str | None) -> str:
