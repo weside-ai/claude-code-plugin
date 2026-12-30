@@ -147,10 +147,10 @@ def test_every_question_for_the_human_is_a_board_item():
     talk = rp.render_l0(generic()).split("## Talking and the board", 1)[1].split("\n## ", 1)[0]
     for phrase in (
         "Every question that needs Hal's answer is one the moment it is asked, also out of a "
-        "conversation, a document, a No or a Follow-up; no board item, no wait.",
+        "document, a No or a Follow-up; no board item, no wait. Only "
+        "a live talk with Hal asks in the chat; what stays unanswered becomes a board item.",
         "Gather peers' answers first, post one version, change it with `--replace <Q>`.",
-        "The chat names the Q number and does not repeat the question to be answered there; in a "
-        "live talk with Hal ask in both.",
+        "The chat names its Q number, not the question.",
     ):
         assert phrase in talk, phrase
 

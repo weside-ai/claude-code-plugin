@@ -775,7 +775,7 @@ adds. Every rule runs before any write; a refusal writes no row, calls no adapte
 
 | Verb | Rule as the script checks it | Refusal |
 |---|---|---|
-| `select <KEY> [--plan PATH] [--refiner]` | `ENTRY_RULES["selected"]`, in order: the plan on `risk.rules_from` after one fetch (default path `docs/plans/<KEY>-story.md` under `git rev-parse --show-toplevel`); with `--refiner` (a refiner selecting its own story) the story's epic plan on that ref, which must be approved (`status:` starting `approved`, the backlog rule's reading), hold the key on its `line:` and carry no `select: owner`, and the crew must not set `select.refiner: false`, else the product role selects (group `refiner`); without `--refiner` an epic plan that is not approved only prints `warning: epic <EPIC> is not approved (<file> status: <status>); selecting anyway`; the Ready gate's story checks on that blob, the plan-only tier, and, unless that tier is `T0` (no panel; the row and comment say `panel none (T0)`), a green `ready-<KEY>` lens verdict whose subject hash is that blob's (an edit of the excluded parts, such as the updates log or `status:`, keeps it, `lens_verdict.py` § Subject; green with carried warnings counts, § Carried warnings; above the round cap green through a holder's decision, § Round cap; a panel whose plan moved is green in any round once every lens's holder decided on today's plan, § Rebound lens); the checkout's copy of the plan is never read, so a stale or missing one selects what main carries | `board.py select <KEY>: refused (plan on main\|refiner\|ready gate\|tier\|lenses)`, then the group's lines; a later group does not run |
+| `select <KEY> [--plan PATH] [--refiner]` | `ENTRY_RULES["selected"]`, in order: the plan on `risk.rules_from` after one fetch (default path `docs/plans/<KEY>-story.md` under `git rev-parse --show-toplevel`); with `--refiner` (a refiner selecting its own story) the story's epic plan on that ref, which must be approved (`status:` starting `approved`, the backlog rule's reading), hold the key on its `line:` and carry no `select: owner`, and the crew must not set `select.refiner: false`, else the product role selects (group `refiner`); without `--refiner` an epic plan that is not approved only prints `warning: epic <EPIC> is not approved (<file> status: <status>); selecting anyway`; the Ready gate's story checks on that blob, the plan-only tier, and, unless that tier is `T0` (no panel; the row and comment say `panel none (T0)`), a green `ready-<KEY>` lens verdict whose subject hash is that blob's (an edit of the excluded parts, such as the updates log or `status:`, keeps it, `lens_verdict.py` § Subject; green with carried warnings counts, § Carried warnings; above the round cap green through a holder's decision, § Round cap; a panel whose plan moved is green in any round once every lens is kept (same AC numbers, no BLOCKING, § Kept lens) or its holder decided on today's plan, § Rebound lens); the checkout's copy of the plan is never read, so a stale or missing one selects what main carries | `board.py select <KEY>: refused (plan on main\|refiner\|ready gate\|tier\|lenses)`, then the group's lines; a later group does not run |
 | `move <KEY> on_hold --reopen T` | a non-blank reopen trigger, kept in the row as `reopen` | `board.py move <KEY> <state>: refused: <reason>`, one line per failure |
 | `move <KEY> backlog --epic EPIC` | exactly one `*-epic.md` under `docs/plans/` names `EPIC` (`ticket:`, `epic:` or `linked_epics:`), and its `status:` starts `approved` | as above |
 | `move <KEY> selected` | always refused: `use board.py select` | as above |
@@ -878,7 +878,7 @@ a rerun writes nothing twice. A `done` entry is carried as a `hold` with the rea
 row (other repos' PRs do not count, a key without such a row is not checked); the next candidate closes it. Every op of the run goes into one `carry:` last line.
 
 **Queue.** `accept.py queue` prints one `<KEY> AC<n> <persona> · <screen> (rc <rc>)` per open walk
-(a walk line not yet closed), else `queue: empty`. A walk stays open until `accept.py walked <KEY> --comment-file F` closes it (a new line `{outcome: walked}`); a walk line without `after_done` (a `walk` verdict) closes only on Done, `walked` refuses it; one with it closes only on `walked`. A finding is a fix ticket (L0 § Lifecycle).
+(a walk line not yet closed, of an RC above the newest prod tag `v*` without `-rc`; the log keeps the others), else `queue: empty`. A walk stays open until `accept.py walked <KEY> --comment-file F` closes it (a new line `{outcome: walked}`); a walk line without `after_done` (a `walk` verdict) closes only on Done, `walked` refuses it; one with it closes only on `walked`. A finding is a fix ticket (L0 § Lifecycle).
 
 **Sample.** After a `via: receipt` row, every `acceptance.done_sample`-th such row in the log (the
 crew's `acceptance` block, default 5) adds one `log` entry `{id: S<n>, kind: sample, title: "Sample
@@ -987,13 +987,7 @@ samples over `memory_window_s` against `memory_bytes`, and the CPU counter's ris
 against `cpu_share` of `cpu_limit_cores`. There is none before `settle_s` has passed, nor when the last
 sample is over 5 minutes old; a counter that fell drops the samples before it.
 
-| State | When, first match | New work may start |
-|---|---|---|
-| `off` | target 0 | no |
-| none | no measurement | unknown: the caller decides |
-| `above` | measured over target + 5 | no |
-| `reached` | measured at the target or over, or at 100 | no |
-| `below` | else | yes |
+The states and when new work may start are the table in `load_target.py`'s docstring.
 
 `board.py load` prints one JSON line: `target`, `measured`, `tightest`, `state`, `may_start`, `gap`
 (`warming_up`, `stale`, `not_measured`), `age_s`, and `memory_now`, the memory of the last sample alone.
@@ -1314,8 +1308,8 @@ effect at the first try.
 | `refused` | null | the entry is for another circle than the crew's own (or the crew's repo names none), or the crew takes no target (no limits command, or it prints no `pod.safe`); the file is not written |
 
 No result yet, tried again after a minute: the crew's circle cannot be read, or nobody can tell whether
-it takes a target (not measured yet, or the command fails and never told). It waits also until the
-document carries the target.
+it takes a target (not measured yet, or the command fails and never told). While the document does not
+carry the target yet, there is no result either; that is looked at again on every turn.
 
 **A command from weside** is an entry of kind `command`: a name and at most one choice of the table in
 `scripts/command_center/crew_commands.py`, nothing else. The lines the sessions read are fixed text

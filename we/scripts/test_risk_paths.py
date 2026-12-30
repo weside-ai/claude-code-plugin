@@ -184,6 +184,7 @@ def test_glob_grammar_and_order(repo: Path) -> None:
         ("we/hooks/board/deliver.ts", "we/hooks/board/board.ts"),
         ("we/scripts/command_center/crew_answers.py", "we/scripts/command_center/ci_state.py"),
         ("we/scripts/command_center/crew_commands.py", "we/scripts/command_center/ci_state.py"),
+        ("we/scripts/command_center/load_target.py", "we/scripts/command_center/ci_state.py"),
         ("we/scripts/we-crew-collector", "we/scripts/sampler_age.py"),
     ],
 )
@@ -346,3 +347,23 @@ def test_a_json_rule_fails_closed_on_a_file_that_does_not_parse(repo: Path) -> N
     out = classify(repo)
     assert out.returncode == 0, out.stderr
     assert out.stdout.splitlines()[0] == "T2 one-way brake-change"
+
+
+@pytest.mark.parametrize(
+    ("added", "removed", "first"),
+    [
+        ("path we/new.py\n", "", "T2"),
+        ("[money]\npath we/new.py\n", "", "T2 one-way brake-change"),
+        ("", "path we/hooks/hooks.json\n", "T2 one-way brake-change"),
+    ],
+)
+def test_only_added_rule_lines_are_two_way(
+    repo: Path, added: str, removed: str, first: str
+) -> None:
+    text = RULES.read_text()
+    assert removed in text
+    write(repo, ".weside/risk-paths", text.replace(removed, "") + added)
+    commit(repo, "rules")
+    out = classify(repo)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.splitlines()[0] == first
