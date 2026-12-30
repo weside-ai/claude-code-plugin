@@ -138,8 +138,9 @@ Carried warnings (Ready only, crew ``ready_panel.warning_ok_after_rounds`` = N; 
 Round cap): from round N on, a lens that is red only through standing WARNINGs (no BLOCKING, no ``failure``) prints ``lens
 <lens>: green (warnings carried: …)`` and counts green; the panel line then reads ``green
 (warnings carried)`` and ``check_panel`` returns the warnings (lens, claim, where) for the board's
-Selected row. A BLOCKING stays red in every round; without the key, and on every T2 panel, a
-WARNING stays red. The verdict file keeps the lens ``red``: carrying is decided by ``check``.
+Selected row. A BLOCKING stays red in every round. Without the key a WARNING stays red while the
+plan is unchanged; on a changed plan see Kept lens, which lists no warnings. On every T2 panel it
+stays red. The verdict file keeps the lens ``red``: carrying is decided by ``check``.
 
 Derived round (Ready, a file without ``round``, i.e. written by 8.10.0 or older): the round is the
 number of distinct plan blobs that provably had a Ready panel: the blobs of this panel's lines in
