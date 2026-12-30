@@ -69,6 +69,10 @@ false only when every listing was read and no live session, whatever its folder,
 null otherwise: a listing unread or with a row nobody can use, or a live session of the member that is
 in no document or has its name with a number behind it.
 
+**What a session was started as** (role, companion) stands in its process's environment. Where that
+cannot be read (`start.env_values` is None: no `/proc`), the session's own note says it
+(`crew_circle.note_session`, `Run.environment`); a note without a live session goes (`drop_notes`).
+
 **A parked session waits for nobody**, whatever its line or an open `blocked` event still names; only
 an open question of its own makes it wait (`Run.parked`).
 
@@ -240,6 +244,7 @@ EVERY_S = 60
 POLL_S = 2
 SETTLE_S = 5  # a burst of board writes is one document
 LOCK_TRIES = 10
+NOTE_S = 600  # a note this young may be of a session no listing has yet
 LATE_PLACE = timedelta(minutes=5)  # how long after it was asked a listing may place a question
 CLOSED_DAYS = 30
 FAREWELL_S = 86400
@@ -993,13 +998,17 @@ class Run:
             return "failed"
         self.rows = [dict(r) for r in rows if isinstance(r, dict)]
         live, now = crew_view.live_rows(self.rows), self.until.timestamp()
-        roll = session_refresh.roll_call(live, now=now)
+        ids = {r.get("pid"): str(r.get("sessionId") or "") for r in live}
+        roll = session_refresh.roll_call(
+            live, now=now, read_env=lambda pid: self.environment(ids.get(pid, ""), pid)
+        )
         bare = [e for e in crew_view.entries(live, roll, [], now) if e["session_id"]]
         awake = [self.parked(x) or x for x in lines]
         full = [e for e in crew_view.entries(live, roll, awake, now) if e["session_id"]]
         doubts = self.place_sessions(bare)
         self.place_lines(lines)
         pids = {str(r.get("sessionId")): r.get("pid") for r in live}
+        self.drop_notes(live)
         self.read_running(live, {e["session_id"]: e["role"] for e in bare})
         launched = self.launched()
         activity = self.activity()
@@ -1210,9 +1219,31 @@ class Run:
         item = _item("session", sid, "sessions", facts, {"doing": doing}, facts["since"])
         self.add(circle, item)
 
+    def notes(self) -> Path:
+        state = crew_mod.state_dir(self.crew_path, self.crew)
+        return crew_circle.folder(state) / crew_circle.SESSIONS
+
+    def environment(self, sid: str, pid) -> dict:
+        """What the session was started as (module docstring)."""
+        found = start.env_values(pid)
+        return crew_circle.noted_env(self.notes(), sid) if found is None else found
+
+    def drop_notes(self, live: list) -> None:
+        """The notes of sessions that are gone; none while a listing is unread."""
+        if self.unread_listing:
+            return
+        there = {str(r.get("sessionId")) for r in live}
+        for note in self.notes().glob("*.json"):
+            with contextlib.suppress(OSError):
+                old = time.time() - note.stat().st_mtime > NOTE_S
+                if old and note.stem not in there:
+                    note.unlink()
+
     def companion(self, sid: str, name: str, pid) -> tuple:
         """(the companion a session is pinned or bound to, the member it is by that or its name)."""
-        pin = start.companion_pin(pid) or identity_cache.read_binding(sid)
+        pin = self.environment(sid, pid).get("WESIDE_COMPANION") or identity_cache.read_binding(
+            sid
+        )
         return pin, crew_mod.member(self.crew, pin or name)
 
     def read_running(self, live: list, roles: dict) -> None:

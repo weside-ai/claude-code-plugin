@@ -38,6 +38,10 @@ never a hook. `picked` says that the person chose a circle in this very run. Wit
 is registered already is registered again, which carries a changed state directory over; so a circle
 that came with the repo, and a service the person removed, start nothing. What the service does and
 how it ends is the CLI's (`weside crew service --help`).
+
+`note_session` and `noted_env` are two ends of one file per session: what it was started as. Where
+there is no `/proc` (macOS), no other process can read a session's environment, so it writes that down
+itself at its start, only in a repo with a circle and only the role and the companion.
 """
 
 from __future__ import annotations
@@ -48,9 +52,11 @@ import fcntl
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -61,11 +67,14 @@ import claude_home  # noqa: E402
 import crew as crew_mod  # noqa: E402
 import crew_lookup  # noqa: E402
 import install_launcher  # noqa: E402
+import state_prune  # noqa: E402
 from crew_lookup import checkout_of  # noqa: E402
 
 CONFIG = Path(".weside") / "config.json"
 FOLDER = "crew"  # below the crew's state directory: every file plugin and CLI share
 LOCK = "collector.lock"
+SESSIONS = "sessions"  # below `FOLDER`: one note per session
+SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 CLI = "weside"
 CLI_TIMEOUT_S = 20
 INSTALL_TIMEOUT_S = 180  # it ends the running service first and waits until the new one runs
@@ -175,6 +184,45 @@ def collector_runs(state_dir: Path) -> bool:
     finally:
         os.close(fd)
     return False
+
+
+def note_session(cwd: str | Path, session_id: str, env) -> None:
+    """Writes what the session was started as, from its environment `env`; nothing without a circle.
+    Old notes go here too: a machine where no collector runs has nobody else to drop them."""
+    try:
+        if not SESSION_ID.fullmatch(session_id) or circle_of(cwd) is None:
+            return
+        crew_file = crew_of(cwd)
+    except CircleUnreadableError:
+        return
+    notes = folder(crew_mod.state_dir(crew_file, crew_mod.load(crew_file))) / SESSIONS
+    notes.mkdir(parents=True, exist_ok=True, mode=0o700)
+    note = {
+        "role": env.get("WE_ROLE_ID") or env.get("WE_ROLE") or None,
+        "companion": env.get("WESIDE_COMPANION") or None,
+    }
+    fd, tmp = tempfile.mkstemp(prefix=f".{session_id}.", dir=str(notes))  # mode 600
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(note, fh, ensure_ascii=False)
+        os.replace(tmp, notes / f"{session_id}.json")
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    state_prune.prune(notes, "*.json")
+
+
+def noted_env(notes: Path, session_id: str) -> dict[str, str]:
+    """A session's note in the words of its environment, as `start.env_values` gives them."""
+    if not SESSION_ID.fullmatch(session_id):
+        return {}
+    try:
+        note = json.loads((notes / f"{session_id}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    note = note if isinstance(note, dict) else {}
+    named = {"WE_ROLE": note.get("role"), "WESIDE_COMPANION": note.get("companion")}
+    return {k: v for k, v in named.items() if isinstance(v, str) and v}
 
 
 def _cli(*args: str, timeout: float = CLI_TIMEOUT_S) -> subprocess.CompletedProcess | None:

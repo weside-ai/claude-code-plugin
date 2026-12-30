@@ -39,7 +39,8 @@ we/                               plugin root
     SessionStart                  materialize_on_start, checkout_pull_on_start (ff-pull of the clean default-branch checkout),
                                   process_on_start (L0), role_on_start (role card),
                                   optimization_reminder, compact_on_start (matcher compact),
-                                  events_on_start (the crew's event poller and this session's tail)
+                                  events_on_start (the crew's event poller and this session's tail; what the
+                                  session was started as, for the crew document)
     UserPromptSubmit              news_on_prompt (wake counter), sampler_on_prompt (dead sampler, blocked worker)
     PreToolUse                    worker_rights_gate (a process worker's rights and never-list), verification_gate (hint: PR body without a receipt),
                                   draft_reason_gate (hint: draft reason, ready on a conflict)

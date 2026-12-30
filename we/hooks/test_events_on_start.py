@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -16,6 +17,7 @@ SCRIPTS = HOOKS.parent / "scripts"
 sys.path.insert(0, str(HOOKS))
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(SCRIPTS / "command_center"))
+import crew_circle  # noqa: E402
 import event_poller  # noqa: E402
 import event_tail  # noqa: E402
 import events_on_start  # noqa: E402
@@ -172,3 +174,48 @@ def test_a_clear_hands_the_new_id_to_the_running_tail(tmp_path, spawned):
     assert left.read_text() == "sid-2"
     events_on_start.start({"cwd": str(root), "session_id": "sid-3", "source": "compact"}, env)
     assert left.read_text() == "sid-2"
+
+
+@pytest.fixture
+def noted(tmp_path, monkeypatch):
+    """`start(circle, **env)` in the crew's repo → what lies in the folder of the sessions' notes."""
+    root = ter.project(tmp_path)
+    monkeypatch.setenv("WE_STATE_DIR", str(tmp_path / "state"))
+    folder = tmp_path / "state" / "crew" / "sessions"
+
+    def start(circle, sid="sid-1", **env):
+        config = {"weside": {"circle_id": circle}} if circle else {}
+        (root / ".weside" / "config.json").write_text(json.dumps(config))
+        given = {"cwd": str(root), "session_id": sid, "source": "startup"}
+        assert events_on_start.start(given, environ(tmp_path, **env)) == []
+        return {f.name: json.loads(f.read_text()) for f in folder.glob("*.json")}
+
+    start.folder = folder
+    return start
+
+
+def test_a_session_of_a_crew_with_a_circle_notes_what_it_was_started_as(noted, spawned):
+    """Without `events:` and for a worker too, which end the hook early; nothing else of the
+    environment is in it."""
+    pinned = {"WESIDE_COMPANION": "Kiska", "WE_ROLE": "master", "WE_ROLE_ID": "machinery"}
+    assert noted(None, **pinned) == {} and not noted.folder.parent.exists()
+    assert noted(5, **pinned) == {"sid-1.json": {"role": "machinery", "companion": "Kiska"}}
+    noted(5, "sid-2", WE_ROLE="worker")
+    assert noted(5, "sid-3")["sid-3.json"] == {"role": None, "companion": None}
+    assert json.loads((noted.folder / "sid-2.json").read_text())["role"] == "worker"
+    assert {f.stat().st_mode & 0o777 for f in noted.folder.glob("*.json")} == {0o600}
+    assert set(noted(5, "../../out")) == {"sid-1.json", "sid-2.json", "sid-3.json"}
+    os.utime(noted.folder / "sid-1.json", (1, 1))  # no collector runs here to drop it
+    (noted.folder / ".pruned").unlink()
+    assert "sid-1.json" not in noted(5, "sid-4")
+    assert spawned.calls == []
+
+
+def test_a_note_that_fails_takes_no_poller_with_it(tmp_path, spawned, monkeypatch, capsys):
+    def boom(*_a):
+        raise OSError("disk")
+
+    monkeypatch.setattr(crew_circle, "note_session", boom)
+    events_on_start.start({"cwd": str(ter.project(tmp_path))}, environ(tmp_path, WE_ROLE="master"))
+    assert len(spawned.calls) == 2
+    assert "OSError: disk" in capsys.readouterr().err

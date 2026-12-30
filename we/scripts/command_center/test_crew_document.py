@@ -958,6 +958,52 @@ cat "$dir/agents.json"
 """
 
 
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"WESIDE_COMPANION": "Ada", "WE_ROLE": "master", "WE_ROLE_ID": "coordinator"},
+        {"WE_ROLE": "master"},
+        {"WE_ROLE": "worker"},
+        {},
+    ],
+)
+def test_a_role_is_the_same_where_no_process_can_be_read(world, monkeypatch, env):
+    """AC 15: without `/proc` the session's own note tells what its environment tells elsewhere."""
+    sid = world.session("visitor", world.app)
+    monkeypatch.setattr(cd.start, "env_values", lambda *_a: env)
+    want = items(world.write()[5], "session")[sid]["facts"]
+    assert want["member"] == ("ada" if len(env) == 3 else None)
+    monkeypatch.setattr(cd.start, "env_values", lambda *_a: None)
+    if env:  # the note is what makes the difference
+        assert items(world.write(1)[5], "session")[sid]["facts"] != want
+    crew_circle.note_session(world.app, sid, {**env, "WESIDE_TOKEN": TOKEN})
+    doc = world.write(2)[5]
+    told = items(doc, "session")[sid]["facts"]
+    asked = ("role", "member", "crew_role", "is_companion")
+    assert [told[f] for f in asked] == [want[f] for f in asked]
+    if want["member"]:
+        assert running(doc)["ada"] is True
+
+
+def test_the_note_of_a_session_that_is_gone_is_dropped(world):
+    """Not one written a moment ago, whose session no listing has yet, and none on a doubt."""
+    here, gone, new = world.session("here", world.app), "sid-gone", "sid-new"
+    notes = world.folder / "sessions"
+    for sid in (here, gone, new):
+        crew_circle.note_session(world.app, sid, {})
+    for sid in (here, gone):
+        os.utime(notes / f"{sid}.json", (1, 1))
+
+    def run(unread):
+        r = cd.Run(world.app / ".weside" / "crew.json", CREW, 5, UNTIL, cd.Log(), {}, None, None)
+        r.unread_listing = unread
+        r.drop_notes(cd.crew_view.live_rows(world.agents))
+        return {f.stem for f in notes.glob("*.json")}
+
+    assert run(True) == {here, gone, new}
+    assert run(False) == {here, new}
+
+
 @pytest.fixture
 def profiles(world, tmp_path, monkeypatch):
     """`lay(rows, a=rows, b=rows)`: what `claude agents` lists by default and per profile folder;

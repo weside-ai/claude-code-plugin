@@ -1132,6 +1132,7 @@ never sees half of one.
 | `<circle id>.entries/stopped/` | the carrier | entries a move of the board ended; nobody applies them |
 | `profiles.last` | the collector | the sessions each claude-swap profile listed last; it stays on the machine |
 | `measured.json`, `measured.lock` | `hooks/board/limits.py`, for the collector or an open `/board` | the last measurement of the load (§ Limits), and the lock of the one that measures; older versions still write `load.json` beside it, which nothing here reads |
+| `sessions/<session id>.json` | each session's start (`hooks/events_on_start.py`) in a repo with a circle | `role`, `companion`: what it was started as, for a system without `/proc`, where no other process can read it. It stays on the machine, and the collector drops it once the session is gone |
 | `collector.lock` | the collector | held (`flock`) while it runs, one per machine |
 
 **The service.** `/we:setup` installs it when a person picks a circle, and nothing else does: no hook,
