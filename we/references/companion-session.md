@@ -236,7 +236,8 @@ A session's skills, hooks and the L0 and role card its hooks print come from the
 loaded at its start: a `/compact` keeps that cache folder (measured: a coordinator kept serving skills
 six releases old), and only a fresh start reliably loads the installed version. What survives a
 fresh start is the plan of each epic, git and the tickets, the board line, and the session's memory file with its open
-commitments; a master reads them in that order.
+commitments; a master reads the plan before that
+file (`roles/master.md` § At start).
 
 `scripts/session_refresh.py list` is the roll-call: per live session its role, loaded and installed
 version, state, `behind`, and `at_rest` (idle, no live worker it started, no queued start for it);
