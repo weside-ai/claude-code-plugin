@@ -95,7 +95,11 @@ in its carry, e.g. the owner's release label once the story is Selected; ``answe
 counts from the crew's repo) that prints the capacity readings the /board header and the crew
 document show (``hooks/board/limits.py``), null = neither has any; ``work_item_url``: null or the ``https`` address
 of a ticket with ``{key}`` in it once, and ``change_word``: null or the crew's word for a change request,
-1 to ``CHANGE_WORD_CHARS`` letters; both go out with the crew document), ``sla``, ``limits``, ``naming``, ``launch`` (``worker``: the command template that
+1 to ``CHANGE_WORD_CHARS`` letters; both go out with the crew document), ``commands`` (``update``: a
+list of at most 20 ``{name, run, version}``, what the owner's command "update" runs on this machine:
+``name`` the crew's word for a tool, ``run`` the command line that updates it, ``version`` one that
+prints its version and nothing else; split like a shell's, no shell runs them; read from the merged
+state only, ``command_center/crew_commands.py``), ``sla``, ``limits``, ``naming``, ``launch`` (``worker``: the command template that
 starts a process worker, the one owner of it in a repo with a crew (``worker_launch.backend``);
 ``subagent_fallback``; ``allow_bypass``: true makes ``wclaude``, ``pin.sh`` and ``we-worker`` add
 ``--allow-dangerously-skip-permissions``, so bypass is one Shift+Tab away while the start mode stays
@@ -197,6 +201,7 @@ import ipaddress
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -349,6 +354,7 @@ DEFAULTS: dict[str, Any] = {
         "work_item_url": None,  # https, `{key}` once; opened on the reader's device
         "change_word": None,
     },
+    "commands": {"update": []},  # {name, run, version} per tool (command_center/crew_commands.py)
     "sla": {"hours": 4, "daytime": "08-20", "tz": "UTC", "t2_second_reviewer": None},
     "limits": {
         "masters": 5,
@@ -609,6 +615,36 @@ def _is_process_worker(hook_input: dict | None) -> bool:
     )
 
 
+UPDATE_KEYS = ("name", "run", "version")
+
+
+def _check_update(path: Path, value: Any) -> None:
+    """``commands.update``: the lines run without a person, so a program is named by its absolute
+    path or found on ``PATH``; one relative to a checkout would be whatever branch is there."""
+    if not isinstance(value, list) or len(value) > 20:
+        raise _fail(path, "commands.update must be a list of at most 20 tools")
+    names = set()
+    for i, tool in enumerate(value):
+        dotted = f"commands.update[{i}]"
+        if not isinstance(tool, dict) or set(tool) != set(UPDATE_KEYS):
+            raise _fail(path, f"{dotted} must be an object with {', '.join(UPDATE_KEYS)}")
+        name = tool["name"]
+        if not isinstance(name, str) or not re.fullmatch(r"[^\x00-\x1f\x7f-\x9f]{1,64}", name):
+            raise _fail(path, f"{dotted}.name must be one line of 1 to 64 characters")
+        if name in names:
+            raise _fail(path, f"{dotted}.name {name} is there twice")
+        names.add(name)
+        for key in ("run", "version"):
+            try:
+                argv = shlex.split(tool[key]) if isinstance(tool[key], str) else []
+            except ValueError:
+                argv = []
+            if not argv or ("/" in argv[0] and not argv[0].startswith("/")):
+                raise _fail(
+                    path, f"{dotted}.{key} must be a command line, its program absolute or on PATH"
+                )
+
+
 def load(
     path: Path, notes: list[str] | None = None, *, strict: bool = False, paths: bool = True
 ) -> dict[str, Any]:
@@ -757,6 +793,8 @@ def _check(path: Path, value: Any, default: Any, dotted: str) -> None:
     """``value`` has the types of ``default`` (``_unknown_keys`` already took out a new key)."""
     if dotted == "board.signals":
         _check_signals(path, value)
+    elif dotted == "commands.update":
+        _check_update(path, value)
     elif isinstance(default, dict):
         if not isinstance(value, dict):
             raise _fail(path, f"{dotted} must be an object")
@@ -1929,7 +1967,7 @@ def _launch_cli(argv: list[str]) -> int:
     return 0
 
 
-def _load_text(label: str, text: str) -> dict[str, Any]:
+def load_text(label: str, text: str) -> dict[str, Any]:
     """``load`` over a crew file's text that has no working-tree path (``find_at_rev``). It skips
     the path check: a file read at a revision has no working tree to check paths against, and the
     readers that open those paths load the working-tree crew."""
@@ -1951,7 +1989,7 @@ def _merge_cli(argv: list[str]) -> int:
     try:
         at_rev = find_at_rev(rev, _opt(argv, "--from")) if rev else None
         if at_rev is not None:
-            crew = _load_text(f"{rev}:{at_rev[0]}", at_rev[1])
+            crew = load_text(f"{rev}:{at_rev[0]}", at_rev[1])
         else:
             _path, crew = find_and_load(_opt(argv, "--from"))
     except CrewError as exc:

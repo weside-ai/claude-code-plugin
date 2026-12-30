@@ -6,7 +6,8 @@ Usage:
   crew_document.py loop [--from DIR]     the collector: every minute, and within seconds of a change of
                                          the board file, an answer, a delivery or a member's state
                                          text; between two documents it applies the owner's answers
-                                         from weside (`crew_answers.py`)
+                                         and commands from weside (`crew_answers.py`) and starts
+                                         the crew's event poller when none runs
 
 It serves the crew of `--from` (default the cwd) and writes `<state dir>/crew/<circle id>.json`, whole
 and mode 600 (docs/board.md § The crew in weside: the files and their fields). It sends nothing, and
@@ -85,6 +86,7 @@ import contextlib
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -105,6 +107,7 @@ import ci_state  # noqa: E402
 import crew as crew_mod  # noqa: E402
 import crew_brief  # noqa: E402
 import crew_circle  # noqa: E402
+import crew_commands  # noqa: E402
 import crew_view  # noqa: E402
 import flow_intervals as fi  # noqa: E402
 import flow_report as fr  # noqa: E402
@@ -1599,9 +1602,17 @@ def build(cwd: Path, until: datetime, prior: dict, log, *, agents=None, cache=No
             doc["settings"] = prior[circle]["settings"]
             doc["without_circle"] = prior[circle]["without_circle"]
             doc["load"] = prior[circle].get("load")  # null would say that there is no command
-        return docs
-    run.read()
-    return {c: run.assemble(c) for c in sorted(run.circles())}
+            # no `commands`: weside keeps the last offer, as the carrier leaves out what is not there
+    else:
+        run.read()
+        docs = {c: run.assemble(c) for c in sorted(run.circles())}
+        place = crew_commands.place_of(found, crew)
+        for circle, doc in docs.items():  # a circle only a session names is no part of this crew
+            ours = circle in run.members_of
+            doc["commands"] = (
+                crew_commands.offer(place, doc["items"], circle == home) if ours else []
+            )
+    return docs
 
 
 # --- files -------------------------------------------------------------------------------------
@@ -1656,10 +1667,11 @@ def read_prior(folder: Path, log) -> dict:
 
 
 def _content(doc: dict) -> dict:
-    """What a revision counts: everything but when each source was last read, and the load."""
+    """What a revision counts: everything but when each source was last read, the load, and what
+    the machine offers, whose counts move with every session that begins to work."""
     own = {n: s for n, s in doc["sources"].items() if n not in LOAD_SOURCES}
     sources = {n: {**s, "collected_at": None} for n, s in own.items()}
-    same = ("items", "members", "settings", "without_circle")
+    same = ("items", "members", "settings", "without_circle", "command_reach")
     return {"sources": sources, **{k: doc.get(k) for k in same}}
 
 
@@ -1718,6 +1730,11 @@ def write(folder: Path, cwd: Path, until: datetime, log, **sources) -> list:
     docs = build(cwd, until, prior, log, **sources)
     if not docs:
         return []
+    for (
+        circle,
+        doc,
+    ) in docs.items():  # from the collector's own folder: a broken crew file names none
+        doc["command_reach"] = crew_commands.reach(folder, circle, until.timestamp())
     machine = document_id()
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     return [save(folder, c, body, prior.get(c), machine) for c, body in docs.items()]
@@ -1738,13 +1755,14 @@ def _folder(cwd: Path) -> Path:
 
 
 def _watch(cwd: Path) -> tuple:
-    """(the board file, the folder of the state texts): a change there, or in the answers and their
-    deliveries beside the board, does not wait a minute."""
+    """(the board file, the folder of the state texts, the documents' folder): a change there, in the
+    answers and their deliveries beside the board, or in a command's run does not wait a minute."""
     path, crew = _crew(cwd)
-    return crew_mod.board_file(path, crew), crew_mod.state_dir(path, crew) / "member-state"
+    state = crew_mod.state_dir(path, crew)
+    return crew_mod.board_file(path, crew), state / "member-state", crew_circle.folder(state)
 
 
-def _marks(board: Path, texts: Path) -> tuple:
+def _marks(board: Path, texts: Path, folder: Path) -> tuple:
     out = []
     state = boardlib.StateDir(board)
     logs = [state.answers_path, state.deliveries_path]
@@ -1752,6 +1770,7 @@ def _marks(board: Path, texts: Path) -> tuple:
         board,
         load_target.path(),
         *logs,
+        *crew_commands.marks(folder),
         *(sorted(texts.glob("*.json")) if texts.is_dir() else []),
     ]:
         with contextlib.suppress(OSError):
@@ -1820,9 +1839,15 @@ def loop(cwd: Path) -> int:
     import crew_answers  # noqa: PLC0415  (it computes a question's key with this file)
 
     log, begun, folder = Log(), _installed(), _folder(cwd)
+    commands = crew_commands.Commands(folder, cwd, log)
     applier = crew_answers.Applier(
-        folder, log, home=lambda: home_circle(cwd), takes=lambda: takes_target(cwd)
+        folder,
+        log,
+        home=lambda: home_circle(cwd),
+        takes=lambda: takes_target(cwd),
+        commands=commands,
     )
+    looked = -math.inf  # at the poller
     watch = _watch(cwd)
     with lock(folder), measuring(cwd, log) as measure_beside:
         while _installed() == begun:
@@ -1838,6 +1863,12 @@ def loop(cwd: Path) -> int:
                 write(folder, cwd, datetime.now(timezone.utc), log)
             except Exception as exc:  # one bad run must not end the ones after it
                 log(str(exc) if isinstance(exc, DocumentError) else f"{type(exc).__name__}: {exc}")
+            if at - looked >= EVERY_S:
+                looked = at
+                try:
+                    crew_commands.keep_poller(commands.place(), log)
+                except Exception as exc:  # a broken crew file is `write`'s to say
+                    log(f"poller: {type(exc).__name__}")
             log.turn()
             while time.monotonic() - at < EVERY_S and _installed() == begun:
                 time.sleep(POLL_S)

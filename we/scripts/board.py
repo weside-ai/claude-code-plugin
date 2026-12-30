@@ -8,6 +8,7 @@ Usage:
   board.py [--board FILE] delivered <id> --by HOW [--session NAME]
   board.py [--board FILE] set [--for NAME | --session NAME] <field>=<value> …   fields: waiting_on, state, now, topic, keys, epic, wake, memory
   board.py [--board FILE] state-text [--text-file <path or ->]
+  board.py command-reply <entry id> <ready|nothing|number>
   board.py [--board FILE] ask [--session NAME] --key KEY --key-title T (--ask Q | --text-file <path or ->)
            --recommendation R
            --cause <merge-go|plan|prod|cut-fence|access-click|window-go|info> [--urgent]
@@ -93,6 +94,10 @@ set      writes the caller's own session line (found by `name` through `claude a
 state-text keeps the state text of the companion this session is bound to, which its weside side
          reads; without `--text-file` it prints the empty form. Refused with the reason, the old
          text kept. Parts, limits, who may write and when it goes stale: member_state.py.
+command-reply answers a command of the owner's fixed list that asks for a word (the line that
+         brought it names the entry id): `ready` for a prepared restart, the number of findings
+         or `nothing` for a retro. It counts for the calling session alone, the last one wins;
+         anything else is refused (command_center/crew_commands.py `reply`).
 ask      posts a question for the owner after a cold reader (`cold_reader.py`) understood it
          without context (`--key` is the crew's `naming.key` or, before the ticket exists, a
          lower-case plan slug like `onboarding-v2`; `proj-12`, a key in lower case, is refused); otherwise the reader's reason goes back as a `note` on the asking
@@ -1209,6 +1214,20 @@ def cmd_state_text(state, args, _crew, now):
         circle, why = None, str(exc)
     if circle is None:
         print(f"{verb}: the text is not sent: {why}", file=sys.stderr)
+    return 0
+
+
+def cmd_command_reply(_state, args, crew, now):
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "command_center"))
+    import crew_commands  # noqa: PLC0415
+
+    folder = crew_circle.folder(crew_mod.state_dir(crew_mod.find(Path.cwd()), crew))
+    session_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    try:
+        crew_commands.reply(folder, args.entry, session_id, args.word, now.timestamp())
+    except crew_commands.ReplyError as exc:
+        raise BoardError(f"board.py command-reply: refused: {exc}") from None
+    print(json.dumps({"entry": args.entry, "reply": args.word}))
     return 0
 
 
@@ -5114,6 +5133,10 @@ def _add_state_text_verb(verbs):
     )
     t.add_argument("--text-file", metavar="PATH", help="the text from a file, - for stdin")
     t.set_defaults(run=cmd_state_text, text=None)
+    c = verbs.add_parser("command-reply", help="answer a command of the owner's fixed list")
+    c.add_argument("entry", help="the entry id its line names")
+    c.add_argument("word", help="ready, nothing or a number")
+    c.set_defaults(run=cmd_command_reply)
 
 
 def _add_cleanup_verbs(verbs):
@@ -5235,8 +5258,11 @@ def parser():
 # Verbs that load no crew: they work where the crew file is missing or broken.
 CREWLESS_VERBS = ("answer", "show", "path", "load")
 # The crew guard (`crew_guard`): verbs that only read pass it.
-# `load` writes no board: `--set` writes the machine's own target file.
-READ_VERBS = ("path", "show", "check", "load", "escalation list", "escalation count")
+# `load` and `command-reply` write no board: a file of the machine's own.
+READ_VERBS = (
+    *("path", "show", "check", "load", "command-reply"),
+    *("escalation list", "escalation count"),
+)
 
 
 def _verb_name(args):

@@ -1586,6 +1586,33 @@ def test_board_signals_validation(tmp_path, signals, message):
         crew.load(core / ".weside" / "crew.json")
 
 
+TOOL = {"name": "app", "run": "app update", "version": "/usr/bin/app --version"}
+
+
+@pytest.mark.parametrize(
+    "tools, message",
+    [
+        ("app update", "must be a list"),
+        ([{**TOOL, "source": "x"}], "must be an object with name, run, version"),
+        ([{"name": "app", "run": "app update"}], "must be an object with name, run, version"),
+        ([{**TOOL, "name": "a\x1bb"}], "name must be one line"),
+        ([TOOL, TOOL], "app is there twice"),
+        ([{**TOOL, "run": ""}], "run must be a command line"),
+        ([{**TOOL, "run": "a 'b"}], "run must be a command line"),
+        # whatever branch the checkout holds would run
+        ([{**TOOL, "run": "scripts/update.sh"}], "its program absolute or on PATH"),
+        ([{**TOOL, "version": "./v"}], "its program absolute or on PATH"),
+    ],
+)
+def test_the_update_lines_of_a_crew(tmp_path, tools, message):
+    core, _ = workspace(tmp_path, with_(commands__update=tools))
+    path = core / ".weside" / "crew.json"
+    with pytest.raises(crew.CrewError, match=message):
+        crew.load(path)
+    path.write_text(json.dumps(with_(commands__update=[TOOL])))
+    assert crew.load(path, strict=True)["commands"] == {"update": [TOOL]}
+
+
 def test_human_and_name_verbs(tmp_path):
     core, _ = workspace(tmp_path, with_(humans=HUMANS))
     env = {**os.environ, "WE_HUMAN": "bob"}

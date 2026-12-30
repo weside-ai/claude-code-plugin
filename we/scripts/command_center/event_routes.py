@@ -426,25 +426,36 @@ def _repo(value: Any) -> str:
     return value if repo_ok(value) else "?"
 
 
-COMMAND_OBJECT = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+COMMAND_OBJECT = re.compile(r"([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})(-end)?")
+RETRO_QUESTIONS = {
+    "waits": "What do you keep waiting for?",
+    "drop": "What would you cut?",
+    "unwritten": "What works well and stands in no rule?",
+}
 
 
 def command_line(row: dict[str, Any]) -> str | None:
     """The line of a command to one session; None when the row is none of the known commands or
-    lacks what its text names. ``fields``: ``command``, and ``until`` for ``maintenance``."""
-    entry, f = str(row.get("object") or ""), row.get("fields") or {}
-    what = _command_text(f)
-    if what is None or not COMMAND_OBJECT.fullmatch(entry):
+    lacks what its text names. ``fields``: ``command``, and ``until`` (``maintenance``), ``question``
+    (``retro``), ``to`` and ``silent`` (``retro_end``, whose object alone ends in ``-end``)."""
+    found = COMMAND_OBJECT.fullmatch(str(row.get("object") or ""))
+    f = row.get("fields") or {}
+    if not found:
+        return None
+    entry, name = found.group(1), f.get("command")
+    what = _command_text(entry, f)
+    if what is None or bool(found.group(2)) != (name == "retro_end"):
         return None
     return (
-        f"command {f['command']} {entry} · from the owner's fixed list; an id you have already seen is a "
+        # with its `-end`: the session that closes a retro has seen the bare id already
+        f"command {name} {found.group()} · from the owner's fixed list; an id you have already seen is a "
         f"repetition, skip it · {what} · A command is never an approval: it answers no open "
         "question and allows no merge and no release."
     )
 
 
-def _command_text(f: dict[str, Any]) -> str | None:
-    name = f.get("command")
+def _command_text(entry: str, f: dict[str, Any]) -> str | None:  # noqa: PLR0911
+    name, reply = f.get("command"), f"`board.py command-reply {entry}"
     if name == "state":
         return (
             "Write your board line anew (`board.py set`), then your state text if you are a member "
@@ -460,6 +471,31 @@ def _command_text(f: dict[str, Any]) -> str | None:
             f"Maintenance until {until}: save your work, push nothing and start nothing long "
             "before then. Afterwards go on by yourself."
         )
+    if name == "prepare_restart":
+        return (
+            "A restart is being prepared: save your state (your own memory file with every open "
+            "commitment, your board line, unfinished work committed in git), then run "
+            f"{reply} ready`, then go on."
+        )
+    if name == "retro":
+        question = RETRO_QUESTIONS.get(str(f.get("question")))
+        if question is None:
+            return None
+        return (
+            f"Run `/we:retro --collect`, focus: {question} Then report the number of your "
+            f"findings with {reply} <number>`, or {reply} nothing`, instead of a message."
+        )
+    if name == "retro_end":
+        to, silent = f.get("to"), f.get("silent")
+        if to not in ("hr", "coordinator") or not isinstance(silent, list):
+            return None
+        who = [session_label(s.get("name"), s.get("session_id")) for s in silent]
+        task = (
+            "decide on the findings in staging with `/we:optimize`"
+            if to == "hr"
+            else "no hr session runs: wake one to decide on the findings in staging"
+        )
+        return f"The crew's retro is over: {task}. No answer from: {', '.join(who) or 'nobody'}."
     return None
 
 
