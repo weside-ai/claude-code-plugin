@@ -131,6 +131,53 @@ def test_beside_an_unread_crew_the_role_is_found_and_the_circle_is_not_sure(plac
     assert cl.by_name("acme/core").sure and not cl.by_name("acme/site").sure
 
 
+@pytest.fixture
+def former(place):
+    """A second main repo with its crew file merged, and a repo no crew lists."""
+    main = repo(place.tmp / "former", "https://github.com/acme/former", ["acme/old"])
+    git(main, "add", "-A")
+    git(main, "commit", "-q", "-m", "crew")
+    place.name(place.core, main)
+
+    def merge():
+        git(main, "update-ref", "refs/remotes/origin/main", "HEAD")
+        git(main, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+
+    merge()
+    place.former, place.merge = main, merge
+    place.other = repo(place.tmp / "other", "https://github.com/else/other")
+    return place
+
+
+def test_a_main_repo_that_gave_its_crew_up_holds_nobody_up(former):
+    git(former.former, "rm", "-q", ".weside/crew.json")
+    git(former.former, "commit", "-q", "-m", "no crew")
+    former.merge()
+    assert crew_of(former.other) == (NONE, None, True)
+    assert crew_of(former.former) == (NONE, None, True)
+    assert crew_of(former.site) == (FOUND, former.core, True)
+    assert cl.enter(former.site, repair=True) is False  # a listed repo's start writes nothing
+    assert cl.enter(former.core) is False and len(former.named()) == 2  # nor the collector
+    assert cl.enter(former.core, repair=True) and former.named() == [str(former.core)]
+
+
+@pytest.mark.parametrize("state", ["old branch", "merged state unread", "no repo any more"])
+def test_a_crew_file_missing_from_the_working_tree_alone_is_a_doubt(former, state):
+    if state == "old branch":
+        git(former.former, "checkout", "-q", "HEAD~1")
+    else:
+        (former.former / ".weside" / "crew.json").unlink()
+    if state == "merged state unread":
+        git(former.former, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+    elif state == "no repo any more":
+        (former.former / ".git").rename(former.tmp / "git-away")
+    assert not (former.former / ".weside" / "crew.json").exists()
+    got = cl.lookup(former.other)
+    assert (got.kind, got.code) == (UNKNOWN, cl.UNREAD) and "former" in got.why
+    assert crew_of(former.site) == (FOUND, former.core, False)
+    assert cl.enter(former.core, repair=True) is False and len(former.named()) == 2
+
+
 def test_two_checkouts_of_one_main_repo_are_one_crew(place):
     clone = repo(place.tmp / "clone", "https://github.com/acme/core", ["acme/site", "acme/new"])
     place.name(place.core, clone)

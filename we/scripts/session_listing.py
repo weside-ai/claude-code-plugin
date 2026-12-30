@@ -79,11 +79,12 @@ def whole(rows: list) -> bool:
 def profiles_told() -> bool:
     """Whether the folder of the profiles can be read; without claude-swap there is none to read."""
     try:
-        return next(claude_home.swap_sessions().iterdir(), True) is not None
+        next(claude_home.swap_sessions().iterdir(), None)
     except FileNotFoundError:
         return True
     except OSError:
         return False
+    return True
 
 
 def listings() -> tuple[list, dict]:

@@ -19,12 +19,13 @@ The answer is one of three, and the two readers take it differently:
 **The directory** of main repos, `crews.json` in the state folder (`WE_STATE_DIR`, else the default;
 never a crew's own `state_dir`, which is known only after the lookup): `{"crews": [<path of a main
 checkout>, …]}` and nothing else. Which repos a crew has is read from its `crew.json` each time, never
-stored. `enter` writes it: the start hook in a main repo (which also drops folders that are gone, and
-repairs a broken file) and the collector. Of two checkouts of one main repo the first that can be
+stored. `enter` writes it: the start hook in a main repo (which also drops folders that are gone
+and repos that gave their crew up, and repairs a broken file) and the collector. Of two checkouts of one main repo the first that can be
 read counts, so a throwaway clone takes nothing over. A missing directory means no crew.
+A listed main repo whose crew file is gone from the merged state too has no crew any more (`_gave_up`).
 
 An origin is read from the git config behind the `.git` mark, not asked of git: a lookup runs in every
-hook, and an inherited `GIT_DIR` would bend git's answer.
+hook (`_gave_up` asks it, where a crew file is missing), and an inherited `GIT_DIR` would bend git's answer.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ import contextlib
 import json
 import os
 import re
+import subprocess
 import tempfile
 from functools import lru_cache
 from pathlib import Path
@@ -41,6 +43,7 @@ from typing import Any, NamedTuple
 CREW_FILE = Path(".weside") / "crew.json"
 DEFAULT_STATE_DIR = "~/.claude/we-state"
 DIRECTORY = "crews.json"
+GIT_TIMEOUT_S = 5
 GITHUB = "github.com"
 FOUND, NONE, UNKNOWN = "found", "none", "unknown"
 # why it cannot be told (`Answer.code`)
@@ -242,6 +245,28 @@ def _entries(file: Path | None) -> list | None:
     return mains
 
 
+def _gave_up(main: str) -> bool:
+    """Whether the main repo at `main` has no crew any more: its crew file is neither in the working
+    tree nor on origin's default branch. An old branch lacks it in the working tree alone, and a merged
+    state git cannot tell counts as a doubt: no."""
+    if (Path(main) / CREW_FILE).exists() or not (Path(main) / ".git").exists():
+        return False
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    args = ["git", "-C", main, "ls-tree", "--full-tree", "--name-only", "origin/HEAD", "--"]
+    try:
+        out = subprocess.run(
+            [*args, str(CREW_FILE)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=GIT_TIMEOUT_S,
+            env=env,
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return out.returncode == 0 and not out.stdout.strip()
+
+
 def _crew_in(main: str) -> Crew:
     """The main repo at `main`. Raises `LookupUnreadError`."""
     file = Path(main) / CREW_FILE
@@ -261,6 +286,7 @@ def _crew_in(main: str) -> Crew:
 
 def crews(env: Any = None) -> tuple:
     """(the crews of the directory that can be read, one per main repo; why each other entry cannot).
+    An entry whose repo gave its crew up (`_gave_up`) is neither.
     Raises `LookupUnreadError` for the directory itself."""
     found: dict = {}
     unread = []
@@ -268,7 +294,8 @@ def crews(env: Any = None) -> tuple:
         try:
             crew = _crew_in(main)
         except LookupUnreadError as exc:
-            unread.append(str(exc))
+            if not _gave_up(main):
+                unread.append(str(exc))
             continue
         found.setdefault(crew.ident, crew)
     return list(found.values()), unread
@@ -324,7 +351,7 @@ def lookup(start: str | Path | None = None) -> Answer:
 def enter(start: str | Path | None = None, repair: bool = False) -> bool:
     """Puts the main checkout of the repo `start` lies in into the directory, when it holds a crew
     file and no readable checkout of the same main repo stands there yet; True when it wrote. With
-    `repair` (a session's start) folders that are gone leave, and a broken file is written anew with
+    `repair` (a session's start) folders that are gone or gave their crew up leave, and a broken file is written anew with
     the main repos still legible in it: losing one would hide that it names a repo too."""
     main = checkout_of(start or Path.cwd())
     root, linked, _gitdir = repo_of(main)
@@ -361,7 +388,7 @@ def _with(main: Path, file: Path, repair: bool) -> list | None:
         if not repair:
             return None
         broken, before = True, _legible(file)
-    after = [m for m in before if Path(m).is_dir()] if repair else list(before)
+    after = [m for m in before if Path(m).is_dir() and not _gave_up(m)] if repair else list(before)
     ours, there = crew_id(main / CREW_FILE), str(main) in after
     for other in () if there else after:
         with contextlib.suppress(LookupUnreadError):

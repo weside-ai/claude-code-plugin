@@ -1140,8 +1140,9 @@ from any checkout or worktree, found by its `origin`, which lies on the main rep
 `owner/repo` on another host, or behind an ssh alias, is no repo of the crew. A session in a folder inside
 a listed repo counts to that repo, also when git ignores the folder. A repo in no list sends nothing, whatever its own
 config names. `<state dir>/crews.json` holds the paths of the main checkouts of this machine. A
-session's start in a main repo and the collector enter them, and a session's start drops the folders that are gone. While
-a listed main repo there cannot be read, or two list the same repo, nobody can tell whose the work is:
+session's start in a main repo and the collector enter them, and that start drops the folders
+that are gone and the repos whose crew file is neither in the working tree nor on origin's default
+branch: those have no crew any more. While a listed main repo there cannot be read, or two list the same repo, nobody can tell whose the work is:
 nothing new of a listed repo is sent and what was sent stays (`scripts/crew_lookup.py`). A question
 already there still closes, also when the folder it was asked in is gone: that it is answered or
 withdrawn, the verdict and the time are sent, the words of the answer are not.

@@ -1944,7 +1944,7 @@ def test_a_part_without_a_number_says_why(loaded, monkeypatch, printed, accounts
     loaded.measure()
     first = loaded.write()[5]
     loaded.measure(printed, 2)
-    assert not list(loaded.folder.glob(".load.json.*"))
+    assert not list(loaded.folder.glob(".measured.json.*"))
     doc = loaded.write(2)[5]
     load, sources = doc["load"], doc["sources"]
     assert (load["value"], load["bound_by"]) == (None, None)
