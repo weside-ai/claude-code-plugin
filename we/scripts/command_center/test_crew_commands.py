@@ -69,7 +69,9 @@ class World:
     def start(self) -> None:
         """A collector and a poller as fresh processes have them: nothing in memory."""
         commands = cc.Commands(self.folder, self.root, self.log.append, clock=self.clock)
-        self.applier = ca.Applier(self.folder, self.log.append, commands=commands)
+        self.applier = ca.Applier(
+            self.folder, self.log.append, clock=self.clock, commands=commands
+        )
         self.poller = ep.Poller(self.root, self.events, clock=self.clock, env={})
 
     def clock(self) -> float:
@@ -405,6 +407,24 @@ def test_a_command_that_is_not_offered_is_refused(world):
     assert result(file) == ("refused", None) and world.heard == []
 
 
+def test_a_config_half_written_refuses_nothing(world):
+    world.session("ada", member="ada")
+    config = world.root / ".weside" / "config.json"
+    whole = config.read_text()
+    config.write_text(whole[:20])
+    file = world.lay("resume")
+    world.turn()
+    assert result(file) is None and world.heard == []
+    config.write_text(whole)
+    world.turn(61)
+    world.turn(1)
+    assert result(file) == ("done", None) and len(world.heard) == 1
+    world.config({"weside": {"circle_id": CIRCLE}})  # the crew took its events back
+    file = world.lay("resume")
+    world.turn()
+    assert result(file) == ("refused", None)
+
+
 # --- AC 11: who gets `resume`, and in which order -------------------------------------------------
 
 
@@ -439,6 +459,7 @@ def test_each_reason_a_session_was_not_reached(world):
     world.session("rest", activity="parked", tail=False)
     start = world.now
     old, lost = world.session("old"), world.session("lost")
+    past = world.session("past")
     file = world.lay("maintenance", "60")
     world.documents()
     world.beat()
@@ -448,7 +469,9 @@ def test_each_reason_a_session_was_not_reached(world):
     # a tail of an older version writes neither the object nor the session
     ledger = world.events / "ledger.jsonl"
     ep.append_rows(ledger, [{"id": rows[old]["id"], "delivered": False, "reason": "not routed"}])
-    del world.tails["old"], world.tails["lost"]
+    # one that knows the kind, but not this name of the table
+    ep.append_rows(ledger, [{"id": rows[past]["id"], "delivered": False, "reason": "unreadable"}])
+    del world.tails["old"], world.tails["lost"], world.tails["past"]
     world.beat()
     world.turn(20)
     reach = world.reach(file)
@@ -457,6 +480,7 @@ def test_each_reason_a_session_was_not_reached(world):
         "silent": "no_channel",
         "rest": "parked",
         "old": "old_version",
+        "past": "old_version",
         "lost": None,
     }
     assert reach["ada"]["arrived_at"] == es.iso(start) and result(file) is None

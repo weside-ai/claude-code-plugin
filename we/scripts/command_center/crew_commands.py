@@ -463,6 +463,11 @@ class Commands:
             raise NotStartedError(
                 "the merged `commands.update` cannot be read", detail="update_unreadable"
             )
+        if offered and name != UPDATE and not place.events:
+            # a config half written says nothing: an error, so the entry is looked at again
+            config = crew_mod._main_worktree_dir(place.crew_file) / "config.json"
+            if json.loads(config.read_text(encoding="utf-8")).get("events") is not None:
+                raise OSError("the config was just written")
         if not offered or not (tools if name == UPDATE else place.events):
             raise NotStartedError(f"{name} is not offered", detail=None)
         before = versions(tools)
@@ -616,7 +621,8 @@ class Commands:
                 s["arrived_at"], s["missed"] = there.get("delivered_at"), None
             elif s.get("reply") is None:
                 late = over or now > s["latest"] + SETTLE_S or bool(why - {"gone"})
-                old = "not routed" in why
+                # an older tail knows neither the kind nor, later, a name new in the table
+                old = bool(why & {"not routed", "unreadable"})
                 s["missed"] = "old_version" if old else "not_delivered" if late else None
         changed = json.dumps(run["sessions"]) != before
         if changed and save:

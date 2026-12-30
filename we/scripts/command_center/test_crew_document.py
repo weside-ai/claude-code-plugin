@@ -1037,7 +1037,7 @@ def test_without_a_circle_nothing_is_written(world, capsys):
     assert not world.folder.exists() and not (world.home / ".weside").exists()
 
 
-def test_the_commands_of_a_circle_and_how_far_they_got(world):
+def test_the_commands_of_a_circle_and_how_far_they_got(world, monkeypatch):
     """An offer goes to the crew's own circles and is no news; a run that moved is."""
     world.write()
     (world.plain / ".weside").mkdir()
@@ -1061,7 +1061,10 @@ def test_the_commands_of_a_circle_and_how_far_they_got(world):
     assert third[5]["command_reach"] == {eid: {"sessions": [want], "versions": []}}
     assert third[6]["command_reach"] == {}
     (world.app / ".weside" / "crew.json").write_text("{half")
+    # the crew's own state folder stands in the file nobody can read now
+    monkeypatch.delenv("WE_STATE_DIR", raising=False)
     broken = world.write(4)
+    assert broken[5]["command_reach"] == third[5]["command_reach"]
     assert "commands" not in broken[5]  # weside keeps the last offer
 
 

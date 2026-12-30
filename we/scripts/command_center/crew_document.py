@@ -1612,9 +1612,6 @@ def build(cwd: Path, until: datetime, prior: dict, log, *, agents=None, cache=No
             doc["commands"] = (
                 crew_commands.offer(place, doc["items"], circle == home) if ours else []
             )
-    folder = crew_circle.folder(crew_mod.state_dir(found, crew))
-    for circle, doc in docs.items():
-        doc["command_reach"] = crew_commands.reach(folder, circle, until.timestamp())
     return docs
 
 
@@ -1733,6 +1730,11 @@ def write(folder: Path, cwd: Path, until: datetime, log, **sources) -> list:
     docs = build(cwd, until, prior, log, **sources)
     if not docs:
         return []
+    for (
+        circle,
+        doc,
+    ) in docs.items():  # from the collector's own folder: a broken crew file names none
+        doc["command_reach"] = crew_commands.reach(folder, circle, until.timestamp())
     machine = document_id()
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     return [save(folder, c, body, prior.get(c), machine) for c, body in docs.items()]

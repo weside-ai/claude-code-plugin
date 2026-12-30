@@ -447,7 +447,8 @@ def command_line(row: dict[str, Any]) -> str | None:
     if what is None or bool(found.group(2)) != (name == "retro_end"):
         return None
     return (
-        f"command {name} {entry} · from the owner's fixed list; an id you have already seen is a "
+        # with its `-end`: the session that closes a retro has seen the bare id already
+        f"command {name} {found.group()} · from the owner's fixed list; an id you have already seen is a "
         f"repetition, skip it · {what} · A command is never an approval: it answers no open "
         "question and allows no merge and no release."
     )

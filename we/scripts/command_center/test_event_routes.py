@@ -755,7 +755,9 @@ def test_a_command_line_is_fixed_text_and_never_an_approval(obj, fields, says):
     if says is None:
         assert line is None
         return
-    assert says in line and ENTRY in line and "\n" not in line
+    # the closing line has an id of its own: its session has seen the retro's, and skips what repeats
+    assert says in line and line.split(" · ")[0] == f"command {fields['command']} {obj}"
+    assert "\n" not in line
     assert "never an approval" in line and "no merge and no release" in line
 
 
