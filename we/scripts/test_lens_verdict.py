@@ -876,6 +876,19 @@ def test_carried_warnings_are_cleared_when_the_panel_is_red_elsewhere(repo):
     assert lv.check_panel(repo, vid)[0::2] == (False, [])
 
 
+def test_a_warning_only_lens_is_kept_when_the_plan_moves_with_the_same_acs(repo):
+    set_rounds(repo, 2)
+    plan = repo / "docs" / "plans" / f"{KEY}-story.md"
+    plan.write_text("# Plan\n\n## Acceptance Criteria\n\n1. it works\n")
+    vid = panel_in_round(repo, 2, "WARNING")
+    new_plan_version(repo)
+    code, out, _ = run("check", vid)
+    assert code == 0, out
+    assert "lens product: green (kept: no BLOCKING, same ACs)" in out
+    assert out.splitlines()[-1] == f"panel {vid}: green"
+    assert lv.check_panel(repo, vid)[2] == []
+
+
 def test_a_t2_panel_never_carries_a_warning(repo):
     set_rounds(repo, 1)
     vid = "t2-pr7"

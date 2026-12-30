@@ -299,8 +299,9 @@ arms only when its brief says `PR owner: worker`; it may run the ready merge lin
   sub-agents: one worktree has one git index, and a second committer races `.git/index.lock`.
 - The worker commits per phase and stages by path, never `git add -A`. Every commit follows the
   repo's commit format and carries `Co-Authored-By: <Model> <noreply@anthropic.com>` for the model
-  actually running, unless the repo's instructions or hooks refuse attribution; the Lead never
-  re-signs a worker's commit.
+  actually running, unless the repo's instructions or hooks refuse attribution, or the harness
+  settings leave it empty (`attribution.commit` is an empty string; the `Worker:` line below stays);
+  the Lead never re-signs a worker's commit.
 - **Signature.** A process worker's commit message and PR body end with one line naming who made
   them, so the human sees from which worker a PR comes: `Worker: <name> · <session-id> · started-by
   <starter>`, from `$WE_WORKER_NAME`, `$CLAUDE_CODE_SESSION_ID` and `$WE_STARTER` (`we-worker` sets
