@@ -987,13 +987,7 @@ samples over `memory_window_s` against `memory_bytes`, and the CPU counter's ris
 against `cpu_share` of `cpu_limit_cores`. There is none before `settle_s` has passed, nor when the last
 sample is over 5 minutes old; a counter that fell drops the samples before it.
 
-| State | When, first match | New work may start |
-|---|---|---|
-| `off` | target 0 | no |
-| none | no measurement | unknown: the caller decides |
-| `above` | measured over target + 5 | no |
-| `reached` | measured at the target or over, or at 100 | no |
-| `below` | else | yes |
+The states and when new work may start are the table in `load_target.py`'s docstring.
 
 `board.py load` prints one JSON line: `target`, `measured`, `tightest`, `state`, `may_start`, `gap`
 (`warming_up`, `stale`, `not_measured`), `age_s`, and `memory_now`, the memory of the last sample alone.
@@ -1307,8 +1301,8 @@ effect at the first try.
 | `refused` | null | the entry is for another circle than the crew's own (or the crew's repo names none), or the crew takes no target (no limits command, or it prints no `pod.safe`); the file is not written |
 
 No result yet, tried again after a minute: the crew's circle cannot be read, or nobody can tell whether
-it takes a target (not measured yet, or the command fails and never told). It waits also until the
-document carries the target.
+it takes a target (not measured yet, or the command fails and never told). While the document does not
+carry the target yet, there is no result either; that is looked at again on every turn.
 
 ## Requirements
 
