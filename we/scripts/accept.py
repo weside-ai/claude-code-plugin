@@ -40,7 +40,8 @@ run      takes a run id, never a file. Before anything is downloaded it reads, t
          Done already; a KEY the verdict lacks exits 1 before anything moves: the caller's hold for an open operator step (skills/accept § 1); a later
          run of the same RC without it moves the story to Done.
 queue    the open walks: `<KEY> AC<n> <persona> · <screen> (rc <rc>)` per open walk line, else
-         `queue: empty`. A walk line is open until a later `walked` line of its key; one without
+         `queue: empty`. A walk of an RC whose version prod already has (newest `v*` tag without
+         `-rc` on origin) is not listed; no readable tag lists all. A walk line is open until a later `walked` line of its key; one without
          `after_done` also closes when the key's last transitions row is `done`.
 walked   closes KEY's open walk queued after Done (`after_done`): the comment file needs a
          `Not proven:` line; appends `{rc, key,
@@ -53,6 +54,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -119,6 +121,14 @@ class Gh:
             f"run {run_id} artifacts",
         )
         return data.get("artifacts") or [] if isinstance(data, dict) else []
+
+    def released_version(self):
+        """The newest prod tag `v*` (no `-rc`) on origin; None when no tag can be read."""
+        try:
+            tags = self._out(["git", "ls-remote", "--tags", "origin"], "tags").stdout
+        except AcceptError:
+            return None
+        return max(map(_version, PROD_TAG.findall(tags)), default=None)
 
     def on_main(self, path):
         self._out(["git", "fetch", "-q", "origin", "main"], "git fetch")
@@ -232,6 +242,14 @@ def fetch_verdict(gh, run_id, tag):
     return verdict
 
 
+PROD_TAG = re.compile(r"refs/tags/v(\d+(?:\.\d+)*)$", re.M)
+RC_TAG = re.compile(r"v(\d+(?:\.\d+)*)-rc")
+
+
+def _version(text):
+    return tuple(int(part) for part in text.split("."))
+
+
 class Log:
     """<stem>-accept.jsonl beside the board (`board-accept.jsonl` for board.json): one line per (key, rc) outcome that is not a move."""
 
@@ -248,8 +266,9 @@ class Log:
     def logged(self, key, rc):
         return any(x.get("key") == key and x.get("rc") == rc for x in self.lines())
 
-    def open_walks(self):
-        """`{key: first open walk line}`. A walk closes by a later `walked` line of its key; a
+    def open_walks(self, released=None):
+        """`{key: first open walk line}`, without the walks of an RC up to `released`
+        (`Gh.released_version`); the log keeps them. A walk closes by a later `walked` line of its key; a
         walk queued without `after_done` (a `walk` verdict) also closes when the key is Done."""
         last = self.state.last_rows()
         out = {}
@@ -261,6 +280,9 @@ class Log:
                 out.pop(key, None)
                 continue
             if x.get("outcome") != "walk":
+                continue
+            rc = RC_TAG.match(str(x.get("rc")))
+            if released and rc and _version(rc[1]) <= released:
                 continue
             if not x.get("after_done") and (last.get(key) or {}).get("to") == "done":
                 continue
@@ -328,13 +350,13 @@ def _queue_line(x):
     return f"{x['key']} {', '.join(x.get('acs') or [])} {x.get('persona')} · {x.get('screen')} (rc {x.get('rc')})"
 
 
-def _queue_after_done(log, entry, rc, ts):
+def _queue_after_done(log, entry, rc, ts, released):
     """The walk of a `done` entry, queued once per (key, rc) and only while none is open."""
     key = entry["key"]
     queued = any(
         x.get("key") == key and x.get("rc") == rc and x.get("after_done") for x in log.lines()
     )
-    if not _walk_line(entry)["acs"] or queued or key in log.open_walks():
+    if not _walk_line(entry)["acs"] or queued or key in log.open_walks(released):
         return
     line = log.append(
         {
@@ -349,7 +371,7 @@ def _queue_after_done(log, entry, rc, ts):
     print("walk: " + _queue_line(line))
 
 
-def _carry_done(state, crew, adapter, verdict, entry, now):
+def _carry_done(state, crew, adapter, verdict, entry, now, released):
     """An entry whose key is Done already (`skip`), or a `done` entry: the move, then its walk.
     Returns the move's ops, or None when the board refused it."""
     key, rc, ts = entry["key"], verdict.get("rc"), board._iso(now)
@@ -358,7 +380,7 @@ def _carry_done(state, crew, adapter, verdict, entry, now):
     if last.get("to") == "done":
         print(f"skip: {key} already done")
         if done and last.get("rc") == rc:  # a rerun of the RC that set Done still queues its walk
-            _queue_after_done(Log(state), entry, rc, ts)
+            _queue_after_done(Log(state), entry, rc, ts, released)
         return []
     try:
         row, moved, sample = board.move_done(
@@ -370,11 +392,11 @@ def _carry_done(state, crew, adapter, verdict, entry, now):
     print(json.dumps(row, ensure_ascii=False))
     if sample:
         print(sample)
-    _queue_after_done(Log(state), entry, rc, ts)
+    _queue_after_done(Log(state), entry, rc, ts, released)
     return moved
 
 
-def carry_verdict(state, crew, adapter, verdict, now, holds=None):
+def carry_verdict(state, crew, adapter, verdict, now, holds=None, released=None):
     """One pass over the entries; returns (ops, refused). `holds` ({key: reason}) turns an entry
     into a `hold` before its verdict is read."""
     holds = holds or {}
@@ -392,7 +414,7 @@ def carry_verdict(state, crew, adapter, verdict, now, holds=None):
             entry = {**entry, "verdict": "hold", "reason": holds[key]}
         kind = entry.get("verdict")
         if kind == "done" or (state.last_rows().get(key) or {}).get("to") == "done":
-            moved = _carry_done(state, crew, adapter, verdict, entry, now)
+            moved = _carry_done(state, crew, adapter, verdict, entry, now, released)
             if moved is None:
                 refused = True
             else:
@@ -409,7 +431,7 @@ def carry_verdict(state, crew, adapter, verdict, now, holds=None):
             print(f"skip: {key} {kind} already recorded for {rc}")
             continue
         if kind == "walk":
-            queued = log.open_walks().get(key)
+            queued = log.open_walks(released).get(key)
             if queued:
                 print(f"skip: {key} walk already queued (rc {queued.get('rc')})")
                 continue
@@ -477,13 +499,13 @@ def cmd_run(state, args, now, adapter, gh):
             "\n".join(f"refused: --hold {k} names no entry of this RC" for k in unknown), 1
         )
     holds.update(missing_prs(state, gh, verdict, sha, repo, skip=holds))
-    ops, refused = carry_verdict(state, crew, adapter, verdict, now, holds)
+    ops, refused = carry_verdict(state, crew, adapter, verdict, now, holds, gh.released_version())
     board._print_carry(ops)
     return 1 if refused else 0
 
 
 def cmd_queue(state, args, now, adapter, gh):
-    walks = Log(state).open_walks()
+    walks = Log(state).open_walks((gh or Gh()).released_version())
     print("\n".join(_queue_line(x) for x in walks.values()) if walks else "queue: empty")
     return 0
 
@@ -492,7 +514,8 @@ def cmd_walked(state, args, now, adapter, gh):
     """Close the key's open walk with the walker's comment (a `Not proven:` line)."""
     head = f"accept.py walked {args.key}: refused:"
     log = Log(state)
-    walk = log.open_walks().get(args.key)
+    released = (gh or Gh()).released_version()
+    walk = log.open_walks(released).get(args.key) or log.open_walks().get(args.key)
     if walk is None:
         raise AcceptError(f"{head} no open walk (accept.py queue)")
     if not walk.get("after_done"):
