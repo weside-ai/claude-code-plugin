@@ -422,7 +422,7 @@ for hm, t in out[-int(sys.argv[3]):]:
       exit "${PIPESTATUS[0]}"
     ;;
   amend | prio | start-now)
-    # a queued start's brief, its place in its lane, or its start past the limit on the owner's word
+    # a queued start's brief, its place in its lane, or its start past the limit
     [[ $# -ge 2 && -n "$2" ]] || usage
     sup=$(plugin_script scripts/worker_supervisor.py)
     [[ -n "$sup" && -f "$sup" ]] || { echo "we-worker: plugin we not installed (no worker_supervisor.py)" >&2; exit 2; }
@@ -608,7 +608,7 @@ fi
 # in its lane's queue without --queue; a waiter's rerun hands the 4 back as "still no room".
 rc=0
 if [[ -n "${WE_WORKER_OVER_LIMIT:-}" ]]; then
-  # `we-worker start-now`: past the lane cap and the room rule on the owner's word, logged there;
+  # `we-worker start-now`: past the lane cap and the room rule, its reason logged there;
   # the accounts' quota still holds
   python3 "$wl" capacity --repo "$PWD" --prefix we-worker --lane "$lane" --quota-only || exit $?
   echo "we-worker: $name starts over the limit: $WE_WORKER_OVER_LIMIT"

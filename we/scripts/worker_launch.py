@@ -956,7 +956,7 @@ def capacity(
         )
     if quota_only and full:
         raise LaunchError(
-            f"refused, no worker started: the owner's word passes the {lane} lane's cap and the"
+            f"refused, no worker started: start-now passes the {lane} lane's cap and the"
             f" room rule, not the accounts' quota: {_quota_text(room, pct, max_pct)},"
             f" {sources[PCT_KEY]}); try again later",
             3,

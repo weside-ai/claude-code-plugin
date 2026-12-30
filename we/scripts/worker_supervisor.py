@@ -1396,8 +1396,9 @@ def reorder(state: Path, name: str, after: str | None) -> int:
 
 
 def start_now(state: Path, name: str, reason: str, start=None) -> tuple[int, str]:
-    """Start the queued `name` at once, past the lane cap and the room rule, on the owner's word
-    (`reason`): one `override` line in the brakes log, the entry and its waiter go on success."""
+    """Start the queued `name` at once, past the lane cap and the room rule, for `reason`
+    (the owner's word or an approved standing exception by question number): one `override` line in
+    the brakes log, the entry and its waiter go on success."""
     doc = _read(queue_dir(state) / f"{name}.json")
     if doc is None:
         return 1, f"{name} is not queued"
