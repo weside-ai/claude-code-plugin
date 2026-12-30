@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""The owner's answers and load targets from weside, applied on this machine: the only way from
-outside into it.
+"""The owner's answers, load targets and commands from weside, applied on this machine: the only way
+from outside into it.
 
 The carrier of the `weside` CLI lays each entry of a circle down as a file and takes a result back
 (docs/board.md § The crew in weside: the files, the entry `answer`, the results). The collector's loop
 (`crew_document.py loop`) calls `Applier.turn` every two seconds; under its lock, so one process per
 machine applies. This file decides whether an entry may be read as an answer and which question it
 means. Whether the answer takes effect is `hooks/board/answer.py` `apply`'s, as for a click.
-A `load_target` entry is read here as strictly; order and file are `load_target.py`'s.
+A `load_target` entry is read here as strictly; order and file are `load_target.py`'s. A `command` is
+`crew_commands.py`'s from its fields to its result; here it is only found and its result laid down.
 
 - **Read strictly.** Every name in the file is known and every value is one of the contract's, or the
   entry ends as `refused` with a `detail` and changes nothing. An unknown name could carry a condition this
@@ -53,6 +54,7 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parents[1] / "hooks" / "board"))
 import answer as answerlib  # noqa: E402
 import board as boardlib  # noqa: E402
+import crew_commands  # noqa: E402
 import crew_document as cd  # noqa: E402
 import load_target  # noqa: E402
 
@@ -202,12 +204,14 @@ class Applier:
         clock=time.monotonic,
         home=lambda: None,
         takes=lambda: None,
+        commands: crew_commands.Commands | None = None,
     ):
         self.folder, self.log, self.run, self.clock = folder, log, run, clock
         self.home = (
             home  # the circle of the crew's own repo, None: it names none; raises: not read
         )
         self.takes = takes  # `crew_document.takes_target`: True, False, None for not told
+        self.commands = commands  # None: a command is a kind nobody here knows
         self.later: dict = {}  # entry id → not before
         self.go_tries: dict = {}  # entry id → how often its go comment failed
         self.asked_gh = False
@@ -232,13 +236,15 @@ class Applier:
         self.later = {k: v for k, v in self.later.items() if k in ids}
         self.go_tries = {k: v for k, v in self.go_tries.items() if k in ids}
         due = [f for f in files if self.later.get(f.stem, 0) <= self.clock()]
-        if not due:
+        if not due and not self.commands:
             return
         try:
             machine = cd.document_id()
         except Exception as exc:  # the documents' run names it as well
             self.log(f"entries: {exc}")
             return
+        if self.commands:
+            self.commands.watch(machine)
         read = [(f, self.read(f)) for f in due]
         mine = [(f, e) for f, e in read if e is not None and e["document_id"] == machine]
         self.asked_gh = False
@@ -314,6 +320,11 @@ class Applier:
     def one(self, state, file: Path, entry: dict) -> None:
         if entry.get("kind") == load_target.KIND:
             self.target(file, entry)
+            return
+        if entry.get("kind") == crew_commands.KIND and self.commands:
+            got = self.commands.take(file, entry)
+            if got:
+                self.lay(file, *got)
             return
         try:
             asked = read_entry(entry, file.stem)

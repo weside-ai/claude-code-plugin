@@ -1136,20 +1136,21 @@ never sees half of one.
 | `<circle id>.entries/<entry id>.json` | the carrier | one entry from weside as it came, with `document_id` and the board's `moved_at` as the carrier knew them; `target` and `text` are there also when null |
 | `<circle id>.entries/<entry id>.result.json` | the collector (`crew_answers.py`) | `result`, `at`, `detail`; the carrier sends it and deletes both files once weside confirmed it |
 | `target.json`, `target.lock` | `load_target.py`, for an entry of weside or `board.py load --set` | the load target of the machine (§ Limits); it lies in the machine's state directory, also where the crew names its own |
+| `<circle id>.runs/<entry id>.json` | the collector (`crew_commands.py`) | one run of a command: its start mark, then how far it got. Beside it `.replies` (`board.py command-reply`) and, of an update, `.lock`, `.log` (what the tools printed) and `.update` (the outcome). All stay on the machine and go after 30 days |
 | `<circle id>.entries/stopped/` | the carrier | entries a move of the board ended; nobody applies them |
 | `profiles.last` | the collector | the sessions each claude-swap profile listed last; it stays on the machine |
 | `load.json`, `load.lock` | `hooks/board/limits.py`, for the collector or an open `/board` | the last measurement of the load (§ Limits), and the lock of the one that measures |
 | `collector.lock` | the collector | held (`flock`) while it runs, one per machine |
 
 **The document.** `schema_version` (1), `document_id`, `revision`, `sources`, `items`, `members`,
-`settings`, `without_circle`, `load`.
+`settings`, `without_circle`, `load`, `commands`, `command_reach`.
 
 - `document_id`: this machine's id, one line in `~/.weside/crew/document_id` (8 to 64 characters
   `A-Z a-z 0-9 _ -`), made once and read anew for every document, so the CLI may replace that file
   when the board moves here. A file that cannot be read stops the collector's writing; it never
   makes a second id.
 - `revision`: a number that rises by one with every change of the content. A document that differs
-  only in a source's `collected_at`, or in the load and its two sources, keeps it. It is not the number of a batch to weside, which the
+  only in a source's `collected_at`, in the load and its two sources, or in `commands`, keeps it. It is not the number of a batch to weside, which the
   carrier counts itself. It starts again at 1 when the document was lost.
 - `sources`: name → `collected_at` (when it was last read, null: never), `every_s`, `read`, `gap`
   (`failed`, `stale`, `missing` or null). The items of a source with `read: false` stand there as last
@@ -1178,6 +1179,11 @@ never sees half of one.
 - `load`: how full the machine and the accounts are, as last measured; the fields below. It stands in the
   document of the circle the crew's own repo names and is null in every other one, and null without a
   limits command. The collector starts the measurement beside the writing and never waits for it.
+- `commands`: what the machine offers the circle now, in its order: `name`, `options`, `reaches` (how many
+  sessions it would reach now), `answered_by` (`line`, `reply`, `versions`, null). Empty in a circle that no
+  repo of the crew names; missing when the crew file could not be read.
+- `command_reach`: entry id → `sessions` (`id`, `name`, `workers`, `arrived_at`, `missed`, `reply`) and
+  `versions` (`name`, `before`, `after`, `failed`), of every run that is open or ended within the hour.
 
 | Part of `load` | Fields, each null where not known |
 |---|---|
@@ -1215,7 +1221,8 @@ A file that cannot be read is the gap `missing` or `failed` with no line of it i
 `scripts/command_center/crew_brief.py` prints what is wrong or old: a line older than seven days, or
 one whose source, a file of the repo, was committed after it.
 
-Two kinds of entry from outside take effect here, `answer` and `load_target`; any other is `refused`.
+Three kinds of entry from outside take effect here, `answer`, `load_target` and `command`; any other is
+`refused`.
 
 **The owner's answer from weside** is an entry of kind `answer`. The collector's loop looks every two seconds and applies it as a click on the board (§ Where
 an answer takes effect); the document with the outcome follows within seconds. An entry holds these
@@ -1309,6 +1316,64 @@ effect at the first try.
 No result yet, tried again after a minute: the crew's circle cannot be read, or nobody can tell whether
 it takes a target (not measured yet, or the command fails and never told). It waits also until the
 document carries the target.
+
+**A command from weside** is an entry of kind `command`: a name and at most one choice of the table in
+`scripts/command_center/crew_commands.py`, nothing else. The lines the sessions read are fixed text
+(`event_routes.py` `command_line`), and each says that a command is no approval.
+
+| Name | Choice | Goes to | Over when each session | At most |
+|---|---|---|---|---|
+| `state` | none | all | wrote its board line (a member: its state text) after it arrived | 10 min |
+| `resume` | none | those not at work: the coordinator, then the masters, then the others, three every 30 seconds | has it | 10 min |
+| `maintenance` | `10`, `30`, `60` minutes, from the tap | all | has it | 10 min |
+| `prepare_restart` | none | all | replied `ready` | 30 min |
+| `retro` | `waits`, `drop`, `unwritten` | all; at the end the `hr` session once, else the coordinator to wake it | replied a number | 50 min |
+| `update` | none | no session; only in the circle of the crew's own repo | (its process ended) | 10 min |
+
+"All" are the companions and masters of the circle's document; a worker's master answers for it. The
+first five need the crew's `events:` block, whose channel carries them (`event_poller.py` § Orders);
+`update` needs `commands.update`.
+
+| Name | Value |
+|---|---|
+| `entry_id`, `kind`, `created_at`, `expires_at` | the file's name, `command`, the tap, ten minutes later, by weside's clock |
+| `command`, `option` | of the table; `option` null where it has none |
+| `client_command_id` | a UUID |
+| `expires_in_s` | the seconds left at the hand-over, 0 to 600, counted on from the file's own time |
+| `target`, `text` | null |
+| `author`, `document_id`, `moved_at` | as for an answer; `author` is not read |
+
+| `result` | `detail` | When |
+|---|---|---|
+| `done` | null | each session has its last word, or the time is over; `command_reach` says who was not reached (`missed`: `parked`, `no_channel`, `old_version`, `not_delivered`) and who is silent |
+| `expired` | null | too late, or nobody can tell: no `expires_in_s` or another value, a file from the future, a maintenance that is over. Nothing ran |
+| `refused` | `unreadable` | a name, choice, field or value outside the above. Nothing ran |
+| `refused` | `update_unreadable` | the merged state could not be fetched or its crew file not read. Nothing ran |
+| `refused` | null | the machine does not offer the command (any more) |
+| `unknown` | null | the collector stopped between the start mark and the sending, the update's process died, or the run's file cannot be read. It is never started again |
+
+No result yet: the circle's document or the crew file cannot be read. When the board moved to another machine, what
+has not gone out is withdrawn.
+
+`prepare_restart` and `retro` are answered with `board.py command-reply <entry id>
+<ready|nothing|number>`, under the session's own id. A reply within the hour after the end still counts.
+
+**The update** runs `commands.update` of the crew file, per tool `name`, `run` and `version`:
+
+```json
+{ "commands": { "update": [ { "name": "app", "run": "app update", "version": "app --version" } ] } }
+```
+
+- The lines are read from the merged state (`risk.rules_from`, default `origin/main`) after a fetch, never from
+  the working tree. No shell runs them; a program is absolute or on `PATH`, since one relative to the
+  checkout would be whatever branch is there. Where a pipe is needed, `sh -c '…'` is the program.
+- They run in the home folder with `HOME`, `PATH` and `LANG` alone, one after the other, in a process
+  with a session of its own, since an update ends the collector that started it. When the ten minutes are over the
+  running tool's process group is killed; it and those after it count as `failed`.
+- `version` prints the version and nothing else: letters, digits, dot, plus, hyphen, at most 32. Any
+  other output stays on the machine and no version is shown.
+
+Once a minute the collector also starts the crew's event poller when none runs.
 
 ## Requirements
 

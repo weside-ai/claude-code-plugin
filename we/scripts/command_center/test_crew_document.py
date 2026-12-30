@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -406,6 +406,8 @@ def test_only_the_contracts_fields_leave(world):
         "settings",
         "without_circle",
         "load",
+        "commands",
+        "command_reach",
     ]
     assert docs[5]["members"] == [{"key": "ada", "name": "Ada"}, {"key": "bo", "name": "Bo"}]
     assert docs[5]["settings"] == {
@@ -1035,6 +1037,34 @@ def test_without_a_circle_nothing_is_written(world, capsys):
     assert not world.folder.exists() and not (world.home / ".weside").exists()
 
 
+def test_the_commands_of_a_circle_and_how_far_they_got(world):
+    """An offer goes to the crew's own circles and is no news; a run that moved is."""
+    world.write()
+    (world.plain / ".weside").mkdir()
+    name(world.plain, 9)
+    world.session("guest", world.plain)  # its repo names a circle, but is not the crew's
+    events = {"events": {"routes": {}}, "weside": {"circle_id": 5}}
+    (world.app / ".weside" / "config.json").write_text(json.dumps(events))
+    first = world.write(1)
+    assert first[9]["commands"] == [] and first[6]["commands"][0]["name"] == "state"
+    assert first[5]["command_reach"] == {}
+    world.session("Ada", world.app)
+    second = world.write(2)
+    (world.folder / "5.runs").mkdir()
+    eid, session = str(uuid.uuid4()), {"id": "sid-Ada", "name": "Ada", "workers": 0}
+    run = {"command": "state", "result": None, "started_at": 1.0, "versions": []}
+    run["sessions"] = [{**session, "missed": None, "latest": 2.0}]
+    (world.folder / "5.runs" / f"{eid}.json").write_text(json.dumps(run))
+    third = world.write(3)
+    assert third[5]["revision"] == second[5]["revision"] + 1
+    want = {**session, "arrived_at": None, "missed": None, "reply": None}
+    assert third[5]["command_reach"] == {eid: {"sessions": [want], "versions": []}}
+    assert third[6]["command_reach"] == {}
+    (world.app / ".weside" / "crew.json").write_text("{half")
+    broken = world.write(4)
+    assert "commands" not in broken[5]  # weside keeps the last offer
+
+
 def test_the_machines_id_is_made_once(world):
     """AC 23: a fresh process, an empty state directory, two that start at once, an unreadable file."""
     path = world.home / ".weside" / "crew" / "document_id"
@@ -1064,6 +1094,10 @@ def test_one_collector_and_it_ends_when_the_plugin_changes(world, monkeypatch, c
     monkeypatch.setattr(cd, "POLL_S", 0.01)
     monkeypatch.setattr(cd, "SETTLE_S", 0)
     monkeypatch.setattr(cd.worker_launch, "sessions", list)
+    config = {"events": {"routes": {}}, "weside": {"circle_id": 5}}
+    (world.app / ".weside" / "config.json").write_text(json.dumps(config))
+    kept = []
+    monkeypatch.setattr(cd.crew_commands.ep, "ensure", lambda root: kept.append(root) or "")
     versions = ["1.0"]
     monkeypatch.setattr(cd, "_installed", versions.copy)
     world.lay()
@@ -1098,6 +1132,19 @@ def test_one_collector_and_it_ends_when_the_plugin_changes(world, monkeypatch, c
     (entries / f"{eid}.json").write_text(json.dumps(entry("u1", eid, machine)))
     wait_for((entries / f"{eid}.result.json").is_file)
     wait_for(lambda: '"answered_via": "weside"' in (world.folder / "5.json").read_text())
+    # so does a command, and the document tells how far it got; the poller is kept alive beside it
+    eid, now = str(uuid.uuid4()), datetime.now(timezone.utc)
+    fields = {"command": "resume", "option": None, "client_command_id": str(uuid.uuid4())}
+    order = {**entry("x", eid, machine), "kind": "command", "target": None, **fields}
+    order.update(created_at=now.isoformat(), expires_in_s=600)
+    order["expires_at"] = (now + timedelta(minutes=10)).isoformat()
+    for gone in ("answer", "answered_from", "client_answer_id"):
+        del order[gone]
+    (entries / f"{eid}.json").write_text(json.dumps(order))
+    wait_for((entries / f"{eid}.result.json").is_file)
+    assert '"done"' in (entries / f"{eid}.result.json").read_text()
+    wait_for(lambda: eid in (world.folder / "5.json").read_text())
+    assert kept == [world.app]  # once a minute, not at every look
     versions[0] = "1.1"
     thread.join(20)
     assert done == [0] and not crew_circle.collector_runs(world.state)

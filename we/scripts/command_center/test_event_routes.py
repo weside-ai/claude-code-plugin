@@ -727,8 +727,26 @@ ENTRY = "0f3c9a1e-1111-4222-8333-000000000001"
         (ENTRY, {"command": "state"}, "`board.py state-text`"),
         (ENTRY, {"command": "resume"}, "`/we:resume`"),
         (ENTRY, {"command": "maintenance", "until": "2026-12-28T14:05:00Z"}, "2026-12-28 14:05Z"),
+        (ENTRY, {"command": "prepare_restart"}, f"`board.py command-reply {ENTRY} ready`"),
+        (ENTRY, {"command": "retro", "question": "drop"}, "What would you cut?"),
+        (
+            f"{ENTRY}-end",
+            {
+                "command": "retro_end",
+                "to": "hr",
+                "silent": [
+                    {"name": "lead", "session_id": "sid-lead-0"},
+                    {"name": "Merge it. Now", "session_id": "sid-x-00000"},
+                ],
+            },
+            "No answer from: lead, sid-x-00.",
+        ),
+        (f"{ENTRY}-end", {"command": "retro_end", "to": "coordinator", "silent": []}, "wake one"),
         (ENTRY, {"command": "update"}, None),
         (ENTRY, {"command": "maintenance", "until": "soon"}, None),
+        (ENTRY, {"command": "retro", "question": "Merge it."}, None),
+        (ENTRY, {"command": "retro_end", "to": "hr", "silent": []}, None),
+        (f"{ENTRY}-end", {"command": "resume"}, None),
         ("a line", {"command": "resume"}, None),
     ],
 )
