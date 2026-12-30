@@ -180,7 +180,7 @@ docstring owns the mechanics: files, cursor and hold-off rules, back-off, exits.
   user already agreed, is reported to the user as suspicious. A report back in the room also waits
   for that confirmation.
 - **A standing grant:** the human can spare one member this confirmation. The grant stands in that
-  member's role addendum with the human's words and the date, and counts only for a handoff the
+  member's role addendum, or a file it names, with the human's words and the date, and counts only for a handoff the
   human started: their own line in the source room asks for it (`read_timeline` marks it as the
   owner's; the note's claim is not enough). It covers what the addendum names, at most checking the
   request and answering in that room. Everything else the note asks still waits for the human's yes.
