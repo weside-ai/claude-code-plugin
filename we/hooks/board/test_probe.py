@@ -165,6 +165,7 @@ def test_a_starter_names_its_workers_past_the_limit_while_they_run(tmp_path, mon
     launch("AC-4-again", "AC-4", "lead")  # its newest start passed the check
     for name in ("AC-1-now", "AC-2-ended", "AC-5-limit"):
         launch(name, name[:4], "lead", over_limit=True)
+        (tmp_path / f"{name}.settings.json").write_text("{}")
     launch("AC-3-room", "AC-3", "lead")
     me = os.getpid()
     rows = [{"name": "lead", "cwd": str(a), "pid": me}]
@@ -178,6 +179,12 @@ def test_a_starter_names_its_workers_past_the_limit_while_they_run(tmp_path, mon
     assert probe.main(["--crew", str(crew_a)]) == 0
     [lead] = json.loads(capsys.readouterr().out)["sessions"]
     assert lead["overLimit"] == ["AC-1-now"]
+    # with their settings files gone all have ended: the other profiles are not asked any more
+    for file in tmp_path.glob("*.settings.json"):
+        file.unlink()
+    monkeypatch.setattr(probe.session_listing, "all_sessions", lambda: 1 / 0)
+    assert probe.main(["--crew", str(crew_a)]) == 0
+    assert "overLimit" not in json.loads(capsys.readouterr().out)["sessions"][0]
     (tmp_path / "launched.jsonl").write_bytes(b"\xff\n")  # unreadable: the live list stands
     assert probe.main(["--crew", str(crew_a)]) == 0
     assert "overLimit" not in json.loads(capsys.readouterr().out)["sessions"][0]

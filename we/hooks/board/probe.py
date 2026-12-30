@@ -132,7 +132,7 @@ def crew_of(cwd, cache):
 
 def over_limit(agents):
     """`{starter: [its running workers started past the limit]}`. A pinned master's own listing
-    holds none of its workers, so every profile is asked, and only once such a start is on record.
+    holds none of its workers, so every profile is asked, and only while such a worker may run.
     A row without a pid is an ended worker the listing still keeps."""
     past = worker_launch.over_limit()
     if not past:

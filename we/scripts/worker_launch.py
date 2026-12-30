@@ -1401,17 +1401,21 @@ def read_launched(state: Path) -> tuple[list[dict], int]:
 
 
 def over_limit() -> dict[str, str]:
-    """`{worker: its starter}` of every worker whose newest start went past the limit, ended ones
-    included."""
+    """`{worker: its starter}` of every worker whose newest start went past the limit and whose
+    settings file is still there: it goes with the worker's end (`worker_supervisor`), while the
+    log keeps every start for good. One that a usage limit ended keeps it for a resume."""
+    state = _state_dir()
     try:
-        rows, _bad = read_launched(_state_dir())
+        rows, _bad = read_launched(state)
     except (OSError, ValueError):
         return {}
     newest = {d["name"]: d for d in rows}  # the file only grows: its last line is the newest
     return {
         name: str(d["starter"])
         for name, d in newest.items()
-        if d.get("over_limit") is True and d.get("starter")
+        if d.get("over_limit") is True
+        and d.get("starter")
+        and (state / f"{name}.settings.json").is_file()
     }
 
 
