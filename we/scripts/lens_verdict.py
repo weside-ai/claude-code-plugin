@@ -111,7 +111,7 @@ when the lens key is one (a crew member's name stands for the one role it holds)
 (record it with ``write --failed``), and on a green lens while another is red; a stale panel: see Rebound lens. A decided lens
 prints ``lens <lens>: green (decided by <role>: <sentence>)`` (``confirmed`` on a green one); a
 lens green from the earlier round prints ``green (judged round N @ <blob>, round cap)``. A capped
-panel on today's subject is green only when at least one decision names today's subject hash; a decision never holds
+panel on today's subject whose lenses are not all kept (see Kept lens) is green only when at least one decision names today's subject hash; a decision never holds
 for a later subject, so the next plan change makes the panel stale and, after ``plan ready``, red
 until a holder decides again. ``decide`` appends ``kind: "decision"`` to ``samples.jsonl`` (``id``,
 ``lens``, ``bound``, ``subject``, ``round``, ``by``, ``sentence``, ``at``, and ``rebound_from`` on a
@@ -120,7 +120,7 @@ and ``check_ready`` returns the decisions for the board's Selected row (``decide
 
 Kept lens (Ready only): while the plan numbers the same ACs as the one the lenses judged, a lens
 that ended without a standing BLOCKING and without ``failure`` stays green on the changed plan,
-capped or not: ``green (kept: no BLOCKING, same ACs)``. No decision is needed for it.
+capped or not: ``green (kept: no BLOCKING, same ACs)``. Only the AC numbers count, not their text. No decision is needed for it.
 
 Rebound lens (Ready only): the plan moved after the panel ran and a lens is not kept. Its verdict
 is stale, but the holder who read the new plan need not wait for a new panel: ``decide`` rebinds that
@@ -130,7 +130,7 @@ why it is settled; on an unmoved plan a red lens within the cap stays the agents
 other lenses were given on it), the decision's ``subject`` is the new one, and its log line carries
 both blobs (``rebound_from``, ``bound``). ``check`` prints the plan's headings that changed since the
 bound subject (``changed_headings``) and the lenses still stale; the panel is green once every
-expected lens is decided on today's subject. A lens without a verdict was never judged and needs
+expected lens is kept or decided on today's subject. A lens without a verdict was never judged and needs
 ``plan ready``; a plan neither here nor on main is refused (``decide_binding``).
 
 Carried warnings (Ready only, crew ``ready_panel.warning_ok_after_rounds`` = N; an N above

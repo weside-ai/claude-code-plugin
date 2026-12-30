@@ -33,7 +33,7 @@ A crew that wants a lens only on risky plans names it in `ready_panel.lenses_whe
 when a file the plan names lies on a `path` rule of `.weside/risk-paths`, the entries carry it after the
 default lenses and the JSON names the hit as `t2_hit`; dispatch it like every other entry.
 
-**Kept lens.** While the ACs stay the same ones, a lens that ended without BLOCKING stays green on a changed
+**Kept lens.** While the AC numbers stay the same (their text may change), a lens that ended without BLOCKING stays green on a changed
 plan. The two cases below are for the others.
 
 **Round cap.** Above `ready_panel.max_rounds` (default 2) `plan ready` starts no lens: it prints the standing
