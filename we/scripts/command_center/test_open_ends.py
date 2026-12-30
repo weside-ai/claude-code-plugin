@@ -265,6 +265,15 @@ def test_a_change_is_the_owners_only_when_it_can_be_merged_now(tmp_path):
     assert (row["holder"], row["for"], row["master"]) == ("ABC-12-fix", "", "alpha-7")
 
 
+def test_a_change_with_nothing_to_wait_for_is_the_owners(tmp_path):
+    """No check on the head and none required by the base; a draft stays with its leader."""
+    body = "user merge: secrets"
+    prs = [pr(12, [], body=body), pr(13, [], body=body, draft=True)]
+    for required, owners in ((), ["acme/app#12"]), (("test",), []):
+        doc = build(make_board(tmp_path), repos=[repo_doc(prs, required=required)])
+        assert by_section(doc)[0] == owners, required
+
+
 def test_absent_required_check_is_waiting_not_green(tmp_path):
     """A required name with no check on the head is pending (absent is not green): after the
     limit the PR waits on CI, never `green, not armed`."""

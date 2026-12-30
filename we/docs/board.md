@@ -204,7 +204,8 @@ ran; an ongoing one is judged from the crew document and the carrier's `read_at`
 `heard_at` in the file, which is as old as its last new log row. It renders
 `scripts/command_center/zentrale.py --json`; that script's docstring owns
 what each section holds, its sources, thresholds and `schema_version`, and `open_ends.py` owns the
-row contract. **Swimlanes** draws `scripts/flow_intervals.py --json` as one lane per session (keys
+row contract, including when a `user merge` change is with the owner: only when nothing is left to
+wait for (a head without any check on a base that requires none counts). **Swimlanes** draws `scripts/flow_intervals.py --json` as one lane per session (keys
 `1` and `2`: 8 h and 24 h); **Sections** returns. Below the title the pane names the web view: the
 link from the crew's `zentrale.web_url` (none while it is unset) and whether `we-crewd` answers on
 this host (`scripts/command_center/crewd.py probe`). `we-crewd` serves the same document and the

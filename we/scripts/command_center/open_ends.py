@@ -34,7 +34,8 @@ Sources and holders:
   `CI_WAIT_LIMIT`). An armed PR under the limit, or armed and green, is no row. A `user merge` PR
   is held by `owner` only when it can be merged now: no draft, its checks neither red nor pending,
   and no open `merge-go` question names it (that question stands for it); else by its leader, as
-  every other PR is.
+  every other PR is. A head with no check at all on a base that requires none has nothing to wait
+  for and counts as not pending.
 
 Project: rows whose session does not belong to the board's project (`flow_intervals.Attribution`)
 are dropped and named in `attribution` (`not attributed to <project>: …`).
@@ -362,7 +363,8 @@ def classify(pr: dict, required: list, merge_go: bool, until: datetime) -> tuple
     if not classes:
         return [], None, "", False, False
     since, note = min(times, key=lambda t: t[0] or until)
-    owners = user_merge and not pr.get("isDraft") and verdict == "pass" and not merge_go
+    settled = verdict == "pass" or not (checks or required)  # no check and none required
+    owners = user_merge and not pr.get("isDraft") and settled and not merge_go
     return classes, since, note, red, owners
 
 
