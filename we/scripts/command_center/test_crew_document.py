@@ -1729,3 +1729,97 @@ def test_a_crew_repo_without_a_circle_measures_nothing(loaded):
     name(loaded.site, None)
     assert cd.main(["once", "--from", str(loaded.app)]) == 0
     assert not loaded.folder.exists()
+
+
+# --- the load target -------------------------------------------------------------------------------
+
+SAFE = {
+    "memory_bytes": 16,
+    "cpu_share": 0.5,
+    "memory_window_s": 1800,
+    "cpu_window_s": 1800,
+    "settle_s": 300,
+}
+
+
+def safe_printed(anon=8, usage=0) -> dict:
+    pod = {**PRINTED["pod"], "safe": SAFE, "anon_bytes": anon, "cpu_usage_usec": usage}
+    return {**PRINTED, "pod": pod}
+
+
+@pytest.fixture
+def steered(loaded, tmp_path, monkeypatch):
+    monkeypatch.setattr(cd.load_target, "state_dir", lambda: tmp_path / "machine")
+    return loaded
+
+
+def test_a_machine_that_still_measures_says_its_target_and_no_state(steered):
+    steered.measure(safe_printed())
+    doc = steered.write(0)[5]
+    assert doc["load"]["target_percent"] == 65 and doc["load"]["state"] is None
+    assert doc["load"]["machine"]["safe"] is None
+    assert doc["sources"]["load_machine"]["gap"] == "warming_up"
+
+
+def test_the_document_carries_target_state_and_the_safe_shares(steered):
+    for minute in range(7):
+        steered.measure(safe_printed(usage=minute * 60 * 2_000_000), minute)
+    cd.load_target.set_target(40)
+    doc = steered.write(6)[5]
+    assert (doc["load"]["target_percent"], doc["load"]["state"]) == (40, "above")
+    assert doc["load"]["machine"]["safe"] == {
+        "percent": 50,
+        "tightest": "memory",
+        "window_minutes": 30,
+        "memory": {"percent": 50, "used": 8, "limit": 16},
+        "cpu": {"percent": 25, "used": 2.0, "limit": 8.0},
+    }
+    assert doc["load"]["machine"]["ratio"] == 0.93 and doc["load"]["value"] == 1.94
+    assert doc["sources"]["load_machine"] == {
+        "collected_at": at(-6),
+        "every_s": 120,
+        "read": True,
+        "gap": None,
+    }
+
+
+def test_the_machines_gap_comes_from_the_safe_shares_not_from_the_ratio(steered):
+    for minute in range(7):
+        printed = safe_printed()
+        printed["pod"] = {**printed["pod"], "ratio": None, "why": "no memory limit"}
+        steered.measure(printed, minute)
+    doc = steered.write(6)[5]
+    assert doc["sources"]["load_machine"]["gap"] is None
+    assert doc["load"]["machine"]["safe"]["percent"] == 50
+
+
+def test_the_target_is_written_also_when_the_measurement_failed(steered):
+    steered.measure(safe_printed())
+    steered.measure("exit 1", 2)
+    cd.load_target.set_target(40)
+    doc = steered.write(2)[5]
+    assert doc["load"]["target_percent"] == 40 and doc["load"]["state"] is None
+    assert doc["load"]["machine"] is None
+
+
+def test_a_crew_whose_command_prints_no_safe_reports_no_target(steered):
+    steered.measure(safe_printed())
+    steered.measure(PRINTED, 2)
+    load = steered.write(2)[5]["load"]
+    assert "target_percent" not in load and "state" not in load
+    assert "safe" not in load["machine"]
+
+
+def test_whether_the_crew_takes_a_target_is_no_until_its_command_told(steered):
+    takes = lambda: cd.takes_target(steered.app)  # noqa: E731
+    assert takes() is None  # not measured yet
+    steered.measure("exit 1")
+    assert takes() is None  # failing, and it never told
+    steered.measure(PRINTED, 2)
+    assert takes() is False
+    steered.measure(safe_printed(), 4)
+    assert takes() is True
+    steered.measure("exit 1", 6)
+    assert takes() is True
+    set_command(steered, None)
+    assert takes() is False

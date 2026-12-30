@@ -446,11 +446,16 @@ const limitsPane = async ($: Parameters<Parameters<typeof test>[2]>[0], on: Para
   return { drawn }
 }
 
-test('/board with a limits command shows the load in the target band, its parts, the sessions and the next resets, without the masters counter', async ($, on) => {
+test('/board with a limits command shows the load, its parts, the sessions and the next resets, without the masters counter', async ($, on) => {
   const { drawn } = await limitsPane($, on, RUN(loadOf(0.72, 0.58)))
-  expect(drawn).toContain('Load 0.72 more possible (quota 7d 0.72 · pod 0.58) · Sessions 14/≈19 · next resets: account 4 Tue 06:00, account 14 Sat 22:00')
+  expect(drawn).toContain('Load 0.72 (quota 7d 0.72 · pod 0.58) · Sessions 14/≈19 · next resets: account 4 Tue 06:00, account 14 Sat 22:00')
   expect(drawn).toContain('1 waiting for you')
   expect(drawn.some(line => line.includes('masters active'))).toBe(false)
+})
+
+test('/board with a target shows the measured percent of it and the tightest resource', async ($, on) => {
+  const { drawn } = await limitsPane($, on, RUN(loadOf(0.72, 0.58, { target: { percent: 65, measured: 55, tightest: 'memory', state: 'below' } })))
+  expect(drawn.some(line => line.startsWith('Load 55% of 65% (memory · quota 7d 0.72) · Sessions 14/≈19'))).toBe(true)
 })
 
 test('/board shows ? and the age for a stale part, never the older value', async ($, on) => {

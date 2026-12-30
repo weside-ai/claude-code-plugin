@@ -1648,6 +1648,47 @@ def cmd_delivered(state, args, _crew, now):
     return 0
 
 
+def _measurement():
+    """The last result of `hooks/board/limits.py` for the crew of the cwd, measured now when it is
+    old; without a crew or a limits command the machine's own stored one. None: there is none."""
+    import load_target  # noqa: PLC0415  (`cmd_load` put command_center on the path)
+
+    folder = load_target.path().parent
+    try:
+        crew_path = crew_mod.find(Path.cwd())
+    except crew_mod.CrewError:
+        crew_path = None
+    if crew_path is not None:
+        source = Path(__file__).resolve().parent.parent / "hooks" / "board" / "limits.py"
+        spec = importlib.util.spec_from_file_location("we_board_limits", source)
+        limits = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(limits)
+        found = limits.measure(crew_path)
+        if "at" in found:
+            return found
+    try:
+        return json.loads((folder / "load.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def cmd_load(_state, args, _crew, now):
+    """One JSON line: the machine's load target and what is measured against it (docs/board.md
+    § Limits); `--set` writes the target first. `target` null: this machine takes none."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "command_center"))
+    import load_target  # noqa: PLC0415
+
+    if args.set is not None:
+        try:
+            load_target.set_target(args.set)
+        except ValueError as exc:
+            raise BoardError(f"board.py load: {exc}") from None
+    fields = ("target", "measured", "tightest", "state", "may_start", "gap", "age_s", "memory_now")
+    got = load_target.answer(_measurement(), now.timestamp()) or {}
+    print(json.dumps({k: got.get(k) for k in fields}))
+    return 0
+
+
 def cmd_path(state, args, _crew, _now):
     """Print the board file a verb writes; --crew-only: the crew's own board (its `board.file` or a
     `state_dir` of its own), exit 1 when it resolves to the default board."""
@@ -5061,6 +5102,9 @@ def _add_read_verbs(verbs):
     pa = verbs.add_parser("path", help="print the board file a verb without --board writes")
     pa.add_argument("--crew-only", action="store_true", help="only the crew's board.file")
     pa.set_defaults(run=cmd_path)
+    lo = verbs.add_parser("load", help="print the load target and what is measured against it")
+    lo.add_argument("--set", type=int, metavar="0..100", help="set the machine's target first")
+    lo.set_defaults(run=cmd_load)
 
 
 def _add_state_text_verb(verbs):
@@ -5189,9 +5233,10 @@ def parser():
 
 
 # Verbs that load no crew: they work where the crew file is missing or broken.
-CREWLESS_VERBS = ("answer", "show", "path")
+CREWLESS_VERBS = ("answer", "show", "path", "load")
 # The crew guard (`crew_guard`): verbs that only read pass it.
-READ_VERBS = ("path", "show", "check", "escalation list", "escalation count")
+# `load` writes no board: `--set` writes the machine's own target file.
+READ_VERBS = ("path", "show", "check", "load", "escalation list", "escalation count")
 
 
 def _verb_name(args):

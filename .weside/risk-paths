@@ -37,6 +37,8 @@ path we/scripts/redaction.py
 # What leaves the machine, and for which circle: without these lines a later change to either is
 # graded T0 and merges without a second reader.
 path we/scripts/crew_circle.py
+# Decides which crew and circle a repo belongs to; the file comes with a later PR.
+path we/scripts/crew_lookup.py
 path we/scripts/command_center/crew_document.py
 # What makes the owner's answer take effect: without these lines a later change that lets a yes count
 # for another head, or lets something else than an answer in, merges as T0 without a second reader.
@@ -44,3 +46,9 @@ path we/hooks/board/answer.py
 path we/hooks/board/deliver.ts
 # Not here yet: a later PR adds the file under exactly this name and shows the hit.
 path we/scripts/command_center/crew_answers.py
+# Decides what an input from outside sets off on this machine; the file comes with a later PR.
+path we/scripts/command_center/crew_commands.py
+# The start script of the background service: what it starts; the file comes with a later PR.
+path we/scripts/we-crew-collector
+# A value from outside steers the machine through it: how much the crew may start.
+path we/scripts/command_center/load_target.py

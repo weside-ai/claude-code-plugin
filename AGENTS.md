@@ -92,8 +92,10 @@ we/                               plugin root
                                   crew_document.py (what one weside circle sees of this machine: the collector, one
                                   file per circle, nothing without one),
                                   crew_brief.py (the crew's brief as lines of that document, and which line is old),
-                                  crew_answers.py (the owner's answers from weside: which entry is one, for which
-                                  question, and its result; hooks/board/answer.py applies it),
+                                  crew_answers.py (the owner's answers and load targets from weside: which entry is
+                                  one, and its result; hooks/board/answer.py applies an answer),
+                                  load_target.py (the machine's load target: its one file, the measurement
+                                  against it and the answer whether new work may start),
                                   weside_view.py (the Zentrale's rows, sessions and lanes from the file the
                                   weside carrier keeps, or why the machine's own are shown),
                                   transcript.py (a session's last tool call: the one a prompt waits on)
