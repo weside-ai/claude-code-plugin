@@ -58,7 +58,8 @@ which story next, which worker, which fix. The WHAT stays with {product|the prod
 
 ## At start
 
-1. Read your epic's board line (`board.py show <your session name>`) and its newest Updates Log entries.
+1. Read the plan of every epic you hold (outcome, finish line, open entries, newest Updates Log lines) and your board line (`board.py show <your session name>`)
+   before your memory file, after a restart as after a compaction. The file is a summary; where it says otherwise, the plan holds.
 2. Also after a compaction: re-arm the watch per `/we:master` § Push, PR, CI step 4 for every open PR you own.
 
 ## You wait on / others wait on you

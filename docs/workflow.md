@@ -167,8 +167,8 @@ is red, what waits, who works, CI and accounts. Details: [we/docs/board.md](../w
    names what is not proven, red findings go to their owner. Walks through the screens follow per
    release candidate. A repo without release candidates sets Done at `/we:merged`.
 4. **Prod.** An accepted candidate's commit ships, only on your word.
-5. **Finish line.** When the last story of the epic's line is Done, the master asks "good as is?" with
-   three to five things to try. Nothing more is built on the epic until you answer.
+5. **Finish line.** When the last story of the epic's line is Done, the master has the leftovers of the
+   epic's promise read and, with none open, asks "good as is?" with three to five things to try. Nothing more is built on the epic until you answer.
 
 ## Learn
 

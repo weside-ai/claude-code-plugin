@@ -111,7 +111,10 @@ def test_master_gets_board_line_questions_epic_state_and_memory_hint(tmp_path):
         "- 2026-01-04 — fourth, newest",
     ]
     assert "- acme/app#41 PROJ-8 the first story https://example.invalid/pr/41" in text
-    assert text.endswith(cos.MEMORY)
+    assert (
+        text.endswith("where it says otherwise, the plan holds.")
+        and "read the plan of each epic you hold" in text
+    )
     [gh] = [c for c in runner.calls if c[0] == "gh"]
     assert gh[-1].startswith('"PROJ-7" OR ')
     assert sorted(gh[-1].split(" OR ")) == ['"PROJ-7"', '"PROJ-8"', '"PROJ-9"']
@@ -129,6 +132,7 @@ def test_a_non_master_gets_no_epic_block(tmp_path):
     root = workspace(tmp_path, UPDATES)
     text, _ = cos.render(hook(root), {}, Runner(root))
     assert "Your epic" not in text and "- now: building PROJ-8" in text
+    assert text.endswith(cos.MEMORY)
 
 
 def test_an_unresolvable_epic_names_the_fix(tmp_path):
@@ -164,7 +168,7 @@ def test_a_refused_crew_gets_head_line_companion_and_memory_never_nothing(tmp_pa
     runner = Runner(root)
     text, err = cos.render(hook(root), MASTER, runner)
     assert err is None
-    assert text == "\n\n".join(["Context restored after compaction:", line, cos.MEMORY])
+    assert text == "\n\n".join(["Context restored after compaction:", line, cos.MASTER_MEMORY])
     assert runner.calls == [], "no board, no epic, no gh for a refused crew"
     pinned, _ = cos.render(hook(root), {"WESIDE_COMPANION": "Ada"}, Runner(root))
     parts = pinned.split("\n\n")
@@ -173,6 +177,7 @@ def test_a_refused_crew_gets_head_line_companion_and_memory_never_nothing(tmp_pa
     path.write_text("{not json")
     text, _ = cos.render(hook(root), MASTER, Runner(root))
     assert f"crew.json not readable: {path.resolve()}: unreadable (JSONDecodeError)" in text
+    assert text.endswith(cos.MASTER_MEMORY)
     assert cos.render(hook(root, agent_type="x"), MASTER, Runner(root)) == (None, None)
 
 
