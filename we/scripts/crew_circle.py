@@ -77,6 +77,7 @@ LOCK = "collector.lock"
 SESSIONS = "sessions"  # below `FOLDER`: one note per session
 SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 CLI = "weside"
+CLI_SINCE = "1.19.0"  # the first with the service
 CLI_TIMEOUT_S = 20
 INSTALL_TIMEOUT_S = 180  # it ends the running service first and waits until the new one runs
 # the variables the service hands on to the collector; the CLI refuses any other name
@@ -255,9 +256,10 @@ def _object(out: subprocess.CompletedProcess | None) -> dict:
 
 
 def service_status() -> dict | None:
-    """What the background service says of itself; None where this CLI or system has none."""
+    """What the background service says of itself, `supported: false` on a system it is not made for;
+    None where this CLI has none."""
     status = _object(_cli("crew", "service", "status", "--json"))
-    return status if "service" in status and status.get("supported") is not False else None
+    return status if "service" in status else None
 
 
 def _api_url() -> str | None:
@@ -309,8 +311,12 @@ def may_ask(cwd: str | Path | None = None) -> dict:
             "why": f"the crew's main repo names the circle: {answer.path.parent.parent}",
         }
     status = service_status()
-    if status is None:
-        return {**out, "why": f"no {CLI} CLI that can run the crew's service on this machine"}
+    if status is None or status.get("supported") is False:
+        old = f"the {CLI} CLI is missing or too old: install or update it to {CLI_SINCE} or later"
+        return {
+            **out,
+            "why": f"the {CLI} CLI has no crew service for this system" if status else old,
+        }
     address = _host(_api_url())
     if address is None:
         return {**out, "why": f"the {CLI} CLI does not tell which address it sends to"}

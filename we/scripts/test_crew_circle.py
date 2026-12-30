@@ -312,6 +312,8 @@ def test_setup_asks_only_where_a_choice_leads_somewhere(tmp_path, cli, case):
         assert crew_circle.may_ask(here)["registered"] is True
     else:
         assert got["ask"] is False and got["why"] and got["circles"] == []
+        # an update helps against a missing or old CLI, and on no system the service is not made for
+        assert ("1.19.0" in got["why"]) == (case in ("no cli", "old cli"))
     assert cli.calls("crew", "service", "install") == [] and not cli.collector.exists()
 
 
@@ -419,6 +421,16 @@ def test_nothing_is_installed_without_crew_and_circle_in_the_main_checkout(
     got = crew_circle.install(place, picked=True)
     assert got["state"] == state and (got["say"] != "") == (state == "failed")
     assert cli.calls("crew", "service", "install") == [] and not cli.collector.exists()
+
+
+def test_the_command_line_passes_the_choice_on(tmp_path, cli, capsys):
+    """`/we:setup` calls it this way, and the person's consent is in the flag."""
+    own = repo(tmp_path / "own", 7)
+    cli.ready()
+    for flags, state, calls in (([], "none", 0), (["--picked"], "on", 1)):
+        assert crew_circle.main(["install", str(own), *flags]) == 0
+        assert json.loads(capsys.readouterr().out)["state"] == state
+        assert len(cli.calls("crew", "service", "install")) == calls
 
 
 def test_what_the_cli_says_is_passed_on(tmp_path, cli):

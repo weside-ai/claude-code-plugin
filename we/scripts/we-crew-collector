@@ -18,7 +18,8 @@ end() {
   exit "$1"
 }
 
-# Isolated: the interpreter below stands in the crew's folder, and a json.py there is not ours.
+# Isolated for the `-c` calls below: they look for modules in the folder they stand in, and a json.py in
+# the crew's folder is not ours. `exec` at the end passes this by: a script looks in its own folder.
 python3() { command python3 -I "$@"; }
 
 manifest_path() {

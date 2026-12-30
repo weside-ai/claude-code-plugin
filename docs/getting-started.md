@@ -15,7 +15,7 @@ Run `/we:setup` in the repo. It detects the stack from marker files (`pyproject.
 `package.json`, `Cargo.toml`, `go.mod`) and the ticketing tool (Jira through an MCP server, GitHub
 Issues through `gh`, or none), then asks up to nine skippable questions: goals, ticketing, stack,
 test discipline, verification, worker cap, how plans reach the default branch, time zone, and, where the `weside`
-CLI is installed and logged in, the circle that shows this crew in the weside app. Picking a circle installs a small
+CLI (1.19.0 or later) is installed and logged in, the circle that shows this crew in the weside app. Picking a circle installs a small
 background program (`weside crew service`) that keeps the board there up to date; skipping installs and
 starts nothing. The answers go
 to `.weside/config.json`. A re-run shows the

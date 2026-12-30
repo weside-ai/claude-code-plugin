@@ -977,7 +977,10 @@ def test_a_role_is_the_same_where_no_process_can_be_read(world, monkeypatch, env
     if env:  # the note is what makes the difference
         assert items(world.write(1)[5], "session")[sid]["facts"] != want
     crew_circle.note_session(world.app, sid, {**env, "WESIDE_TOKEN": TOKEN})
+    (gone := world.folder / "sessions" / "sid-gone.json").write_text("{}")
+    os.utime(gone, (1, 1))
     doc = world.write(2)[5]
+    assert not gone.exists()
     told = items(doc, "session")[sid]["facts"]
     asked = ("role", "member", "crew_role", "is_companion")
     assert [told[f] for f in asked] == [want[f] for f in asked]
