@@ -52,7 +52,7 @@ NOT_REACHABLE = "weside not reachable"
 NOT_IN_SYNC = "not in sync with weside"
 SENDS_NOTHING = "this machine sends nothing new to weside"
 UNREADABLE = "can't read the data from weside"
-SYNC_DOWN = "sync isn't running · start it with `weside crew serve`"
+SYNC_DOWN = "sync isn't running · `weside crew service status` says why"
 COLLECTOR_DOWN = "collector isn't running"
 CLI_OLD = "weside CLI is too old · update it"
 PLUGIN_OLD = "plugin is too old · update it"
@@ -68,6 +68,7 @@ AT_THE_END = {
 OWN_LINE = {
     "login": "sign-in rejected · run `weside auth login`",
     "second_factor": "your account uses a second factor · the weside CLI doesn't support it yet",
+    "other_account": "another weside account is signed in · see `weside crew service status`",
     "no_circle": "circle not found · check `weside.circle_id` in .weside/config.json",
     "other_machine": "board moved to another machine{moved} · `weside crew move` brings it back",
     "version": CLI_OLD,

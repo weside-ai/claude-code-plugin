@@ -80,9 +80,9 @@ the new one until someone moves the board.
 names, into the circle of the repo that holds the crew file. While it cannot be read, no line of it
 is in the document, not the last one either.
 
-The plugin starts no collector: a launcher of the operator's own does, and starts it again after the
-loop ended by itself (exit 0) because the installed plugin changed. While none runs, `/we:setup` asks
-for no circle and nothing leaves the machine.
+The plugin starts no collector: the `weside` CLI's background service does, through
+`we-crew-collector`, and starts it again after the loop ended by itself (exit 0) because the installed
+plugin changed. While none runs, nothing leaves the machine.
 """
 
 from __future__ import annotations

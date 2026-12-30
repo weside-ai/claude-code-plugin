@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# we-crew-collector — write a crew's board document for the weside CLI
+#   we-crew-collector <the crew's folder>
+#
+# `weside crew service` starts this script and again whenever it ended; `install_launcher.py
+# --apply --collector` puts it into ~/.local/bin. A copy, because the plugin's own folder changes with
+# every update: which installed version runs is asked anew at every start, from the crew's folder, by the
+# same rule as in `we-worker`. It becomes that version's `crew_document.py loop`, which ends with 0 when
+# the installed version changed, so the next start runs the new one.
+#
+# Exit 78: no plugin, or one below MINIMUM. The service then ends the carriers too, so nothing an
+# outdated collector wrote is sent. 2: called wrongly. 1: the folder or python3 is missing.
+set -u
+MINIMUM=9.99.1
+
+end() {
+  echo "we-crew-collector: $2" >&2
+  exit "$1"
+}
+
+# Isolated: the interpreter below stands in the crew's folder, and a json.py there is not ours.
+python3() { command python3 -I "$@"; }
+
+manifest_path() {
+  python3 -c 'if True:
+    import json, os, sys
+    f = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "plugins", "installed_plugins.json")
+    want, run = sys.argv[1], "--exec" in sys.argv[2:3]
+    try:
+        rows = [e for k, v in json.load(open(f))["plugins"].items() if k.split("@")[0] == "we" for e in v]
+    except Exception:
+        sys.stderr.write("we plugin: " + f + " not readable; the plugin is not resolved\n")
+        sys.exit(0 if run else 1)
+    here = os.path.realpath(os.getcwd())
+    def holds(e):
+        p = os.path.realpath(e.get("projectPath") or "/nonexistent")
+        return e.get("scope") in ("project", "local") and (here == p or here.startswith(p.rstrip("/") + "/"))
+    near = sorted((e for e in rows if holds(e)), key=lambda e: len(os.path.realpath(e["projectPath"])))
+    pick = (near or [e for e in rows if e.get("scope") == "user"] or [None])[-1]
+    if pick is None:
+        sys.stderr.write("we plugin: no we install in " + f + "\n")
+        sys.exit(0 if run else 1)
+    path = os.path.join(pick["installPath"], want)
+    if run:
+        os.execvp(sys.executable, [sys.executable, path] + sys.argv[3:])
+    print(path)
+' ".claude-plugin/plugin.json"
+}
+
+[[ $# -eq 1 ]] || end 2 "usage: we-crew-collector <the crew's folder>"
+command -v python3 >/dev/null && [[ -n "$(type -P python3)" ]] || end 1 "python3 is not on PATH"
+folder=$(cd -- "$1" 2>/dev/null && pwd -P) || end 1 "the crew's folder is gone: $1"
+manifest=$(cd -- "$folder" && manifest_path) || end 78 "the we plugin is not installed"
+
+python3 -c 'if True:
+    import json, re, sys
+    number = lambda text: [int(n) for n in re.findall(r"[0-9]+", text.split("-")[0])[:3]]
+    try:
+        version = str(json.load(open(sys.argv[1]))["version"])
+    except Exception:
+        sys.exit("we-crew-collector: the installed we plugin cannot be read")
+    if number(version) < number(sys.argv[2]):
+        sys.exit("we-crew-collector: we plugin " + version + " is too old, " + sys.argv[2] + " is needed")
+' "$manifest" "$MINIMUM" || exit 78
+
+root=${manifest%/.claude-plugin/plugin.json}
+exec python3 "$root/scripts/command_center/crew_document.py" loop --from "$folder"

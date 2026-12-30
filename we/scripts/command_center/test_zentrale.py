@@ -488,6 +488,11 @@ APART = f"not in sync with weside · {HERE_LINE}"
             "your account uses a second factor · the weside CLI doesn't support it yet",
         ),
         (
+            cut("other_account"),
+            f"{APART} · {HEARD}",
+            "another weside account is signed in · see `weside crew service status`",
+        ),
+        (
             cut("no_circle"),
             f"{APART} · {HEARD}",
             "circle not found · check `weside.circle_id` in .weside/config.json",
@@ -528,7 +533,7 @@ APART = f"not in sync with weside · {HERE_LINE}"
         (
             {"read_at": at(3)},
             f"{APART} · last contact 3 min ago",
-            "sync isn't running · start it with `weside crew serve`",
+            "sync isn't running · `weside crew service status` says why",
         ),
         ({"schema_version": 2}, APART, "plugin is too old · update it"),
         ({"schema_version": 0}, APART, "weside CLI is too old · update it"),
@@ -551,7 +556,7 @@ def test_the_processes_that_are_missing(seen):
     """No file yet, no collector, and neither: a machine that takes no part sees what it saw."""
     waits = zbuild(seen)["weside"]
     assert waits["line"] == f"{APART} · no contact yet"
-    assert waits["detail"] == "sync isn't running · start it with `weside crew serve`"
+    assert waits["detail"] == "sync isn't running · `weside crew service status` says why"
     fcntl.flock(seen["lock"], fcntl.LOCK_UN)
     assert zbuild(seen)["weside"] is None
     dead = seen["put"]([end("owner", "question", "Q9")])

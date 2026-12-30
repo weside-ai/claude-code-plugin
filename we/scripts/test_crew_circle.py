@@ -1,6 +1,5 @@
 """crew_circle.py: which circle a directory belongs to, and when `/we:setup` may ask for one."""
 
-import fcntl
 import json
 import os
 import subprocess
@@ -13,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import crew_circle
 import crew_lookup
+import install_launcher
 import worker_launch
 
 
@@ -30,6 +30,9 @@ def config(folder, circle=None, **more):
     (folder / ".weside" / "config.json").write_text(json.dumps(doc))
 
 
+CREW = {"version": 2, "roles": {"coordinator": "ada"}, "members": {"ada": {"name": "Ada"}}}
+
+
 def repo(path, circle=None, with_config=True, crew=True, repos=()):
     """A repo with the origin `acme/<folder>`; with `crew` a main repo that lists `repos`."""
     path.mkdir(parents=True)
@@ -40,7 +43,7 @@ def repo(path, circle=None, with_config=True, crew=True, repos=()):
         config(path, circle)
     if crew:
         (path / ".weside").mkdir(exist_ok=True)
-        (path / ".weside" / "crew.json").write_text(json.dumps({"repos": list(repos)}))
+        (path / ".weside" / "crew.json").write_text(json.dumps({**CREW, "repos": list(repos)}))
     return path
 
 
@@ -203,41 +206,202 @@ CIRCLES = {
 }
 
 
-@pytest.mark.parametrize("case", ["no collector", "no cli", "not logged in", "all there"])
-def test_setup_asks_only_where_a_choice_leads_somewhere(
-    tmp_path, monkeypatch, own_state_dir, case
-):
-    """AC 1, 15: collector, CLI and login; the default circle is never offered."""
-    config(tmp_path, 7)
-    git(tmp_path, "init", "-q")
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    called = tmp_path / "called"
-    fake = bin_dir / "weside"
-    if case != "no cli":
-        code = 1 if case == "not logged in" else 0
-        fake.write_text(
-            f"#!/bin/sh\necho x >> {called}\necho '{json.dumps(CIRCLES)}'\nexit {code}\n"
-        )
-        fake.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}/usr/bin{os.pathsep}/bin")
-    lock = own_state_dir / "crew" / "collector.lock"
-    lock.parent.mkdir(parents=True)
-    lock.touch()  # a lock file nobody holds is no collector
-    with lock.open() as held:
-        if case != "no collector":
-            fcntl.flock(held, fcntl.LOCK_EX)
-        got = crew_circle.may_ask(tmp_path)
+STATUS = {
+    "ok": True,
+    "supported": True,
+    "service": "running",
+    "begins": {"when": "machine", "text": "It starts with this computer."},
+    "crews": [],
+}
+API = "https://api.weside.ai"
+FAKE = """#!{python}
+import json, os, sys
+here, args = {here!r}, sys.argv[1:]
+with open(here + "/calls", "a") as fh:
+    fh.write(json.dumps(args) + "\\n")
+says = json.load(open(here + "/says.json"))
+key = " ".join(a for a in args[:3] if not a.startswith("-"))
+out, err, code = says.get(key, ["", "unknown command", 1])
+if key == "crew service install" and code == 0:
+    crews = [{{"folder": args[args.index("--crew-dir") + 1], "api_url": {api!r}}}]
+    says["crew service status"][0] = json.dumps({{**json.loads(says["crew service status"][0]), "crews": crews}})
+    json.dump(says, open(here + "/says.json", "w"))
+print(out)
+print(err, file=sys.stderr)
+sys.exit(code)
+"""
+
+
+@pytest.fixture
+def cli(tmp_path, monkeypatch, own_state_dir):
+    """A machine with a home of its own and a `weside` that logs its calls; `says[verb]` is what
+    it prints, says and exits with."""
+    here, home = tmp_path / "bin", tmp_path / "home"
+    here.mkdir()
+    home.mkdir()
+    fake = here / "weside"
+    fake.write_text(FAKE.format(python=sys.executable, here=str(here), api=API))
+    fake.chmod(0o755)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PATH", f"{here}{os.pathsep}/usr/bin{os.pathsep}/bin")
+    for name in crew_circle.KEPT_ENV:
+        if name != "WE_STATE_DIR":
+            monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(install_launcher, "BIN_DIR", home / ".local" / "bin")
+
+    class Cli:
+        folder, collector = here, home / ".local" / "bin" / "we-crew-collector"
+
+        def __init__(self):
+            self.says = {
+                "crew service status": [json.dumps(STATUS), "", 0],
+                "config show": [json.dumps({"api_url": API, "supabase_anon_key": "k"}), "", 0],
+                "circles list": [json.dumps(CIRCLES), "", 0],
+                "crew service install": ["Service: runs", "", 0],
+            }
+
+        def ready(self):
+            (here / "says.json").write_text(json.dumps(self.says))
+
+        def status(self, **more):
+            self.says["crew service status"][0] = json.dumps({**STATUS, **more})
+
+        @staticmethod
+        def calls(*start):
+            log = here / "calls"
+            rows = [json.loads(x) for x in log.read_text().splitlines()] if log.exists() else []
+            return [r for r in rows if r[: len(start)] == list(start)]
+
+    return Cli()
+
+
+@pytest.mark.parametrize(
+    "case", ["no cli", "old cli", "windows", "no address", "not logged in", "all there"]
+)
+def test_setup_asks_only_where_a_choice_leads_somewhere(tmp_path, cli, case):
+    """A CLI that knows the service, and a login; no collector has to run, the default circle is
+    never offered. An older CLI prints its help for the unknown verb and exits 0."""
+    here = tmp_path / "repo"
+    config(here, 7)
+    git(here, "init", "-q")
+    cli.status(ok=False, service="not_installed", supported=case != "windows")
+    cli.says["crew service status"][2] = 1
+    if case == "no cli":
+        (cli.folder / "weside").unlink()
+    elif case == "old cli":
+        cli.says["crew service status"] = ["Usage:\n  weside crew [command]", "", 0]
+    elif case == "no address":
+        cli.says["config show"] = ["{}", "", 0]
+    elif case == "not logged in":
+        cli.says["circles list"] = ["", "login", 1]
+    cli.ready()
+    got = crew_circle.may_ask(here)
     if case == "all there":
         assert got == {
             "ask": True,
             "why": "",
             "current": 7,
+            "address": "api.weside.ai",
             "circles": [{"id": 7, "name": "Harbour"}],
         }
     else:
         assert got["ask"] is False and got["why"] and got["circles"] == []
-    assert called.exists() == (case in ("not logged in", "all there"))
+    assert cli.calls("crew", "service", "install") == [] and not cli.collector.exists()
+
+
+def test_a_picked_circle_registers_the_main_checkout(tmp_path, cli, monkeypatch):
+    """The folder is never the worktree, only what is set of the kept names goes along, and a
+    claude-swap profile does not."""
+    own = repo(tmp_path / "own", 7)
+    git(own, "worktree", "add", "-q", str(tmp_path / "tree"), "-b", "b")
+    config(tmp_path / "tree", 7)
+    profile = tmp_path / "home" / ".local/share/claude-swap/sessions/1-a"
+    profile.mkdir(parents=True)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(profile))
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy:1")
+    monkeypatch.setenv("WESIDE_TOKEN", "secret")
+    cli.ready()
+    got = crew_circle.install(tmp_path / "tree", picked=True)
+    assert got == {
+        "state": "on",
+        "circle": 7,
+        "address": "api.weside.ai",
+        "start": "machine",
+        "step": None,
+        "say": "",
+    }
+    [call] = cli.calls("crew", "service", "install")
+    folder, state = str(own.resolve()), os.environ["WE_STATE_DIR"]
+    want = ["crew", "service", "install", "--crew-dir", folder, "--state-dir", state]
+    want += ["--keep-env", "WE_STATE_DIR", "--keep-env", "HTTPS_PROXY"]
+    assert call == [*want, "--", str(cli.collector), folder]
+    assert os.access(cli.collector, os.X_OK)
+    assert not (cli.collector.parent / "wclaude").exists()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cfg"))
+    crew_circle.install(own, picked=True)
+    assert "CLAUDE_CONFIG_DIR" in cli.calls("crew", "service", "install")[1]
+
+
+def test_without_a_pick_only_a_registered_crew_is_installed_again(tmp_path, cli):
+    """AC 7: a circle that came with the repo starts nothing, nor does one after an uninstall."""
+    own = repo(tmp_path / "own", 7)
+    for crews in ([], [{"folder": str(tmp_path / "another")}]):
+        cli.status(crews=crews)
+        cli.ready()
+        assert crew_circle.install(own)["state"] == "none"
+    assert cli.calls("crew", "service", "install") == [] and not cli.collector.exists()
+    cli.status(crews=[{"folder": str(own.resolve()), "api_url": API}])
+    cli.ready()
+    assert crew_circle.install(own)["state"] == "on"
+
+
+@pytest.mark.parametrize(
+    "case", ["no circle", "no crew", "tree only", "other circle in the tree", "listed", "broken"]
+)
+def test_nothing_is_installed_without_crew_and_circle_in_the_main_checkout(
+    tmp_path, cli, directory, case
+):
+    own = repo(tmp_path / "own", None if case == "no circle" else 7, crew=case != "no crew")
+    place, state = own, {"no circle": "none", "no crew": "no_crew", "listed": "none"}.get(case)
+    if case == "tree only":
+        (own / ".weside" / "config.json").write_text("{}")
+        git(own, "worktree", "add", "-q", str(tmp_path / "tree"), "-b", "b")
+        place, state = tmp_path / "tree", "main_checkout"
+        config(place, 7)
+        (place / ".weside" / "crew.json").write_text("{}")
+    elif case == "other circle in the tree":
+        git(own, "worktree", "add", "-q", str(tmp_path / "tree"), "-b", "b")
+        place, state = tmp_path / "tree", "main_checkout"
+        config(place, 9)
+    elif case == "listed":
+        (own / ".weside" / "crew.json").write_text(json.dumps({"repos": ["acme/listed"]}))
+        place = repo(tmp_path / "listed", crew=False)
+        directory(own)
+    elif case == "broken":
+        (own / ".weside" / "crew.json").write_text("{")
+        state = "failed"
+    cli.ready()
+    got = crew_circle.install(place, picked=True)
+    assert got["state"] == state and (got["say"] != "") == (state == "failed")
+    assert cli.calls("crew", "service", "install") == [] and not cli.collector.exists()
+
+
+def test_what_the_cli_says_is_passed_on(tmp_path, cli):
+    """Stopped stays stopped, a refusal is told in the CLI's own words, a note before the status too."""
+    own = repo(tmp_path / "own", 7)
+    cli.status(service="stopped")
+    cli.says["crew service install"] = ["Still stopped; start it.\nService: stopped by you", "", 0]
+    cli.ready()
+    got = crew_circle.install(own, picked=True)
+    assert (got["state"], got["say"]) == ("stopped", "Still stopped; start it.")
+    cli.says["crew service install"] = ["", "Error: This machine already carries the crew", 1]
+    cli.ready()
+    got = crew_circle.install(own, picked=True)
+    assert (got["state"], got["say"]) == ("failed", "Error: This machine already carries the crew")
+    cli.collector.write_text("mine")
+    got = crew_circle.install(own, picked=True)
+    assert got["state"] == "failed" and str(cli.collector) in got["say"]
+    assert cli.collector.read_text() == "mine"
 
 
 def test_setup_does_not_ask_in_a_repo_a_main_repo_lists(tmp_path, directory):

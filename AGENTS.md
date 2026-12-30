@@ -51,7 +51,8 @@ we/                               plugin root
     attention                     tmux_attention (window title white while the session waits, grey at rest)
   scripts/
     crew                          crew.py (the one reader of .weside/crew.json), crew_lookup.py (which crew a folder
-                                  belongs to, the directory of main repos), crew_circle.py (that crew's weside circle),
+                                  belongs to, the directory of main repos), crew_circle.py (that crew's weside circle,
+                                  and its registration with the weside CLI's service),
                                   member_state.py (a member's state text and when it is stale),
                                   render_process.py, start.py,
                                   state_move.py, council_lens.py
@@ -64,7 +65,8 @@ we/                               plugin root
                                   session_listing.py (the sessions of every claude-swap profile in one listing),
                                   session_refresh.py (roll-call of the live sessions' plugin versions, refresh plan),
                                   plugin_install.py (loaded and installed version, the compact handover)
-    launch                        wclaude, we-worker, install_launcher.py, worker_launch.py, worker_rights.py,
+    launch                        wclaude, we-worker, we-crew-collector (what the weside CLI's crew service starts:
+                                  the installed plugin's crew_document.py loop), install_launcher.py, worker_launch.py, worker_rights.py,
                                   worker_supervisor.py (a worker's end and gc), worker_close.py (the one closing step after a
                                   merge), brake_replay.py (the gate's logged denials judged anew, offline), pin.sh, identity_cache.py,
                                   wake_poller.py, gh_anchor.sh
