@@ -240,6 +240,40 @@ def test_pr_classes(tmp_path):
     assert "open PRs acme/app: 6, waiting: 4" in doc["header"]
 
 
+def test_a_change_is_the_owners_only_when_it_can_be_merged_now(tmp_path):
+    """Draft, a red or unfinished check, or an open merge question: the leader holds it."""
+    body = "user merge: secrets"
+    running = ctx("test", status="IN_PROGRESS", conclusion=None, started=at(5))
+    prs = [
+        pr(12, [ctx("test")], body=body),
+        pr(13, [ctx("test")], body=body, draft=True),
+        pr(14, [ctx("test", conclusion="FAILURE", done=at(30))], body=body),
+        pr(15, [running], body=body),
+        pr(16, [], body=body),  # the required check is absent
+        pr(17, [ctx("test")], body=body),
+    ]
+    ask = question("Q8", 20, cause="merge-go", pr_url="https://github.com/acme/app/pull/17")
+    doc = build(make_board(tmp_path, owner_queue=[ask]), repos=[repo_doc(prs)])
+    rows = {r["item"].split("#")[-1]: r for r in doc["rows"] if r["kind"] == "pr"}
+    assert [n for n, r in rows.items() if r["holder"] == "owner"] == ["12"]
+    # ABC-12-fix holds the key ABC-12; no line holds the others
+    assert (rows["13"]["holder"], rows["15"]["holder"]) == ("no holder", "no holder")
+    assert rows["14"]["red"] and rows["14"]["holder"] == "no holder"
+    assert set(rows) == {"12", "13", "14", "15", "16", "17"}
+    held = build(make_board(tmp_path), repos=[repo_doc([pr(12, [running], body=body)])])["rows"]
+    [row] = [r for r in held if r["kind"] == "pr"]
+    assert (row["holder"], row["for"], row["master"]) == ("ABC-12-fix", "", "alpha-7")
+
+
+def test_a_change_with_nothing_to_wait_for_is_the_owners(tmp_path):
+    """No check on the head and none required by the base; a draft stays with its leader."""
+    body = "user merge: secrets"
+    prs = [pr(12, [], body=body), pr(13, [], body=body, draft=True)]
+    for required, owners in ((), ["acme/app#12"]), (("test",), []):
+        doc = build(make_board(tmp_path), repos=[repo_doc(prs, required=required)])
+        assert by_section(doc)[0] == owners, required
+
+
 def test_absent_required_check_is_waiting_not_green(tmp_path):
     """A required name with no check on the head is pending (absent is not green): after the
     limit the PR waits on CI, never `green, not armed`."""

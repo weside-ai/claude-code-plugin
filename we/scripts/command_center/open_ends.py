@@ -30,9 +30,12 @@ Sources and holders:
 - `pr`: per repo the open PRs (`flow_report.OPEN_PRS_QUERY`, then `open_pr_states`) with the
   required names of each PR's base (`required_checks.sh`), classed by `arm_pr.sh`'s rule
   (`flow_report.pr_verdict`): draft; red (a failing required check); user merge (a body line
-  `user merge:`; holder `owner`); green, not armed; waiting on CI (a required check pending longer
-  than `CI_WAIT_LIMIT`). An armed PR under the limit, or armed and green, is no row. A PR an open
-  `merge-go` question names stands as that question, not twice.
+  `user merge:`); green, not armed; waiting on CI (a required check pending longer than
+  `CI_WAIT_LIMIT`). An armed PR under the limit, or armed and green, is no row. A `user merge` PR
+  is held by `owner` only when it can be merged now: no draft, its checks neither red nor pending,
+  and no open `merge-go` question names it (that question stands for it); else by its leader, as
+  every other PR is. A head with no check at all on a base that requires none has nothing to wait
+  for and counts as not pending.
 
 Project: rows whose session does not belong to the board's project (`flow_intervals.Attribution`)
 are dropped and named in `attribution` (`not attributed to <project>: …`).
@@ -314,7 +317,7 @@ def story_rows(state, crew: dict, who: Crew, snapshot: dict, until) -> list:
 
 
 def classify(pr: dict, required: list, merge_go: bool, until: datetime) -> tuple:
-    """(classes, since, note, red) of one open PR (module docstring § `pr`)."""
+    """(classes, since, note, red, the owner's to merge) of one open PR (module docstring § `pr`)."""
     checks = fr.head_contexts(pr)
     verdict, fails = fr.pr_verdict(checks, required)
     created = fi.parse_ts(pr.get("createdAt"))
@@ -358,9 +361,11 @@ def classify(pr: dict, required: list, merge_go: bool, until: datetime) -> tuple
                 classes.append("waiting on CI")
                 times.append((min(waiting), ""))
     if not classes:
-        return [], None, "", False
+        return [], None, "", False, False
     since, note = min(times, key=lambda t: t[0] or until)
-    return classes, since, note, red
+    settled = verdict == "pass" or not (checks or required)  # no check and none required
+    owners = user_merge and not pr.get("isDraft") and settled and not merge_go
+    return classes, since, note, red, owners
 
 
 def pr_rows(repo_doc: dict, who: Crew, merge_go: set, until: datetime) -> list:
@@ -369,14 +374,14 @@ def pr_rows(repo_doc: dict, who: Crew, merge_go: set, until: datetime) -> list:
     for number, pr in sorted(repo_doc["prs"].items()):
         ref = f"{repo}#{number}".lower()
         required = repo_doc["required"].get(pr.get("baseRefName") or "", [])
-        classes, since, note, red = classify(pr, required, ref in merge_go, until)
+        classes, since, note, red, owners = classify(pr, required, ref in merge_go, until)
         if not classes:
             continue
         key = fr.story_key(
             {"title": pr.get("title") or "", "branch": pr.get("headRefName") or ""}, fr.DEFAULT_KEY
         )
         leader = who.leader(key, number)
-        holder = OWNER if "user merge" in classes else leader
+        holder = OWNER if owners else leader
         out.append(
             row(
                 "pr",

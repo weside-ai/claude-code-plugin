@@ -204,7 +204,8 @@ ran; an ongoing one is judged from the crew document and the carrier's `read_at`
 `heard_at` in the file, which is as old as its last new log row. It renders
 `scripts/command_center/zentrale.py --json`; that script's docstring owns
 what each section holds, its sources, thresholds and `schema_version`, and `open_ends.py` owns the
-row contract. **Swimlanes** draws `scripts/flow_intervals.py --json` as one lane per session (keys
+row contract, including when a `user merge` change is with the owner: only when nothing is left to
+wait for (a head without any check on a base that requires none counts). **Swimlanes** draws `scripts/flow_intervals.py --json` as one lane per session (keys
 `1` and `2`: 8 h and 24 h); **Sections** returns. Below the title the pane names the web view: the
 link from the crew's `zentrale.web_url` (none while it is unset) and whether `we-crewd` answers on
 this host (`scripts/command_center/crewd.py probe`). `we-crewd` serves the same document and the
@@ -1170,7 +1171,9 @@ reads the workers' rights through `repos` too (`scripts/worker_rights.py`). `rep
   green either. A source with `read: true` and no items has none any more.
 - `items`: `kind`, `key`, `source`, `written_at` (when the value last changed), `facts`, `text`. The
   kinds are `session`, `member_state`, `work_item`, `change_request`, `open_end`, `question`, `brief`; their
-  fields are `FACTS` and `TEXT` in `crew_document.py`, every one there, null where not known.
+  fields are `FACTS` and `TEXT` in `crew_document.py`, every one there, null where not known. One
+  exception: a `work_item` carries `facts.due` (`YYYY-MM-DD`) only where its ticket has a due date, and is
+  without the field otherwise; the carrier leaves it out for a weside that does not take it yet.
 - A question's `key` is the `uid` of its `posted` line in `board-questions.jsonl`; for a question from
   before the log had one, a hash of its number and time (`crew_document.py` `question_key`). Who
   applies an answer finds the question by computing the same key over the log's lines. No crew id

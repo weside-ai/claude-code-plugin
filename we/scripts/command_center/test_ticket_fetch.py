@@ -75,6 +75,7 @@ def test_pages_until_the_last_and_writes_through_the_one_writer(tmp_path, capsys
     bodies = [json.loads(r.data) for r in fake.requests]
     assert [b.get("nextPageToken") for b in bodies] == [None, "p2", "p3"]
     assert {b["jql"] for b in bodies} == {JQL} and bodies[0]["fields"] == tf.FIELDS
+    assert "duedate" in tf.FIELDS
     req = fake.requests[0]
     assert req.full_url == "https://acme.example.net/rest/api/3/search/jql"
     assert req.get_method() == "POST" and TOKEN not in req.full_url

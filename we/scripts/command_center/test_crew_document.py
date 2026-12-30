@@ -664,6 +664,19 @@ def test_owners_are_member_keys(world):
     assert item["facts"]["owners"] == ["ada", "bo", "quinn"]
 
 
+def test_a_due_date_is_told_where_there_is_one(world):
+    """Without one, or with one that is no date, the field is left out, not sent empty."""
+    world.stories = {
+        "ABC-1": story(due="2026-02-28"),
+        "ABC-2": story(),
+        "ABC-3": story(due="next week"),
+    }
+    got = items(world.write()[5], "work_item")
+    assert got["ABC-1"]["facts"]["due"] == "2026-02-28"
+    assert set(got) == {"ABC-1", "ABC-2", "ABC-3"}
+    assert not [k for k in ("ABC-2", "ABC-3") if "due" in got[k]["facts"]]
+
+
 def test_a_status_without_a_state_is_named_and_left_out(world, capsys):
     """An unknown state would make weside refuse the whole batch."""
     world.stories = {"ABC-1": story(status="Triage"), "ABC-2": story(status="IN REVIEW")}

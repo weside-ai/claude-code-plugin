@@ -11,14 +11,14 @@ a temp file in the same folder, then `os.replace`, so a reader sees the old file
 never half of one. The file is `{"schema_version": 2, "@taken": <UTC now>, "stories": {<KEY>:
 <record>…}, "epics": {<KEY>: <record>…}}`; a record carries `status` and, where the answer has
 them, `summary`, `epic` (the parent's key), `components`, `owners` (the `owner-*` labels),
-`versions` (the fix version names), `priority`, `updated` (UTC) and `labels` as they came
+`versions` (the fix version names), `priority`, `due` (the due date, `YYYY-MM-DD`), `updated` (UTC) and `labels` as they came
 (missing where the answer has none: not known; `crew_document.py` decides what a label means). A crew with `flow.board_jql` has a third section `board`, `{KEY: record}` with `is_epic`
 beside the others: parked and lately finished stories. Only `command_center/crew_document.py` reads
 it (`read_board`), so no other reader shows a story it did not show before. There is no other write path: `ticket_fetch.py` (the scheduled
 fetch from the ticket system's REST search) calls `write` as a function.
 
 Input shapes (`records`): an object `{KEY: status name}`; a list of issues `[{key, fields: {status:
-{name}, summary, parent: {key}, components: [{name}], labels, priority: {name}, updated, fixVersions: [{name}],
+{name}, summary, parent: {key}, components: [{name}], labels, priority: {name}, duedate, updated, fixVersions: [{name}],
 issuetype: {name}}}]` or `[{key, status}]`; or `{"issues": [...]}` as a search answer carries it.
 An issue whose `issuetype` is `Epic` goes to `epics`, every other one to `stories`. Anything else is
 refused with exit 2 and nothing is written.
@@ -39,7 +39,7 @@ import os
 import re
 import sys
 import tempfile
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -60,6 +60,17 @@ def path_for(board: Path) -> Path:
 
 def _name(value):
     return value.get("name") if isinstance(value, dict) else value
+
+
+def due_date(value) -> str | None:
+    """A `YYYY-MM-DD` day that exists, else None."""
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return None
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return None
+    return value
 
 
 def _record(item: dict) -> dict:
@@ -86,6 +97,8 @@ def _record(item: dict) -> dict:
         rec["versions"] = [n for n in map(_name, fields["fixVersions"]) if isinstance(n, str)]
     if isinstance(_name(fields.get("priority")), str):
         rec["priority"] = _name(fields["priority"])
+    if due_date(fields.get("duedate")):
+        rec["due"] = fields["duedate"]
     updated = fields.get("updated")  # Jira writes `+0100`; Python 3.9 reads only `+01:00`
     updated = (
         fi.parse_ts(re.sub(r"([+-]\d\d)(\d\d)$", r"\1:\2", updated))
