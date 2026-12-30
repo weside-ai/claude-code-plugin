@@ -409,8 +409,9 @@ LANE_ENV = "WE_WORKER_LANE"
 WHY_ENV = "WE_WORKER_WHY"
 NAME_ENV = "WE_WORKER_NAME"
 QUEUE_TURN_ENV = "WE_WORKER_QUEUE_TURN"
-# a start past the lane cap and the room rule on the owner's word (`we-worker start-now`); its value
-# is that word, and the brakes log keeps it (`worker_supervisor.start_now`)
+# a start past the lane cap and the room rule (`we-worker start-now`); its value is the reason: the
+# owner's word or an approved standing exception by question number, kept in the brakes log
+# (`worker_supervisor.start_now`)
 OVER_LIMIT_ENV = "WE_WORKER_OVER_LIMIT"
 CSWAP_TIMEOUT_S = 20
 
@@ -893,7 +894,7 @@ def capacity(
     (`RESOURCE_HALT`): no refusal, `we-worker` queues it in its lane's queue, and the line names the
     missed condition, its value and its threshold.
 
-    `quota_only` (`we-worker start-now`, the owner's word past the limit): only the accounts'
+    `quota_only` (`we-worker start-now`, a start past the limit): only the accounts'
     check runs; the queue, the lane cap and the room rule are passed."""
     machine = pool_limits()
     sources: dict[str, str] = {}
@@ -955,7 +956,7 @@ def capacity(
         )
     if quota_only and full:
         raise LaunchError(
-            f"refused, no worker started: the owner's word passes the {lane} lane's cap and the"
+            f"refused, no worker started: start-now passes the {lane} lane's cap and the"
             f" room rule, not the accounts' quota: {_quota_text(room, pct, max_pct)},"
             f" {sources[PCT_KEY]}); try again later",
             3,

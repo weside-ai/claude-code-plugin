@@ -84,9 +84,10 @@
 #            The cap is the machine's: <state dir>/pool.json `max_busy_sessions` (default 8)
 #            A queued start reads its brief file only when it starts: `we-worker amend <name>
 #            --brief-file <f>` replaces it while it waits; `we-worker prio <name> --first|--after
-#            <other>` moves it in its lane; `we-worker start-now <name> --reason "<the owner's word>"`
+#            <other>` moves it in its lane; `we-worker start-now <name> --reason "<reason>"`
 #            starts it at once past the cap and the room rule (the accounts' quota still holds),
-#            one `override` line in brakes.jsonl
+#            one `override` line in brakes.jsonl. The reason is the owner's word, or a standing
+#            exception the owner approved, named by its question number
 #   --utility  the utility lane; who starts there: references/worker-dispatch.md § Utility lane.
 #            It counts against pool.json `max_utility_sessions` (default 5), not against the build
 #            cap, waits in its own queue (never behind build starts), and starts only with room on
@@ -143,7 +144,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: we-worker <name> --model <model> [--why <reason>] [--bg [--queue [--queue-timeout <duration>]]] [--utility] [--limit <duration>] [--tree <path> | --here] [--branch <b>] [--account auto|<name>] [claude args...] | gc [--apply] | close <KEY> [--pr <ref>] | close --sweep [--apply] | status [<name|id>] | stop <name|id> | checkpoint <name|id> | logs <name|id> [-n N] [--raw] | waiting | amend <name> --brief-file <f> | prio <name> --first|--after <name> | start-now <name> --reason <the owner's word>  (help: we-worker --help)" >&2
+  echo "usage: we-worker <name> --model <model> [--why <reason>] [--bg [--queue [--queue-timeout <duration>]]] [--utility] [--limit <duration>] [--tree <path> | --here] [--branch <b>] [--account auto|<name>] [claude args...] | gc [--apply] | close <KEY> [--pr <ref>] | close --sweep [--apply] | status [<name|id>] | stop <name|id> | checkpoint <name|id> | logs <name|id> [-n N] [--raw] | waiting | amend <name> --brief-file <f> | prio <name> --first|--after <name> | start-now <name> --reason <the owner's word, or an approved standing exception by question number>  (help: we-worker --help)" >&2
   exit 2
 }
 
@@ -421,7 +422,7 @@ for hm, t in out[-int(sys.argv[3]):]:
       exit "${PIPESTATUS[0]}"
     ;;
   amend | prio | start-now)
-    # a queued start's brief, its place in its lane, or its start past the limit on the owner's word
+    # a queued start's brief, its place in its lane, or its start past the limit
     [[ $# -ge 2 && -n "$2" ]] || usage
     sup=$(plugin_script scripts/worker_supervisor.py)
     [[ -n "$sup" && -f "$sup" ]] || { echo "we-worker: plugin we not installed (no worker_supervisor.py)" >&2; exit 2; }
@@ -607,7 +608,7 @@ fi
 # in its lane's queue without --queue; a waiter's rerun hands the 4 back as "still no room".
 rc=0
 if [[ -n "${WE_WORKER_OVER_LIMIT:-}" ]]; then
-  # `we-worker start-now`: past the lane cap and the room rule on the owner's word, logged there;
+  # `we-worker start-now`: past the lane cap and the room rule, its reason logged there;
   # the accounts' quota still holds
   python3 "$wl" capacity --repo "$PWD" --prefix we-worker --lane "$lane" --quota-only || exit $?
   echo "we-worker: $name starts over the limit: $WE_WORKER_OVER_LIMIT"

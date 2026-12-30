@@ -1630,13 +1630,13 @@ def _check(  # noqa: PLR0912, PLR0915
             lines.append(
                 f"lens {lens}: green ({word} by {decision['by']}: {decision['sentence']})"
             )
+        elif same_acs and not _blocked(v):
+            kept.add(lens)
+            lines.append(f"lens {lens}: green (kept: no BLOCKING, same ACs)")
         elif only_warnings and carry_after and round_ >= carry_after:
             carried += [{"lens": lens, "claim": f["claim"], "where": f["where"]} for f in standing]
             why = ", ".join(f"WARNING {f['where'] or ''}".strip() for f in standing)
             lines.append(f"lens {lens}: green (warnings carried: {why})")
-        elif same_acs and not _blocked(v):
-            kept.add(lens)
-            lines.append(f"lens {lens}: green (kept: no BLOCKING, same ACs)")
         elif v["verdict"] == "red":
             green = False
             red_lenses.append(lens)
