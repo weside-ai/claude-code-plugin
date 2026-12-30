@@ -234,6 +234,7 @@ def test_plan_without_a_crew_role_starts_plain_claude(tmp_path):
     assert "claude stop ab12" in text
     assert f"cd {tmp_path} && claude --name scratch 'You are the session scratch" in text
     assert "Fresh start: before anything else, read your state" in text
+    assert "as a master, first the plan of each epic" in text
 
 
 def test_the_fresh_brief_without_a_companion_names_the_session_and_its_memory(tmp_path):

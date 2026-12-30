@@ -462,8 +462,9 @@ def _restore(start: str | None, _rest: list[str]) -> int:
 
 
 READ_STATE = (
-    "Fresh start: before anything else, read your state (your memory file with open commitments, "
-    "your board line, the git status of your workplace), then carry on from there."
+    "Fresh start: before anything else, read your state (as a master, first the plan of each epic "
+    "you hold; your board line, the git status of your workplace, your memory file with open "
+    "commitments), then carry on from there."
 )
 LAUNCH_TIMEOUT_S = 60
 

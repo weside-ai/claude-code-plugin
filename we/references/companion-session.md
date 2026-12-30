@@ -235,8 +235,8 @@ ticket unless one exists; one message each gets lost.
 A session's skills, hooks and the L0 and role card its hooks print come from the plugin version it
 loaded at its start: a `/compact` keeps that cache folder (measured: a coordinator kept serving skills
 six releases old), and only a fresh start reliably loads the installed version. What survives a
-fresh start is the session's memory file with its open commitments, its board line and git; the
-conversation does not.
+fresh start is the plan of each epic, git and the tickets, the board line, and the session's memory file with its open
+commitments; a master reads them in that order.
 
 `scripts/session_refresh.py list` is the roll-call: per live session its role, loaded and installed
 version, state, `behind`, and `at_rest` (idle, no live worker it started, no queued start for it);
