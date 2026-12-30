@@ -65,7 +65,8 @@ sessions are its, and those stay as last read as long as their process runs.
 
 **Whether a member's session runs** (`running` in `members`). True when its row is in the document;
 false only when every listing was read and no live session, whatever its folder, is that member's;
-null otherwise: a listing unread, or a live session of the member that is in no document.
+null otherwise: a listing unread or with a row nobody can use, or a live session of the member that is
+in no document or has its name with a number behind it.
 
 **A parked session waits for nobody**, whatever its line or an open `blocked` event still names; only
 an open question of its own makes it wait (`Run.parked`).
@@ -334,7 +335,7 @@ class Places:
         return self._told(crew_lookup.lookup(crew_lookup.checkout_of(folder)))
 
     def of_repo(self, repo: str) -> int | None | object:
-        """The same for a repo by its `owner/repo`: no checkout of it has to be here."""
+        """The same for a repo on GitHub by its `owner/repo`: no checkout of it has to be here."""
         if repo == self.ident:
             return self.home
         return self._told(crew_lookup.by_name(repo))
@@ -1013,12 +1014,13 @@ class Run:
         """(the default listing with the sessions only an extra profile lists, the ids among them
         that are from a profile's last answer). All are asked at the same time, within one limit."""
         rows, read = session_listing.listings()
-        self.unread_listing = not session_listing.profiles_told()
+        told = session_listing.profiles_told() and session_listing.whole(rows)
+        self.unread_listing = not told
         path = crew_circle.folder(crew_mod.state_dir(self.crew_path, self.crew)) / PROFILES
         last: dict = {}
         with contextlib.suppress(OSError, ValueError, TypeError):
             last = dict(json.loads(path.read_text(encoding="utf-8")))
-        rows, held, seen = list(rows), set(), {}
+        rows, held, seen = [r for r in rows if isinstance(r, dict)], set(), {}
         # a profile that answered comes first: another one's last answer is older
         for profile in sorted(read, key=lambda p: isinstance(read[p], str)):
             found = read[profile]
@@ -1209,7 +1211,10 @@ class Run:
         for row in live:
             sid = str(row.get("sessionId") or "")
             if roles.get(sid) != "worker":
-                found = self.companion(sid, str(row.get("name") or ""), row.get("pid"))[1]
+                name = str(row.get("name") or "")
+                pin, found = self.companion(sid, name, row.get("pid"))
+                if not found and not pin:  # `Bo (2)`, its pin not readable: maybe Bo's
+                    found = crew_mod.member(self.crew, start.bare_name(name))
                 self.live_members |= {found[0]} if found else set()
 
     def running(self, member: str, items: list) -> bool | None:
@@ -1338,6 +1343,7 @@ class Run:
             answers.setdefault(x.get("id"), []).append(x)
         oldest = iso(self.until - timedelta(days=CLOSED_DAYS))
         self.question_place: dict = {}  # number → (circle, its asker's name as shown)
+        self.kept_questions: set = set()
         for row in sorted(
             self.deliveries, key=lambda r: str(r.get("ts"))
         ):  # the newest one counts
@@ -1350,6 +1356,9 @@ class Run:
                 continue
             key = question_key(qid, asked, q)
             circle = self.home
+            if self.places.of(asked.get("checkout")) is UNKNOWN:
+                self.keep_question(qid, key)
+                continue
             if "checkout" in asked:
                 circle = self.question_circle(asked, key)
                 if circle is None and state == "open" and asked["checkout"] is None:
@@ -1358,6 +1367,18 @@ class Run:
             self.answered(item, answers.get(qid, []), q.get("session"), circle)
             self.question_place[qid] = circle, item["facts"]["session_name"]
             self.add(circle, item)
+
+    def keep_question(self, qid: str, key: str) -> None:
+        """Nobody can tell the place it was asked in: it and its open end stay as last read, an
+        answer included, in the circle that has them."""
+        self.kept_questions.add(qid)
+        circle = self.had("question", key)
+        if circle is None:
+            return
+        self.keep("question", key, [circle])
+        for kind, end in self.prior[circle]["by_key"]:
+            if kind == "open_end" and end.split(":", 1)[1] == item_key(f"question:{qid}"):
+                self.keep(kind, end, [circle])
 
     def question_circle(self, asked: dict, key: str):
         """The circle of the checkout it was asked in. A null one means that no listing named the
@@ -1477,6 +1498,8 @@ class Run:
             row, source = found, "board"
             kind, item = row["kind"], row["item"]
             circle, rule = self.home, {}
+            if kind == "question" and item in self.kept_questions:
+                continue
             if kind == "question":
                 circle, asker = self.question_place.get(item, (None, None))
                 row = {**row, "for": asker if row["for"] else None}

@@ -1140,6 +1140,16 @@ def test_crew_id_is_the_origin_slug_shared_by_a_listed_repo(joined):
     assert crew.crew_id(crew.find(biz)) == "acme/core"
 
 
+def test_a_stamp_from_before_the_id_named_the_host_is_still_the_crews():
+    """Else a crew on another host could not write its own board any more."""
+    there = "gitlab.example.com/acme/app"
+    assert crew.is_stamp_of(there, there) and crew.is_stamp_of("acme/app", there)
+    assert crew.is_stamp_of("acme/app", "acme/app")
+    assert not crew.is_stamp_of(there, "acme/app")
+    assert not crew.is_stamp_of("acme/other", there)
+    assert not crew.is_stamp_of("app/.git", "/srv/app/.git")
+
+
 def test_stamp_is_named_after_the_board_stem_and_written_once(tmp_path):
     assert crew.stamp_path(tmp_path / "board.json") == tmp_path / "crew.id"
     assert crew.stamp_path(tmp_path / "acme-board.json") == tmp_path / "acme-board-crew.id"
@@ -1328,6 +1338,8 @@ def test_merge_in_a_listed_repo_takes_the_main_repos_rule(joined, own_state_dir,
     out = run(biz, *ask)
     assert (out.returncode, out.stdout) == (0, "review\n")
     second, _ = workspace(core.parent / "two", with_(repos=["acme/biz"]))
+    git(second, "init", "-q")
+    git(second, "remote", "add", "origin", "https://github.com/acme/two")
     directory.write_text(json.dumps({"crews": [str(core), str(second)]}))
     out = run(biz, *ask)
     assert out.returncode == 1 and "`repos` of two crews" in out.stderr

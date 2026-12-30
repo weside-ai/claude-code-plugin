@@ -163,6 +163,7 @@ def repo_without_env(place, monkeypatch) -> Path:
         "git@github.com:acme/site.git",
         "ssh://git@github.com/acme/site.git",
         "/srv/git/acme/site#1",
+        "https://user:word@gitlab.example.com:8443/acme/site",
         'odd "quoted" \\ name/acme/site',
     ],
 )
@@ -172,9 +173,42 @@ def test_the_origin_is_the_one_git_reads(tmp_path, url):
     git(root, "config", "remote.origin.url", url)
     args = ["git", "-C", str(root), "config", "--get", "remote.origin.url"]
     said = subprocess.run(args, capture_output=True, text=True, check=True).stdout.strip()
-    assert said == url and cl.origin(root) == cl.slug(said)
+    assert said == url and cl.origin(root) == cl.address(said)
     git(root, "config", "--unset", "remote.origin.url")
     assert cl.origin(root) is None
+
+
+@pytest.mark.parametrize(
+    ("url", "named"),
+    [
+        ("git@github.com:Acme/Site.git", "acme/site"),
+        ("https://user:word@GitHub.com/acme/site/", "acme/site"),
+        ("ssh://git@github.com:22/acme/site.git", "acme/site"),
+        ("git@gitlab.example.com:acme/site.git", "gitlab.example.com/acme/site"),
+        ("ssh://git@gitlab.example.com:2222/acme/site", "gitlab.example.com/acme/site"),
+        ("https://gitlab.com/group/acme/site", "gitlab.com/group/acme/site"),
+        ("work:acme/site", "work/acme/site"),  # an ssh alias is a host nobody knows
+        ("/srv/mirror/acme/site", "file/srv/mirror/acme/site"),
+        ("file:///srv/acme/site", "file/srv/acme/site"),
+        ("site", None),
+    ],
+)
+def test_an_address_keeps_every_host_but_githubs(url, named):
+    assert cl.address(url) == named
+
+
+def test_an_entry_of_repos_is_on_the_main_repos_host(place):
+    git(place.site, "remote", "set-url", "origin", "git@gitlab.example.com:acme/site.git")
+    assert crew_of(place.site) == (NONE, None, True)
+    git(place.core, "remote", "set-url", "origin", "https://gitlab.example.com/acme/core")
+    assert crew_of(place.site) == (FOUND, place.core, True)
+    for url in ("https://github.com/acme/site", "work:acme/site", "/srv/mirror/acme/site"):
+        git(place.site, "remote", "set-url", "origin", url)
+        assert crew_of(place.site) == (NONE, None, True), url
+    # a main repo without an origin names no host
+    git(place.core, "remote", "remove", "origin")
+    git(place.site, "remote", "set-url", "origin", "https://github.com/acme/site")
+    assert crew_of(place.site) == (NONE, None, True)
 
 
 # --- the directory ------------------------------------------------------------------------------

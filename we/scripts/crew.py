@@ -139,7 +139,7 @@ document reads, ``command_center/crew_document.py``); ``flow_log.py`` owns the l
 process worker runs without asking and what it never does: ``branch_rc``
 (a command prefix or null), ``deny_commands`` (command prefixes added to the never-list),
 ``deny_text`` (strings no worker command may contain); ``worker_rights.py`` owns the rules). ``repos`` (top level:
-``owner/name`` GitHub slugs, default empty: the other repos of this crew. A session in a checkout of
+``owner/name`` on the host of this repo's ``origin``, default empty: the other repos of this crew. A session in a checkout of
 one, wherever it lies, has this crew and its role, its work goes to this crew's circle, and the
 command centre reads its pull requests; a repo two crews list has neither). ``zentrale`` (the command centre's web view, ``command_center/crewd.py``: ``web_url`` the https URL
 the Zentrale pane links to, null = no link; ``link_hosts`` the hosts with an optional path prefix a
@@ -1324,6 +1324,15 @@ def read_stamp(board: Path) -> str | None:
     except OSError:
         return None
     return text.splitlines()[0].strip() if text else None
+
+
+def is_stamp_of(stamp: str, cid: str) -> bool:
+    """Whether ``stamp`` names the crew ``cid``. One written before the id carried the host has only
+    ``owner/repo`` of a crew that is not on github.com."""
+    if stamp == cid:
+        return True
+    parts = cid.split("/")
+    return len(parts) > 2 and bool(parts[0]) and stamp == "/".join(parts[-2:])
 
 
 def write_stamp(board: Path, cid: str) -> bool:

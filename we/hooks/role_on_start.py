@@ -108,7 +108,7 @@ def without_crew(cwd: str, env: dict) -> str | None:
     if _old_pointer(cwd):
         return (
             "crew: `.weside/config.json` names a crew file in `crew`, which is no longer read: put "
-            f"`{slug or 'owner/repo'}` into `repos` of that crew's `.weside/crew.json`, start a "
+            f"`{'/'.join(slug.split('/')[-2:]) if slug else 'owner/repo'}` into `repos` of that crew's `.weside/crew.json`, start a "
             "session in its main repo once, then delete the key here"
         )
     if not (known or unread) or not (env.get("WE_STARTER") or _is_member(known, env)):
@@ -117,7 +117,7 @@ def without_crew(cwd: str, env: dict) -> str | None:
     what = f"`{slug}` is in no crew's `repos`" if slug else "this folder is no repo with an origin"
     return (
         f"crew: {what}, so this session has no role and none of its work reaches the crew's circle; "
-        f"a repo joins by its `owner/repo` in `repos` of the main repo's `.weside/crew.json`{main}"
+        f"a repo on the main repo's host joins by its `owner/repo` in `repos` of the main repo's `.weside/crew.json`{main}"
     )
 
 

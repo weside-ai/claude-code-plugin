@@ -5318,7 +5318,7 @@ def crew_guard(args, env=None, cwd=None):
             return None, None
         owner = f"crew {stamp}" if stamp else "the default board, no crew stamped yet"
         return _guard_text(verb, why, target, owner), None
-    if stamp is not None and stamp != cid:
+    if stamp is not None and not crew_mod.is_stamp_of(stamp, cid):
         return _guard_text(verb, why or f"crew {cid}", target, f"crew {stamp}", mine), None
     own = mine is not None and _same_file(mine, target)
     return None, (target if own and stamp is None else None)

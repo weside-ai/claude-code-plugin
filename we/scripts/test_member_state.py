@@ -255,7 +255,9 @@ def test_a_worktree_and_another_repo_of_the_crew_are_not_another_crew(crew):
     tree.mkdir()
     (tree / ".git").write_text(f"gitdir: {git_dir}")
     (site / ".git").mkdir(parents=True)
-    (site / ".git" / "config").write_text('[remote "origin"]\n\turl = git@github.com:acme/site\n')
+    for root in (crew.repo, site):
+        url = f"git@github.com:acme/{root.name}"
+        (root / ".git" / "config").write_text(f'[remote "origin"]\n\turl = {url}\n')
     crew.crew({**CREW, "repos": ["acme/site"]})
     (crew.state / "crews.json").write_text(json.dumps({"crews": [str(crew.repo)]}))
     for minute, place in enumerate((crew.repo, tree, site, crew.repo)):
@@ -391,7 +393,7 @@ def profiled(crew, monkeypatch):
     folder.mkdir(parents=True)
     row = {**crew.agents[0], "status": "busy", "pid": os.getpid()}
     monkeypatch.setattr(board, "_agent_rows", LISTING)
-    monkeypatch.setattr(board.wl, "sessions", list)
+    monkeypatch.setattr(board.session_listing, "default_rows", list)
     monkeypatch.setattr(board.session_listing, "profile_rows", lambda _f: [row])
     crew.lines = [{"name": "Ada", "session_id": "sid-old", "cwd": str(crew.repo)}]
     crew.lay()

@@ -1142,11 +1142,14 @@ never sees half of one.
 
 **Which repos.** The main repo is the one with `.weside/crew.json`; its `repos` lists the crew's others
 as `owner/repo`. The work of the main repo and of every listed one goes into the main repo's circle,
-from any checkout or worktree, found by its `origin`; a repo in no list sends nothing, whatever its own
+from any checkout or worktree, found by its `origin`, which lies on the main repo's host: the same
+`owner/repo` on another host, or behind an ssh alias, is no repo of the crew. A session in a folder inside
+a listed repo counts to that repo, also when git ignores the folder. A repo in no list sends nothing, whatever its own
 config names. `<state dir>/crews.json` holds the paths of the main checkouts of this machine. A
 session's start in a main repo and the collector enter them, and a session's start drops the folders that are gone. While
 a listed main repo there cannot be read, or two list the same repo, nobody can tell whose the work is:
-nothing new of a listed repo is sent and what was sent stays (`scripts/crew_lookup.py`).
+nothing new of a listed repo is sent, not even the answer to a question already there, and what was sent
+stays (`scripts/crew_lookup.py`).
 
 A crew whose other repos still name it in their config moves over in three steps: put each repo's
 `owner/repo` into the main repo's `repos`, start a session in the main repo once, delete `crew` and
@@ -1184,7 +1187,7 @@ A crew whose other repos still name it in their config moves over in three steps
 - `members`: `key`, `name` and `running` of each member of the crew file; missing when that file could
   not be read, which is not the same as empty. `running` is true when the member's session stands in
   the document, false only when the sessions of every profile were read and none that lives is that
-  member's, else null: a listing was not read, or a session of the member lives where the document may
+  member's, else null: a listing was not read or not whole, a second session is called `<name> (2)`, or a session of the member lives where the document may
   not name it. The carrier leaves the field out for a weside that does not take it yet.
 - `settings`: `work_item_url` and `change_word` from the crew's `board` block.
 - A session under a claude-swap profile stands there like every other, once. While its profile cannot be

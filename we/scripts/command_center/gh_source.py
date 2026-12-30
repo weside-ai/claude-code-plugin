@@ -22,6 +22,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 import ci_source  # noqa: E402
 import crew as crew_mod  # noqa: E402
+import crew_lookup  # noqa: E402
 import flow_report as fr  # noqa: E402
 
 TTL_S = 60
@@ -112,8 +113,11 @@ def repos_of(crew_path: Path | None, crew: dict) -> list:
     slugs = []
     for root in roots:
         url = fr.git(root, "remote", "get-url", "origin") or ""
-        slugs.append(fr.norm_slug(url) if "github.com" in url or url.count("/") == 1 else None)
-    named = [fr.norm_slug(repo) for repo in crew.get("repos") or []]
+        repo = crew_lookup.address(url) or ""
+        plain = ":" not in url and url.count("/") == 1  # `owner/repo` itself
+        slugs.append(repo if repo.count("/") == 1 else fr.norm_slug(url) if plain else None)
+    # an entry is on the main repo's host (`crew_lookup.py`), and only GitHub is asked here
+    named = [fr.norm_slug(repo) for repo in crew.get("repos") or [] if slugs[0]]
     out = []
     for slug in [*slugs[:1], *named, *slugs[1:]]:
         if slug and slug not in out:

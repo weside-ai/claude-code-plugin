@@ -400,6 +400,45 @@ def test_what_cannot_be_told_keeps_what_was_sent_and_sends_nothing_new(world, do
     assert docs[5]["sources"]["github acme/site"]["read"] is False
 
 
+@pytest.mark.parametrize("doubt", ["two crews", "gone"])
+def test_a_question_in_doubt_stays_as_it_was_also_when_it_is_answered(world, doubt):
+    place = {"checkout": str(world.site), "uid": "u1"}
+    world.session("Ada", world.site)
+    world.ask("Q1", ask="Which?", **place)
+    before = world.write()[5]
+    if doubt == "gone":
+        world.site.rename(world.site.with_name("moved"))
+    else:
+        world.crews(world.app, world.other)
+        world.list_repos(world.other, "acme/site")
+    world.queue.clear()
+    row = {"id": "Q1", "answer": "accept", "ts": at(3), "session": "pane", "quote": "new words"}
+    jsonl(world.state / "board-answers.jsonl", [row])
+    doc = world.write(1)[5]
+    assert "new words" not in json.dumps(doc)
+    for kind in ("question", "open_end"):
+        assert items(before, kind), before
+        assert items(doc, kind) == items(before, kind), kind
+    world.site.with_name("moved").rename(world.site) if doubt == "gone" else world.crews(world.app)
+    [q] = items(world.write(2)[5], "question").values()
+    assert (q["facts"]["state"], q["text"]["answer_text"]) == ("answered", "new words")
+
+
+@pytest.mark.parametrize("what", ["a listed repo", "a main repo"])
+def test_the_same_name_on_another_host_is_another_repo(world, what):
+    """A client's `acme/site`; another crew whose main repo is called like ours."""
+    if what == "a listed repo":
+        place = repo(world.app.parent / "client", None)
+        git(place, "remote", "add", "origin", "git@gitlab.example.com:acme/site.git")
+    else:
+        place = world.other
+        git(place, "remote", "set-url", "origin", "https://gitlab.example.com/acme/app.git")
+    work_in(world, place)
+    work_in(world, world.site, who="at-site")
+    docs = world.write()
+    assert list(docs) == [5] and left(docs, "at-site") and not left(docs)
+
+
 def test_a_directory_that_is_missing_means_no_crew_for_a_listed_repo(world):
     (world.state / "crews.json").unlink()
     work_in(world, world.site)
@@ -662,7 +701,7 @@ def break_sessions(world, monkeypatch):
     def fail():
         raise cd.worker_launch.LaunchError("no answer from /home/user/secret-host")
 
-    monkeypatch.setattr(cd.worker_launch, "sessions", fail)
+    monkeypatch.setattr(cd.session_listing, "default_rows", fail)
     world.agents = None
 
 
@@ -1014,6 +1053,10 @@ def running(doc) -> dict:
         ("a listing with a row nobody can use", None),
         ("the profiles' folder unread", None),
         ("the default listing unread", None),
+        ("the default listing is no list", None),
+        ("the default listing holds no row", None),
+        ("a default row nobody can use", None),
+        ("a second window of its name", None),
         ("in a repo of no crew", None),
         ("in another crew's repo", None),
         ("in a repo two crews list", None),
@@ -1051,14 +1094,36 @@ def test_a_member_is_not_running_only_where_every_session_is_known(
         (root / "a" / "agents.json").write_text("{")
     if case == "the default listing unread":
         (world.home / "agents.json").write_text("{")
+    if case == "the default listing is no list":
+        (world.home / "agents.json").write_text('{"agents": []}')
+    if case == "the default listing holds no row":
+        (world.home / "agents.json").write_text('["x"]')
+    if case == "a default row nobody can use":
+        lay([{"name": "Bo", "pid": 10_000_099}, *rows])
+    if case == "a second window of its name":  # no pin of it can be read
+        world.session("Bo (2)", world.app)
+        lay(world.agents)
     if case == "the profiles' folder unread":
         monkeypatch.setattr(cd.session_listing, "profiles_told", lambda: False)
     doc = run()[5]
+    unknown = any(word in case for word in ("unread", "row", "no list"))
     assert running(doc) == {
-        "ada": None if "unread" in case or "row" in case else False,
+        "ada": None if unknown else False,
         "bo": said,
     }
     assert set(doc["members"][0]) == {"key", "name", "running"}
+
+
+@pytest.mark.parametrize("answer", ['{"error": "x"}', '["x"]'])
+def test_a_default_listing_of_another_shape_takes_no_session_away(world, profiles, answer):
+    lay, run, _root = profiles
+    world.session("Ada", world.app)
+    lay(world.agents)
+    before = run()[5]
+    (world.home / "agents.json").write_text(answer)
+    doc = run(1)[5]
+    assert items(doc, "session") == items(before, "session") and names(doc) == {"Ada"}
+    assert doc["sources"]["sessions"]["read"] is False
 
 
 def test_a_member_whose_session_was_there_is_unknown_once_no_listing_is_read(world, profiles):
@@ -1333,7 +1398,7 @@ def test_one_collector_and_it_ends_when_the_plugin_changes(world, monkeypatch, c
     """AC 31, and the lock `/we:setup` reads."""
     monkeypatch.setattr(cd, "POLL_S", 0.01)
     monkeypatch.setattr(cd, "SETTLE_S", 0)
-    monkeypatch.setattr(cd.worker_launch, "sessions", list)
+    monkeypatch.setattr(cd.session_listing, "default_rows", list)
     config = {"events": {"routes": {}}, "weside": {"circle_id": 5}}
     (world.app / ".weside" / "config.json").write_text(json.dumps(config))
     kept = []
@@ -1962,7 +2027,7 @@ def test_a_hanging_command_never_holds_the_document(loaded, monkeypatch, capsys)
     """AC 10 in the running collector; `once` waits for the measurement."""
     monkeypatch.setattr(cd, "POLL_S", 0.01)
     monkeypatch.setattr(cd, "EVERY_S", 0.2)
-    monkeypatch.setattr(cd.worker_launch, "sessions", list)
+    monkeypatch.setattr(cd.session_listing, "default_rows", list)
     monkeypatch.setattr(cd.limits, "TIMEOUT_S", 3)
     versions = ["1.0"]
     monkeypatch.setattr(cd, "_installed", versions.copy)

@@ -229,6 +229,12 @@ def test_repos_of_orders_origin_then_the_crews_repos_then_extra_repos_each_once(
     assert gh_source.repos_of(crew_path, crew) == ["acme/app", "acme/zed"]
 
 
+def test_the_repos_of_a_crew_on_another_host_are_not_asked_of_github(world):
+    git_repo(world["repo"], "git@gitlab.example.com:acme/app.git")
+    crew = {"members": {}, "repos": ["acme/infra"]}
+    assert gh_source.repos_of(world["repo"] / ".weside" / "crew.json", crew) == []
+
+
 # --- warning 2: the first draw waits on no slow source --------------------------------------
 
 

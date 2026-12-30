@@ -220,16 +220,18 @@ def _rows(name: str, sessions: Any) -> list[dict]:
         ) from exc
 
 
+def bare_name(name: Any) -> str:
+    """A session's name without the ``(N)`` of a second one: the same companion twice."""
+    return re.sub(r" \(\d+\)$", "", str(name or ""))
+
+
 def live(name: str, rows: list[dict]) -> dict | None:
-    """The live row of that companion: its name (a ``(N)`` suffix is the same companion twice) or its
+    """The live row of that companion: its name (``bare_name``) or its
     companion pin is ``name``; None when none runs."""
     for r in rows:
         if not r.get("pid"):
             continue
-        if (
-            re.sub(r" \(\d+\)$", "", r.get("name") or "") == name
-            or companion_pin(r["pid"]) == name
-        ):
+        if bare_name(r.get("name")) == name or companion_pin(r["pid"]) == name:
             return r
     return None
 

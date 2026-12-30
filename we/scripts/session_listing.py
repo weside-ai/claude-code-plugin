@@ -26,8 +26,10 @@ def profile_tag(folder: Path) -> str:
     return f"{number.group(0) if number else ''}{digest}"
 
 
-def profile_rows(folder: Path) -> list | str:
-    """The sessions `claude agents` lists under one profile; a text says why they are not known."""
+def _asked(env: dict, stderr: bool = False) -> list | str:
+    """What `claude agents --json` lists in `env`; a text says why that is not known. Rows of which
+    none is an object are no listing: read as empty they would say that nobody runs. The program's
+    own words only with `stderr`: a profile's may name its account."""
     try:
         out = subprocess.run(
             ["claude", "agents", "--json"],
@@ -35,15 +37,30 @@ def profile_rows(folder: Path) -> list | str:
             text=True,
             check=False,
             timeout=wl.AGENTS_TIMEOUT_S,
-            env={**wl.claude_env(), "CLAUDE_CONFIG_DIR": str(folder)},
+            env=env,
         )
         rows = json.loads(out.stdout) if out.returncode == 0 else None
     except subprocess.TimeoutExpired:
         return f"timed out after {wl.AGENTS_TIMEOUT_S} s"
     except (OSError, ValueError) as exc:
         return type(exc).__name__
-    if not isinstance(rows, list):
-        return f"exit {out.returncode}" if out.returncode else "no list"
+    if not isinstance(rows, list) or (rows and not any(isinstance(r, dict) for r in rows)):
+        words = f": {out.stderr.strip()}" if stderr else ""
+        return f"exited {out.returncode}{words}" if out.returncode else "printed no list"
+    return rows
+
+
+def profile_rows(folder: Path) -> list | str:
+    """The sessions `claude agents` lists under one profile; a text says why they are not known."""
+    return _asked({**wl.claude_env(), "CLAUDE_CONFIG_DIR": str(folder)})
+
+
+def default_rows() -> list:
+    """The default listing as it came, a row of another shape included (`whole`). Not
+    `worker_launch.sessions`, which reads an answer that is no list as no sessions. Raises `LaunchError`."""
+    rows = _asked(wl.claude_env(), stderr=True)
+    if isinstance(rows, str):
+        raise wl.LaunchError(f"claude agents --json {rows}")
     return rows
 
 
@@ -54,7 +71,7 @@ def profile_listed(rows) -> list:
 
 
 def whole(rows: list) -> bool:
-    """Whether every live session of a profile's answer can be used: a row left out hides one."""
+    """Whether every live session of an answer can be used: a row left out hides one."""
     used = profile_listed(rows)
     return all(isinstance(r, dict) and (r in used or not worker_supervisor.lives(r)) for r in rows)
 
@@ -75,7 +92,7 @@ def listings() -> tuple[list, dict]:
     folders = claude_home.swap_profiles()
     with ThreadPoolExecutor(max_workers=len(folders) or 1) as pool:
         asked = {profile_tag(f): pool.submit(profile_rows, f) for f in folders}
-        rows = wl.sessions()
+        rows = default_rows()
     return rows, {tag: job.result() for tag, job in asked.items()}
 
 
@@ -93,10 +110,10 @@ def add_profile_rows(rows: list, found: list) -> list:
 
 
 def all_sessions() -> list[dict]:
-    """`worker_launch.sessions()` with the sessions only a profile of its own lists: the one listing by which
+    """The default listing with the sessions only a profile of its own lists: the one listing by which
     `board.py` and the crew document find a session."""
     rows, profiles = listings()
-    rows = list(rows)
+    rows = [r for r in rows if isinstance(r, dict)]
     for found in profiles.values():
         add_profile_rows(rows, found)
     return rows

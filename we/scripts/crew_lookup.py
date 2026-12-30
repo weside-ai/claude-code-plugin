@@ -2,8 +2,9 @@
 
 **The rule** (`lookup`). A repo's own `.weside/crew.json`, looked for from the folder up to the repo
 root, is its crew. Else the crew is the one main repo whose `crew.json` lists this repo in `repos`, by
-the repo's `origin` as `owner/repo` (`slug`). A repo without an origin, a folder that is no repo and a
-repo in no list have no crew. A repo never joins by itself, and what its own config says counts for
+the repo's `origin`. A repo without an origin, a folder that is no repo and a
+repo in no list have no crew. An entry of `repos` is on the main repo's host: the same name on another
+host is another repo (`address`). A repo never joins by itself, and what its own config says counts for
 nothing.
 
 The answer is one of three, and the two readers take it differently:
@@ -40,6 +41,7 @@ from typing import Any, NamedTuple
 CREW_FILE = Path(".weside") / "crew.json"
 DEFAULT_STATE_DIR = "~/.claude/we-state"
 DIRECTORY = "crews.json"
+GITHUB = "github.com"
 FOUND, NONE, UNKNOWN = "found", "none", "unknown"
 # why it cannot be told (`Answer.code`)
 BROKEN, UNREAD, TWO, ORIGIN = "directory", "entry", "two", "origin"
@@ -112,11 +114,33 @@ def _common_dir(gitdir: Path) -> Path:
     return (gitdir / named).resolve()
 
 
-def slug(url: str) -> str | None:
-    """`owner/repo` of an address, lower case; None for one with fewer parts."""
-    text = url.strip().lower().split("://", 1)[-1].removesuffix(".git").rstrip("/")
-    parts = [p for p in text.replace(":", "/").split("/") if p]
-    return f"{parts[-2]}/{parts[-1]}" if len(parts) >= 2 else None
+def address(url: str) -> str | None:
+    """The repo behind an address, lower case: `owner/repo` on github.com, else `<host>/<path>`; None
+    without a path of two parts. Its ssh and https forms give the same, user and port left out. An ssh
+    alias is not resolved: it counts as a host of its own, and a path on disk as the host `file`."""
+    text = url.strip()
+    scheme, is_url, rest = text.partition("://")
+    before, is_scp, after = text.partition(":")
+    if is_url:
+        named, _, path = rest.partition("/")
+        host = named.rpartition("@")[2].partition(":")[0] if scheme.lower() != "file" else "file"
+    elif is_scp and "/" not in before:
+        host, path = before.rpartition("@")[2], after
+    else:
+        host, path = "file", text
+    host, parts = host.lower(), [p for p in path.lower().rstrip("/").split("/") if p]
+    if not host or len(parts) < 2:
+        return None
+    parts[-1] = parts[-1].removesuffix(".git")
+    return "/".join(parts if host == GITHUB and len(parts) == 2 else [host, *parts])
+
+
+def on_host_of(main: str | None, repo: str) -> str | None:
+    """The address of an entry of `repos`: on the host of the main repo, whose address is `main`."""
+    if main is None:
+        return None
+    host = "" if main.count("/") == 1 else main.split("/")[0] + "/"
+    return host + repo.lower().removesuffix(".git")
 
 
 def _value(text: str) -> str:
@@ -154,7 +178,7 @@ def _origin_in(config: str, _mtime_ns: int, _size: int) -> str | None:
 
 
 def origin(folder: str | Path) -> str | None:
-    """`owner/repo` of the `origin` of the repo `folder` lies in; None without a repo or an origin.
+    """The `address` of the `origin` of the repo `folder` lies in; None without a repo or an origin.
     Read once per process while the config stays as it is. Raises `LookupUnreadError`."""
     root, _linked, gitdir = repo_of(Path(folder).expanduser().resolve())
     if root is None:
@@ -169,11 +193,11 @@ def origin(folder: str | Path) -> str | None:
         return None
     except (OSError, UnicodeDecodeError) as exc:
         raise LookupUnreadError(f"{gitdir}: origin not read ({type(exc).__name__})") from None
-    return slug(url) if url else None
+    return address(url) if url else None
 
 
 def crew_id(crew_path: Path) -> str:
-    """Who a crew is, for telling two crews apart: the `origin` of the repo holding the crew file,
+    """Who a crew is, for telling two crews apart: the `address` of the repo holding the crew file,
     else that repo's git common dir, else the file's path. Two worktrees of one repo share it."""
     file = Path(crew_path).resolve()
     with contextlib.suppress(LookupUnreadError, OSError, UnicodeDecodeError):
@@ -230,8 +254,9 @@ def _crew_in(main: str) -> Crew:
         isinstance(r, str) and _NAMED.fullmatch(r) for r in repos
     ):
         raise LookupUnreadError(f"{file}: `repos` is no list of owner/repo")
-    origin(main)  # one that cannot be read makes the crew nobody's
-    return Crew(crew_id(file), file, frozenset(slug(r) for r in repos))
+    ours = origin(main)  # one that cannot be read makes the crew nobody's
+    named = {on_host_of(ours, r) for r in repos} - {None}
+    return Crew(crew_id(file), file, frozenset(named))
 
 
 def crews(env: Any = None) -> tuple:
@@ -250,8 +275,8 @@ def crews(env: Any = None) -> tuple:
 
 
 def by_name(repo: str) -> Answer:
-    """The crew of a repo by its `owner/repo`; no checkout of it is needed."""
-    wanted = slug(repo)
+    """The crew of a repo by its `address`; no checkout of it is needed."""
+    wanted = repo.lower()
     try:
         known, unread = crews()
     except LookupUnreadError as exc:

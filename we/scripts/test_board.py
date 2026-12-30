@@ -4065,8 +4065,10 @@ class TestUrgent:
         row = {"sessionId": "sid-12", "name": "lead-12", "cwd": str(repo / "src")}
         (crewless / "agents.json").write_text(json.dumps([row]), encoding="utf-8")
         answer_with(crewless, CLEAR)
-        listed, listing = [], board.wl.sessions
-        monkeypatch.setattr(board.wl, "sessions", lambda: listed.append(1) or listing())
+        listed, listing = [], board.session_listing.default_rows
+        monkeypatch.setattr(
+            board.session_listing, "default_rows", lambda: listed.append(1) or listing()
+        )
         assert go(crewless, *ask_argv()) == 0
         assert len(listed) == 1
         first = jsonl(crewless / "board-questions.jsonl")[-1]
