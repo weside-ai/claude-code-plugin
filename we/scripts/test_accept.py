@@ -49,6 +49,7 @@ class FakeGh:
         merges=None,
         in_rc=(),
     ):
+        self.released = None
         self.merges = merges or {}  # {PR number: its merge commit, None while unmerged}
         self.in_rc = set(in_rc)  # the merge commits the candidate contains
         self.run_meta = copy.deepcopy(RUN if run is None else run)
@@ -66,6 +67,9 @@ class FakeGh:
     def run(self, run_id):
         self.calls.append(("run", run_id))
         return copy.deepcopy(self.run_meta)
+
+    def released_version(self):
+        return self.released
 
     def on_main(self, path):
         self.calls.append(("on_main", path))
@@ -123,8 +127,8 @@ def accept_run(state_dir, gh, adapter=None, now=NOW, extra=()):
     )
 
 
-def queue(state_dir):
-    return accept.main(["--board", str(state_dir / "board.json"), "queue"])
+def queue(state_dir, gh=None):
+    return accept.main(["--board", str(state_dir / "board.json"), "queue"], gh=gh)
 
 
 def rows(state_dir):
@@ -748,3 +752,20 @@ class TestDoneCommentMarkdown:
         text = board.done_comment(self.ENTRY, "v1-rc.1", "https://ci/run/1")
         assert "Observed: AC4 PASS — ran `__init__.py`, fine" in text
         assert "Not proven: the `__main__` guard and `__tests__/x.ts` on a device." in text
+
+
+@pytest.mark.parametrize(
+    ("tags", "listed"),
+    [("abc\trefs/tags/v1.2.0\n", False), ("abc\trefs/tags/v1.1.0\n", True), ("", True)],
+)
+def test_a_walk_lapses_with_the_prod_release_of_its_rc(accepting, capsys, tags, listed):
+    log = accept.Log(board.StateDir(accepting / "board.json"))
+    log.append({"rc": "v1.2.0-rc.1", "key": "PROJ-1", "outcome": "walk", "acs": ["AC1"]})
+
+    class Tags(accept.Gh):
+        def _out(self, argv, _what):
+            return subprocess.CompletedProcess(argv, 0, tags, "")
+
+    assert queue(accepting, Tags()) == 0
+    assert ("PROJ-1" in capsys.readouterr().out) is listed
+    assert len(log.lines()) == 1

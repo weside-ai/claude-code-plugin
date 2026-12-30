@@ -9,7 +9,7 @@ description: >
 
 You run the panel; the lens agents judge. Start it with `lens_verdict.py plan`, spawn every entry in one message, record each answer with `write`, end with `check`.
 You never judge in a lens's place, never edit a verdict file and never pass a lens your own context: a lens is a fresh agent.
-The verdict and the green rule are computed by `lens_verdict.py` (its module docstring owns them); a red panel turns green only through a fresh panel on a new plan subject or head (the Ready exceptions: its § Carried warnings and § Round cap); a green T2 panel holds for a later head when neither its delta nor the default branch's moves since touch a file the PR's class hit (its § Carried panel).
+The verdict and the green rule are computed by `lens_verdict.py` (its module docstring owns them); a red panel turns green only through a fresh panel on a new plan subject or head (the Ready exceptions: its § Carried warnings, § Kept lens and § Round cap); a green T2 panel holds for a later head when neither its delta nor the default branch's moves since touch a file the PR's class hit (its § Carried panel).
 Wanted stop: the `check` lines. Every other status note goes with the next tool call.
 
 ```text
@@ -33,18 +33,17 @@ A crew that wants a lens only on risky plans names it in `ready_panel.lenses_whe
 when a file the plan names lies on a `path` rule of `.weside/risk-paths`, the entries carry it after the
 default lenses and the JSON names the hit as `t2_hit`; dispatch it like every other entry.
 
+**Kept lens.** While the ACs stay the same ones, a lens that ended without BLOCKING stays green on a changed
+plan. The two cases below are for the others.
+
 **Round cap.** Above `ready_panel.max_rounds` (default 2) `plan ready` starts no lens: it prints the standing
-findings and `round cap: the lens holder decides` (or `… one holder confirms` when the last round was green)
-and exits 1. Relay the lines to the holder of each red lens (the role named like the lens); the holder runs
-`LV decide <id> <lens> --by <role> "<one sentence>"`, which makes that lens green for today's subject only.
-A capped panel is green once at least one decision names today's subject; the next plan change asks again.
-On `… one holder confirms` (no red lens), the holder of the lens whose area the change touches confirms: an
-AC or scope change → the product lens, a schema, seam or endpoint change → architecture, an oracle-only change
-→ acceptance. The runner names that holder and hands them the `decide` line; it never decides itself.
+findings, a `round cap:` line and exits 1. Relay the lines to the holder of each red lens (the role named like
+the lens); the holder runs `LV decide <id> <lens> --by <role> "<one sentence>"`, which makes that lens green for
+today's subject only. On `… one holder confirms` (no red lens, an AC added or removed) the product lens's holder
+confirms; the runner hands them the `decide` line and never decides itself.
 
 **Plan moved after the panel** (`stale`), in any round: `LV check <id>` names the headings that changed. A holder
-who has read them runs the same `LV decide` and rebinds that one lens; the panel is green once every lens is
-decided on today's plan. Else start a fresh panel.
+who has read them runs the same `LV decide` and rebinds that one lens. Else start a fresh panel.
 
 An entry whose `agent` is not one this plugin ships (`we:lens-product`, `we:lens-architecture`,
 `we:lens-acceptance`, `we:lens-security`) is not dispatched: record it with `LV write <id> <lens> --failed "no agent <agent>"`.

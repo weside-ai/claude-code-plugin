@@ -118,8 +118,12 @@ until a holder decides again. ``decide`` appends ``kind: "decision"`` to ``sampl
 stale panel); ``rounds`` lists it,
 and ``check_ready`` returns the decisions for the board's Selected row (``decided``).
 
-Rebound lens (Ready only): the plan moved after the panel ran. Each lens agent's verdict is stale as
-before, but the holder who read the new plan need not wait for a new panel: ``decide`` rebinds that
+Kept lens (Ready only): while the plan numbers the same ACs as the one the lenses judged, a lens
+that ended without a standing BLOCKING and without ``failure`` stays green on the changed plan,
+capped or not: ``green (kept: no BLOCKING, same ACs)``. No decision is needed for it.
+
+Rebound lens (Ready only): the plan moved after the panel ran and a lens is not kept. Its verdict
+is stale, but the holder who read the new plan need not wait for a new panel: ``decide`` rebinds that
 one lens, within the round cap too, green or red (hr, crew retro 24.12.2026): the fix of a red
 finding is the usual reason the plan moved, and the holder's sentence, logged with both blobs, says
 why it is settled; on an unmoved plan a red lens within the cap stays the agents'. ``bound_to`` stays the old subject (the
@@ -172,7 +176,7 @@ computed on every ``check``; nothing is written.
 
 No skip, no override: no field can skip, confirm, waive or lift anything; ``skip``, ``override``,
 ``one_way``, ``go`` and every other unknown key are refused. A red panel turns green only through a
-fresh panel on a new subject or head, or above the round cap or on a stale panel through a
+fresh panel on a new subject or head, as a kept lens (see Kept lens), or above the round cap or on a stale panel through a
 holder's recorded decision bound to the subject hash; a green T2 panel is carried only as above. Any session
 can write this file, so it gates only the move to Selected; no merge reads it.
 
@@ -268,6 +272,7 @@ VERDICT_KEYS = (
 DECISION_KEYS = ("by", "sentence", "subject", "at")
 CAPPED_KEYS = ("round", "plan_blob")
 DECISION_KIND = "decision"
+HELD_LINE = "round cap: same ACs, no BLOCKING: the verdicts hold"
 CAP_LINE = "round cap: the lens holder decides"
 CONFIRM_LINE = "round cap: changed after the last round; one holder confirms"
 # what a Ready panel's subject leaves out (see Subject)
@@ -490,6 +495,31 @@ def bound_subject(root: Path, bound: dict[str, str]) -> str | None:
     blob = bound.get("plan_blob")
     text = _blob_text(root, blob) if blob else None
     return subject_hash(text) if text is not None else None
+
+
+def _plan_text(root: Path, doc: dict[str, Any], blob: str) -> str | None:
+    """``_blob_text``, else this checkout's plan when it is that blob: a plan main does not carry
+    is in no object store yet."""
+    text = _blob_text(root, blob)
+    if text is None:
+        path = plan_path(root, doc["subject"], doc.get("plan"))
+        if path.is_file() and _git(root, "hash-object", str(path)) == blob:
+            text = path.read_text(encoding="utf-8")
+    return text
+
+
+def _same_acs(root: Path, doc: dict[str, Any], was: str, is_: str) -> bool:
+    """Whether two plan blobs number the same ACs; False when either has none or is unreadable."""
+    texts = (_plan_text(root, doc, was), _plan_text(root, doc, is_))
+    a, b = ({n for n, _ in ready_gate.acceptance_criteria(t or "")} for t in texts)
+    return bool(a) and a == b
+
+
+def _blocked(v: dict[str, Any]) -> bool:
+    """A lens that did not end without BLOCKING: a failure or a standing BLOCKING."""
+    return bool(v["failure"]) or any(
+        f["severity"] == "BLOCKING" and f["status"] == "standing" for f in v["findings"]
+    )
 
 
 def same_subject(root: Path, kind: str, a: dict[str, str], b: dict[str, str]) -> bool:
@@ -1109,6 +1139,7 @@ def _round_cap(
             doc["round_derived"] = origin
         _write_atomic(path, doc)
     lines = [f"panel {vid}: round {round_} is above the round cap of {cap}, no lens runs"]
+    held = _same_acs(root, doc, doc["capped_from"]["plan_blob"], bound["plan_blob"])
     red = False
     for lens in doc["expected"]:
         v = doc["verdicts"].get(lens)
@@ -1118,7 +1149,7 @@ def _round_cap(
                 f"  lens {lens}: missing (record it: lens_verdict.py write {vid} {lens} --failed"
                 ' "<why>")'
             )
-        elif v["verdict"] == "red":
+        elif v["verdict"] == "red" and not (held and not _blocked(v)):
             red = True
             lines.append(f"  lens {lens}: red" + (f" ({v['failure']})" if v["failure"] else ""))
             lines += [
@@ -1132,8 +1163,11 @@ def _round_cap(
                 f"  lens {lens}: green (judged round {capped['round']} @"
                 f" {capped['plan_blob'][:8]}, round cap)"
             )
-    lines.append(CAP_LINE if red else CONFIRM_LINE)
-    lines.append(f'  lens_verdict.py decide {vid} <lens> --by <role> "<one sentence>"')
+    if held and not red and all(k in doc["verdicts"] for k in doc["expected"]):
+        lines.append(HELD_LINE)
+    else:
+        lines.append(CAP_LINE if red else CONFIRM_LINE)
+        lines.append(f'  lens_verdict.py decide {vid} <lens> --by <role> "<one sentence>"')
     raise RefusedError("\n".join(lines))
 
 
@@ -1562,6 +1596,11 @@ def _check(  # noqa: PLR0912, PLR0915
         if was != is_:
             lines.append(f"panel {vid}: plan blob {was[:8]} -> {is_[:8]}, subject unchanged")
     capped = doc.get("capped_from")
+    # the lenses without BLOCKING keep their green on a changed plan with the same ACs
+    judged = (capped or doc["bound_to"]).get("plan_blob")
+    moved = kind == "ready" and now is not None and (stale or capped is not None)
+    same_acs = moved and _same_acs(root, doc, judged, now["plan_blob"])
+    kept: set[str] = set()
     red_lenses = []
     for lens in doc["expected"]:
         v = doc["verdicts"].get(lens)
@@ -1594,6 +1633,9 @@ def _check(  # noqa: PLR0912, PLR0915
             carried += [{"lens": lens, "claim": f["claim"], "where": f["where"]} for f in standing]
             why = ", ".join(f"WARNING {f['where'] or ''}".strip() for f in standing)
             lines.append(f"lens {lens}: green (warnings carried: {why})")
+        elif same_acs and not _blocked(v):
+            kept.add(lens)
+            lines.append(f"lens {lens}: green (kept: no BLOCKING, same ACs)")
         elif v["verdict"] == "red":
             green = False
             red_lenses.append(lens)
@@ -1609,12 +1651,12 @@ def _check(  # noqa: PLR0912, PLR0915
                     f"judged round {capped['round']} @ {capped['plan_blob'][:8]}, round cap"
                 )
             lines.append(f"lens {lens}: green" + (f" ({'; '.join(extra)})" if extra else ""))
-    if capped is not None and not stale and not decided:
+    if capped is not None and not stale and not decided and (red_lenses or not same_acs):
         green = False  # a capped subject stands on at least one holder's decision for it
         lines.append(f"panel {vid}: {CAP_LINE if red_lenses else CONFIRM_LINE}")
     carried_from = None
     if stale and kind == "ready":
-        held = {d["lens"] for d in decided}
+        held = {d["lens"] for d in decided} | kept
         lines[stale_at:stale_at] = _rebound_rows(root, vid, doc, now, held)
         green = held == set(doc["expected"])
     elif stale:
@@ -1642,16 +1684,12 @@ def _rebound_rows(
     if open_:
         rows = [f"panel {vid}: stale (bound to {was[:8]}, now {is_[:8]})"]
     else:
-        rows = [f"panel {vid}: every lens rebound from {was[:8]} to {is_[:8]} by its holder"]
+        rows = [f"panel {vid}: every lens holds from {was[:8]} to {is_[:8]}"]
     if held and open_:
         rows.append(
             f"panel {vid}: still stale: {', '.join(open_)} (each holder decides, or plan ready)"
         )
-    old, new = _blob_text(root, was), _blob_text(root, is_)
-    if new is None:  # a plan main does not carry: its blob is in no object store yet
-        path = plan_path(root, doc["subject"], doc.get("plan"))
-        if path.is_file() and _git(root, "hash-object", str(path)) == is_:
-            new = path.read_text(encoding="utf-8")
+    old, new = _blob_text(root, was), _plan_text(root, doc, is_)
     if old is None or new is None:
         rows.append(f"panel {vid}: changed headings unknown (a plan blob is not readable here)")
     else:
