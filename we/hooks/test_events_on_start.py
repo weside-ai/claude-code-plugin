@@ -203,6 +203,9 @@ def test_a_session_of_a_crew_with_a_circle_notes_what_it_was_started_as(noted, s
     noted(5, "sid-2", WE_ROLE="worker")
     assert noted(5, "sid-3")["sid-3.json"] == {"role": None, "companion": None}
     assert json.loads((noted.folder / "sid-2.json").read_text())["role"] == "worker"
+    assert [noted.folder.parent.stat().st_mode & 0o777, noted.folder.stat().st_mode & 0o777] == [
+        0o700
+    ] * 2
     assert {f.stat().st_mode & 0o777 for f in noted.folder.glob("*.json")} == {0o600}
     assert set(noted(5, "../../out")) == {"sid-1.json", "sid-2.json", "sid-3.json"}
     os.utime(noted.folder / "sid-1.json", (1, 1))  # no collector runs here to drop it

@@ -212,6 +212,7 @@ STATUS = {
     "service": "running",
     "begins": {"when": "machine", "text": "It starts with this computer."},
     "crews": [],
+    "faults": [],
 }
 API = "https://api.weside.ai"
 FAKE = """#!{python}
@@ -302,8 +303,13 @@ def test_setup_asks_only_where_a_choice_leads_somewhere(tmp_path, cli, case):
             "why": "",
             "current": 7,
             "address": "api.weside.ai",
+            "registered": False,
             "circles": [{"id": 7, "name": "Harbour"}],
         }
+        # a skip then leaves a program running: the question must not say that nothing is sent
+        cli.status(service="stopped", crews=[{"folder": str(here.resolve()), "api_url": API}])
+        cli.ready()
+        assert crew_circle.may_ask(here)["registered"] is True
     else:
         assert got["ask"] is False and got["why"] and got["circles"] == []
     assert cli.calls("crew", "service", "install") == [] and not cli.collector.exists()
@@ -350,9 +356,38 @@ def test_without_a_pick_only_a_registered_crew_is_installed_again(tmp_path, cli)
         cli.ready()
         assert crew_circle.install(own)["state"] == "none"
     assert cli.calls("crew", "service", "install") == [] and not cli.collector.exists()
-    cli.status(crews=[{"folder": str(own.resolve()), "api_url": API}])
+    fault = {"code": "network", "text": "x"}  # one that says nothing of the account
+    cli.status(crews=[{"folder": str(own.resolve()), "api_url": API}], faults=[fault])
     cli.ready()
     assert crew_circle.install(own)["state"] == "on"
+    assert len(cli.calls("crew", "service", "install")) == 1
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["account", "signed out", "copied home", "address", "no address", "stopped", "down", "broken"],
+)
+def test_without_a_pick_account_and_address_never_change(tmp_path, cli, case):
+    """`install` takes whoever is signed in and wherever the CLI points now, so only a choice may."""
+    own = repo(tmp_path / "own", 7)
+    codes = {"account": "other_account", "signed out": "signed_out"}
+    code = {**codes, "copied home": "other_machine_home"}.get(case, "network")
+    cli.status(
+        ok=False,
+        service={"stopped": "stopped", "down": "not_running"}.get(case, "running"),
+        crews=[{"folder": str(own.resolve()), "api_url": API}],
+        faults="?" if case == "broken" else [{"code": code, "text": "x"}],
+    )
+    if case == "address":
+        cli.says["config show"][0] = json.dumps({"api_url": "https://staging.example.org"})
+    elif case == "no address":
+        cli.says["config show"][0] = "{}"
+    cli.ready()
+    got = crew_circle.install(own)
+    assert got["state"] == ("stopped" if case == "stopped" else "pick_again")
+    assert ("weside crew service start" in got["say"]) == (case == "stopped")
+    assert cli.calls("crew", "service", "install") == [] and not cli.collector.exists()
+    assert crew_circle.install(own, picked=True)["state"] != "pick_again"
 
 
 @pytest.mark.parametrize(

@@ -67,7 +67,9 @@ never commit yourself.
    `"ask": true` (the `weside` CLI can run the crew's service, it is logged in and no other repo's
    crew lists this one; its `why` otherwise goes into the closing block, nothing is asked). The default is
    to skip. Ask in the user's language, a German sentence says „Zone“, and put the output's `address`
-   where the text says api.weside.ai:
+   where the text says api.weside.ai. With `"registered": true` the service of this crew is installed
+   already; the last sentence is then "Skip: everything stays as it is." · „Überspringen: Es bleibt
+   alles, wie es ist.“
 
    English:
 
@@ -288,6 +290,8 @@ that is registered already. By `state` of its output, print into the closing blo
   Deshalb läuft nichts, und nichts wird gesendet.“
 - `main_checkout`: the crew or the circle stands in this worktree only; once it is in the main checkout,
   `/we:setup` there installs the service.
+- `pick_again`: the service was left as it is, because the account or address it was installed for cannot
+  be confirmed; to register it anew, run `/we:setup` and choose the circle.
 - `stopped` and `failed`: `say`, the program's own words, unchanged, and no claim that the board is on.
   `say` beside `on` is printed too.
 

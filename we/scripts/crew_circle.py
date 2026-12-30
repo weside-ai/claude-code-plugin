@@ -36,7 +36,8 @@ board in it.
 `install` is the one place that starts anything unattended for a crew, and only `/we:setup` calls it,
 never a hook. `picked` says that the person chose a circle in this very run. Without it only a crew that
 is registered already is registered again, which carries a changed state directory over; so a circle
-that came with the repo, and a service the person removed, start nothing. What the service does and
+that came with the repo, and a service the person removed, start nothing. Nor does it change the
+account or the address then: the CLI would take today's of both, so only a choice may (`_same_sender`). What the service does and
 how it ends is the CLI's (`weside crew service --help`).
 
 `note_session` and `noted_env` are two ends of one file per session: what it was started as. Where
@@ -196,7 +197,9 @@ def note_session(cwd: str | Path, session_id: str, env) -> None:
     except CircleUnreadableError:
         return
     notes = folder(crew_mod.state_dir(crew_file, crew_mod.load(crew_file))) / SESSIONS
-    notes.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # each on its own: `mode` holds for the last folder of a call only
+    notes.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    notes.mkdir(exist_ok=True, mode=0o700)
     note = {
         "role": env.get("WE_ROLE_ID") or env.get("WE_ROLE") or None,
         "companion": env.get("WESIDE_COMPANION") or None,
@@ -257,6 +260,12 @@ def service_status() -> dict | None:
     return status if "service" in status and status.get("supported") is not False else None
 
 
+def _api_url() -> str | None:
+    """The address the CLI uses now, None when it does not tell. The rest of its settings is not read."""
+    url = _object(_cli("config", "show", "--json")).get("api_url")
+    return url.rstrip("/") if isinstance(url, str) and url else None
+
+
 def _host(url) -> str | None:
     """The address in a sentence: its host, never a sign-in written into it."""
     try:
@@ -286,9 +295,11 @@ def _circles() -> list[dict] | None:
 
 def may_ask(cwd: str | Path | None = None) -> dict:
     """What `/we:setup` needs to ask its circle question, or why it does not ask. A repo another
-    main repo lists is never asked: that one names the circle. `address`: where this CLI sends to."""
+    main repo lists is never asked: that one names the circle. `address`: where this CLI sends to.
+    `registered`: this crew's service is installed already, so a skip does not mean that nothing is sent."""
     here = Path(cwd or Path.cwd())
-    out: dict = {"ask": False, "why": "", "current": None, "address": None, "circles": []}
+    out: dict = {"ask": False, "why": "", "current": None, "address": None}
+    out.update(registered=False, circles=[])
     answer = crew_lookup.lookup(here)
     if answer.kind == crew_lookup.UNKNOWN:
         return {**out, "why": f"the crew cannot be told: {answer.why}"}
@@ -297,14 +308,16 @@ def may_ask(cwd: str | Path | None = None) -> dict:
             **out,
             "why": f"the crew's main repo names the circle: {answer.path.parent.parent}",
         }
-    if service_status() is None:
+    status = service_status()
+    if status is None:
         return {**out, "why": f"no {CLI} CLI that can run the crew's service on this machine"}
-    address = _host(_object(_cli("config", "show", "--json")).get("api_url"))
+    address = _host(_api_url())
     if address is None:
         return {**out, "why": f"the {CLI} CLI does not tell which address it sends to"}
     circles = _circles()
     if circles is None:
         return {**out, "why": f"the {CLI} CLI is not logged in, or weside does not answer"}
+    out["registered"] = _registered(status, crew_lookup.checkout_of(here)) is not None
     with contextlib.suppress(CircleUnreadableError):
         out["current"] = named_in(here)
     return {**out, "ask": True, "address": address, "circles": circles}
@@ -325,6 +338,22 @@ def _registered(status: dict | None, folder: Path) -> dict | None:
     crews = (status or {}).get("crews")
     rows = [c for c in crews if isinstance(c, dict)] if isinstance(crews, list) else []
     return next((c for c in rows if c.get("folder") == str(folder)), None)
+
+
+STOPPED = f"The service is stopped, so nothing is sent. Start it with: {CLI} crew service start"
+# faults of `status` with which the registered account is not, or not surely, the one signed in here
+OTHER_SENDER = {"other_account", "signed_out", "other_machine_home"}
+
+
+def _same_sender(status: dict, crew: dict) -> bool:
+    """Whether registering again keeps account and address. Only of a running service does the CLI
+    compare the account for certain (a stopped one it does not ask); not told counts as no."""
+    faults = status.get("faults")
+    if status.get("service") != "running" or not isinstance(faults, list):
+        return False
+    codes = {f.get("code") if isinstance(f, dict) else None for f in faults}
+    registered = str(crew.get("api_url") or "").rstrip("/")
+    return not codes & {None, *OTHER_SENDER} and bool(registered) and registered == _api_url()
 
 
 class NotInstalled(Exception):  # noqa: N818 (an outcome of `install`, most often no error)
@@ -387,16 +416,24 @@ def install(cwd: str | Path | None = None, picked: bool = False) -> dict:
 
     - `none`: nothing to do · `no_crew`: a circle and no crew · `main_checkout`: the crew or the
       chosen circle stand in this worktree only, and the collector reads the main checkout.
+    - `pick_again`: registered, but account or address may be others now; nothing was changed.
     - `on`: it runs; `start` is when it begins by itself (`machine`, `login`, `signed_in`,
       `manual`), `step` the command that is missing for more.
-    - `stopped`: the new values are stored, the person's earlier stop holds · `failed`.
+    - `stopped`: the person's earlier stop holds; with `picked` the new values are stored · `failed`.
     """
     out: dict = {"state": "", "circle": None, "address": None, "start": None, "step": None}
     out["say"] = ""
     try:
         main, state_dir, circle = _to_register(Path(cwd or Path.cwd()).resolve(), picked)
-        if not picked and not _registered(service_status(), main):
-            raise NotInstalled("none", circle=circle)
+        if not picked:
+            now = service_status()
+            before = _registered(now, main)
+            if before is None:
+                raise NotInstalled("none", circle=circle)
+            if now.get("service") == "stopped":
+                raise NotInstalled("stopped", STOPPED, circle)
+            if not _same_sender(now, before):
+                raise NotInstalled("pick_again", circle=circle)
         status, say = _register(main, state_dir)
     except NotInstalled as exc:
         return {**out, **exc.fields}
