@@ -5,7 +5,7 @@ Usage: council_lens.py <repo dir | crew file> [<role> ...]   (no roles: read std
 
 Roles come as arguments or, so that a caller never interpolates them into a shell command, one
 per line on stdin; either may also be a comma list (``architect,legal``). A directory resolves to
-the crew in force there (``crew.py``: ``.weside/crew.json`` or the config pointer); the crew may be
+the crew in force there (``crew.py``: ``find``); the crew may be
 absent. Prints one JSON object: ``{"members": [...], "warnings": [...]}``, one member per role in
 the given order, each with:
 

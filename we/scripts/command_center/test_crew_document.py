@@ -1,7 +1,8 @@
 """crew_document.py: what leaves the machine, for which circle, and how honest it is about time.
 
-A crew of two repos (circle 5 with the crew file, circle 6), a repo of another crew that names
-circle 5 too, and a folder without a circle, on a machine of its own (`HOME`, state directory, cache)."""
+A crew of two repos (the main one with the crew file and circle 5, a listed one), a repo of another
+crew that names circle 5 too, and a folder that is no repo, on a machine of its own (`HOME`, state
+directory, cache)."""
 
 from __future__ import annotations
 
@@ -31,7 +32,8 @@ CREW = {
     "version": 2,
     "roles": {"coordinator": "ada", "architecture": "bo"},
     "members": {"ada": {"name": "Ada"}, "bo": {"name": "Bo", "workplace": "../site"}},
-    "flow": {"repos": ["acme/app", "acme/site"], "board_jql": "parked"},
+    "repos": ["acme/site"],
+    "flow": {"board_jql": "parked"},
     "board": {
         "work_item_url": "https://tickets.example.org/browse/{key}",
         "change_word": "PR",
@@ -66,10 +68,7 @@ class World:
     def __init__(self, tmp: Path):
         self.home, self.state, self.cache = tmp / "home", tmp / "state", tmp / "cache"
         self.app = repo(tmp / "app", 5, "acme/app", CREW)
-        self.site = repo(tmp / "site", 6, "acme/site")
-        (self.site / ".weside" / "config.json").write_text(
-            json.dumps({"crew": "../app/.weside/crew.json", "weside": {"circle_id": 6}})
-        )
+        self.site = repo(tmp / "site", None, "acme/site")
         other = {
             "version": 2,
             "roles": {"coordinator": "zed"},
@@ -79,6 +78,7 @@ class World:
         self.plain = tmp / "plain"
         for folder in (self.home, self.state, self.cache, self.plain):
             folder.mkdir()
+        self.crews(self.app)
         self.agents: list = []
         self.lines: list = []
         self.queue: list = []
@@ -87,6 +87,15 @@ class World:
         self.taken = 5
         self.github: list = [self.repo_doc("acme/app"), self.repo_doc("acme/site")]
         self.main = None
+
+    def crews(self, *mains) -> None:
+        """The directory of main repos as their session starts leave it."""
+        doc = {"crews": [str(m) for m in mains]}
+        (self.state / "crews.json").write_text(json.dumps(doc))
+
+    def list_repos(self, main, *repos) -> None:
+        file = main / ".weside" / "crew.json"
+        file.write_text(json.dumps({**json.loads(file.read_text()), "repos": list(repos)}))
 
     def session(self, who, cwd, line=None, **row):
         sid = f"sid-{who}"
@@ -196,19 +205,17 @@ def test_a_session_is_in_the_document_of_its_circle_and_in_no_other(world):
     world.session("wanderer", world.plain, {"now": "looks around", "waiting_on": "coordinator"})
     world.ask("Q1", session="lab-master", asker_id="sid-lab-master")
     docs = world.write()
-    assert set(docs) == {5, 6}
-    assert names(docs[5]) == {"Ada"} and names(docs[6]) == {"site-build"}
-    for doc in docs.values():
-        text = json.dumps(doc)
-        for hidden in ("lab-master", "secret lab", "wanderer", "looks around", "umbrella"):
-            assert hidden not in text, hidden
-        assert doc["without_circle"] == 1  # another crew's session is not one of ours
-    assert "site-build" not in json.dumps(docs[5]) and "Ada" not in names(docs[6])
+    assert set(docs) == {5} and names(docs[5]) == {"Ada", "site-build"}
+    text = json.dumps(docs)
+    for hidden in ("lab-master", "secret lab", "wanderer", "looks around", "umbrella"):
+        assert hidden not in text, hidden
+    assert docs[5]["without_circle"] == 1  # another crew's session is not one of ours
 
 
-def test_repos_that_name_one_circle_share_a_document(world):
-    """AC 2: a worktree whose branch has no key yet, a repo without a crew file."""
-    name(world.site, 5)
+def test_only_the_main_repo_names_the_circle(world):
+    """A worktree whose branch has no key yet, a listed repo that names another circle, a repo in no
+    list that names this one."""
+    name(world.site, 6)
     git(
         world.app,
         "-c",
@@ -225,7 +232,7 @@ def test_repos_that_name_one_circle_share_a_document(world):
     for who, cwd in (("a", world.app.parent / "app-branch"), ("b", world.site), ("c", lone)):
         world.session(who, cwd)
     docs = world.write()
-    assert list(docs) == [5] and names(docs[5]) == {"a", "b", "c"}
+    assert list(docs) == [5] and names(docs[5]) == {"a", "b"}
 
 
 def test_questions_and_state_texts_stay_in_the_circle_they_were_written_in(world):
@@ -245,36 +252,188 @@ def test_questions_and_state_texts_stay_in_the_circle_they_were_written_in(world
     write_text("ada", checkout=str(world.site))
     write_text("bo")
     docs = world.write()
-
-    def asked(doc):
-        return {q["facts"]["question_id"] for q in items(doc, "question").values()}
-
-    assert asked(docs[5]) == {"Q1", "Q5"} and asked(docs[6]) == {"Q2"}
-    ends = {i["facts"]["item"] for d in docs.values() for i in items(d, "open_end").values()}
-    assert ends == {"Q1", "Q2", "Q5"}
-    assert not items(docs[5], "member_state")
-    [text] = items(docs[6], "member_state").values()
+    asked = {q["facts"]["question_id"] for q in items(docs[5], "question").values()}
+    ends = {i["facts"]["item"] for i in items(docs[5], "open_end").values()}
+    assert list(docs) == [5] and asked == ends == {"Q1", "Q2", "Q5"}
+    [text] = items(docs[5], "member_state").values()
     assert text["key"] == "ada" and text["written_at"] == at(9)
     assert text["facts"] == {"name": "Ada", "written_by": "gone"}
-    # AC 25: written for the other circle since, the first keeps its text with its time
-    write_text("ada", checkout=str(world.app))
-    docs = world.write(1)
-    assert set(items(docs[5], "member_state")) == set(items(docs[6], "member_state")) == {"ada"}
+    write_text("ada", checkout=str(world.other))  # another crew's member of the same key
+    assert not items(world.write(1)[5], "member_state")
 
 
-def test_a_place_nobody_can_tell_keeps_the_circle_it_had(world):
-    """A half-written config moves nothing and a new session waits outside."""
+def test_a_main_repo_nobody_can_read_leaves_the_documents_as_they_are(world):
     world.session("site-build", world.site)
     world.write()
-    (world.site / ".weside" / "config.json").write_text('{"weside": ')
-    world.session("newcomer", world.site)
-    docs = world.write(1)
-    assert names(docs[6]) == {"site-build"} and names(docs[5]) == set()
     before = (world.folder / "5.json").read_bytes()
-    (world.app / ".weside" / "config.json").write_text("{")  # the crew's own: nothing is written
+    (world.app / ".weside" / "config.json").write_text("{")
     with pytest.raises(cd.DocumentError):
         world.write(2)
     assert (world.folder / "5.json").read_bytes() == before
+
+
+# --- one rule for every repo: whose work leaves, and for which circle ------------------------------
+
+
+def work_in(world, place, slug=None, who="visitor") -> None:
+    """A session, a question, a state text and a pull request of the repo at `place`."""
+    world.session(who, place, {"now": f"works as {who}", "waiting_on": "human"})
+    world.ask(f"Q{len(world.agents)}", uid=f"uid-{who}", session=who, checkout=str(place))
+    if slug:
+        world.github.append(world.repo_doc(slug, pr(7, [ctx("test")], title=f"change of {who}")))
+
+
+def left(docs, who="visitor") -> bool:
+    """Whether anything of `who`'s work is in any document."""
+    text = json.dumps(docs)
+    return any(x in text for x in (who, f"uid-{who}"))
+
+
+def test_the_work_of_a_listed_repo_is_in_the_crews_document(world):
+    """A session, a helper session, a question with its text, a pull request, an open end; from a
+    checkout, a worktree of it, and a listed repo that is a submodule."""
+    ident = ("-c", "user.name=t", "-c", "user.email=t@t")
+    git(world.site, *ident, "commit", "-qm", "c", "--allow-empty")
+    git(world.site, "worktree", "add", "-q", str(world.app.parent / "site-branch"), "-b", "b")
+    source = repo(world.app.parent / "source")
+    git(source, *ident, "commit", "-qm", "c", "--allow-empty")
+    allow = ("-c", "protocol.file.allow=always")
+    git(world.app, *allow, "submodule", "add", "-q", str(source), "part")
+    git(world.app / "part", "remote", "set-url", "origin", "git@github.com:Acme/Part.git")
+    git(world.app / "part", "worktree", "add", "-q", str(world.app.parent / "part-b"), "-b", "b")
+    world.list_repos(world.app, "acme/site", "acme/part")
+    world.github = []
+    places = {
+        "site-master": world.site,
+        "ABC-1-build": world.app.parent / "site-branch",
+        "part-master": world.app / "part",
+        "ABC-2-build": world.app.parent / "part-b",
+    }
+    for who, place in places.items():
+        work_in(world, place, who=who)
+    world.github = [
+        world.repo_doc("acme/site", pr(7, [ctx("test")])),
+        world.repo_doc("acme/part", pr(8, [ctx("test")])),
+    ]
+    docs = world.write()
+    assert list(docs) == [5] and names(docs[5]) == set(places)
+    asked = items(docs[5], "question")
+    assert set(asked) == {f"uid-{who}" for who in places}
+    assert asked["uid-site-master"]["text"]["ask"] == "ask Q1"
+    assert set(items(docs[5], "change_request")) == {"acme/site#7", "acme/part#8"}
+    ends = {i["facts"]["item"] for i in items(docs[5], "open_end").values()}
+    assert {"Q1", "Q2", "Q3", "Q4", "acme/site#7"} <= ends
+    assert docs[5]["without_circle"] == 0
+
+
+@pytest.mark.parametrize(
+    "case", ["another crew", "another crew's", "no crew", "no repo", "no origin", "two crews"]
+)
+def test_a_repo_that_is_not_the_crews_alone_sends_nothing(world, capsys, case):
+    """Whatever circle or crew file a repo names for itself: only the main repo's list counts."""
+    place, slug = world.app.parent / "guest-repo", "acme/guest"
+    if case == "another crew":
+        place, slug = world.other, "umbrella/lab"
+    elif case == "no repo":
+        place, slug = world.plain, None
+    else:
+        repo(place, 5, None if case == "no origin" else slug)
+        doc = {"crew": "../app/.weside/crew.json", "weside": {"circle_id": 5}}
+        (place / ".weside" / "config.json").write_text(json.dumps(doc))
+    if case in ("another crew's", "two crews"):
+        world.list_repos(world.other, slug)
+    if case in ("no origin", "two crews"):
+        world.list_repos(world.app, "acme/site", slug)
+    if case == "no origin":
+        slug = None
+    world.crews(world.app, world.other)
+    work_in(world, place, slug)
+    docs = world.write()
+    assert not left(docs) and set(docs) == {5}
+    said = [x for x in capsys.readouterr().err.splitlines() if "two crews" in x]
+    assert len(said) == (case == "two crews"), said
+
+
+DOUBTS = [
+    "half a directory",
+    "no list",
+    "moved",
+    "half a crew file",
+    "gone crew file",
+    "two crews",
+]
+
+
+@pytest.mark.parametrize("doubt", DOUBTS)
+def test_what_cannot_be_told_keeps_what_was_sent_and_sends_nothing_new(world, doubt):
+    """While one entry of the directory cannot be read, another crew may name the repo too: its
+    main repo still tells the role, nobody tells the circle. The main repo itself is not in doubt."""
+    world.crews(world.app, world.other)
+    work_in(world, world.site, who="before")
+    world.github = [world.repo_doc("acme/app"), world.repo_doc("acme/site", pr(6, [ctx("test")]))]
+    before = world.write()
+    assert left(before, "before") and "acme/site#6" in items(before[5], "change_request")
+    if doubt == "half a directory":
+        (world.state / "crews.json").write_text('{"crews": ["/')
+    elif doubt == "no list":
+        (world.state / "crews.json").write_text('{"crews": 3}')
+    elif doubt == "moved":
+        world.other.rename(world.other.with_name("moved"))
+    elif doubt == "half a crew file":
+        (world.other / ".weside" / "crew.json").write_text('{"version": 2, "rep')
+    elif doubt == "gone crew file":
+        (world.other / ".weside" / "crew.json").unlink()
+    else:
+        world.list_repos(world.other, "Acme/Site")
+    work_in(world, world.site)
+    world.github[1] = world.repo_doc(
+        "acme/site", pr(6, [ctx("test")]), pr(7, [ctx("test")], title="change of visitor")
+    )
+    work_in(world, world.app, who="at-home")
+    docs = world.write(1)
+    assert list(docs) == [5] and left(docs, "at-home") and not left(docs)
+    for kind in ("session", "question", "change_request"):
+        kept = items(before[5], kind)
+        assert kept and {k: items(docs[5], kind)[k]["text"] for k in kept} == {
+            k: i["text"] for k, i in kept.items()
+        }, kind
+    assert docs[5]["sources"]["github acme/site"]["read"] is False
+
+
+def test_a_directory_that_is_missing_means_no_crew_for_a_listed_repo(world):
+    (world.state / "crews.json").unlink()
+    work_in(world, world.site)
+    work_in(world, world.app, who="at-home")
+    docs = world.write()
+    assert left(docs, "at-home") and not left(docs)
+
+
+def test_a_clone_in_another_folder_does_not_take_the_crew_over(world):
+    """Of two checkouts of one main repo the first counts; a session in the clone is the crew's."""
+    clone = repo(world.app.parent / "clone", 9, "acme/app", {**CREW, "repos": ["acme/guest"]})
+    guest = repo(world.app.parent / "guest-repo", None, "acme/guest")
+    world.crews(world.app, clone)
+    work_in(world, guest)
+    work_in(world, world.site, who="site-master")
+    world.session("in-the-clone", clone)
+    docs = world.write()
+    assert list(docs) == [5] and not left(docs)
+    assert names(docs[5]) == {"site-master", "in-the-clone"}
+
+
+def test_a_listed_repo_keeps_a_security_title_and_a_secret_here(world):
+    labelled = pr(7, [ctx("test")], title=SECRET_TITLE)
+    labelled["labels"] = {"nodes": [{"name": "security"}]}
+    world.stories = {"ABC-1": story(SECRET_TITLE, security=True)}
+    world.github[1] = world.repo_doc("acme/site", labelled)
+    place = {"checkout": str(world.site), "uid": "u1"}
+    world.ask("Q1", ask=f"use {TOKEN}?", key_title=SECRET_TITLE, **place)
+    world.session("site-master", world.site, {"now": f"tries {TOKEN}"})
+    docs = world.write()
+    raw = json.dumps(docs)
+    assert SECRET_TITLE not in raw and TOKEN not in raw
+    assert items(docs[5], "question")["u1"]["text"]["ask"] == "use [REDACTED]?"
+    assert items(docs[5], "change_request")["acme/site#7"]["facts"]["title_withheld"] is True
 
 
 # --- by field: AC 4, 5, 28 -----------------------------------------------------------------------
@@ -409,7 +568,10 @@ def test_only_the_contracts_fields_leave(world):
         "commands",
         "command_reach",
     ]
-    assert docs[5]["members"] == [{"key": "ada", "name": "Ada"}, {"key": "bo", "name": "Bo"}]
+    assert docs[5]["members"] == [
+        {"key": "ada", "name": "Ada", "running": True},
+        {"key": "bo", "name": "Bo", "running": False},
+    ]
     assert docs[5]["settings"] == {
         "work_item_url": "https://tickets.example.org/browse/{key}",
         "change_word": "PR",
@@ -440,7 +602,7 @@ def test_the_file_is_private_from_its_first_byte(world, monkeypatch):
     lay()
     modes.clear()
     world.write(lay=False)
-    assert modes == [0o600, 0o600]
+    assert modes == [0o600]
     assert (world.folder / "5.json").stat().st_mode & 0o777 == 0o600
     before = (world.folder / "5.json").read_bytes()
     monkeypatch.setattr(cd.os, "replace", lambda *_a: (_ for _ in ()).throw(OSError("disk")))
@@ -612,24 +774,28 @@ def test_no_call_to_github(world, monkeypatch):
 def test_a_repo_that_goes_takes_its_items_with_it(world):
     """Named as read and empty for a day: a carrier that was down for the one run still hears it."""
     world.github[1] = world.repo_doc("acme/site", pr(1, [ctx("test")]))
-    assert items(world.write()[6], "change_request")
-    crew = {**CREW, "flow": {"repos": ["acme/app"]}}
-    (world.app / ".weside" / "crew.json").write_text(json.dumps(crew))
+    assert items(world.write()[5], "change_request")
+    world.list_repos(world.app)
     for minutes, there in ((1, True), (60, True), (24 * 60 + 2, False)):
-        doc = world.write(minutes)[6]
+        doc = world.write(minutes)[5]
         source = doc["sources"].get("github acme/site")
         assert not items(doc, "change_request") and (source is not None) is there, minutes
         if source:
             assert (source["read"], source["collected_at"]) == (True, at(-1))
 
 
-def test_a_repo_without_a_checkout_here_is_named_nowhere(world, capsys):
-    """Its circle is not known: neither its changes nor its name, only a line on the terminal."""
-    crew = {**CREW, "flow": {"repos": ["acme/app", "acme/vault"]}}
+def test_a_listed_repo_needs_no_checkout_here(world):
+    """A member's extra repo that no list names is read by the command centre and named nowhere."""
+    world.list_repos(world.app, "Acme/Vault")
+    crew = json.loads((world.app / ".weside" / "crew.json").read_text())
+    crew["members"]["bo"]["extra_repos"] = ["../more"]
     (world.app / ".weside" / "crew.json").write_text(json.dumps(crew))
-    world.github.append(world.repo_doc("acme/vault", pr(8, [ctx("test", conclusion="FAILURE")])))
-    assert "vault" not in json.dumps(world.write())
-    assert "github acme/vault" in capsys.readouterr().err
+    repo(world.app.parent / "more", None, "acme/more")
+    red = [ctx("test", conclusion="FAILURE")]
+    world.github = [world.repo_doc(f"acme/{r}", pr(8, red)) for r in ("vault", "more")]
+    docs = world.write()
+    assert set(items(docs[5], "change_request")) == {"acme/vault#8"}
+    assert "acme/more" not in json.dumps(docs)
 
 
 def test_a_broken_crew_file_keeps_everything_and_names_nobody(world):
@@ -784,10 +950,11 @@ def test_a_session_of_an_extra_profile_is_there_once(world, profiles):
     assert [i["facts"]["name"] for i in docs[5]["items"] if i["kind"] == "session"] == [
         "ABC-7-build",
         "Ada",
+        "site-chat",
     ]
     assert items(docs[5], "session")["sid-ABC-7-build"]["facts"]["started_by"] == "sid-Ada"
-    assert items(docs[6], "session")["sid-site-chat"]["facts"]["state"] == "blocked"
-    assert names(docs[6]) == {"site-chat"} and docs[5]["without_circle"] == 1
+    assert items(docs[5], "session")["sid-site-chat"]["facts"]["state"] == "blocked"
+    assert docs[5]["without_circle"] == 1
     assert not items(docs[5], "open_end")  # the ended row is no died worker while it runs
     for hidden in ("wanderer", "lab-master", "twice", "sid-old"):
         assert hidden not in json.dumps(docs)
@@ -806,7 +973,7 @@ def test_an_unread_profile_hides_no_session(world, profiles, monkeypatch, capsys
     worker, ada, gone, newcomer, moved = world.agents
     lay([worker], a=[ada, gone, moved], b=[])
     first = run()
-    assert names(first[5]) == {"ABC-7-build", "Ada", "gone"} and names(first[6]) == {"moved"}
+    assert names(first[5]) == {"ABC-7-build", "Ada", "gone", "moved"}
     lay([worker, newcomer], b=[])
     if breaks == "broken":
         (root / "a" / "agents.json").write_text("{")
@@ -816,9 +983,9 @@ def test_an_unread_profile_hides_no_session(world, profiles, monkeypatch, capsys
     dead = gone["pid"]
     monkeypatch.setattr(cd.worker_supervisor.wl, "_pid_lives", lambda p: int(p) not in (0, dead))
     world.lines[0]["now"] = "says more"
-    name(world.site, None)  # its place counts for a kept session too
+    world.list_repos(world.app)  # its place counts for a kept session too
     second = run(1)
-    assert names(second[5]) == {"ABC-7-build", "Ada", "newcomer"} and not names(second[6])
+    assert names(second[5]) == {"ABC-7-build", "Ada", "newcomer"}
     kept = items(second[5], "session")
     assert kept["sid-Ada"] == items(first[5], "session")["sid-Ada"]
     assert kept["sid-ABC-7-build"]["facts"]["started_by"] == "sid-Ada"
@@ -830,6 +997,80 @@ def test_an_unread_profile_hides_no_session(world, profiles, monkeypatch, capsys
     assert items(run(2)[5], "session")["sid-Ada"]["text"]["doing"] == "says more"
     shutil.rmtree(root / "a")
     assert names(run(3)[5]) == {"ABC-7-build"}
+
+
+def running(doc) -> dict:
+    return {m["key"]: m["running"] for m in doc["members"]}
+
+
+@pytest.mark.parametrize(
+    ("case", "said"),
+    [
+        ("nobody", False),
+        ("in the document", True),
+        ("bound to another name", True),
+        ("a free window", False),
+        ("a listing unread", None),
+        ("a listing with a row nobody can use", None),
+        ("the profiles' folder unread", None),
+        ("the default listing unread", None),
+        ("in a repo of no crew", None),
+        ("in another crew's repo", None),
+        ("in a repo two crews list", None),
+        ("in a folder that is gone", None),
+    ],
+)
+def test_a_member_is_not_running_only_where_every_session_is_known(
+    world, profiles, monkeypatch, case, said
+):
+    lay, run, root = profiles
+    world.crews(world.app, world.other)
+    place = {
+        "in the document": world.site,
+        "in a repo of no crew": world.plain,
+        "in another crew's repo": world.other,
+        "in a repo two crews list": world.site,
+        "in a folder that is gone": world.app.parent / "removed",
+    }.get(case)
+    if case == "in a repo two crews list":
+        world.list_repos(world.other, "acme/site")
+    if case == "bound to another name":
+        world.session("a-window", world.app)
+        binding = lambda sid: "Bo" if sid == "sid-a-window" else None  # noqa: E731
+        monkeypatch.setattr(cd.identity_cache, "read_binding", binding)
+    if case == "a free window":
+        world.session("window", world.plain)
+    if place:
+        world.session("Bo", place)
+    rows = world.agents
+    if case == "a listing with a row nobody can use":
+        world.session("Bo", world.app)
+        rows = [{k: v for k, v in world.agents.pop().items() if k != "sessionId"}]
+    lay([], a=rows)
+    if case == "a listing unread":
+        (root / "a" / "agents.json").write_text("{")
+    if case == "the default listing unread":
+        (world.home / "agents.json").write_text("{")
+    if case == "the profiles' folder unread":
+        monkeypatch.setattr(cd.session_listing, "profiles_told", lambda: False)
+    doc = run()[5]
+    assert running(doc) == {
+        "ada": None if "unread" in case or "row" in case else False,
+        "bo": said,
+    }
+    assert set(doc["members"][0]) == {"key", "name", "running"}
+
+
+def test_a_member_whose_session_was_there_is_unknown_once_no_listing_is_read(world, profiles):
+    """Its row stays as last read; the source says that it was not read."""
+    lay, run, _root = profiles
+    world.session("Bo", world.site)
+    lay(world.agents)
+    assert running(run()[5]) == {"ada": False, "bo": True}
+    (world.home / "agents.json").write_text("{")
+    doc = run(1)[5]
+    assert running(doc) == {"ada": None, "bo": True}
+    assert doc["sources"]["sessions"]["read"] is False
 
 
 @pytest.mark.parametrize("held", ["[1]", '{"TAG": 3}', '{"TAG": [3, null]}', '{"TAG": {"x": 1}}'])
@@ -988,7 +1229,7 @@ def test_the_answer_that_closed_it_stands_not_the_last_line(world):
 def test_a_question_says_which_session_has_the_answer(world, rows, want):
     world.session("Ada", world.app)
     world.session("Bo", world.app)
-    world.session("Cy", world.site)
+    world.session("Cy", world.other)
     world.ask("Q1", checkout=str(world.app), uid="u1", asker_id="sid-Ada")
     got = replied(world, "Q1", rows=rows)
     assert (got["delivered_to"], got["delivered_as"]) == want
@@ -1038,15 +1279,12 @@ def test_without_a_circle_nothing_is_written(world, capsys):
 
 
 def test_the_commands_of_a_circle_and_how_far_they_got(world, monkeypatch):
-    """An offer goes to the crew's own circles and is no news; a run that moved is."""
+    """An offer goes to the crew's own circle and is no news; a run that moved is."""
     world.write()
-    (world.plain / ".weside").mkdir()
-    name(world.plain, 9)
-    world.session("guest", world.plain)  # its repo names a circle, but is not the crew's
     events = {"events": {"routes": {}}, "weside": {"circle_id": 5}}
     (world.app / ".weside" / "config.json").write_text(json.dumps(events))
     first = world.write(1)
-    assert first[9]["commands"] == [] and first[6]["commands"][0]["name"] == "state"
+    assert set(first) == {5} and first[5]["commands"][0]["name"] == "state"
     assert first[5]["command_reach"] == {}
     world.session("Ada", world.app)
     second = world.write(2)
@@ -1059,7 +1297,6 @@ def test_the_commands_of_a_circle_and_how_far_they_got(world, monkeypatch):
     assert third[5]["revision"] == second[5]["revision"] + 1
     want = {**session, "arrived_at": None, "missed": None, "reply": None}
     assert third[5]["command_reach"] == {eid: {"sessions": [want], "versions": []}}
-    assert third[6]["command_reach"] == {}
     (world.app / ".weside" / "crew.json").write_text("{half")
     # the crew's own state folder stands in the file nobody can read now
     monkeypatch.delenv("WE_STATE_DIR", raising=False)
@@ -1163,7 +1400,7 @@ def wait_for(true, seconds=20):
 # --- not found, not known: it stays here -----------------------------------------------------------
 
 
-@pytest.mark.parametrize("place", ["plain", "site", "other", "gone"])
+@pytest.mark.parametrize("place", ["plain", "other", "gone"])
 def test_a_name_no_session_of_the_circle_has_is_in_no_open_end(world, place):
     """The board line outlives its session, or its name: only its id or directory places it."""
     cwd = world.app.parent / "removed" if place == "gone" else getattr(world, place)
@@ -1186,7 +1423,7 @@ def test_a_name_no_session_of_the_circle_has_is_in_no_open_end(world, place):
 
 def test_a_failed_listing_names_nobody_new(world, monkeypatch):
     world.session("Ada", world.app, {"keys": ["ABC-1"]})
-    world.session("site-build", world.site, {"keys": ["ABC-2"]})
+    world.session("lab-build", world.other, {"keys": ["ABC-2"]})
     world.session("wanderer", world.plain, {"keys": ["ABC-3"]})
     world.stories = {f"ABC-{n}": story() for n in (1, 2, 3)}
     moves = [{"key": k, "to": "in_progress", "ts": at(99)} for k in world.stories]
@@ -1203,10 +1440,10 @@ def test_a_failed_listing_names_nobody_new(world, monkeypatch):
 @pytest.mark.parametrize(
     "line",
     [
-        {"session_id": "ended", "cwd": "site"},
+        {"session_id": "ended", "cwd": "other"},
         {"session_id": "ended", "cwd": "plain"},
         {"session_id": "ended"},
-        {"cwd": "site"},
+        {"cwd": "other"},
     ],
 )
 def test_a_namesakes_line_from_another_circle_stays_there(world, line):
@@ -1321,13 +1558,11 @@ def test_a_state_text_leaves_with_its_circle_and_through_todays_redaction(world,
 
     write_text(world.app, "word one")
     world.write()
-    write_text(world.site)
+    write_text(world.app.parent / "removed", "from elsewhere")
     monkeypatch.setattr(cd, "redact", lambda s: s.replace("word", "[REDACTED]"))
     [kept] = items(world.write(1)[5], "member_state").values()
     assert kept["text"]["state_text"] == "[REDACTED] one"
-    # a text from a place nobody can tell now changes nothing in the circle that had one
-    write_text(world.app.parent / "removed", "from elsewhere")
-    assert "from elsewhere" not in json.dumps(world.write(2))
+    # a text from a place nobody can tell now changed nothing in the circle that had one
     # the repo takes its circle back: the text goes with the sessions and questions
     write_text(world.app)
     name(world.app, None)
@@ -1357,11 +1592,11 @@ def test_a_question_without_a_place_waits_for_its_session(world, capsys):
     assert where(0) == set()
     assert "Q1: nobody can tell where it was asked" in capsys.readouterr().err
     world.session("late", world.site)
-    assert where(1) == {6}
-    world.agents[0]["cwd"] = str(world.app)
-    assert where(2) == {6}
+    assert where(1) == {5}
+    world.agents[0]["cwd"] = str(world.plain)
+    assert where(2) == {5}
     world.agents.clear()
-    assert where(9) == {6}
+    assert where(9) == {5}
 
 
 # --- one bad source, one bad run --------------------------------------------------------------------
@@ -1433,7 +1668,7 @@ def test_a_look_at_the_lock_does_not_stop_a_collector(world):
 
 
 @pytest.mark.parametrize(
-    "line", [{"cwd": "site"}, {"cwd": "plain"}, {"cwd": "gone"}, {"cwd": None}]
+    "line", [{"cwd": "other"}, {"cwd": "plain"}, {"cwd": "gone"}, {"cwd": None}]
 )
 def test_a_line_that_changed_hands_says_nothing_of_the_old_circle(world, line):
     """The new session's id stands on it already; only the directory tells who wrote it."""
@@ -1461,28 +1696,14 @@ def test_a_late_listing_places_no_question(world):
     world.ask("Q2", minutes=4, uid="u2", checkout=None, asked_in="sid-late")
     world.session("late", world.site)
     docs = world.write()
-    assert set(items(docs[6], "question")) == {"u2"} and not items(docs[5], "question")
+    assert set(items(docs[5], "question")) == {"u2"}
 
 
-def test_a_question_leaves_with_its_repos_circle(world):
-    world.ask("Q1", minutes=4, uid="u1", checkout=None, asked_in="sid-late")
-    world.session("late", world.site)
-    assert items(world.write()[6], "question")
-    name(world.site, None)
+def test_a_question_leaves_with_its_repo(world):
+    world.ask("Q1", uid="u1", checkout=str(world.site))
+    assert items(world.write()[5], "question")
+    world.list_repos(world.app)
     assert not any(items(d, "question") for d in world.write(1).values())
-
-
-def test_a_repo_nobody_can_place_adds_nothing(world):
-    """Its checkout moved, maybe out of the circle: what was read stays, a new PR does not go."""
-    world.github[1] = world.repo_doc("acme/site", pr(1, [ctx("test")], title="old"))
-    first = items(world.write()[6], "change_request")
-    world.site.rename(world.site.parent / "moved")
-    both = [pr(n, [ctx("test")], title=t) for n, t in ((1, "new"), (2, "new"))]
-    world.github[1] = world.repo_doc("acme/site", *both)
-    docs = world.write(1)
-    assert items(docs[6], "change_request") == first and len(first) == 1
-    assert docs[6]["sources"]["github acme/site"]["gap"] == "failed"
-    assert "acme/site#2" not in json.dumps(docs)
 
 
 def test_a_git_hooks_variables_place_nothing(world, monkeypatch):
@@ -1619,11 +1840,8 @@ def test_the_load_leaves_as_numbers_times_and_two_flags(loaded):
 
 def test_the_load_is_in_the_home_circles_document_alone_and_moves_with_it(loaded):
     """AC 5, and the crew that moves: the old document lives on without a load."""
-    loaded.session("site-build", loaded.site)
     loaded.measure()
-    docs = loaded.write()
-    assert docs[5]["load"] and docs[6]["load"] is None
-    assert not LOAD_SOURCES & set(docs[6]["sources"])
+    assert loaded.write()[5]["load"]
     name(loaded.app, 7)
     docs = loaded.write(1)
     assert docs[7]["load"] and set(docs[7]["sources"]) >= LOAD_SOURCES

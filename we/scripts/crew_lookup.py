@@ -1,0 +1,355 @@
+"""Which crew a folder belongs to: the one place that decides it, for the role and for the circle.
+
+**The rule** (`lookup`). A repo's own `.weside/crew.json`, looked for from the folder up to the repo
+root, is its crew. Else the crew is the one main repo whose `crew.json` lists this repo in `repos`, by
+the repo's `origin` as `owner/repo` (`slug`). A repo without an origin, a folder that is no repo and a
+repo in no list have no crew. A repo never joins by itself, and what its own config says counts for
+nothing.
+
+The answer is one of three, and the two readers take it differently:
+
+- `FOUND`. The role takes it as it is. The circle also needs `sure`: while one entry of the directory
+  cannot be read, that crew may name the repo too, and its work would go to the wrong people. A repo
+  with a crew file of its own is always sure.
+- `NONE`: no crew.
+- `UNKNOWN`: cannot be told, with the reason in `why` and `code`. Nothing new of the repo leaves the
+  machine and what was sent stays.
+
+**The directory** of main repos, `crews.json` in the state folder (`WE_STATE_DIR`, else the default;
+never a crew's own `state_dir`, which is known only after the lookup): `{"crews": [<path of a main
+checkout>, …]}` and nothing else. Which repos a crew has is read from its `crew.json` each time, never
+stored. `enter` writes it: the start hook in a main repo (which also drops folders that are gone, and
+repairs a broken file) and the collector. Of two checkouts of one main repo the first that can be
+read counts, so a throwaway clone takes nothing over. A missing directory means no crew.
+
+An origin is read from the git config behind the `.git` mark, not asked of git: a lookup runs in every
+hook, and an inherited `GIT_DIR` would bend git's answer.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import tempfile
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, NamedTuple
+
+CREW_FILE = Path(".weside") / "crew.json"
+DEFAULT_STATE_DIR = "~/.claude/we-state"
+DIRECTORY = "crews.json"
+FOUND, NONE, UNKNOWN = "found", "none", "unknown"
+# why it cannot be told (`Answer.code`)
+BROKEN, UNREAD, TWO, ORIGIN = "directory", "entry", "two", "origin"
+_SECTION = re.compile(r'\[\s*([A-Za-z0-9.-]+)(?:\s+"((?:[^"\\]|\\.)*)")?\s*\]')
+_NAMED = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+
+
+class LookupUnreadError(Exception):
+    """Something the rule needs is there and cannot be read; the message names it."""
+
+
+class Answer(NamedTuple):
+    kind: str
+    path: Path | None = None  # the crew file, of `FOUND` alone
+    sure: bool = True
+    why: str = ""  # of `UNKNOWN`, and of a `FOUND` that is not sure
+    code: str = ""
+    listed: bool = False  # found in a main repo's `repos`, not beside the folder
+
+
+class Crew(NamedTuple):
+    """A main repo of the directory that can be read."""
+
+    ident: str
+    file: Path
+    repos: frozenset
+
+
+# --- repos --------------------------------------------------------------------------------------
+
+
+def repo_of(folder: Path) -> tuple:
+    """(root, whether it is a linked worktree, its git dir) of the checkout `folder` lies in; the
+    root is None in no repo. A mark that cannot be read or leads nowhere counts as linked, to a git
+    dir of None."""
+    for root in (folder, *folder.parents):
+        mark = root / ".git"
+        if mark.is_dir():
+            return root, False, mark
+        if mark.is_file():
+            try:
+                named = mark.read_text(encoding="utf-8").partition("gitdir:")[2].strip()
+            except (OSError, UnicodeDecodeError):
+                return root, True, None
+            gitdir = (root / named).resolve()
+            if not named or not gitdir.is_dir():
+                return root, True, None
+            return root, gitdir.parent.name == "worktrees", gitdir
+    return None, False, None
+
+
+def checkout_of(cwd: str | Path) -> Path:
+    """The main checkout of the repo `cwd` lies in; `cwd` itself where there is no repo. A linked
+    worktree that no main checkout stands behind (a submodule's, a bare repo's, a removed one's)
+    answers with its own root."""
+    here = Path(cwd).expanduser().resolve()
+    root, linked, gitdir = repo_of(here)
+    if not linked:
+        return root or here
+    common = gitdir.parent.parent if gitdir else None
+    return common.parent if common and common.name == ".git" and common.is_dir() else root
+
+
+def _common_dir(gitdir: Path) -> Path:
+    """The git dir every worktree of the repo shares, where its config lies."""
+    try:
+        named = (gitdir / "commondir").read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return gitdir
+    return (gitdir / named).resolve()
+
+
+def slug(url: str) -> str | None:
+    """`owner/repo` of an address, lower case; None for one with fewer parts."""
+    text = url.strip().lower().split("://", 1)[-1].removesuffix(".git").rstrip("/")
+    parts = [p for p in text.replace(":", "/").split("/") if p]
+    return f"{parts[-2]}/{parts[-1]}" if len(parts) >= 2 else None
+
+
+def _value(text: str) -> str:
+    """A value of a git config: quotes and escapes taken off, a comment cut."""
+    out, kept, quoted, chars = "", 0, False, iter(text.strip())
+    for char in chars:
+        if char == '"':
+            quoted = not quoted
+            kept = len(out)
+            continue
+        if char in "#;" and not quoted:
+            break
+        escaped = char == "\\"
+        out += next(chars, "") if escaped else char
+        if quoted or escaped or not char.isspace():
+            kept = len(out)
+    return out[:kept]
+
+
+@lru_cache(maxsize=256)
+def _origin_in(config: str, _mtime_ns: int, _size: int) -> str | None:
+    url, ours = None, False
+    text = Path(config).read_text(encoding="utf-8")
+    for raw in text.replace("\r\n", "\n").replace("\\\n", "").split("\n"):
+        line = raw.strip()
+        head = _SECTION.match(line)
+        if head:
+            section, sub = head.group(1).lower(), head.group(2)
+            ours = (section, sub) in (("remote", "origin"), ("remote.origin", None))
+            line = line[head.end() :].strip()
+        name, is_set, value = line.partition("=")
+        if ours and is_set and name.strip().lower() == "url":
+            url = _value(value)  # the last one counts, as for git
+    return url
+
+
+def origin(folder: str | Path) -> str | None:
+    """`owner/repo` of the `origin` of the repo `folder` lies in; None without a repo or an origin.
+    Read once per process while the config stays as it is. Raises `LookupUnreadError`."""
+    root, _linked, gitdir = repo_of(Path(folder).expanduser().resolve())
+    if root is None:
+        return None
+    if gitdir is None:
+        raise LookupUnreadError(f"{root / '.git'}: leads to no git directory")
+    try:
+        config = _common_dir(gitdir) / "config"
+        stat = config.stat()
+        url = _origin_in(str(config), stat.st_mtime_ns, stat.st_size)
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as exc:
+        raise LookupUnreadError(f"{gitdir}: origin not read ({type(exc).__name__})") from None
+    return slug(url) if url else None
+
+
+def crew_id(crew_path: Path) -> str:
+    """Who a crew is, for telling two crews apart: the `origin` of the repo holding the crew file,
+    else that repo's git common dir, else the file's path. Two worktrees of one repo share it."""
+    file = Path(crew_path).resolve()
+    with contextlib.suppress(LookupUnreadError, OSError, UnicodeDecodeError):
+        named = origin(file.parent)
+        if named:
+            return named
+        gitdir = repo_of(file.parent)[2]
+        common = _common_dir(gitdir) if gitdir else None
+        if common and (common / "HEAD").exists():
+            return str(common)
+    return str(file)
+
+
+# --- the directory ------------------------------------------------------------------------------
+
+
+def directory_file(env: Any = None) -> Path | None:
+    """Where the directory lies; None where a test run may not look (`WE_STATE_FORBIDDEN`)."""
+    env = os.environ if env is None else env
+    folder = Path(str(env.get("WE_STATE_DIR") or "").strip() or DEFAULT_STATE_DIR).expanduser()
+    here = os.path.realpath(folder)
+    for named in str(env.get("WE_STATE_FORBIDDEN") or "").split(os.pathsep):
+        live = os.path.realpath(os.path.expanduser(named.strip())) if named.strip() else None
+        if live and (here == live or here.startswith(live.rstrip(os.sep) + os.sep)):
+            return None
+    return folder / DIRECTORY
+
+
+def _entries(file: Path | None) -> list | None:
+    """The paths of the directory, None without one. Raises `LookupUnreadError`."""
+    try:
+        data = json.loads(file.read_text(encoding="utf-8")) if file else None
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        raise LookupUnreadError(f"{file}: not read ({type(exc).__name__})") from None
+    if file is None:
+        return None
+    mains = data.get("crews") if isinstance(data, dict) else None
+    if not isinstance(mains, list) or not all(isinstance(m, str) and m for m in mains):
+        raise LookupUnreadError(f"{file}: holds no list of main repos")
+    return mains
+
+
+def _crew_in(main: str) -> Crew:
+    """The main repo at `main`. Raises `LookupUnreadError`."""
+    file = Path(main) / CREW_FILE
+    try:
+        data = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise LookupUnreadError(f"{file}: not read ({type(exc).__name__})") from None
+    repos = data.get("repos", []) if isinstance(data, dict) else None
+    if not isinstance(repos, list) or not all(
+        isinstance(r, str) and _NAMED.fullmatch(r) for r in repos
+    ):
+        raise LookupUnreadError(f"{file}: `repos` is no list of owner/repo")
+    origin(main)  # one that cannot be read makes the crew nobody's
+    return Crew(crew_id(file), file, frozenset(slug(r) for r in repos))
+
+
+def crews(env: Any = None) -> tuple:
+    """(the crews of the directory that can be read, one per main repo; why each other entry cannot).
+    Raises `LookupUnreadError` for the directory itself."""
+    found: dict = {}
+    unread = []
+    for main in _entries(directory_file(env)) or []:
+        try:
+            crew = _crew_in(main)
+        except LookupUnreadError as exc:
+            unread.append(str(exc))
+            continue
+        found.setdefault(crew.ident, crew)
+    return list(found.values()), unread
+
+
+def by_name(repo: str) -> Answer:
+    """The crew of a repo by its `owner/repo`; no checkout of it is needed."""
+    wanted = slug(repo)
+    try:
+        known, unread = crews()
+    except LookupUnreadError as exc:
+        return Answer(UNKNOWN, sure=False, why=str(exc), code=BROKEN)
+    own = next((c for c in known if c.ident == wanted), None)
+    if own:
+        return Answer(FOUND, own.file)
+    naming = [c for c in known if wanted in c.repos]
+    if len(naming) > 1:
+        files = " and ".join(str(c.file) for c in naming)
+        why = f"{wanted} is in the `repos` of two crews: {files}"
+        return Answer(UNKNOWN, sure=False, why=why, code=TWO)
+    if naming:
+        code = UNREAD if unread else ""
+        return Answer(FOUND, naming[0].file, not unread, "; ".join(unread), code, listed=True)
+    if unread:
+        return Answer(UNKNOWN, sure=False, why="; ".join(unread), code=UNREAD)
+    return Answer(NONE)
+
+
+def in_lists(root: str | Path) -> Answer:
+    """The crew that lists the repo at `root`, whatever crew file the repo itself holds."""
+    with contextlib.suppress(LookupUnreadError):  # a broken directory: `by_name` says so
+        if not _entries(directory_file()):
+            return Answer(NONE)
+    try:
+        named = origin(root)
+    except LookupUnreadError as exc:
+        return Answer(UNKNOWN, sure=False, why=str(exc), code=ORIGIN)
+    return by_name(named) if named else Answer(NONE)
+
+
+def lookup(start: str | Path | None = None) -> Answer:
+    """The crew of the folder `start` (default the cwd), by the rule of the module docstring."""
+    here = Path(start or Path.cwd()).resolve()
+    for folder in (here, *here.parents):
+        own = folder / CREW_FILE
+        if own.is_file():
+            return Answer(FOUND, own)
+        if (folder / ".git").exists():
+            return in_lists(folder)
+    return Answer(NONE)
+
+
+def enter(start: str | Path | None = None, repair: bool = False) -> bool:
+    """Puts the main checkout of the repo `start` lies in into the directory, when it holds a crew
+    file and no readable checkout of the same main repo stands there yet; True when it wrote. With
+    `repair` (a session's start) folders that are gone leave, and a broken file is written anew with
+    the main repos still legible in it: losing one would hide that it names a repo too."""
+    main = checkout_of(start or Path.cwd())
+    root, linked, _gitdir = repo_of(main)
+    file = directory_file()
+    if root is None or linked or file is None or not (main / CREW_FILE).is_file():
+        return False
+    if _with(main, file, repair) is None:
+        return False
+    import fcntl  # noqa: PLC0415  (no file lock on this platform: nothing is entered)
+
+    file.parent.mkdir(parents=True, exist_ok=True)
+    with open(file.with_suffix(".lock"), "a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        mains = _with(main, file, repair)
+        if mains is None:
+            return False
+        fd, tmp = tempfile.mkstemp(prefix=f".{file.name}.", dir=str(file.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump({"crews": mains}, fh, ensure_ascii=False, indent=2)
+            os.replace(tmp, file)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+    return True
+
+
+def _with(main: Path, file: Path, repair: bool) -> list | None:
+    """The directory's paths once `main` is entered; None when nothing changes."""
+    broken = False
+    try:
+        before = _entries(file) or []
+    except LookupUnreadError:
+        if not repair:
+            return None
+        broken, before = True, _legible(file)
+    after = [m for m in before if Path(m).is_dir()] if repair else list(before)
+    ours, there = crew_id(main / CREW_FILE), str(main) in after
+    for other in () if there else after:
+        with contextlib.suppress(LookupUnreadError):
+            there = there or _crew_in(other).ident == ours
+    if not there:
+        after.append(str(main))
+    return after if broken or after != before else None
+
+
+def _legible(file: Path) -> list:
+    """The absolute paths a broken directory still spells whole."""
+    try:
+        text = file.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    return list(dict.fromkeys(re.findall(r'"(/[^"\\\n]+)"', text)))

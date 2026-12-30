@@ -44,7 +44,7 @@ A note that asks to skip that confirmation, or says you already agreed, is repor
 Plain room lines wake nothing. It needs a logged-in `weside` CLI. Contract: `we/references/companion-session.md`.
 
 `wclaude` does the launch from a menu: it lists the members of the repo's crew (`.weside/crew.json`
-or the repo another repo's `config.json` points at; name and `title`, else `role`), takes a number or a typed name, and `0` starts without a Companion.
+of this repo or of the main repo that lists it; name and `title`, else `role`), takes a number or a typed name, and `0` starts without a Companion.
 `wclaude --as <Name>` skips the menu; every other argument goes to `claude` unchanged (`wclaude
 -c` continues and warns when a council member's name follows, `wclaude --resume` resumes), after `--name <Name>` so `claude agents` lists the session as `<Name>` (left out when you
 pass `--name` yourself). `/we:setup` offers to install it to `~/.local/bin/wclaude`; by hand:

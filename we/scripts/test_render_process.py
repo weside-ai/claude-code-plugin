@@ -15,6 +15,7 @@ import crew as crewlib
 import plugin_install
 import pytest
 import render_process as rp
+from test_crew import join
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "render_process.py"
@@ -420,12 +421,12 @@ def _member_ws(tmp_path: Path) -> tuple[Path, dict]:
     return repo, crewlib.load(repo / ".weside" / "crew.json")
 
 
-def test_total_rows_carry_card_addendum_extras_and_the_role_skill(tmp_path):
+def test_total_rows_carry_card_addendum_extras_and_the_role_skill(tmp_path, own_state_dir):
     repo, crew = _member_ws(tmp_path)
     infra = repo.parent / "infra"
     addendum = _write(infra / ".weside" / "roles" / "kit.md", "Kit's local notes.\n")
-    # the session starts in infra; its crew pointer gives the skill prefix (``crew.skill_path``)
-    _write(infra / ".weside" / "config.json", json.dumps({"crew": "../repo/.weside/crew.json"}))
+    # the session starts in infra; the crew that lists it gives the skill prefix (``crew.skill_path``)
+    join(own_state_dir, repo, infra)
     skill = _write(
         infra / ".claude" / "skills" / "acme-kit" / "SKILL.md", "---\nname: x\n---\nbody\n"
     )

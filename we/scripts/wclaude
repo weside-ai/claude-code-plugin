@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # wclaude — start Claude Code as a weside Companion (references/companion-session.md).
-# Lists the members of the repo's crew (.weside/crew.json or the config.json pointer, via crew.py),
+# Lists the members of the repo's crew (.weside/crew.json, its own or the main repo's, via crew.py),
 # then runs `WESIDE_COMPANION=<Name> claude --name <Name> <your args>` (no --name if you pass one).
 #   wclaude                 menu, then claude
 #   wclaude --resume        menu, then claude --resume (every other argument goes to claude)

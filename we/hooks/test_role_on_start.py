@@ -18,6 +18,7 @@ GENERIC = SCRIPTS / "fixtures" / "crew-v2-generic.json"
 sys.path.insert(0, str(SCRIPTS))
 
 import render_process  # noqa: E402
+from test_crew import join  # noqa: E402
 
 SOURCES = ("startup", "resume", "clear", "compact")
 LOUD = "for i in $(seq 1 120); do printf '%099d\\n' $i; done"
@@ -36,9 +37,7 @@ def workspace(tmp_path: Path, data: dict | None = None) -> tuple[Path, Path]:
         shutil.copy(GENERIC, repo / ".weside" / "crew.json")
     else:
         (repo / ".weside" / "crew.json").write_text(json.dumps(data))
-    (infra / ".weside" / "config.json").write_text(
-        json.dumps({"crew": "../repo/.weside/crew.json"})
-    )
+    join(tmp_path / "home" / ".claude" / "we-state", repo, infra)
     (infra / ".weside" / "roles").mkdir()
     (infra / ".weside" / "roles" / "kit.md").write_text(ADDENDUM + "\n")
     (repo / "AGENTS.md").write_text("# Repo\n\nHead line one.\n\n## Later\n\nnot in the head\n")
@@ -154,6 +153,7 @@ def test_a_refused_crew_gets_the_default_card_with_the_reason_never_nothing(tmp_
     data = json.loads(GENERIC.read_text())
     data["labels"]["crew_unreadable"] = "crew.json nicht lesbar"
     data["limits"] = {"masters": "five"}
+    data["repos"] = ["acme/infra"]
     (repo / ".weside" / "crew.json").write_text(json.dumps(data))
     text = context(run(tmp_path, infra, {"WE_ROLE": "master"}))
     path = repo / ".weside" / "crew.json"
@@ -199,6 +199,84 @@ def test_no_session_is_pointed_at_a_deleted_working_mode_reference(tmp_path):
         assert "working-mode" not in text and "before routing" not in text, env
         assert len(text) <= render_process.BUDGET, env
     assert context(run(tmp_path, repo, {})) is None
+
+
+# --- the directory of main repos, and the one line without a crew --------------------------------
+
+
+def _directory(tmp_path: Path) -> Path:
+    return tmp_path / "home" / ".claude" / "we-state" / "crews.json"
+
+
+@pytest.mark.parametrize("env", [{"WE_ROLE": "master"}, {}])
+def test_a_start_in_the_main_repo_gives_its_listed_repos_a_role(tmp_path, env):
+    repo, infra = workspace(tmp_path)
+    directory = _directory(tmp_path)
+    directory.unlink()
+    assert context(run(tmp_path, infra, {"WE_ROLE": "master"})) is None
+    assert not directory.exists()
+    run(tmp_path, repo, env)
+    assert json.loads(directory.read_text()) == {"crews": [str(repo)]}
+    text = context(run(tmp_path, infra, {"WE_ROLE": "master"}))
+    assert text.startswith("# Role card: master")
+
+
+def test_a_state_folder_nobody_can_write_costs_no_role(tmp_path):
+    repo, _infra = workspace(tmp_path)
+    state = tmp_path / "file"
+    state.write_text("")
+    text = context(run(tmp_path, repo, {"WE_ROLE": "master", "WE_STATE_DIR": str(state)}))
+    assert text.startswith("# Role card: master")
+
+
+def test_a_crew_that_cannot_be_told_is_one_line_with_the_reason(tmp_path):
+    repo, infra = workspace(tmp_path)
+    (repo / ".weside" / "crew.json").write_text("{half")
+    line = context(run(tmp_path, infra, {"WE_ROLE": "master"}))
+    assert line.startswith("crew: cannot be told") and "\n" not in line
+    assert str(repo / ".weside" / "crew.json") in line
+
+
+def test_an_old_pointer_says_how_the_repo_moves_over(tmp_path):
+    """Also for a session nobody of the crew started: the pointer names a crew by itself."""
+    _repo, infra = workspace(tmp_path)
+    side = infra.parent / "side"
+    join(tmp_path / "elsewhere", infra.parent / "repo", side_repo(side))
+    (side / ".weside" / "config.json").write_text(
+        json.dumps({"crew": "../repo/.weside/crew.json"})
+    )
+    _directory(tmp_path).unlink()
+    line = context(run(tmp_path, side, {}))
+    assert "`acme/side` into `repos`" in line and "delete the key" in line and "\n" not in line
+
+
+def side_repo(path: Path) -> Path:
+    (path / ".weside").mkdir(parents=True)
+    return path
+
+
+@pytest.mark.parametrize(
+    ("env", "told"),
+    [
+        ({"WE_ROLE": "worker", "WE_STARTER": "Kit"}, True),
+        ({"WESIDE_COMPANION": "Kit"}, True),
+        ({"WESIDE_COMPANION": "Stranger"}, False),
+        ({"WE_ROLE": "master"}, False),
+        ({}, False),
+    ],
+)
+def test_a_repo_in_no_list_is_named_to_the_crews_own_sessions_alone(tmp_path, env, told):
+    repo, _infra = workspace(tmp_path)
+    side = side_repo(tmp_path / "ws" / "side")
+    subprocess.run(["git", "init", "-q", str(side)], check=True)
+    url = "https://github.com/acme/side.git"
+    subprocess.run(["git", "-C", str(side), "remote", "add", "origin", url], check=True)
+    line = context(run(tmp_path, side, env))
+    if told:
+        assert "`acme/side` is in no crew's `repos`" in line and "\n" not in line
+        assert str(repo / ".weside" / "crew.json") in line
+    else:
+        assert line is None
 
 
 # --- two crews, AC3: a state directory two crews resolve -----------------------------------------
@@ -247,7 +325,7 @@ def test_a_crew_with_a_board_file_of_its_own_shares_the_folder_silently(tmp_path
     assert "state dir" not in (context(run(tmp_path, second, master)) or "")
 
 
-def test_another_worktree_or_a_pointer_of_the_same_crew_prints_nothing(tmp_path):
+def test_another_worktree_or_a_listed_repo_of_the_same_crew_prints_nothing(tmp_path):
     first = _second_crew(tmp_path, "crew-one")
     master = {"WE_ROLE": "master"}
     context(run(tmp_path, first, master))
@@ -266,13 +344,10 @@ def test_another_worktree_or_a_pointer_of_the_same_crew_prints_nothing(tmp_path)
     subprocess.run(["git", "-C", str(first), "worktree", "add", "-q", str(tree)], check=True)
     (tree / ".weside").mkdir(exist_ok=True)
     shutil.copy(first / ".weside" / "crew.json", tree / ".weside" / "crew.json")
-    pointer = tmp_path / "side"
-    (pointer / ".weside").mkdir(parents=True)
-    subprocess.run(["git", "init", "-q", str(pointer)], check=True)
-    (pointer / ".weside" / "config.json").write_text(
-        json.dumps({"crew": "../crew-one/.weside/crew.json"})
-    )
-    for where in (tree, pointer):
+    side = tmp_path / "side"
+    side.mkdir()
+    join(tmp_path / "home" / ".claude" / "we-state", first, side)
+    for where in (tree, side):
         assert "state dir" not in (context(run(tmp_path, where, master)) or "")
 
 

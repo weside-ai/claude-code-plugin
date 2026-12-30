@@ -4899,6 +4899,7 @@ def test_a_line_takes_no_text_into_another_circle(crewed, tmp_path, verb, circle
     for n, circle in enumerate(circles):
         place = tmp_path / f"place-{n}"
         (place / ".weside").mkdir(parents=True)
+        (place / ".weside" / "crew.json").write_text("{}")
         block = {"circle_id": circle} if circle else {}
         (place / ".weside" / "config.json").write_text(json.dumps({"weside": block}))
         places.append(str(place))

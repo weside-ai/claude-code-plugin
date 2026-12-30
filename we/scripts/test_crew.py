@@ -1,4 +1,4 @@
-"""crew.py: lookup with the config pointer, the v2 schema (validation, defaults, transition keys),
+"""crew.py: lookup, the v2 schema (validation, defaults, transition keys),
 member and role lookup, skill paths, stubs, workplace and lenses."""
 
 from __future__ import annotations
@@ -35,6 +35,25 @@ CREW = {
 }
 
 
+def git(path: Path, *args: str) -> None:
+    who = ("-c", "user.name=t", "-c", "user.email=t@t")
+    subprocess.run(["git", "-C", str(path), *who, *args], check=True, capture_output=True)
+
+
+def join(state: Path, main: Path, *listed: Path) -> None:
+    """`listed` become repos of the crew in `main`: every repo gets the origin `acme/<its folder>`,
+    `main` names them in `repos` and stands in the directory of main repos in `state`."""
+    for root in (main, *listed):
+        if not (root / ".git" / "HEAD").exists():
+            git(root, "init", "-q")
+        git(root, "config", "remote.origin.url", f"https://github.com/acme/{root.name}.git")
+    file = main / ".weside" / "crew.json"
+    repos = [f"acme/{root.name}" for root in listed]
+    file.write_text(json.dumps({**json.loads(file.read_text()), "repos": repos}))
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "crews.json").write_text(json.dumps({"crews": [str(main)]}))
+
+
 def workspace(tmp_path: Path, crew_data: dict | None = None) -> tuple[Path, Path]:
     core, biz = tmp_path / "core", tmp_path / "biz"
     (core / ".weside").mkdir(parents=True)
@@ -43,21 +62,29 @@ def workspace(tmp_path: Path, crew_data: dict | None = None) -> tuple[Path, Path
         json.dumps(CREW if crew_data is None else crew_data)
     )
     (core / ".weside" / "risk-paths").write_text("[t2]\npath docs/**\n")
-    (biz / ".weside" / "config.json").write_text(json.dumps({"crew": "../core/.weside/crew.json"}))
     return core, biz
 
 
-def test_find_walks_up_and_follows_the_pointer(tmp_path):
+@pytest.fixture
+def joined(tmp_path, own_state_dir):
+    """`workspace` with `biz` a listed repo of the crew in `core`."""
     core, biz = workspace(tmp_path)
+    join(own_state_dir, core, biz)
+    return core, biz
+
+
+def test_find_walks_up_and_takes_the_crew_that_lists_the_repo(joined):
+    core, biz = joined
     (biz / "deep" / "dir").mkdir(parents=True)
     assert crew.find(core / ".weside") == core / ".weside" / "crew.json"
     assert crew.find(biz / "deep" / "dir") == (core / ".weside" / "crew.json").resolve()
 
 
-def test_no_crew_and_a_dangling_pointer_find_nothing(tmp_path):
+def test_no_crew_and_an_old_pointer_find_nothing(tmp_path):
     assert crew.find(tmp_path) is None
     (tmp_path / ".weside").mkdir()
-    (tmp_path / ".weside" / "config.json").write_text(json.dumps({"crew": "../gone.json"}))
+    (tmp_path / "there.json").write_text(json.dumps(CREW))
+    (tmp_path / ".weside" / "config.json").write_text(json.dumps({"crew": "there.json"}))
     assert crew.find(tmp_path) is None
 
 
@@ -69,8 +96,8 @@ def test_member_and_holder(tmp_path):
     assert crew.holder_name({"members": {}}, "hr") is None
 
 
-def test_skill_path_loadable_before_workplace(tmp_path):
-    core, biz = workspace(tmp_path)
+def test_skill_path_loadable_before_workplace(tmp_path, joined):
+    core, biz = joined
     home = tmp_path / "home"
     skill = biz / ".claude" / "skills" / "acme-hana" / "SKILL.md"
     skill.parent.mkdir(parents=True)
@@ -111,8 +138,8 @@ def test_stubs_write_once_and_never_overwrite(tmp_path):
     assert lex.read_text() == "filled"
 
 
-def test_cli_show_members_and_skill_path(tmp_path):
-    core, biz = workspace(tmp_path)
+def test_cli_show_members_and_skill_path(tmp_path, joined):
+    core, biz = joined
 
     def cli(*args, cwd=core):
         return subprocess.run(
@@ -681,32 +708,14 @@ def test_the_ready_gate_keys_default_and_are_typed(tmp_path):
         assert out.returncode == 1 and message in out.stderr, (changes, out.stderr)
 
 
-@pytest.mark.parametrize(
-    ("repos", "message"),
-    [
-        (["not a slug", 3], "flow.repos must be a list of strings"),
-        (["not a slug"], "flow.repos[0] 'not a slug' must be an owner/name GitHub slug"),
-        (["acme/infra", "acme"], "flow.repos[1] 'acme' must be an owner/name GitHub slug"),
-        ("acme/infra", "flow.repos must be a list"),
-    ],
-)
-def test_flow_repos_is_refused_on_every_load_unless_owner_name_slugs(tmp_path, repos, message):
-    """The type check runs in ``_validate``, so every ``load`` refuses, not only ``--strict``."""
-    core, _ = workspace(tmp_path, with_(flow__repos=repos))
+def test_flow_repos_is_retired_and_said_once(tmp_path, capsys):
+    core, _ = workspace(tmp_path, with_(flow__repos=["acme/infra"]))
     path = core / ".weside" / "crew.json"
-    with pytest.raises(crew.CrewError, match=r"flow\.repos") as exc:
-        crew.load(path)
-    assert str(exc.value) == f"{path}: {message}"
-    for args in (("validate",), ("validate", "--strict")):
-        out = run(core, *args)
-        assert out.returncode == 1 and message in out.stderr, (args, out.stderr)
-
-
-def test_flow_repos_of_owner_name_slugs_passes_strict(tmp_path):
-    core, _ = workspace(tmp_path, with_(flow__repos=["acme/infra", "Acme/Web.site"]))
-    out = run(core, "validate", "--strict")
-    assert out.returncode == 0 and out.stderr == "", out.stderr
-    assert json.loads(run(core, "show").stdout)["flow"]["repos"] == ["acme/infra", "Acme/Web.site"]
+    for _ in range(3):
+        loaded = crew.load(path)
+        assert "repos" not in loaded["flow"] and loaded["repos"] == []
+    said = f"crew: flow.repos is no longer read; remove it from {path}"
+    assert capsys.readouterr().err.strip() == said
 
 
 @pytest.mark.parametrize(
@@ -754,7 +763,6 @@ def test_the_flow_block_defaults_merges_and_is_typed(tmp_path):
         "tickets_jql": None,
         "epics_jql": None,
         "board_jql": None,
-        "repos": [],
     }
     bound = with_(flow__log_dir="~/flow", flow__urgent_commands=["gh secret", r"eas build"])
     core.joinpath(".weside", "crew.json").write_text(json.dumps(bound))
@@ -960,8 +968,8 @@ def test_session_kind_verb_prints_the_role_or_none_with_a_hint(tmp_path):
     assert none.stdout == "none\nno role: ask the coordinator or run `/we:setup`\n"
 
 
-def test_at_reads_only_the_root_itself(tmp_path):
-    core, biz = workspace(tmp_path)
+def test_at_reads_only_the_root_itself(joined):
+    core, biz = joined
     assert crew.at(core) == core / ".weside" / "crew.json"
     assert crew.at(biz) == (core / ".weside" / "crew.json").resolve()
     assert crew.at(core / ".weside") is None
@@ -1125,13 +1133,9 @@ def test_cli_state_dir_prints_the_resolved_folder(tmp_path):
     assert out.stdout.strip() == str((core / ".weside" / "own").resolve())
 
 
-def test_crew_id_is_the_origin_slug_shared_by_a_pointer(tmp_path):
-    core, biz = workspace(tmp_path)
-    subprocess.run(["git", "init", "-q", str(core)], check=True)
-    subprocess.run(
-        ["git", "-C", str(core), "remote", "add", "origin", "git@github.com:Acme/Core.git"],
-        check=True,
-    )
+def test_crew_id_is_the_origin_slug_shared_by_a_listed_repo(joined):
+    core, biz = joined
+    git(core, "config", "remote.origin.url", "git@github.com:Acme/Core.git")
     assert crew.crew_id(core / ".weside" / "crew.json") == "acme/core"
     assert crew.crew_id(crew.find(biz)) == "acme/core"
 
@@ -1284,32 +1288,79 @@ def test_the_words_a_device_shows_are_validated_where_the_crew_loads(tmp_path):
         assert out.returncode == 1 and says in out.stderr, (value, out.stderr)
 
 
-def test_merge_rev_reads_the_crew_the_commit_has_through_its_pointer(tmp_path):
-    """`--rev` walks the commit's tree like `find` walks the disk; the working tree only decides
-    when the commit has no crew file or is unreadable."""
-    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t"}
-    env.update(GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+def test_merge_rev_reads_the_crew_the_commit_has(tmp_path):
+    """`--rev` walks the commit's tree like `find` walks the disk; the working tree decides nothing."""
     repo = tmp_path / "repo"
     (repo / ".weside").mkdir(parents=True)
-    (repo / "team").mkdir()
     (repo / "src" / "deep").mkdir(parents=True)
-    (repo / ".weside" / "config.json").write_text(json.dumps({"crew": "team/crew.json"}))
-    held = {**CREW, "merge": {"hold_labels": ["review"]}}
-    (repo / "team" / "crew.json").write_text(json.dumps(held))
-    subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
-    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "c"], check=True, env=env)
-    (repo / "team" / "crew.json").write_text(json.dumps({**CREW, "merge": {"hold_labels": []}}))
-    deep = repo / "src" / "deep"
-    assert crew.find_at_rev("HEAD", deep)[0] == "team/crew.json"
+    file, deep = repo / ".weside" / "crew.json", repo / "src" / "deep"
+    file.write_text(json.dumps({**CREW, "merge": {"hold_labels": ["review"]}}))
+    git(repo, "init", "-q")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "c")
+    file.write_text(json.dumps({**CREW, "merge": {"hold_labels": []}}))
+    assert crew.find_at_rev("HEAD", deep)[0] == ".weside/crew.json"
     assert run(deep, "merge", "hold_labels", "--rev", "HEAD").stdout == "review\n"
     assert run(deep, "merge", "hold_labels").stdout == "\n"
     out = run(deep, "merge", "hold_labels", "--rev", "origin/nope")
     assert out.returncode == 1 and "origin/nope unreadable" in out.stderr
-    (repo / ".weside" / "config.json").write_text(json.dumps({"crew": "team/gone.json"}))
-    subprocess.run(["git", "-C", str(repo), "commit", "-qam", "d"], check=True, env=env)
-    out = run(deep, "merge", "hold_labels", "--rev", "HEAD")
-    assert out.returncode == 1 and "crew team/gone.json not found" in out.stderr
+
+
+def held(core: Path) -> None:
+    """`core`'s crew holds a label, so an answer shows whose rule it is."""
+    file = core / ".weside" / "crew.json"
+    file.write_text(
+        json.dumps({**json.loads(file.read_text()), "merge": {"hold_labels": ["review"]}})
+    )
+
+
+@pytest.mark.parametrize("rev", [(), ("--rev", "HEAD")])
+def test_merge_in_a_listed_repo_takes_the_main_repos_rule(joined, own_state_dir, rev):
+    """A broken entry beside it never stops an arming: the repo's own crew is found. Two crews that
+    list the repo do."""
+    core, biz = joined
+    held(core)
+    git(biz, "commit", "-q", "--allow-empty", "-m", "c")
+    directory = own_state_dir / "crews.json"
+    ask = ("merge", "hold_labels", *rev)
+    assert run(biz, *ask).stdout == "review\n"
+    directory.write_text(json.dumps({"crews": [str(core), str(core.parent / "gone")]}))
+    out = run(biz, *ask)
+    assert (out.returncode, out.stdout) == (0, "review\n")
+    second, _ = workspace(core.parent / "two", with_(repos=["acme/biz"]))
+    directory.write_text(json.dumps({"crews": [str(core), str(second)]}))
+    out = run(biz, *ask)
+    assert out.returncode == 1 and "`repos` of two crews" in out.stderr
+
+
+@pytest.mark.parametrize("rev", [(), ("--rev", "HEAD")])
+@pytest.mark.parametrize("doubt", ["entry", "directory"])
+def test_merge_takes_the_defaults_where_no_crew_that_can_be_read_lists_the_repo(
+    joined, own_state_dir, rev, doubt
+):
+    core, biz = joined
+    git(biz, "commit", "-q", "--allow-empty", "-m", "c")
+    file = core / ".weside" / "crew.json" if doubt == "entry" else own_state_dir / "crews.json"
+    file.write_text("{half")
+    out = run(biz, "merge", "hold_labels", *rev)
+    assert (out.returncode, out.stdout) == (0, "\n")
+    assert "`merge` takes the defaults" in out.stderr and str(file) in out.stderr
+
+
+def test_a_listed_repo_without_a_crew_on_its_default_branch_starts_no_session_without_prompts(
+    joined, tmp_path
+):
+    """The workers' rights read the repo's default branch, where a listed repo has no crew: without
+    them no bypass. The crew's own repo and the other launch keys keep the crew's value."""
+    core, biz = joined
+    file = core / ".weside" / "crew.json"
+    launch = {"allow_bypass": True, "worker_mode": "bypass", "language": "de"}
+    launch = {k: v for k, v in launch.items() if k in crew.DEFAULTS["launch"]}
+    file.write_text(json.dumps({**json.loads(file.read_text()), "launch": launch}))
+    own = {k: run(core, "launch", k).stdout.strip() for k in ("allow_bypass", "worker_mode")}
+    listed = {k: run(biz, "launch", k).stdout.strip() for k in ("allow_bypass", "worker_mode")}
+    assert own == {"allow_bypass": "true", "worker_mode": "bypass"}
+    assert listed == {"allow_bypass": "false", "worker_mode": "default"}
 
 
 def test_merge_rev_reads_a_crew_with_file_paths_and_the_working_tree_still_checks_them(tmp_path):
@@ -1706,16 +1757,11 @@ def test_zone_cli_prints_the_zone_in_force(tmp_path, capsys):
     assert capsys.readouterr().out.strip() == "Europe/Berlin"
 
 
-def test_validate_strict_reads_the_events_block_of_the_repo_validated_not_the_crew_holder(
-    tmp_path,
-):
-    """A repo pointing at another repo's crew file is judged by its own `events:` block."""
-    core, biz = workspace(tmp_path)
+def test_validate_strict_reads_the_events_block_of_the_repo_validated_not_the_crew_holder(joined):
+    """A repo another repo's crew lists is judged by its own `events:` block."""
+    core, biz = joined
     (core / ".weside" / "config.json").write_text(json.dumps({"events": {"routes": {"nope": {}}}}))
-    own = {
-        "crew": "../core/.weside/crew.json",
-        "events": {"routes": {"permission_prompt": {"to": ["acceptance"]}}},
-    }
+    own = {"events": {"routes": {"permission_prompt": {"to": ["acceptance"]}}}}
     (biz / ".weside" / "config.json").write_text(json.dumps(own))
     assert run(biz, "validate", "--strict", "--from", str(biz)).returncode == 0
     own["events"] = {"routes": {"also_nope": {"to": ["acceptance"]}}}

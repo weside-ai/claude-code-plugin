@@ -555,7 +555,7 @@ def collision_note(crew_path: Path, crew: dict[str, Any], env: Any = None) -> st
     A crew whose board is that ``board.json`` stamps an unstamped folder; a crew with a board of
     its own (``board.file``) never claims the folder and gets no line either: its board family is
     named after its own file (``board.py`` § files), so sharing the folder collides with nothing.
-    The same crew (another worktree, a ``.weside/config.json`` pointer) shares the id
+    The same crew (another worktree, a repo it lists) shares the id
     (``crew.crew_id``) and gets nothing. Fail-open: any read or write error prints nothing."""
     try:
         folder = crewlib.state_dir(crew_path, crew, env)

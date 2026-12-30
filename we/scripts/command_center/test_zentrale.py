@@ -144,7 +144,7 @@ def test_cli_exits_zero_on_unread_sources(world, monkeypatch, capsys):
     assert any(g.startswith("PRs acme/app: not read") for g in doc["gaps"])
 
 
-# --- flow.repos ---------------------------------------------------------------------------------
+# --- repos ---------------------------------------------------------------------------------
 
 FAKE_GH_BY_REPO = r"""#!/usr/bin/env python3
 import json, os, sys
@@ -181,12 +181,12 @@ def crew_repos(world):
     return world
 
 
-def write_crew(w, **flow) -> None:
+def write_crew(w, *repos) -> None:
     crew = {
         "version": 2,
         "roles": {"coordinator": "coord"},
         "members": {"coord": {"name": "Coord"}},
-        **({"flow": flow} if flow else {}),
+        "repos": list(repos),
     }
     (w["repo"] / ".weside" / "crew.json").write_text(json.dumps(crew))
 
@@ -201,9 +201,9 @@ def zentrale_cli(w, monkeypatch, capsys, cache: str) -> dict:
     return json.loads(capsys.readouterr().out)
 
 
-def test_flow_repos_feed_the_owner_section(crew_repos, monkeypatch, capsys):
-    """AC 1: the real `repos_of` reads `flow.repos`; without the key acme/infra is never asked."""
-    write_crew(crew_repos, repos=["acme/infra"])
+def test_the_crews_repos_feed_the_owner_section(crew_repos, monkeypatch, capsys):
+    """AC 1: the real `repos_of` reads `repos`; unlisted, acme/infra is never asked."""
+    write_crew(crew_repos, "acme/infra")
     named = zentrale_cli(crew_repos, monkeypatch, capsys, "with")
     assert "acme/infra#7" in [r["item"] for r in named["sections"]["owner"]]
     assert "github acme/infra" in named["sources"]
@@ -215,17 +215,17 @@ def test_flow_repos_feed_the_owner_section(crew_repos, monkeypatch, capsys):
     assert (crew_repos["gh"] / "calls").read_text().split() == ["app"]
 
 
-def test_repos_of_orders_origin_then_flow_repos_then_extra_repos_each_once(world):
-    """`flow.repos` goes through `norm_slug`: a spelling of the origin's slug adds nothing."""
+def test_repos_of_orders_origin_then_the_crews_repos_then_extra_repos_each_once(world):
+    """`repos` goes through `norm_slug`: a spelling of the origin's slug adds nothing."""
     git_repo(world["repo"], "git@github.com:Acme/App.git")
     git_repo(world["repo"].parent / "zed", "https://github.com/acme/zed")
     crew_path = world["repo"] / ".weside" / "crew.json"
     crew = {
         "members": {"coord": {"name": "Coord", "workplace": ".", "extra_repos": ["../zed"]}},
-        "flow": {"repos": ["ACME/app.git", "acme/infra", "acme/zed", "acme/infra"]},
+        "repos": ["ACME/app.git", "acme/infra", "acme/zed", "acme/infra"],
     }
     assert gh_source.repos_of(crew_path, crew) == ["acme/app", "acme/infra", "acme/zed"]
-    del crew["flow"]
+    del crew["repos"]
     assert gh_source.repos_of(crew_path, crew) == ["acme/app", "acme/zed"]
 
 

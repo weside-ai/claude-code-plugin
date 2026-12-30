@@ -1209,7 +1209,8 @@ def cmd_state_text(state, args, _crew, now):
         )
         return 0
     try:
-        circle, why = crew_circle.text_circle(checkout, member.crew_file)
+        circle = crew_circle.circle_of(checkout)
+        why = f"the crew of {checkout} names no circle (`weside.circle_id` in its main repo)"
     except crew_circle.CircleUnreadableError as exc:
         circle, why = None, str(exc)
     if circle is None:

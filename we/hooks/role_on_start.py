@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """SessionStart hook (every source: startup, resume, clear, compact): this session's role card (L1).
 
-Only in a repo with a crew (``scripts/crew.py find``); no crew → nothing, exit 0. A crew
+In a repo with a crew file it first enters the main checkout into the directory of main repos
+(``crew_lookup.enter``), so the repos that crew lists find it.
+
+Only in a repo with a crew (``scripts/crew.py find``); no crew → nothing, exit 0, but for one line
+(``without_crew``): why the crew cannot be told, the step that moves an old ``crew`` pointer over, or,
+for a worker or a crew's member alone, that the repo stands in no crew's ``repos``. A crew
 ``crew.py`` refuses (``CrewError``) is never silence: the role comes from ``crew.fallback`` (the
 defaults: ``worker`` or ``master`` from the environment, a pin finds no member) and the line
 ``<labels.crew_unreadable>: <reason>`` (``render_process.crew_notice``) leads the notes. A session
@@ -36,6 +41,8 @@ back to this version, silently).
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import sys
@@ -44,6 +51,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import crew as crewlib
+import crew_lookup
 import hook_compat
 import plugin_install
 import render_process
@@ -58,13 +66,15 @@ def output(hook_input: dict, environ: dict | None = None) -> tuple[str | None, s
     if handed:
         return handed[0], None  # the stale line comes once, from process_on_start.py
     cwd = hook_input.get("cwd") or os.getcwd()
+    with contextlib.suppress(OSError, ImportError):  # the role does not wait for the directory
+        crew_lookup.enter(cwd, repair=True)
     try:
         crew_path, crew = crewlib.find_and_load(cwd)
     except crewlib.CrewError as exc:
         crew_path = crewlib.find(cwd)
         crew = crewlib.fallback(crew_path, str(exc))
     if crew_path is None or crew is None:
-        return None, None
+        return without_crew(cwd, env), None
     notice = render_process.crew_notice(crew) if crew.get("crew_error") else None
     start = [] if crew.get("crew_error") else render_process.start_notes(crew_path, crew, cwd, env)
     role = crewlib.role_of_session(crew, env, hook_input)
@@ -83,6 +93,50 @@ def output(hook_input: dict, environ: dict | None = None) -> tuple[str | None, s
     except (OSError, crewlib.CrewError, render_process.RenderError) as exc:
         return None, f"role_on_start: {exc}; not loaded, read it with the Read tool"
     return text, None
+
+
+def without_crew(cwd: str, env: dict) -> str | None:
+    """The one line for a folder without a crew, None where nobody of a crew works in it."""
+    answer = crew_lookup.lookup(cwd)
+    if answer.kind == crew_lookup.UNKNOWN:
+        return f"crew: cannot be told, so this session has no role: {answer.why}"
+    try:
+        slug = crew_lookup.origin(cwd)
+        known, unread = crew_lookup.crews()
+    except crew_lookup.LookupUnreadError:
+        return None
+    if _old_pointer(cwd):
+        return (
+            "crew: `.weside/config.json` names a crew file in `crew`, which is no longer read: put "
+            f"`{slug or 'owner/repo'}` into `repos` of that crew's `.weside/crew.json`, start a "
+            "session in its main repo once, then delete the key here"
+        )
+    if not (known or unread) or not (env.get("WE_STARTER") or _is_member(known, env)):
+        return None
+    main = f" ({known[0].file})" if len(known) == 1 else ""
+    what = f"`{slug}` is in no crew's `repos`" if slug else "this folder is no repo with an origin"
+    return (
+        f"crew: {what}, so this session has no role and none of its work reaches the crew's circle; "
+        f"a repo joins by its `owner/repo` in `repos` of the main repo's `.weside/crew.json`{main}"
+    )
+
+
+def _old_pointer(cwd: str) -> bool:
+    root = crew_lookup.repo_of(Path(cwd).resolve())[0] or Path(cwd)
+    try:
+        data = json.loads((root / ".weside" / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and isinstance(data.get("crew"), str)
+
+
+def _is_member(known: list, env: dict) -> bool:
+    pin = str(env.get("WESIDE_COMPANION") or "").strip()
+    for found in known if pin else ():
+        with contextlib.suppress(crewlib.CrewError), contextlib.redirect_stderr(io.StringIO()):
+            if crewlib.member(crewlib.load(found.file, paths=False), pin):
+                return True
+    return False
 
 
 def main() -> int:

@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import claude_home
 import crew_view
 import worker_launch as wl
+import worker_supervisor
 
 
 def profile_tag(folder: Path) -> str:
@@ -50,6 +51,22 @@ def profile_listed(rows) -> list:
     """The rows of an extra profile that count; none of a value of another shape."""
     found = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
     return [r for r in found if r.get("status") and r.get("sessionId")]
+
+
+def whole(rows: list) -> bool:
+    """Whether every live session of a profile's answer can be used: a row left out hides one."""
+    used = profile_listed(rows)
+    return all(isinstance(r, dict) and (r in used or not worker_supervisor.lives(r)) for r in rows)
+
+
+def profiles_told() -> bool:
+    """Whether the folder of the profiles can be read; without claude-swap there is none to read."""
+    try:
+        return next(claude_home.swap_sessions().iterdir(), True) is not None
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
 
 
 def listings() -> tuple[list, dict]:

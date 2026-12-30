@@ -255,9 +255,9 @@ def test_a_worktree_and_another_repo_of_the_crew_are_not_another_crew(crew):
     tree.mkdir()
     (tree / ".git").write_text(f"gitdir: {git_dir}")
     (site / ".git").mkdir(parents=True)
-    (site / ".weside").mkdir()
-    pointer = {"crew": "../app/.weside/crew.json", "weside": {"circle_id": 6}}
-    (site / ".weside" / "config.json").write_text(json.dumps(pointer))
+    (site / ".git" / "config").write_text('[remote "origin"]\n\turl = git@github.com:acme/site\n')
+    crew.crew({**CREW, "repos": ["acme/site"]})
+    (crew.state / "crews.json").write_text(json.dumps({"crews": [str(crew.repo)]}))
     for minute, place in enumerate((crew.repo, tree, site, crew.repo)):
         crew.agents[:] = [{"name": "Ada", "sessionId": "sid-ada", "pid": 1, "cwd": str(place)}]
         assert crew.write(at=later(minute)) == 0, place
@@ -272,36 +272,11 @@ def test_the_text_outlives_the_board_line(crew):
     assert crew.kept()["text"] == TEXT
 
 
-def test_the_collector_sends_the_text_for_the_circle_it_was_written_in(tmp_path, monkeypatch):
-    """The seam to the machine's sender, whose reader is on main: the real verb, the real reader."""
-    world = World(tmp_path / "w")
-    for name, value in (("HOME", world.home), ("WE_STATE_DIR", world.state)):
-        monkeypatch.setenv(name, str(value))
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.home / ".claude"))
-    monkeypatch.setenv("WE_SESSION_DIR", str(tmp_path / "sessions"))
-    (tmp_path / "sessions").mkdir()
-    (tmp_path / "sessions" / "sid-Ada.json").write_text(json.dumps({"companion": "Ada"}))
-    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sid-Ada")
-    monkeypatch.setenv("WESIDE_COMPANION", "Ada")
-    world.session("Ada", world.site)  # the session works in circle 6, its shell stands in circle 5
-    monkeypatch.setattr(board, "_agent_rows", lambda *_a: world.agents)
-    monkeypatch.chdir(world.app)
-    path = tmp_path / "text.md"
-    path.write_text(TEXT)
-    assert board.main(["state-text", "--text-file", str(path)], now=T0) == 0
-    docs = world.write()
-    assert not items(docs[5], "member_state")
-    [item] = items(docs[6], "member_state").values()
-    assert (item["key"], item["text"]) == ("ada", {"state_text": TEXT})
-    assert item["facts"] == {"name": "Ada", "written_by": "sid-Ada"}
-    assert item["written_at"] == iso(T0)
+# --- a listed repo of the crew ------------------------------------------------------------------
 
 
-# --- a repo of the crew that names no circle ----------------------------------------------------
-
-
-class Keyless:
-    """The collector's `World` with `site`, a repo of the crew, naming no circle; Ada works there."""
+class Listed:
+    """The collector's `World`: Ada works in `site`, a listed repo; her shell stands in the main repo."""
 
     def __init__(self, tmp_path, monkeypatch):
         self.world = world = World(tmp_path / "w")
@@ -314,13 +289,9 @@ class Keyless:
         (tmp_path / "sessions" / "sid-Ada.json").write_text(json.dumps({"companion": "Ada"}))
         monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sid-Ada")
         monkeypatch.setenv("WESIDE_COMPANION", "Ada")
-        self.config({"crew": "../app/.weside/crew.json"})
         world.session("Ada", world.site, {"now": "says so"})
         monkeypatch.setattr(board, "_agent_rows", lambda *_a: world.agents)
         monkeypatch.chdir(world.app)
-
-    def config(self, doc):
-        (self.world.site / ".weside" / "config.json").write_text(json.dumps(doc))
 
     def write(self, text=TEXT, at=T0):
         self.world.lay()
@@ -336,50 +307,40 @@ class Keyless:
 
 
 @pytest.fixture
-def keyless(tmp_path, monkeypatch):
-    return Keyless(tmp_path, monkeypatch)
+def listed(tmp_path, monkeypatch):
+    return Listed(tmp_path, monkeypatch)
 
 
-def test_the_text_goes_to_the_crew_files_circle_and_nothing_else_does(keyless, capsys):
-    keyless.world.ask("Q1", session="Ada", checkout=str(keyless.world.site))
-    assert keyless.write() == 0
+def test_the_text_goes_to_the_crews_circle(listed, capsys):
+    """The seam to the machine's sender: the real verb, the real reader."""
+    assert listed.write() == 0
     assert "not sent" not in capsys.readouterr().err
-    docs = keyless.world.write()
-    assert [i["text"] for i in items(docs[5], "member_state").values()] == [{"state_text": TEXT}]
-    assert list(docs) == [5]
-    assert not items(docs[5], "session") and not items(docs[5], "question")
-    assert "says so" not in json.dumps(docs[5])
+    docs = listed.world.write()
+    [item] = items(docs[5], "member_state").values()
+    assert list(docs) == [5] and (item["key"], item["text"]) == ("ada", {"state_text": TEXT})
+    assert item["facts"] == {"name": "Ada", "written_by": "sid-Ada"}
+    assert item["written_at"] == iso(T0)
 
 
-def test_a_repo_that_names_its_own_circle_keeps_it(keyless):
-    keyless.config({"crew": "../app/.weside/crew.json", "weside": {"circle_id": 6}})
-    keyless.write()
-    assert keyless.texts() == {5: [], 6: [TEXT]}
-
-
-@pytest.mark.parametrize("broken", ["text", "0", "-1", "true", "half", "gone"])
-def test_a_doubt_sends_nothing_new_and_what_was_sent_stays(keyless, broken):
-    keyless.write()
-    assert keyless.texts()[5] == [TEXT]
-    keyless.write(TEXT + " more", at=later(1))
-    site = keyless.world.site
-    if broken == "gone":
-        site.rename(site.with_name("moved-away"))
+@pytest.mark.parametrize("doubt", ["main repo unread", "gone"])
+def test_a_doubt_sends_nothing_new_and_what_was_sent_stays(listed, doubt):
+    listed.write()
+    assert listed.texts()[5] == [TEXT]
+    listed.write(TEXT + " more", at=later(1))
+    world = listed.world
+    if doubt == "gone":
+        world.site.rename(world.site.with_name("moved-away"))
     else:
-        value = {"text": '"5"', "0": "0", "-1": "-1", "true": "true", "half": "5"}[broken]
-        tail = "" if broken == "half" else "}"
-        (site / ".weside" / "config.json").write_text(
-            f'{{"crew": "../app/.weside/crew.json", "weside": {{"circle_id": {value}}}{tail}'
-        )
-    assert keyless.texts()[5] == [TEXT]
+        world.crews(world.app, world.app.with_name("nowhere"))
+    assert listed.texts()[5] == [TEXT]
 
 
 @pytest.mark.parametrize(
     ("where", "why"),
-    [("another crew", "belongs to another crew"), ("no crew circle", "names a circle")],
+    [("another crew", "belongs to another crew"), ("no crew circle", "names no circle")],
 )
-def test_the_verb_says_why_a_text_stays_here(keyless, capsys, where, why):
-    world = keyless.world
+def test_the_verb_says_why_a_text_stays_here(listed, capsys, where, why):
+    world = listed.world
     if where == "another crew":
         other = {
             "version": 2,
@@ -387,37 +348,37 @@ def test_the_verb_says_why_a_text_stays_here(keyless, capsys, where, why):
             "members": {"ada": {"name": "Ada"}},
         }
         (world.other / ".weside" / "crew.json").write_text(json.dumps(other))
-        keyless.write()
+        listed.write()
         world.agents[0]["cwd"] = str(world.other)
     else:
         (world.app / ".weside" / "config.json").write_text("{}")
     capsys.readouterr()
-    keyless.write(TEXT + " more", at=later(1))
+    listed.write(TEXT + " more", at=later(1))
     err = capsys.readouterr().err
     if where == "another crew":
         assert "another crew" in err
-        assert TEXT + " more" not in str(keyless.texts())
+        assert TEXT + " more" not in str(listed.texts())
     else:
         assert why in err
-        assert keyless.texts() == {}
+        assert listed.texts() == {}
 
 
-def test_a_member_of_two_crews_is_told_why(keyless, capsys):
+def test_a_member_of_two_crews_is_told_why(listed, capsys):
     """Two crews, one state directory: the second write is refused and names the reason."""
-    keyless.write()
-    world = keyless.world
+    listed.write()
+    world = listed.world
     other = {"version": 2, "roles": {"coordinator": "ada"}, "members": {"ada": {"name": "Ada"}}}
     (world.other / ".weside" / "crew.json").write_text(json.dumps(other))
     world.agents[0]["cwd"] = str(world.other)
-    assert keyless.write(TEXT + " more", at=later(1)) == 1
+    assert listed.write(TEXT + " more", at=later(1)) == 1
     assert "another crew's member `ada`" in capsys.readouterr().err
 
 
-def test_the_reminder_speaks_in_a_repo_without_a_circle(keyless):
-    keyless.write()
+def test_the_reminder_speaks_in_a_repo_without_a_circle(listed):
+    listed.write()
     row = {"ts": iso(later(1)), "id": "Q1", "outcome": "posted", "session": "Ada"}
-    (keyless.world.state / "board-questions.jsonl").write_text(json.dumps(row) + "\n")
-    assert "Q1 asked" in ms.on_prompt(keyless.world.site, "sid-Ada", later(2))
+    (listed.world.state / "board-questions.jsonl").write_text(json.dumps(row) + "\n")
+    assert "Q1 asked" in ms.on_prompt(listed.world.site, "sid-Ada", later(2))
 
 
 # --- a session only its own profile lists -------------------------------------------------------

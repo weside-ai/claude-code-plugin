@@ -45,10 +45,11 @@ Usage:
                                             default
 
 Lookup (``find``): from DIR (default the cwd) upwards to the repo root (the first directory with
-``.git``), the first ``.weside/crew.json``; a ``.weside/config.json`` whose ``crew`` names another
-crew file (relative to that repo's root) counts as that file. A repo never inherits the crew of a
-directory above it. The crew is the repo's projection of the account's handbook; the handbook
-stays the truth about people. Contract: ``references/companion-session.md`` § Crew.
+``.git``), the first ``.weside/crew.json``; else the crew file of the main repo whose ``repos`` lists
+this repo. ``crew_lookup.py`` owns the rule, its three answers and the directory of main repos. A
+repo never inherits the crew of a directory above it. The crew is the repo's projection of the
+account's handbook; the handbook stays the truth about people. Contract:
+``references/companion-session.md`` § Crew.
 
 Schema (this docstring owns it). Required: ``version`` (2), ``roles`` (role key -> member slug;
 the role keys are ``ROLE_KEYS``, one per role card; those of ``OPTIONAL_ROLE_KEYS`` may stay unbound,
@@ -134,13 +135,13 @@ there is no result yet; the command centre's ``command_center/ci_state.py`` runs
 ``command_center/ticket_fetch.py`` takes that snapshot's stories with); ``epics_jql`` (null or the JQL
 of the open epics it adds with their status; null fetches no epics); ``board_jql`` (null or the JQL of
 the parked stories and the lately finished ones; they fill a section of their own that only the crew
-document reads, ``command_center/crew_document.py``); ``repos`` (``owner/name`` GitHub slugs the
-command centre reads beside the crew repo's ``origin``, without loading them into a session like
-``extra_repos``; ``command_center/gh_source.py`` ``repos_of`` reads it); ``flow_log.py`` owns the line format), ``worker_rights`` (what a
+document reads, ``command_center/crew_document.py``); ``flow_log.py`` owns the line format), ``worker_rights`` (what a
 process worker runs without asking and what it never does: ``branch_rc``
 (a command prefix or null), ``deny_commands`` (command prefixes added to the never-list),
 ``deny_text`` (strings no worker command may contain); ``worker_rights.py`` owns the rules). ``repos`` (top level:
-``owner/name`` GitHub slugs, default empty; validated only, no reader acts on it). ``zentrale`` (the command centre's web view, ``command_center/crewd.py``: ``web_url`` the https URL
+``owner/name`` GitHub slugs, default empty: the other repos of this crew. A session in a checkout of
+one, wherever it lies, has this crew and its role, its work goes to this crew's circle, and the
+command centre reads its pull requests; a repo two crews list has neither). ``zentrale`` (the command centre's web view, ``command_center/crewd.py``: ``web_url`` the https URL
 the Zentrale pane links to, null = no link; ``link_hosts`` the hosts with an optional path prefix a
 link on the page may point to, e.g. ``github.com/acme``; ``peers`` the IP networks the server
 answers besides its own address: the proxy in front of it). A key of ``RETIRED_KEYS`` (no reader left) is skipped with one line on
@@ -215,6 +216,7 @@ _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
+import crew_lookup  # noqa: E402
 from worker_launch import main_checkout, read_markers  # noqa: E402
 
 ROLE_KEYS = (
@@ -408,7 +410,6 @@ DEFAULTS: dict[str, Any] = {
         "tickets_jql": None,
         "epics_jql": None,
         "board_jql": None,
-        "repos": [],
     },
     "repos": [],
     "worker_rights": {
@@ -437,14 +438,16 @@ RETIRED_KEYS = (
     "worker_rights.repos",
     "worker_rights.pr_ready",
     "worker_rights.pr_comment",
+    "flow.repos",
 )
+_RETIRED_SAID: set[tuple[Path, str]] = set()
 STUB_MARKER = "<!-- we:stub"
 TEMPLATE = Path(__file__).resolve().parent.parent / "templates" / "companion-skill" / "SKILL.md"
 # A member whose working notes already live in the repo addendum (`.weside/roles/<slug>.md`) gets
 # the pointer skill: it names the addendum instead of a skeleton to fill.
 POINTER_TEMPLATE = TEMPLATE.with_name("pointer.md")
 _SAFE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
-DEFAULT_STATE_DIR = "~/.claude/we-state"
+DEFAULT_STATE_DIR = crew_lookup.DEFAULT_STATE_DIR
 BOARD_NAME = "board.json"
 CREW_ID_NAME = "crew.id"
 
@@ -453,39 +456,29 @@ class CrewError(Exception):
     """A crew file that exists but cannot be used."""
 
 
+class UntoldError(CrewError):
+    """Nobody can tell which crew the repo belongs to (``crew_lookup.UNKNOWN``)."""
+
+    def __init__(self, answer: crew_lookup.Answer):
+        super().__init__(f"the crew cannot be told: {answer.why}")
+        self.code = answer.code
+
+
 def find(start: str | Path | None = None) -> Path | None:
-    """The crew file in force for ``start``, or None."""
-    root = declaring_root(start)
-    return None if root is None else _crew_at(root)  # type: ignore[return-value]
+    """The crew file in force for ``start``, or None: no crew, or one that cannot be told
+    (``crew_lookup.lookup`` tells the two apart)."""
+    return crew_lookup.lookup(start).path
 
 
 def declaring_root(start: str | Path | None = None) -> Path | None:
-    """The directory whose own crew file or `config.json` pointer ``find`` stopped at, or None:
-    a repo pointing at another repo's crew file is itself the place it measures."""
-    d = Path(start or Path.cwd()).resolve()
-    for root in (d, *d.parents):
-        if _crew_at(root) is not False:
-            return root
-        if (root / ".git").exists():
-            return None
-    return None
-
-
-def _crew_at(root: Path) -> Path | None | bool:
-    """The crew file ``root`` declares, None for a dangling pointer, False when it declares none."""
-    own = root / ".weside" / "crew.json"
-    if own.is_file():
-        return own
-    config = root / ".weside" / "config.json"
-    if config.is_file():
-        try:
-            pointer = json.loads(config.read_text(encoding="utf-8")).get("crew")
-        except (OSError, ValueError, AttributeError):
-            pointer = None
-        if isinstance(pointer, str) and pointer.strip():
-            target = (root / pointer.strip()).resolve()
-            return target if target.is_file() else None
-    return False
+    """The directory that is asked about: the one holding the crew file ``find`` gives, else the root
+    of the listed repo, which is itself the place a reader measures. None without a crew."""
+    answer = crew_lookup.lookup(start)
+    if answer.path is None:
+        return None
+    if not answer.listed:
+        return answer.path.parent.parent
+    return crew_lookup.repo_of(Path(start or Path.cwd()).resolve())[0]
 
 
 def project_config(start: str | Path | None = None) -> dict[str, Any]:
@@ -767,7 +760,9 @@ def _drop_retired(path: Path, data: dict[str, Any]) -> None:
             node = node.get(part) if isinstance(node, dict) else None
         if isinstance(node, dict) and leaf in node:
             del node[leaf]
-            print(f"crew: {dotted} is no longer read; remove it from {path}", file=sys.stderr)
+            if (path, dotted) not in _RETIRED_SAID:  # a collector loads the file every minute
+                _RETIRED_SAID.add((path, dotted))
+                print(f"crew: {dotted} is no longer read; remove it from {path}", file=sys.stderr)
 
 
 def _drop_former_lenses(path: Path, data: dict[str, Any]) -> None:
@@ -964,8 +959,7 @@ def _validate(path: Path, data: dict[str, Any], *, paths: bool) -> None:
     _validate_choices(path, data)
     _validate_local_rules(path, data.get("local_rules", []))
     _validate_urgent_commands(path, data.get("flow", {}).get("urgent_commands", []))
-    _validate_repos(path, "repos", data.get("repos", []))
-    _validate_repos(path, "flow.repos", data.get("flow", {}).get("repos", []))
+    _validate_repos(path, data.get("repos", []))
     for key, text in data.get("labels", {}).items():
         if not _is_label(text):
             raise _fail(
@@ -1025,11 +1019,11 @@ def _validate_urgent_commands(path: Path, patterns: list[str]) -> None:
 REPO_SLUG = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
 
-def _validate_repos(path: Path, key: str, repos: list[str]) -> None:
+def _validate_repos(path: Path, repos: list[str]) -> None:
     """``_check`` already refused a non-list or a non-string entry; each entry is ``owner/name``."""
     for i, repo in enumerate(repos):
         if not REPO_SLUG.fullmatch(repo):
-            raise _fail(path, f"{key}[{i}] {repo!r} must be an owner/name GitHub slug")
+            raise _fail(path, f"repos[{i}] {repo!r} must be an owner/name GitHub slug")
 
 
 def _validate_local_rules(path: Path, rules: list[str]) -> None:
@@ -1309,31 +1303,8 @@ def resolve_board(
 
 
 def crew_id(crew_path: Path) -> str:
-    """Who a crew is, for telling two crews apart: ``owner/repo`` of the ``origin`` of the repo
-    holding the crew file (lower case), else that repo's git common dir, else the file's path. Two
-    worktrees of one repo, and a repo whose ``.weside/config.json`` points at the file, share it."""
-    where = str(crew_path.resolve().parent)
-
-    def git(*args: str) -> str:
-        try:
-            out = subprocess.run(
-                ["git", "-C", where, *args],
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError):
-            return ""
-        return out.stdout.strip() if out.returncode == 0 else ""
-
-    url = git("config", "--get", "remote.origin.url").lower()
-    text = url.split("://", 1)[-1].removesuffix(".git").rstrip("/")
-    parts = [p for p in text.replace(":", "/").split("/") if p]
-    if len(parts) >= 2:
-        return f"{parts[-2]}/{parts[-1]}"
-    common = git("rev-parse", "--path-format=absolute", "--git-common-dir")
-    return common or str(crew_path.resolve())
+    """Who a crew is, for telling two crews apart (``crew_lookup.crew_id``)."""
+    return crew_lookup.crew_id(crew_path)
 
 
 def stamp_path(board: Path) -> Path:
@@ -1370,20 +1341,24 @@ def write_stamp(board: Path, cid: str) -> bool:
 
 
 def at(root: str | Path) -> Path | None:
-    """The crew file ``root`` itself declares (its own file or its config pointer), never one
+    """The crew file of ``root``: its own, or for a repo's root the one ``find`` gives; never one
     above it; None without one."""
-    found = _crew_at(Path(root).resolve())
-    return found if isinstance(found, Path) else None
+    here = Path(root).resolve()
+    own = here / crew_lookup.CREW_FILE
+    if own.is_file():
+        return own
+    return find(here) if (here / ".git").exists() else None
 
 
 def find_at_rev(rev: str, start: str | Path | None = None) -> tuple[str, str] | None:
     """(path in the tree, text) of the crew file ``find`` would pick, as commit ``rev`` has it.
 
     The same walk as ``find`` from ``start`` up to the repo root, over ``rev``'s tree instead of
-    the working tree. A pointer out of the repo names a file no commit of it can change: read from
-    disk. None only outside a git repo or when ``rev`` declares no crew; an unreadable ``rev`` or a
-    dangling pointer raises ``CrewError``: the caller asked for ``rev``'s rule, and the working
-    tree's would be the one under review.
+    the working tree. The crew file of a main repo that lists this one is no file a commit of this
+    repo can change: read from disk, its path absolute. None only outside a git repo or when ``rev``
+    declares no crew and no main repo lists the repo; an unreadable ``rev`` or a crew that cannot be
+    told (``UntoldError``) raises: the caller asked for ``rev``'s rule, and the working tree's would
+    be the one under review.
     """
     cwd = Path(start or Path.cwd()).resolve()
 
@@ -1408,24 +1383,15 @@ def find_at_rev(rev: str, start: str | Path | None = None) -> tuple[str, str] | 
         text = git("show", f"{rev}:{weside}/crew.json")
         if text is not None:
             return f"{weside}/crew.json", text
-        config = git("show", f"{rev}:{weside}/config.json")
-        if config is None:
-            continue
-        try:
-            pointer = json.loads(config).get("crew")
-        except (ValueError, AttributeError):
-            pointer = None
-        if isinstance(pointer, str) and pointer.strip():
-            target = os.path.normpath(os.path.join(here, pointer.strip()))
-            if target.startswith("..") or os.path.isabs(target):
-                outside = Path(top.strip(), target).resolve()
-                text = outside.read_text(encoding="utf-8") if outside.is_file() else None
-            else:
-                text = git("show", f"{rev}:{target}")
-            if text is None:
-                raise CrewError(f"{rev}:{weside}/config.json: crew {pointer.strip()} not found")
-            return target, text
-    return None
+    listed = crew_lookup.in_lists(top.strip())
+    if listed.kind == crew_lookup.UNKNOWN:
+        raise UntoldError(listed)
+    if listed.path is None:
+        return None
+    try:
+        return str(listed.path), listed.path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise CrewError(f"{listed.path}: unreadable ({type(exc).__name__})") from exc
 
 
 def find_and_load(start: str | Path | None = None) -> tuple[Path | None, dict[str, Any] | None]:
@@ -1433,6 +1399,32 @@ def find_and_load(start: str | Path | None = None) -> tuple[Path | None, dict[st
     if path is None:
         return None, None
     return path, load(path)
+
+
+def told_and_load(start: str | Path | None = None) -> tuple[Path | None, dict[str, Any] | None]:
+    """``find_and_load``, but a crew that cannot be told raises ``UntoldError`` instead of reading
+    as no crew."""
+    answer = crew_lookup.lookup(start)
+    if answer.kind == crew_lookup.UNKNOWN:
+        raise UntoldError(answer)
+    return (answer.path, load(answer.path)) if answer.path else (None, None)
+
+
+def launch_block(crew: dict[str, Any] | None, folder: str | Path | None = None) -> dict[str, Any]:
+    """The crew's ``launch`` for a session that starts in ``folder`` (default the cwd). Without a crew
+    file of its own the folder gets ``allow_bypass`` and ``worker_mode`` only where the workers' rights
+    find a crew too (``worker_rights._crew_on_default``): else a session would run without prompts and
+    without the crew's ``deny_commands``."""
+    block = (crew or DEFAULTS)["launch"]
+    answer = crew_lookup.lookup(folder)
+    if answer.kind == crew_lookup.FOUND and not answer.listed:
+        return block
+    import worker_rights  # noqa: PLC0415  (it reads this module)
+
+    if worker_rights._crew_on_default(folder or Path.cwd()) is not None:
+        return block
+    held = {k: DEFAULTS["launch"][k] for k in ("allow_bypass", "worker_mode")}
+    return {**block, **held}
 
 
 def members(crew: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -1957,12 +1949,13 @@ def _launch_cli(argv: list[str]) -> int:
     if field not in DEFAULTS["launch"]:
         print(f"crew: launch takes one of {', '.join(DEFAULTS['launch'])}", file=sys.stderr)
         return 2
+    start = _opt(argv, "--from")
     try:
-        _path, crew = find_and_load(_opt(argv, "--from"))
+        _path, crew = find_and_load(start)
     except CrewError as exc:
         print(f"crew: {exc}", file=sys.stderr)
         return 1
-    value = (crew or DEFAULTS)["launch"][field]
+    value = launch_block(crew, start)[field]
     print(("true" if value else "false") if isinstance(value, bool) else (value or ""))
     return 0
 
@@ -1991,7 +1984,15 @@ def _merge_cli(argv: list[str]) -> int:
         if at_rev is not None:
             crew = load_text(f"{rev}:{at_rev[0]}", at_rev[1])
         else:
-            _path, crew = find_and_load(_opt(argv, "--from"))
+            _path, crew = told_and_load(_opt(argv, "--from"))
+    except UntoldError as exc:
+        # two crews that name the repo stop the arming; a broken entry of the directory never does,
+        # since nobody who can be read names the repo
+        if exc.code not in (crew_lookup.UNREAD, crew_lookup.BROKEN):
+            print(f"crew: {exc}", file=sys.stderr)
+            return 1
+        print(f"crew: {exc}; `merge` takes the defaults", file=sys.stderr)
+        crew = None
     except CrewError as exc:
         print(f"crew: {exc}", file=sys.stderr)
         return 1

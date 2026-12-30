@@ -20,6 +20,7 @@ import standup as su  # noqa: E402
 import worker_launch  # noqa: E402
 import worker_supervisor  # noqa: E402
 from command_center import zentrale  # noqa: E402
+from test_crew import join  # noqa: E402
 
 FIX = HERE / "fixtures" / "standup"
 UNTIL = "2026-11-21T18:00Z"
@@ -915,18 +916,18 @@ def test_orchestration_view_without_crew_repo_says_so(tmp_path, tree, monkeypatc
     )
 
 
-def test_crew_of_session_takes_the_crew_files_repo_and_a_resumed_name(tmp_path, tree):
-    """A repo pointing at the crew (`crew:` in its config) shares the crew id; the bridge names
+def test_crew_of_session_takes_the_crew_files_repo_and_a_resumed_name(
+    tmp_path, tree, own_state_dir
+):
+    """A repo the crew lists shares the crew id; the bridge names
     the repo holding the file. A resumed session has a new id: its live name finds the line."""
-    boards, (repo,) = _bridge(tmp_path, tree)
-    pointer = tmp_path / "a-pointer"
-    (pointer / ".weside").mkdir(parents=True)
-    _git(pointer, "init", "-q")
-    rel = Path("..") / repo.relative_to(tmp_path) / ".weside" / "crew.json"
-    (pointer / ".weside" / "config.json").write_text(json.dumps({"crew": str(rel)}))
+    boards, (repo,) = _bridge(tmp_path, tree, stamp="acme/repo")
+    listed = tmp_path / "a-listed-repo"
+    listed.mkdir()
+    join(own_state_dir, repo, listed)
     edit_json(
         boards / "board.json",
-        lambda d: d["sessions"].append({"name": "p", "session_id": "p", "cwd": str(pointer)}),
+        lambda d: d["sessions"].append({"name": "p", "session_id": "p", "cwd": str(listed)}),
     )
     assert standup.crew_of_session("new-id", boards, {"m-9001"}) == (boards / "board.json", repo)
 

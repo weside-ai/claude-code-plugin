@@ -616,9 +616,7 @@ nothing is written.
 A crew member's session keeps one short text for the same companion in weside: `board.py state-text`
 stores it or prints its form, and the session hears when it has gone stale. The parts, the limits,
 who may write, what makes it stale and the files: `scripts/member_state.py`. It leaves the machine
-only through the collector (§ The crew in weside), to the circle of the repo it was written in; a repo
-of the crew without `weside.circle_id` uses the circle of the repo that holds the crew file, for the
-state text alone (`scripts/crew_circle.py` `text_circle`). A second crew on one machine needs a `state_dir` of
+only through the collector (§ The crew in weside), to the circle of the crew. A second crew on one machine needs a `state_dir` of
 its own, else a member of the same name can be told the other crew's question number.
 
 ### Pruning
@@ -899,8 +897,8 @@ schema). Each member's session runs a tail
 (`event_tail.py`, whose docstring owns folding, digests and the line text) that writes the lines
 routed to its roles into its own inbox; a line carries a title only for an issue of an author in
 `rc.trusted_authors`. A session in a repo without
-the block whose `config.json` points at that crew's file (`"crew": "../<repo>/.weside/crew.json"`)
-gets the tail of the crew file's repo, never a poller of its own. A running session starts its
+the block that the crew's main repo lists in `repos`
+gets the tail of the main repo, never a poller of its own. A running session starts its
 tail without a restart: `hooks/events_on_start.py`, run in the project with `{"session_id": "<its id>"}` on stdin.
 
 What finds no running session waits in the coordinator's delta, `delta.jsonl` in the folder
@@ -1118,8 +1116,8 @@ account, the local claims always.
 
 ## The crew in weside
 
-Optional, and off until a repo names a circle (`.weside/config.json` `weside.circle_id`, question 9 of
-`/we:setup`; `scripts/crew_circle.py` owns which circle a directory belongs to). Then two processes
+Optional, and off until the crew's main repo names a circle (`.weside/config.json` `weside.circle_id`,
+question 9 of `/we:setup`; `scripts/crew_circle.py`). Then two processes
 without a model keep the crew on the weside board of that circle: the plugin's **collector**
 (`scripts/command_center/crew_document.py loop`) writes one document per circle, and the
 **carrier** of the `weside` CLI sends it and brings weside's board and its entries back. The plugin
@@ -1141,6 +1139,19 @@ never sees half of one.
 | `profiles.last` | the collector | the sessions each claude-swap profile listed last; it stays on the machine |
 | `load.json`, `load.lock` | `hooks/board/limits.py`, for the collector or an open `/board` | the last measurement of the load (§ Limits), and the lock of the one that measures |
 | `collector.lock` | the collector | held (`flock`) while it runs, one per machine |
+
+**Which repos.** The main repo is the one with `.weside/crew.json`; its `repos` lists the crew's others
+as `owner/repo`. The work of the main repo and of every listed one goes into the main repo's circle,
+from any checkout or worktree, found by its `origin`; a repo in no list sends nothing, whatever its own
+config names. `<state dir>/crews.json` holds the paths of the main checkouts of this machine. A
+session's start in a main repo and the collector enter them, and a session's start drops the folders that are gone. While
+a listed main repo there cannot be read, or two list the same repo, nobody can tell whose the work is:
+nothing new of a listed repo is sent and what was sent stays (`scripts/crew_lookup.py`).
+
+A crew whose other repos still name it in their config moves over in three steps: put each repo's
+`owner/repo` into the main repo's `repos`, start a session in the main repo once, delete `crew` and
+`weside.circle_id` from the other repos' `.weside/config.json`. Neither key is read there any more, and
+`flow.repos` nowhere: `repos` also names the repos whose pull requests the command centre reads.
 
 **The document.** `schema_version` (1), `document_id`, `revision`, `sources`, `items`, `members`,
 `settings`, `without_circle`, `load`, `commands`, `command_reach`.
@@ -1170,12 +1181,15 @@ never sees half of one.
   where `board.py close-merged` closed it and nobody answered), the
   owner's words as `answer_text`, and the session that has it: `delivered_to` (null where that session's
   name stays on the machine), `delivered_as` (`asker`, `starter`, `route`), `delivered_at`.
-- `members`: `key` and `name` of each member of the crew file; missing when that file could not be
-  read, which is not the same as empty.
+- `members`: `key`, `name` and `running` of each member of the crew file; missing when that file could
+  not be read, which is not the same as empty. `running` is true when the member's session stands in
+  the document, false only when the sessions of every profile were read and none that lives is that
+  member's, else null: a listing was not read, or a session of the member lives where the document may
+  not name it. The carrier leaves the field out for a weside that does not take it yet.
 - `settings`: `work_item_url` and `change_word` from the crew's `board` block.
 - A session under a claude-swap profile stands there like every other, once. While its profile cannot be
   read it stays as last read. A parked session waits for nobody but through an open question of its own.
-- `without_circle`: how many live sessions of the machine name no circle. They stand nowhere else.
+- `without_circle`: how many live sessions of the machine belong to no crew with a circle. They stand nowhere else.
 - `load`: how full the machine and the accounts are, as last measured; the fields below. It stands in the
   document of the circle the crew's own repo names and is null in every other one, and null without a
   limits command. The collector starts the measurement beside the writing and never waits for it.

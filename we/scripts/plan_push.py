@@ -164,7 +164,7 @@ def load_config(base: str) -> dict[str, Any]:
 
 
 def receipt_dir(base: str) -> str | None:
-    """`oracles.receipt_dir` of the crew in `<base>`'s `.weside/` (a pointer outside it: None)."""
+    """`oracles.receipt_dir` of the crew file in `<base>`'s `.weside/`; None without one."""
     with tempfile.TemporaryDirectory() as tmp:
         archive = subprocess.run(
             ["git", "archive", "--format=tar", base, ".weside"], capture_output=True, check=False

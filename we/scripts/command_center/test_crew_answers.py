@@ -16,7 +16,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import crew_answers as ca  # noqa: E402
 import load_target as lt  # noqa: E402
-from test_crew_document import entry  # noqa: E402
+from test_crew_document import World as Machine  # noqa: E402
+from test_crew_document import entry, items  # noqa: E402
 
 MACHINE = "machine-0001"
 ASKED, MOVED = "a" * 40, "b" * 40
@@ -437,6 +438,36 @@ def test_the_name_adds_no_number_or_link_to_the_go_comment(world, name, shown):
 
 
 # --- the load target -------------------------------------------------------------------------------
+
+
+def test_a_question_of_a_listed_repo_is_answered_back_to_its_session(tmp_path, monkeypatch):
+    """The whole way on this machine: the collector's document holds it in full, weside's entry
+    names it by that key, the board has the answer for the session that asked."""
+    there = Machine(tmp_path)
+    for name, value in (("HOME", there.home), ("WE_STATE_DIR", there.state)):
+        monkeypatch.setenv(name, str(value))
+    monkeypatch.setattr(ca.cd.worker_supervisor.wl, "_pid_lives", lambda pid: int(pid) > 0)
+    there.session("site-master", there.site)
+    place = {"checkout": str(there.site), "asked_in": "sid-site-master"}
+    there.ask("Q1", session="site-master", uid="u1", ask="Ship it?\nIt is small.", **place)
+    doc = there.write()[5]
+    [question] = items(doc, "question").values()
+    assert question["text"]["ask"] == "Ship it?\nIt is small."
+    eid = str(uuid.uuid4())
+    file = there.folder / "5.entries" / f"{eid}.json"
+    file.parent.mkdir()
+    file.write_text(json.dumps(entry(question["key"], eid, doc["document_id"], text="yes")))
+    ca.Applier(there.folder, print).turn(there.state / "board.json")
+    assert result(file) == ("applied", None)
+    [line] = [json.loads(x) for x in (there.state / "board-answers.jsonl").open()]
+    assert (line["id"], line["quote"]) == ("Q1", "yes")
+    # the deliverer, whose own suite is `deliver.test.ts`, takes the session from the question's line
+    row = {"id": "Q1", "role": "asker", "to": "site-master", "delivered": True}
+    row.update(ts=line["ts"], answer_ts=line["ts"])
+    (there.state / "board-deliveries.jsonl").write_text(json.dumps(row) + "\n")
+    [question] = items(there.write(1)[5], "question").values()
+    facts = question["facts"]
+    assert (facts["answered_via"], facts["delivered_to"]) == ("weside", "site-master")
 
 
 @pytest.fixture
