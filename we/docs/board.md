@@ -1170,7 +1170,9 @@ reads the workers' rights through `repos` too (`scripts/worker_rights.py`). `rep
   green either. A source with `read: true` and no items has none any more.
 - `items`: `kind`, `key`, `source`, `written_at` (when the value last changed), `facts`, `text`. The
   kinds are `session`, `member_state`, `work_item`, `change_request`, `open_end`, `question`, `brief`; their
-  fields are `FACTS` and `TEXT` in `crew_document.py`, every one there, null where not known.
+  fields are `FACTS` and `TEXT` in `crew_document.py`, every one there, null where not known. One
+  exception: a `work_item` carries `facts.due` (`YYYY-MM-DD`) only where its ticket has a due date, and is
+  without the field otherwise; the carrier leaves it out for a weside that does not take it yet.
 - A question's `key` is the `uid` of its `posted` line in `board-questions.jsonl`; for a question from
   before the log had one, a hash of its number and time (`crew_document.py` `question_key`). Who
   applies an answer finds the question by computing the same key over the log's lines. No crew id

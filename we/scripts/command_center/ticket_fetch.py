@@ -68,6 +68,7 @@ FIELDS = [
     "updated",
     "issuetype",
     "fixVersions",
+    "duedate",
 ]
 PAGE_SIZE = 100
 MAX_PAGES = 100  # 10 000 stories; a token that never ends is refused, not followed forever

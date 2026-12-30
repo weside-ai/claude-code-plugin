@@ -173,7 +173,7 @@ def crew_repos(world):
     git_repo(world["repo"], "https://github.com/acme/app.git")
     gh = world["gh"]
     (gh / "gh").write_text(FAKE_GH_BY_REPO)
-    seven = pr(7, [], body="Story: ABC-7\n\nuser merge: secrets\n")
+    seven = pr(7, [ctx("test")], body="Story: ABC-7\n\nuser merge: secrets\n")
     (gh / "infra.list.json").write_text(
         json.dumps({"data": {"repository": {"pullRequests": {"nodes": [{"number": 7}]}}}})
     )

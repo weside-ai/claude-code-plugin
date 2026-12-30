@@ -876,7 +876,11 @@ class Run:
                 "priority": rec.get("priority"),
             }
             text = {"title": rec.get("summary"), "wakes_on": wakes}
-            self.add(self.home, _item("work_item", key, source, facts, text, rec.get("updated")))
+            item = _item("work_item", key, source, facts, text, rec.get("updated"))
+            due = ticket_snapshot.due_date(rec.get("due"))
+            if due:  # left out where unsaid, never null
+                item["facts"]["due"] = due
+            self.add(self.home, item)
 
     def owner(self, label: str) -> str:
         name = label[len("owner-") :] if label.startswith("owner-") else label

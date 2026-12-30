@@ -80,6 +80,16 @@ def test_record_keeps_the_labels_or_says_nothing():
     assert of(labels=[])["labels"] == [] and "labels" not in of()
 
 
+def test_record_keeps_a_due_date_or_says_nothing():
+    def of(**fields):
+        return ts._record({"key": "A-1", "fields": {"status": {"name": "x"}, **fields}})
+
+    assert of(duedate="2026-02-28")["due"] == "2026-02-28"
+    for unread in (None, "", "2026-02-30", "soon", "20260228", "2026-02-28T00:00:00Z", 7, ["x"]):
+        assert of(duedate=unread) == {"status": "x"}, unread
+    assert of() == {"status": "x"}
+
+
 def test_write_is_atomic_with_its_fields(tmp_path, monkeypatch):
     board = tmp_path / "board.json"
     out = run_write(board, json.dumps(SEARCH))
