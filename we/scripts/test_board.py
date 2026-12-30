@@ -2569,7 +2569,11 @@ class TestSelectLenses:
                     lens_verdict.write(root, vid, entry["lens"], answer=GREEN_LENS)
         if verdict == "stale":
             plan = root / "docs" / "plans" / f"{KEY}-story.md"
-            revise(plan, "<!-- edited -->")
+            text = plan.read_text()
+            extra = "9. **Given** a **When** b **Then** c [`ci`: `tests/test_export.py`]"
+            head = "## Acceptance Criteria\n"
+            assert head in text
+            plan.write_text(text.replace(head, f"{head}\n{extra}\n", 1))
             land(root)
         before = (moving / "board.json").read_bytes()
         adapter = fake()
