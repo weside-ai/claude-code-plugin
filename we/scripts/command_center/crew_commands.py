@@ -27,8 +27,8 @@ comes from outside.
   another id): what still waits is withdrawn. An update that runs is not stopped.
 - **The update** runs the crew's `commands.update` as the merged state has it (`merged_update`),
   never the working tree's, in a process with a session of its own: the collector's launcher ends
-  the collector with its whole group, also because of this very update. That process holds a lock
-  as long as it lives, so "died" is told from "runs". It has `UPDATE_ENV` and no other variable. At the
+  the collector with its whole group, also because of this very update. That process and its tools hold a
+  lock as long as they live, so "died" is told from "runs". It has `UPDATE_ENV` and no other variable. At the
   end of the run's time the tool's whole process group is killed.
 
 Two runs: the collector's lock, one per machine · Human: the command's page names who was not
@@ -723,17 +723,18 @@ def _env() -> dict:
     return {"LANG": "C.UTF-8", **env}
 
 
-def _call(line: str, seconds: float, out) -> int | None:
+def _call(line: str, seconds: float, out, hold: tuple = ()) -> int | None:
     """The exit code of one command line of the crew file, no shell; None when it did not run or was
-    ended at its time, with its whole process group."""
+    ended at its time, with its whole process group. It inherits `hold`."""
     try:
         proc = subprocess.Popen(
             shlex.split(line),
             stdin=subprocess.DEVNULL,
             stdout=out,
-            stderr=subprocess.DEVNULL if out is subprocess.DEVNULL else out,
+            stderr=out,
             cwd=str(Path.home()),  # never the checkout, whose branch changes
             env=_env(),
+            pass_fds=hold,
             start_new_session=True,
         )
     except (OSError, ValueError, IndexError):
@@ -770,12 +771,13 @@ def versions(tools: list) -> list[dict]:
 
 
 def _launch(path: Path) -> None:
-    """The update's process. It inherits the lock this one took, and holds it until it ends."""
+    """The update's process. It inherits the lock this one took, and so does each tool it runs: a
+    tool that outlives it still counts as the update, so no second one is started beside it."""
     fd = os.open(str(path.with_suffix(".lock")), os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         subprocess.Popen(
-            [sys.executable, str(Path(__file__).resolve()), "update", str(path)],
+            [sys.executable, str(Path(__file__).resolve()), "update", str(path), str(fd)],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -789,7 +791,7 @@ def _launch(path: Path) -> None:
 
 
 def _held(path: Path) -> bool:
-    """Whether the update's process lives. Without the file it never started."""
+    """Whether the update's process or a tool of it lives. Without the file it never started."""
     try:
         fd = os.open(str(path.with_suffix(".lock")), os.O_RDWR)
     except OSError:
@@ -803,7 +805,7 @@ def _held(path: Path) -> bool:
     return False
 
 
-def update(path: Path) -> None:
+def update(path: Path, lock: int) -> None:
     """The update's own process: each tool in turn until the run's time is over, then the outcome.
     What the tools print stays beside the run."""
     run = json.loads(path.read_text(encoding="utf-8"))
@@ -813,7 +815,7 @@ def update(path: Path) -> None:
     with os.fdopen(fd, "ab") as out:
         for tool in run["tools"]:
             left = end - time.monotonic()
-            failed.append(left <= 0 or _call(tool["run"], left, out) != 0)
+            failed.append(left <= 0 or _call(tool["run"], left, out, (lock,)) != 0)
     found = [
         {**v, "after": new["before"], "failed": bad}
         for v, new, bad in zip(run["versions"], versions(run["tools"]), failed)
@@ -822,6 +824,6 @@ def update(path: Path) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] != UPDATE:
-        sys.exit("usage: crew_commands.py update RUN (started by the collector)")
-    update(Path(sys.argv[2]))
+    if len(sys.argv) != 4 or sys.argv[1] != UPDATE:
+        sys.exit("usage: crew_commands.py update RUN LOCK_FD (started by the collector)")
+    update(Path(sys.argv[2]), int(sys.argv[3]))

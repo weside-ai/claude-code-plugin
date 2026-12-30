@@ -1350,7 +1350,7 @@ first five need the crew's `events:` block, whose channel carries them (`event_p
 | `refused` | `unreadable` | a name, choice, field or value outside the above. Nothing ran |
 | `refused` | `update_unreadable` | the merged state could not be fetched or its crew file not read. Nothing ran |
 | `refused` | null | the machine does not offer the command (any more) |
-| `unknown` | null | the collector stopped between the start mark and the sending, the update's process died, or the run's file cannot be read. It is never started again |
+| `unknown` | null | the collector stopped between the start mark and the sending, the update's process died (the run ends once the tool it had started is over, too), or the run's file cannot be read. It is never started again |
 
 No result yet: the circle's document or the crew file cannot be read. When the board moved to another machine, what
 has not gone out is withdrawn.

@@ -737,11 +737,16 @@ def test_an_update_outlives_the_collector_and_its_group(update):
 
 
 def test_an_update_that_died_is_not_run_again(update):
-    ran = update.tools / "ran"
-    body = f"echo x >> {ran}; echo 1.5 > {update.tools}/app.version; kill -9 $PPID; sleep 1"
+    """Its process alone was killed; the tool runs on, and the run is open until that ends."""
+    ran, go = update.tools / "ran", update.tools / "go"
+    body = f"echo x >> {ran}; echo 1.5 > {update.tools}/app.version; kill -9 $PPID"
+    body += f"\nwhile [ ! -e {go} ]; do sleep 0.05; done"
     update.merge(update.tool("app", body))
     file = update.world.lay("update")
     update.world.turn()
+    update.finish(file, seconds=1)
+    assert ran.exists() and result(file) is None
+    go.touch()
     update.finish(file)
     assert result(file) == ("unknown", None)
     assert update.versions(file) == [
@@ -751,6 +756,25 @@ def test_an_update_that_died_is_not_run_again(update):
     update.world.start()
     update.finish(file)
     assert result(file) == ("unknown", None) and ran.read_text() == "x\n"
+
+
+def test_a_service_an_update_started_does_not_hold_its_run_open(update):
+    """It inherited the lock and lives on; the update's process is gone, so only the time ends it."""
+    pid = update.tools / "service"
+    body = f"setsid sleep 60 & echo $! > {pid}; kill -9 $PPID"
+    update.merge(update.tool("app", body))
+    update.world.mp.setitem(cc.TABLE, "update", cc.TABLE["update"]._replace(lasts_s=1))
+    update.world.mp.setattr(cc, "VERSION_S", 0.5)
+    file = update.world.lay("update")
+    update.world.turn()
+    update.finish(file, seconds=0.5)
+    path = update.world.folder / f"{CIRCLE}.runs" / file.name
+    try:
+        assert result(file) is None and cc._held(path)
+        update.finish(file)
+        assert result(file) == ("unknown", None) and cc._held(path)
+    finally:
+        os.kill(int(pid.read_text()), signal.SIGKILL)
 
 
 @pytest.mark.parametrize("when", ["before", "after"])
