@@ -46,5 +46,9 @@ path we/hooks/board/answer.py
 path we/hooks/board/deliver.ts
 # Not here yet: a later PR adds the file under exactly this name and shows the hit.
 path we/scripts/command_center/crew_answers.py
+# Decides what an input from outside sets off on this machine; the file comes with a later PR.
+path we/scripts/command_center/crew_commands.py
+# The start script of the background service: what it starts; the file comes with a later PR.
+path we/scripts/we-crew-collector
 # A value from outside steers the machine through it: how much the crew may start.
 path we/scripts/command_center/load_target.py

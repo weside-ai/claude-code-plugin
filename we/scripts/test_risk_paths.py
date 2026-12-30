@@ -183,6 +183,8 @@ def test_glob_grammar_and_order(repo: Path) -> None:
         ("we/hooks/board/answer.py", "we/hooks/board/board.ts"),
         ("we/hooks/board/deliver.ts", "we/hooks/board/board.ts"),
         ("we/scripts/command_center/crew_answers.py", "we/scripts/command_center/ci_state.py"),
+        ("we/scripts/command_center/crew_commands.py", "we/scripts/command_center/ci_state.py"),
+        ("we/scripts/we-crew-collector", "we/scripts/sampler_age.py"),
     ],
 )
 def test_what_crosses_the_machine_or_applies_an_answer_is_t2_by_its_own_line(
