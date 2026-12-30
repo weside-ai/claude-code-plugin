@@ -153,7 +153,9 @@ def _apply_one(tool: tuple[Path, Path, bytes, Path], force: bool) -> int:
     current = state(tool)
     if current == "foreign" and not force:
         print(f"BLOCKED: {target} exists and is not this plugin's {target.name}.")
-        print("Re-run with --force to replace it (the current file is backed up).")
+        only = " --collector" if target == collector_tool()[0] else ""
+        again = f"python3 {Path(__file__).resolve()} --apply{only} --force"
+        print(f"To replace it (the current file is backed up): {again}")
         return 1
     if current == "foreign":
         backup.parent.mkdir(parents=True, exist_ok=True)

@@ -401,6 +401,7 @@ def test_what_the_cli_says_is_passed_on(tmp_path, cli):
     cli.collector.write_text("mine")
     got = crew_circle.install(own, picked=True)
     assert got["state"] == "failed" and str(cli.collector) in got["say"]
+    assert got["say"].endswith("--apply --collector --force")
     assert cli.collector.read_text() == "mine"
 
 
