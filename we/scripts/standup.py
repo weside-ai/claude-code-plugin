@@ -839,7 +839,9 @@ def crew_of_session(session: str, boards_dir: Path | None = None, names=()) -> t
         if crew_path is not None and crew_path.resolve() not in found:
             here = crew_path.resolve().parent
             found[crew_path.resolve()] = here.parent if here.name == ".weside" else Path(cwd)
-    repos = [repo for cp, repo in found.items() if crew_mod.crew_id(cp) == stamp]
+    repos = [
+        repo for cp, repo in found.items() if crew_mod.is_stamp_of(stamp, crew_mod.crew_id(cp))
+    ]
     return path, (repos[0] if len(repos) == 1 else None)
 
 

@@ -50,6 +50,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import crew as crew_mod
 import crew_circle
+import crew_lookup
 from identity_cache import read_binding
 from redaction import redact, redacted_kinds
 from wake_poller import _write_atomic
@@ -119,7 +120,7 @@ def _called(crew: dict, name: Any) -> set:
 def find_member(cwd: str | Path, companion: str, board: Path | None = None) -> Member | None:
     """`companion` as a member of the crew `cwd` belongs to, None without a crew or a membership.
     From the main checkout, as the collector finds it. Raises `CrewError` for a broken crew file."""
-    path = crew_mod.find(crew_circle.checkout_of(cwd))
+    path = crew_mod.find(crew_lookup.checkout_of(cwd))
     if path is None:
         return None
     crew = crew_mod.load(path, paths=False)
@@ -207,12 +208,14 @@ def _kept(member: Member) -> dict:
 
 
 def _is_another_crews(member: Member) -> bool:
-    """By the crew file and not by the path: a crew's repos and worktrees share one."""
+    """By the crew and not by the path: a crew's repos, worktrees and checkouts share one."""
     place = _kept(member).get("checkout")
     if not isinstance(place, str) or not Path(place).is_dir():
         return False
-    path = crew_mod.find(crew_circle.checkout_of(place))
-    return path is not None and path.resolve() != member.crew_file
+    path = crew_mod.find(crew_lookup.checkout_of(place))
+    if path is None or path.resolve() == member.crew_file:
+        return False
+    return crew_mod.crew_id(path) != crew_mod.crew_id(member.crew_file)
 
 
 def _written_at(member: Member) -> str | None:
@@ -394,7 +397,7 @@ def _remind(
     member = find_member(cwd, companion, board)
     if member is None or _is_another_crews(member):
         return None
-    if crew_circle.text_circle(crew_circle.checkout_of(cwd), member.crew_file)[0] is None:
+    if crew_circle.circle_of(crew_lookup.checkout_of(cwd)) is None:
         return None
     seen = _seen(member, _written_at(member), now)
     if not parked:

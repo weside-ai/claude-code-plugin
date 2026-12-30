@@ -64,8 +64,8 @@ never commit yourself.
    `time.zone`; a date the human reads (a plan's log line, a question's day, a report's file name)
    is that day where the human lives, not in UTC.
 9. **Circle**, asked only when `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/crew_circle.py ask` prints
-   `"ask": true` (the collector runs on this machine and the `weside` CLI is logged in; its `why`
-   otherwise goes into the closing block, nothing is asked). Ask in the user's language, a German
+   `"ask": true` (the collector runs on this machine, the `weside` CLI is logged in and no other repo's
+   crew lists this one; its `why` otherwise goes into the closing block, nothing is asked). Ask in the user's language, a German
    sentence says „Zone“:
 
    English:
@@ -136,8 +136,8 @@ receipt for the acceptance keeper; `lenses.acceptance.sample` stays the lens sam
 (`${CLAUDE_PLUGIN_ROOT}/docs/board.md` § Acceptance).
 
 `weside.circle_id` (a number, only from question 9; absent otherwise) names the circle the repo's
-crew is shown in. It is no secret and opens nothing: only the circle's creator can write there. It
-counts from the repo's main checkout, so it takes effect once it is on the branch checked out there
+crew is shown in, with the work of every repo in the crew's `repos`; in a listed repo the key is not read.
+It is no secret and opens nothing: only the circle's creator can write there. It counts from the repo's main checkout, so it takes effect once it is on the branch checked out there
 (`${CLAUDE_PLUGIN_ROOT}/scripts/crew_circle.py`).
 
 `checkout_pull` (default `true`): every session start fast-forwards a checkout without tracked changes on the default
@@ -206,8 +206,10 @@ Extend `config.json` (never re-emit its keys) with the roster `/we:council` read
 "Does a crew work in this repo (Product Owner, Orchestrator, HR, Tester, component owners)?" Rules:
 the crew process L0 (`${CLAUDE_PLUGIN_ROOT}/process/L0.md`) and `${CLAUDE_PLUGIN_ROOT}/references/companion-session.md` § Crew; schema: `${CLAUDE_PLUGIN_ROOT}/scripts/crew.py`. On yes:
 
-1. Another repo holds the crew → only `.weside/config.json` → `"crew": "<relative path>"`, checked
-   with `crew.py validate --strict --from <target>`; go to 4a.4 (its humans stay that repo's).
+1. Another repo holds the crew → add this repo's `owner/repo` (its `origin`) to `repos` in that main
+   repo's `.weside/crew.json`, checked with `crew.py validate --strict --from <main repo>`; nothing is written
+   here, and a `crew` key in this repo's config stays (`docs/board.md` § The crew in weside). After a session started in the main repo once, `crew.py path` here prints its crew file. Go to
+   4a.4 (its humans stay that repo's).
 2. Propose: with the weside MCP, `list_companions` plus the handbook's role notes
    (`references/companion-session.md` § Role owners) as one block the user corrects; without it, ask
    who holds each role key (`crew.py` `ROLE_KEYS`; skippable, `OPTIONAL_ROLE_KEYS` such as

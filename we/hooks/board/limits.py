@@ -11,7 +11,7 @@ Where the command prints `pod.safe` it also keeps the samples the target is meas
 `load` gets `target` (`scripts/command_center/load_target.py`).
 
 **One owner of the measurement.** `measure` writes its result, a failure too, to
-`<state dir>/crew/load.json` (mode 600) and gives that back while it is younger than FRESH_S; the
+`<state dir>/crew/measured.json` (mode 600) and gives that back while it is younger than FRESH_S; the
 /board pane and the crew document's collector both ask here, so the command runs once a minute
 however many of them there are. A lock lets one caller measure; another one gets the last result
 with its age and never waits. `last` only reads. The result names the crew and the command it came
@@ -62,7 +62,8 @@ TIMEOUT_S = 15
 STALE_S = 3_600
 RESETS_SHOWN = 2
 SCHEMA_VERSION = 1
-RESULT, LOCK = "load.json", "load.lock"
+# Not `load.json`: sessions on an older version still write that one, without `safe` and `samples`.
+RESULT, LOCK = "measured.json", "measured.lock"
 FRESH_S = 60
 CPU_SPAN_S = (30, 600)  # between two readings: a shorter mean jumps, a longer one is not "now"
 CODES = ("not_measured", "warming_up", "stale", "failed")

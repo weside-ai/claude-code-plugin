@@ -1,6 +1,6 @@
 """crew_brief.py: what of the crew's brief leaves the machine, and which line is old.
 
-The machine is `test_crew_document.World`: a crew of circle 5 with a second repo in circle 6, and
+The machine is `test_crew_document.World`: a crew of circle 5 with a listed repo, and
 another crew's repo that names circle 5 too."""
 
 from __future__ import annotations
@@ -96,7 +96,7 @@ def test_every_line_leaves_with_its_source_and_date(world):
     assert roles["written_at"] == f"{TODAY}T00:00:00Z"
     assert docs[5]["sources"]["brief"]["read"]
     assert "Intro" not in json.dumps(docs)
-    assert not items(docs[6], "brief") and "brief" not in docs[6]["sources"]
+    assert set(docs) == {5}
     again = world.write(1)[5]
     assert again["revision"] == docs[5]["revision"]
 

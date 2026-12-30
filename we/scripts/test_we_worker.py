@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import pytest
+from test_crew import join
 
 sys.path.insert(0, str(Path(__file__).parent))
 import worker_launch as wl
@@ -195,6 +196,23 @@ def test_allow_bypass_of_the_crew_adds_the_flag(tmp_path):
     run(project, env, "AC-12-impl", "--bg", GO)
     (call,) = started(tmp_path)
     assert FLAG in call["argv"]
+
+
+@pytest.mark.parametrize("told", [True, False])
+def test_a_listed_repo_without_the_crews_rights_starts_no_bypass(tmp_path, told):
+    """The crew is the main repo's, but the workers' rights find none on the repo's default branch."""
+    project, env = setup(tmp_path, crew=None)
+    core = tmp_path / "core"
+    (core / ".weside").mkdir(parents=True)
+    launch = {"allow_bypass": True, "worker_mode": "bypass"}
+    (core / ".weside" / "crew.json").write_text(json.dumps({**CREW, "launch": launch}))
+    state = tmp_path / "home" / ".claude" / "we-state"
+    join(state, core, project)
+    if not told:
+        (core / ".weside" / "crew.json").write_text("{half")
+    out = run(project, env, "AC-12-impl", "--bg", GO)
+    (call,) = started(tmp_path)
+    assert FLAG not in call["argv"] and "--permission-mode" not in call["argv"], out.stderr
 
 
 def test_the_timer_registers_and_arms_a_session_start_hook(tmp_path):

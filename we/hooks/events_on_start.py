@@ -2,9 +2,9 @@
 """SessionStart hook: starts the crew's event poller and this session's event tail.
 
 Only in a project whose ``.weside/config.json`` has an ``events:`` block, or whose crew file
-(``crew.find``: its own or the one its ``crew`` pointer names) lies in a repo with that block: then
-poller and tail are that repo's, so a session in a repo that only points at the crew still gets the
-crew's lines without a second poller. Its own block wins. Elsewhere nothing, exit 0. A worker's
+(``crew.find``: its own or the one of the main repo that lists it) lies in a repo with that block:
+then poller and tail are that repo's, so a session in a listed repo still gets the crew's lines
+without a second poller. Its own block wins. Elsewhere nothing, exit 0. A worker's
 session (or a consultation) starts nothing either. Otherwise:
 
 1. ``event_poller.ensure``: the project's one poller (``scripts/command_center/event_poller.py``,
@@ -40,8 +40,8 @@ def start(hook_input: dict, environ: dict) -> list[str]:
 
     cwd = hook_input.get("cwd") or os.getcwd()
     root = event_poller.project_root(cwd)
-    if root is not None and not _has_events(event_poller, root):
-        crew_file = crew_mod.find(root)  # the crew pointer: its file's repo may hold the block
+    if root is None or not _has_events(event_poller, root):
+        crew_file = crew_mod.find(cwd)  # a listed repo: the main repo may hold the block
         root = event_poller.project_root(crew_file.parent) if crew_file else None
     if root is None or not _has_events(event_poller, root):
         return []

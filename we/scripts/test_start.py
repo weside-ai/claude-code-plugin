@@ -10,6 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 import start
+from test_crew import join
 
 CREW = {
     "version": 2,
@@ -367,3 +368,31 @@ def test_launch_takes_the_model_in_both_spellings(tmp_path, monkeypatch):
     for flag in (["--model", "opus"], ["--model=opus"]):
         assert start.main(["launch", "Ada", *flag, "--from", str(tmp_path)]) == 0
     assert seen == ["opus", "opus"]
+
+
+def test_a_member_whose_workplace_is_a_listed_repo_starts_without_the_bypass_offer(
+    tmp_path, monkeypatch, own_state_dir
+):
+    """The workers' rights find no crew there; in the main repo the crew's `launch` counts."""
+    monkeypatch.setenv("WE_WORKER_STATE_DIR", str(tmp_path / "state"))
+    crew = {**CREW, "launch": {"allow_bypass": True}}
+    crew["members"] = {"lead": {"name": "Lea"}, "po": {"name": "Ada", "workplace": "../site"}}
+    root, site = repo(tmp_path, crew), tmp_path / "site"
+    site.mkdir()
+    join(own_state_dir, root, site)
+    flags = {}
+    for who, model in (("Ada", "opus"), ("Lea", "opus")):
+        ran = Ran()
+        start.launch(site, who, None, True, False, {}, no_agents, ran, model=model)
+        flags[who] = "--allow-dangerously-skip-permissions" in ran.calls[0][0]
+    assert flags == {"Ada": False, "Lea": True}
+
+
+def test_a_crew_that_cannot_be_told_is_no_missing_crew(tmp_path, own_state_dir):
+    """Else the start says to run `/we:setup` in a repo that has a crew."""
+    root, site = repo(tmp_path), tmp_path / "site"
+    site.mkdir()
+    join(own_state_dir, root, site)
+    (root / ".weside" / "crew.json").write_text("{half")
+    with pytest.raises(start.StartError, match="cannot be told"):
+        start.plan(site, False, {}, no_agents)

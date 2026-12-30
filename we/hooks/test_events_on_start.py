@@ -20,6 +20,7 @@ import event_poller  # noqa: E402
 import event_tail  # noqa: E402
 import events_on_start  # noqa: E402
 import test_event_routes as ter  # noqa: E402  (its crew and project builder)
+from test_crew import join  # noqa: E402
 
 TOKEN = "tok-" + "q" * 24
 
@@ -115,18 +116,25 @@ def test_a_master_without_a_companion_gets_a_tail_a_worker_none(tmp_path, spawne
     assert spawned.calls == []
 
 
-def pointing_repo(tmp: Path, crew: str, events: dict | None = None) -> Path:
-    """A repo whose `config.json` points at another repo's crew file (no crew file of its own)."""
-    repo = tmp / "infra"
-    (repo / ".weside").mkdir(parents=True)
-    config = {"crew": crew, **({"events": events} if events is not None else {})}
-    (repo / ".weside" / "config.json").write_text(json.dumps(config))
-    return repo
+@pytest.fixture
+def listed_repo(tmp_path, monkeypatch):
+    """`make(events=None)`: a repo without a crew file, listed by the crew of `ter.project`."""
+    monkeypatch.setenv("WE_STATE_DIR", str(tmp_path / "state"))
+
+    def make(core: Path, events: dict | None = None) -> Path:
+        repo = tmp_path / "infra"
+        (repo / ".weside").mkdir(parents=True)
+        config = {"events": events} if events is not None else {}
+        (repo / ".weside" / "config.json").write_text(json.dumps(config))
+        join(tmp_path / "state", core, repo)
+        return repo
+
+    return make
 
 
-def test_a_crew_pointer_leads_to_the_events_of_the_crew_repo(tmp_path, spawned):
+def test_a_listed_repo_leads_to_the_events_of_the_crew_repo(tmp_path, spawned, listed_repo):
     core = ter.project(tmp_path)
-    infra = pointing_repo(tmp_path, "../repo/.weside/crew.json")
+    infra = listed_repo(core)
     said = events_on_start.start(
         {"cwd": str(infra), "session_id": "sid-k"}, environ(tmp_path, WESIDE_COMPANION="Kiska")
     )
@@ -136,17 +144,16 @@ def test_a_crew_pointer_leads_to_the_events_of_the_crew_repo(tmp_path, spawned):
     assert tail["argv"][-2:] == ["--root", str(core.resolve())]
 
 
-def test_the_own_events_block_wins_over_the_crew_pointer(tmp_path, spawned):
-    ter.project(tmp_path)
-    infra = pointing_repo(tmp_path, "../repo/.weside/crew.json", events={"routes": ter.ROUTES})
+def test_the_own_events_block_wins_over_the_main_repos(tmp_path, spawned, listed_repo):
+    infra = listed_repo(ter.project(tmp_path), events={"routes": ter.ROUTES})
     events_on_start.start({"cwd": str(infra)}, environ(tmp_path, WESIDE_COMPANION="Kiska"))
     assert [c["argv"][-1] for c in spawned.calls] == [str(infra.resolve())] * 2
 
 
-def test_a_pointer_to_a_repo_without_events_starts_nothing(tmp_path, spawned):
+def test_a_listed_repo_of_a_crew_without_events_starts_nothing(tmp_path, spawned, listed_repo):
     core = ter.project(tmp_path)
     (core / ".weside" / "config.json").write_text(json.dumps({"stack": []}))
-    infra = pointing_repo(tmp_path, "../repo/.weside/crew.json")
+    infra = listed_repo(core)
     env = environ(tmp_path, WESIDE_COMPANION="Kiska")
     assert events_on_start.start({"cwd": str(infra)}, env) == []
     assert spawned.calls == []

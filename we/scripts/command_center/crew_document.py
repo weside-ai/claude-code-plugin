@@ -11,21 +11,22 @@ Usage:
 
 It serves the crew of `--from` (default the cwd) and writes `<state dir>/crew/<circle id>.json`, whole
 and mode 600 (docs/board.md § The crew in weside: the files and their fields). It sends nothing, and
-the documents ask no network: the `weside` CLI carries the file out. Until a repo of the crew or of a live session
-names a circle (`crew_circle.py`) nothing is written, not even the machine's id.
+the documents ask no network: the `weside` CLI carries the file out. Until the crew's main repo names a
+circle (`crew_circle.py`) nothing is written, not even the machine's id.
 
 What may leave the machine is decided here, twice, and nowhere else:
-- **By circle.** Each session, question, state text, change request and open end goes into the
-  document of the circle its repo names, and into no other. No circle: it is in none, only counted
-  (sessions, `without_circle`). A repo that declares another crew is never read into this one's,
-  whatever circle it names. A place that cannot be told right now (a config half written, a folder
-  gone) lets nothing new out: the item stays as the last document had it, or is in none. A name
+- **By circle.** Each session, question, state text, change request and open end of the main repo and
+  of every repo its `repos` lists goes into the document of the circle the main repo names, and into no
+  other (`crew_lookup.py`: the rule). Work of any other repo is in none, whatever that repo names;
+  its sessions are only counted (`without_circle`), those of another crew not even that. A place that
+  cannot be told right now (a main repo of the directory unread, a repo two crews list, a folder gone)
+  lets nothing new out: the item stays as the last document had it, or is in none. A question that was
+  sent still closes there: its state, the verdict and the time go out (`STATE`), no words. A name
   (who holds an open end, who asked) goes only where every session it can mean is; one nobody can
   place stays here, and so does a board line that a session shares its name with only (`Run.where`).
   Tickets, escalations, the main verdict and a question asked before `board.py` wrote its place
-  belong to the circle of the repo that holds the crew file. So does a member's state text written in
-  a repo of the crew that names none (`crew_circle.text_circle`). So does the load, and no other
-  document has it or its two sources.
+  belong to the circle of the repo that holds the crew file. So does the load, and no other document
+  has it or its two sources.
 - **By field.** `FACTS` and `TEXT` are the contract's fields per kind; `_item` drops every other one,
   then `redact` runs over every string. Of the load (`load_of`) only numbers, times, two flags and
   words of a closed list leave; an account is its number, its alias has no field. Paths, host names,
@@ -62,6 +63,11 @@ folder, so the listing is asked once per claude-swap profile too (`session_listi
 Every row then takes the one way through `place_sessions`. The rows each profile listed last stay
 on the machine, in `PROFILES` beside the documents: while a profile cannot be read they say which
 sessions are its, and those stay as last read as long as their process runs.
+
+**Whether a member's session runs** (`running` in `members`). True when its row is in the document;
+false only when every listing was read and no live session, whatever its folder, is that member's;
+null otherwise: a listing unread or with a row nobody can use, or a live session of the member that is
+in no document or has its name with a number behind it.
 
 **A parked session waits for nobody**, whatever its line or an open `blocked` event still names; only
 an open question of its own makes it wait (`Run.parked`).
@@ -108,6 +114,7 @@ import crew as crew_mod  # noqa: E402
 import crew_brief  # noqa: E402
 import crew_circle  # noqa: E402
 import crew_commands  # noqa: E402
+import crew_lookup  # noqa: E402
 import crew_view  # noqa: E402
 import flow_intervals as fi  # noqa: E402
 import flow_report as fr  # noqa: E402
@@ -300,21 +307,20 @@ def stamp(value) -> str | None:
 class Places:
     """Directory → circle for one run (module docstring § By circle)."""
 
-    def __init__(self, crew_path: Path, log):
-        self.crew_path = crew_path.resolve()
-        self.log = log
+    def __init__(self, crew_path: Path, home, log):
+        self.crew_path, self.home, self.log = crew_path.resolve(), home, log
         self.known: dict = {}
-        self.crew = None
+        self.ident = crew_lookup.crew_id(self.crew_path)
 
-    def _foreign(self, checkout: Path) -> bool:
-        try:
-            found = crew_mod.find(checkout)
-        except crew_mod.CrewError:
-            return True
-        if found is None or found.resolve() == self.crew_path:
-            return False
-        self.crew = self.crew or crew_mod.crew_id(self.crew_path)
-        return crew_mod.crew_id(found) != self.crew
+    def ours(self, crew_file: Path) -> bool:
+        """Two checkouts of one main repo are one crew, with this one's circle."""
+        same = crew_file.resolve() == self.crew_path
+        return same or crew_lookup.crew_id(crew_file) == self.ident
+
+    def foreign(self, folder) -> bool:
+        """Whether the folder is of another crew, for certain."""
+        found = crew_lookup.lookup(crew_lookup.checkout_of(folder)).path
+        return found is not None and not self.ours(found)
 
     def of(self, folder) -> int | None | object:
         """The circle's number, None for none (another crew's repo too), UNKNOWN."""
@@ -324,27 +330,22 @@ class Places:
             self.known[folder] = self._read(folder)
         return self.known[folder]
 
-    def of_text(self, folder) -> int | None | object:
-        """A member's state text (`crew_circle.text_circle`): its circle, None, or UNKNOWN."""
-        if not isinstance(folder, str) or not folder:
-            return None
-        try:
-            return crew_circle.text_circle(folder, self.crew_path)[0]
-        except crew_circle.CircleUnreadableError as exc:
-            self.log(str(exc))
-            return UNKNOWN
-
     def _read(self, folder: str):
         if not Path(folder).is_dir():
             return UNKNOWN
-        try:
-            circle = crew_circle.circle_of(folder)
-        except crew_circle.CircleUnreadableError as exc:
-            self.log(str(exc))
+        return self._told(crew_lookup.lookup(crew_lookup.checkout_of(folder)))
+
+    def of_repo(self, repo: str) -> int | None | object:
+        """The same for a repo on GitHub by its `owner/repo`: no checkout of it has to be here."""
+        if repo == self.ident:
+            return self.home
+        return self._told(crew_lookup.by_name(repo))
+
+    def _told(self, answer):
+        if answer.kind == crew_lookup.UNKNOWN or not answer.sure:
+            self.log(answer.why)
             return UNKNOWN
-        if circle is None or self._foreign(crew_circle.checkout_of(folder)):
-            return None
-        return circle
+        return self.home if answer.path and self.ours(answer.path) else None
 
 
 # --- items -------------------------------------------------------------------------------------
@@ -372,6 +373,10 @@ def item_key(key: str) -> str:
 def _again(item: dict) -> dict:
     """An item of the last document once more: today's fields and today's redaction."""
     return _item(*_key(item), item["source"], item["facts"], item["text"], item["written_at"])
+
+
+# what still goes out of a question whose place cannot be told: that the owner is done with it
+STATE = ("state", "closed_at", "answer", "answered_at", "answered_via")
 
 
 def question_key(qid: str, asked: dict, q: dict) -> str:
@@ -657,7 +662,7 @@ class Run:
         self.crew_path, self.crew, self.home, self.until = crew_path, crew, home, until
         self.log, self.prior, self.agents, self.cache = log, prior, agents, cache
         self.now = iso(until)
-        self.places = Places(crew_path, log)
+        self.places = Places(crew_path, home, log)
         self.items: list = []  # (circle, item)
         self.sources: dict = {}  # circle → {name: source}
         self.without = 0
@@ -676,6 +681,9 @@ class Run:
         # session id or name → every circle a session of it is in (None: none, UNKNOWN: not told)
         self.where: dict = {}
         self.live_in: set = set()
+        self.session_read = False  # the default listing was
+        self.unread_listing = False  # a profile's sessions are not known
+        self.live_members: set = set()  # who has a live session, wherever it stands
 
     # placing
 
@@ -745,7 +753,7 @@ class Run:
     # reading
 
     def read(self) -> None:
-        self.roots = [crew_circle.checkout_of(self.crew_path.parent.parent)]
+        self.roots = [crew_lookup.checkout_of(self.crew_path.parent.parent)]
         for slug in crew_mod.members(self.crew):
             for _dotted, _value, path in crew_mod._member_places(self.crew_path, self.crew, slug):
                 if path.is_dir() and path not in self.roots:
@@ -756,6 +764,7 @@ class Run:
         self.read_tickets()
         self.read_github()
         self.session_gap = session_gap = self.read_sessions()
+        self.session_read = session_gap is None
         self.every("board", board_gap)
         self.every("sessions", session_gap)
         self.every("member_states", self.read_member_states())
@@ -885,10 +894,10 @@ class Run:
         self.prs, self.repos, self.repo_circle, self.repo_gap = {}, [], {}, False
         for repo in gh_source.repos_of(self.crew_path, self.crew):
             name = github(repo)
-            circle = self.repo_place(repo)
+            circle = self.places.of_repo(repo)
             doc = cached.get(repo)
             if circle is UNKNOWN:
-                self.log(f"{name}: no checkout here tells its circle; nothing new leaves")
+                self.log(f"{name}: its circle cannot be told; nothing new leaves")
                 for had in self.prior:  # what was read before stays, marked as not read
                     if name in self.prior[had]["sources"]:
                         self.source(had, name, None, "failed", every_s)
@@ -916,19 +925,6 @@ class Run:
                 for number, pr in doc["prs"].items():
                     self.change_request(circle, name, doc, number, pr)
         self.read_main(slow.get("main"), limit, every_s)
-
-    def repo_place(self, repo: str):
-        """The circle of the repo's checkout here: one of the crew's, else the folder of its name
-        beside the crew's repo or the one around it; UNKNOWN without one."""
-        around = self.roots[0].parent
-        for root in [*self.roots, around / repo.split("/", 1)[1], around]:
-            if not root.is_dir():
-                continue
-            if fr.norm_slug(fr.git(root, "remote", "get-url", "origin")) == repo:
-                circle = self.places.of(str(root))
-                if circle is not UNKNOWN:
-                    return circle
-        return UNKNOWN
 
     def change_request(self, circle, source: str, doc: dict, number: int, pr: dict) -> None:
         checks = fr.head_contexts(pr)
@@ -1000,6 +996,7 @@ class Run:
         doubts = self.place_sessions(bare)
         self.place_lines(lines)
         pids = {str(r.get("sessionId")): r.get("pid") for r in live}
+        self.read_running(live, {e["session_id"]: e["role"] for e in bare})
         launched = self.launched()
         activity = self.activity()
         self.view = bare
@@ -1022,15 +1019,18 @@ class Run:
         """(the default listing with the sessions only an extra profile lists, the ids among them
         that are from a profile's last answer). All are asked at the same time, within one limit."""
         rows, read = session_listing.listings()
+        told = session_listing.profiles_told() and session_listing.whole(rows)
+        self.unread_listing = not told
         path = crew_circle.folder(crew_mod.state_dir(self.crew_path, self.crew)) / PROFILES
         last: dict = {}
         with contextlib.suppress(OSError, ValueError, TypeError):
             last = dict(json.loads(path.read_text(encoding="utf-8")))
-        rows, held, seen = list(rows), set(), {}
+        rows, held, seen = [r for r in rows if isinstance(r, dict)], set(), {}
         # a profile that answered comes first: another one's last answer is older
         for profile in sorted(read, key=lambda p: isinstance(read[p], str)):
             found = read[profile]
             unread = isinstance(found, str)
+            self.unread_listing = self.unread_listing or unread or not session_listing.whole(found)
             if unread:
                 self.log(f"sessions of profile {profile}: not read ({found})")
                 found = last.get(profile)
@@ -1126,9 +1126,7 @@ class Run:
 
     def other_crew(self, cwd) -> bool:
         """A session in another crew's repo is not one of ours that lacks a circle."""
-        return (
-            bool(cwd) and Path(cwd).is_dir() and self.places._foreign(crew_circle.checkout_of(cwd))
-        )
+        return bool(cwd) and Path(cwd).is_dir() and self.places.foreign(cwd)
 
     def launched(self) -> dict:
         """The launcher's newest line per worker: its ticket key and its starter's session."""
@@ -1170,9 +1168,7 @@ class Run:
     def session(self, circle, e: dict, pids: dict, launched: dict, activity: dict):
         sid, name = e["session_id"], e["name"]
         worker = e["role"] == "worker"
-        pin = None if worker else start.companion_pin(pids.get(sid))
-        pin = pin or (None if worker else identity_cache.read_binding(sid))
-        found = None if worker else crew_mod.member(self.crew, pin or name)
+        pin, found = (None, None) if worker else self.companion(sid, name, pids.get(sid))
         if circle not in self.members_of:
             found = None
         roles = self.crew.get("roles") or {}
@@ -1209,6 +1205,29 @@ class Run:
         facts["since"] = self.since(facts, act, e, prior)
         item = _item("session", sid, "sessions", facts, {"doing": doing}, facts["since"])
         self.add(circle, item)
+
+    def companion(self, sid: str, name: str, pid) -> tuple:
+        """(the companion a session is pinned or bound to, the member it is by that or its name)."""
+        pin = start.companion_pin(pid) or identity_cache.read_binding(sid)
+        return pin, crew_mod.member(self.crew, pin or name)
+
+    def read_running(self, live: list, roles: dict) -> None:
+        """Whose sessions live, also those no document may name: they keep `running` from false."""
+        for row in live:
+            sid = str(row.get("sessionId") or "")
+            if roles.get(sid) != "worker":
+                name = str(row.get("name") or "")
+                pin, found = self.companion(sid, name, row.get("pid"))
+                if not found and not pin:  # `Bo (2)`, its pin not readable: maybe Bo's
+                    found = crew_mod.member(self.crew, start.bare_name(name))
+                self.live_members |= {found[0]} if found else set()
+
+    def running(self, member: str, items: list) -> bool | None:
+        """Module docstring § Whether a member's session runs."""
+        if any(i["kind"] == "session" and i["facts"].get("member") == member for i in items):
+            return True
+        known = self.session_read and not self.unread_listing and member not in self.live_members
+        return False if known else None
 
     def waits(self, facts: dict, act: dict, circle) -> None:
         """`activity` in the contract's words, `waiting_on` as a role key or a session's id."""
@@ -1306,7 +1325,7 @@ class Run:
                 return "failed"
             read.append((slug, entry, data))
         for slug, entry, data in read:
-            circle = self.places.of_text(data.get("checkout"))
+            circle = self.places.of(data.get("checkout"))
             if circle is UNKNOWN:
                 self.keep("member_state", slug)
                 continue
@@ -1329,6 +1348,7 @@ class Run:
             answers.setdefault(x.get("id"), []).append(x)
         oldest = iso(self.until - timedelta(days=CLOSED_DAYS))
         self.question_place: dict = {}  # number → (circle, its asker's name as shown)
+        self.doubted_questions: set = set()
         for row in sorted(
             self.deliveries, key=lambda r: str(r.get("ts"))
         ):  # the newest one counts
@@ -1347,8 +1367,22 @@ class Run:
                     self.log(f"{qid}: nobody can tell where it was asked; in no circle")
             item = self.question(qid, key, q, state, asked_at, closed_at, circle)
             self.answered(item, answers.get(qid, []), q.get("session"), circle)
+            if self.places.of(asked.get("checkout")) is UNKNOWN:
+                item = self.in_doubt(qid, key, item, circle)
+                if item is None:
+                    continue
             self.question_place[qid] = circle, item["facts"]["session_name"]
             self.add(circle, item)
+
+    def in_doubt(self, qid: str, key: str, item: dict, circle) -> dict | None:
+        """The question as last sent, with today's `STATE` alone; None where it is in no document."""
+        self.doubted_questions.add(qid)
+        last = self.before(circle, "question", key)
+        if last is None:
+            return None
+        kept = _again(last)
+        kept["facts"].update({f: item["facts"][f] for f in STATE})
+        return kept
 
     def question_circle(self, asked: dict, key: str):
         """The circle of the checkout it was asked in. A null one means that no listing named the
@@ -1470,6 +1504,10 @@ class Run:
             circle, rule = self.home, {}
             if kind == "question":
                 circle, asker = self.question_place.get(item, (None, None))
+                if item in self.doubted_questions:
+                    for section in self.sections(row):
+                        self.keep("open_end", item_key(f"{section}:question:{item}"), [circle])
+                    continue
                 row = {**row, "for": asker if row["for"] else None}
             elif kind == "wait":
                 circle = self.only_place(item)
@@ -1560,7 +1598,11 @@ class Run:
         ours = circle in self.members_of
         if ours and self.crew is not None:
             doc["members"] = [
-                {"key": slug, "name": _clean(entry.get("name") or slug, FACT_CHARS)}
+                {
+                    "key": slug,
+                    "name": _clean(entry.get("name") or slug, FACT_CHARS),
+                    "running": self.running(slug, items),
+                }
                 for slug, entry in crew_mod.members(self.crew).items()
             ]
         board = (self.crew or {}).get("board") or {}
@@ -1576,12 +1618,10 @@ class Run:
 def build(cwd: Path, until: datetime, prior: dict, log, *, agents=None, cache=None) -> dict:
     """`{circle: document body}` for the crew of `cwd`; `{}` where no circle is named."""
     try:
-        found = crew_mod.find(crew_circle.checkout_of(cwd))
-    except crew_mod.CrewError as exc:
-        raise DocumentError(str(exc)) from None
-    if found is None:
-        raise DocumentError(f"no crew in {cwd}")
-    try:  # without the home circle nothing can be placed: the documents stay as they are
+        found = crew_file(cwd)
+        if found is None:
+            raise DocumentError(f"no crew in {cwd}")
+        # without the home circle nothing can be placed: the documents stay as they are
         home = crew_circle.circle_of(found.parent.parent)
     except crew_circle.CircleUnreadableError as exc:
         raise DocumentError(str(exc)) from None
@@ -1740,11 +1780,19 @@ def write(folder: Path, cwd: Path, until: datetime, log, **sources) -> list:
     return [save(folder, c, body, prior.get(c), machine) for c, body in docs.items()]
 
 
+def crew_file(cwd: Path) -> Path | None:
+    """The crew file of `cwd`, None without one; `DocumentError` where it cannot be told."""
+    answer = crew_lookup.lookup(crew_lookup.checkout_of(cwd))
+    if answer.kind == crew_lookup.UNKNOWN:
+        raise DocumentError(f"the crew cannot be told: {answer.why}")
+    return answer.path
+
+
 def _crew(cwd: Path) -> tuple:
     """(crew file, crew); (None, None) without one. A broken file is an error, never "no crew":
     the default state directory may be another crew's."""
     try:
-        path = crew_mod.find(crew_circle.checkout_of(cwd))
+        path = crew_file(cwd)
         return path, crew_mod.load(path) if path else None
     except crew_mod.CrewError as exc:
         raise DocumentError(str(exc)) from None
@@ -1818,6 +1866,17 @@ def home_circle(cwd: Path) -> int | None:
     return crew_circle.circle_of(path.parent.parent) if path else None
 
 
+def enter(cwd: Path, log) -> None:
+    """The crew's main checkout into the directory of main repos, or its other repos have no crew
+    until a session starts in it."""
+    path, _ = _crew(cwd)
+    try:
+        if path:
+            crew_lookup.enter(path.parent.parent)
+    except OSError as exc:
+        log(f"{crew_lookup.DIRECTORY}: not written ({type(exc).__name__})")
+
+
 def takes_target(cwd: Path) -> bool | None:
     """Whether the crew takes a load target: no without a limits command or when its last good run
     printed no safe limits; None while nobody can tell."""
@@ -1850,6 +1909,7 @@ def loop(cwd: Path) -> int:
     looked = -math.inf  # at the poller
     watch = _watch(cwd)
     with lock(folder), measuring(cwd, log) as measure_beside:
+        enter(cwd, log)
         while _installed() == begun:
             at = time.monotonic()
             measure_beside()
@@ -1886,13 +1946,14 @@ def once(cwd: Path) -> int:
     log, folder = Log(), _folder(cwd)
     held = lock(folder) if folder.is_dir() else contextlib.nullcontext()
     with held:
+        enter(cwd, log)
         measure(cwd, log)
         files = write(folder, cwd, datetime.now(timezone.utc), log)
     for path in files:
         doc = json.loads(path.read_text(encoding="utf-8"))
         print(f"{path}: revision {doc['revision']}, {len(doc['items'])} items")
     if not files:
-        print("no repo of this crew names a circle; nothing written")
+        print("the crew's main repo names no circle; nothing written")
     return 0
 
 
