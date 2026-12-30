@@ -10,7 +10,7 @@ printed as read.
 
 `--crew <crew file>` (two crews, AC4) keeps only the sessions of that crew: a session whose `cwd`
 resolves (`crew.find`) to a crew file of the same crew (`crew.crew_id`: one repo's worktrees and
-pointers share it) stays, one in another crew's repo or in a repo without a
+the repos it lists share it) stays, one in another crew's repo or in a repo without a
 crew drops out, and one whose `cwd` is missing or no longer exists stays with `crew: "unknown"`.
 Without the flag every session on the host is listed.
 

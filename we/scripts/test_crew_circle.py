@@ -12,6 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import crew_circle
+import crew_lookup
 import worker_launch
 
 
@@ -29,41 +30,67 @@ def config(folder, circle=None, **more):
     (folder / ".weside" / "config.json").write_text(json.dumps(doc))
 
 
-def repo(path, circle=None, with_config=True):
+def repo(path, circle=None, with_config=True, crew=True, repos=()):
+    """A repo with the origin `acme/<folder>`; with `crew` a main repo that lists `repos`."""
     path.mkdir(parents=True)
     git(path, "init", "-q")
     git(path, "commit", "-q", "--allow-empty", "-m", "c")
+    git(path, "remote", "add", "origin", f"https://github.com/acme/{path.name}")
     if with_config:
         config(path, circle)
+    if crew:
+        (path / ".weside").mkdir(exist_ok=True)
+        (path / ".weside" / "crew.json").write_text(json.dumps({"repos": list(repos)}))
     return path
 
 
-def test_the_main_checkout_names_the_circle(tmp_path):
-    """AC 2, 30: a worktree, a subfolder, a repo with its own number, one with none, a folder."""
+@pytest.fixture
+def directory(own_state_dir):
+    """`name(*mains)` writes the directory of main repos."""
+    own_state_dir.mkdir()
+
+    def name(*mains):
+        doc = {"crews": [str(m) for m in mains]}
+        (own_state_dir / "crews.json").write_text(json.dumps(doc))
+
+    return name
+
+
+def test_the_crews_main_checkout_names_the_circle(tmp_path, directory):
+    """AC 2: worktree, subfolder, listed repo; a listed repo's own number and a folder above count
+    for nothing."""
     base = tmp_path / "work"
     base.mkdir()
     config(base, 5)
-    own = repo(base / "own", 7)
+    own = repo(base / "own", 7, repos=["acme/listed"])
+    directory(own)
     (own / "src" / "deep").mkdir(parents=True)
     git(own, "worktree", "add", "-q", str(base / "own-branch"), "-b", "b")  # no config on it
-    keyless = repo(base / "keyless")
-    bare = repo(base / "bare", with_config=False)
+    config(own / "src", 9)
+    listed = repo(base / "listed", 8, crew=False)
+    git(listed, "worktree", "add", "-q", str(base / "listed-branch"), "-b", "b")
+    for place in (own, own / "src" / "deep", base / "own-branch", listed, base / "listed-branch"):
+        assert crew_circle.circle_of(place) == 7, place
+    keyless, nobodys = repo(base / "keyless"), repo(base / "nobodys", 8, crew=False)
     (base / "plain").mkdir()
-    outside = tmp_path / "elsewhere"
-    outside.mkdir()
-    config(own / "src", 9)  # a config inside the repo is not the main checkout's
+    nowhere = (keyless, nobodys, base / "plain", base / "removed", "relative", "", None)
+    for place in nowhere:
+        assert crew_circle.circle_of(place) is None, place
+    assert crew_lookup.checkout_of(base / "own-branch") == own.resolve()
+    assert crew_lookup.checkout_of(base / "plain") == (base / "plain").resolve()
 
+
+def test_a_crew_in_doubt_has_no_circle_to_tell(tmp_path, directory):
+    """The role takes the crew that is found beside an unread one; the circle does not."""
+    own, listed = (
+        repo(tmp_path / "own", 7, repos=["acme/listed"]),
+        repo(tmp_path / "listed", crew=False),
+    )
+    directory(own, tmp_path / "gone")
+    assert crew_lookup.lookup(listed).kind == crew_lookup.FOUND
+    with pytest.raises(crew_circle.CircleUnreadableError, match="gone"):
+        crew_circle.circle_of(listed)
     assert crew_circle.circle_of(own) == 7
-    assert crew_circle.circle_of(own / "src" / "deep") == 7
-    assert crew_circle.circle_of(base / "own-branch") == 7
-    assert crew_circle.checkout_of(base / "own-branch") == own.resolve()
-    assert crew_circle.circle_of(keyless) is None  # its file ends the search
-    assert crew_circle.circle_of(bare) == 5
-    assert crew_circle.circle_of(base / "plain") == 5
-    assert crew_circle.checkout_of(base / "plain") == (base / "plain").resolve()
-    assert crew_circle.circle_of(outside) is None
-    for gone in (base / "removed", "relative", "", None):
-        assert crew_circle.circle_of(gone) is None
 
 
 @pytest.mark.parametrize(
@@ -71,23 +98,24 @@ def test_the_main_checkout_names_the_circle(tmp_path):
     [{"circle_id": v} for v in ("7", 0, -3, True, 7.0, [7], {"id": 7}, None)] + ["7", None],
 )
 def test_a_circle_that_is_there_and_wrong_is_a_doubt(tmp_path, block):
-    (tmp_path / ".weside").mkdir()
-    (tmp_path / ".weside" / "config.json").write_text(json.dumps({"weside": block}))
+    own = repo(tmp_path / "own")
+    (own / ".weside" / "config.json").write_text(json.dumps({"weside": block}))
     with pytest.raises(crew_circle.CircleUnreadableError):
-        crew_circle.circle_of(tmp_path)
+        crew_circle.circle_of(own)
 
 
 def test_without_the_key_there_is_no_circle(tmp_path):
-    for doc in ({}, {"weside": {}}, {"crew": "x.json"}):
-        config(tmp_path, **doc)
-        assert crew_circle.circle_of(tmp_path) is None
+    own = repo(tmp_path / "own", with_config=False)
+    assert crew_circle.circle_of(own) is None
+    for doc in ({}, {"weside": {}}):
+        config(own, **doc)
+        assert crew_circle.circle_of(own) is None
 
 
-def test_a_doubt_is_no_answer(tmp_path):
-    """A half-written config, and a worktree whose repo is gone, never fall through to
-    the folder above."""
-    config(tmp_path, 5)
+def test_a_doubt_is_no_answer(tmp_path, directory):
+    """A half-written config, a worktree whose repo is gone."""
     own = repo(tmp_path / "own", 7)
+    directory(own)
     git(own, "worktree", "add", "-q", str(tmp_path / "tree"), "-b", "b")
     (own / ".weside" / "config.json").write_text('{"weside": {"circle_id": 7')
     with pytest.raises(crew_circle.CircleUnreadableError):
@@ -97,34 +125,36 @@ def test_a_doubt_is_no_answer(tmp_path):
         crew_circle.circle_of(tmp_path / "tree")
 
 
-def test_a_worktree_of_a_submodule_or_a_bare_repo_is_a_doubt(tmp_path):
-    """Neither leads back to a main checkout, and the folder above must not answer for them."""
-    base = tmp_path / "work"
-    base.mkdir()
-    config(base, 5)
-    source, top = repo(base / "source", with_config=False), repo(base / "top", 7)
+def test_a_worktree_without_a_main_checkout_behind_it(tmp_path, directory):
+    """A submodule's or a bare repo's: with a crew file of its own nothing says whether its key is
+    current; as a listed repo it has the crew by its origin."""
+    source, top = repo(tmp_path / "source", 5), repo(tmp_path / "top", 7)
+    git(source, "add", "-f", ".")
+    git(source, "commit", "-qm", "c")
     git(top, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(source), "sub")
-    config(top / "sub")
-    git(top / "sub", "worktree", "add", "-q", str(base / "sub-tree"), "-b", "b")
-    git(base, "clone", "-q", "--bare", str(source), str(base / "store.git"))
-    git(base / "store.git", "worktree", "add", "-q", str(base / "bare-tree"), "-b", "b")
-    git(base, "clone", "-q", "--bare", str(source), str(base / "hub" / ".git"))
-    git(base / "hub" / ".git", "worktree", "add", "-q", str(base / "hub-tree"), "-b", "b")
-    assert crew_circle.circle_of(top / "sub") is None
+    git(top / "sub", "worktree", "add", "-q", str(tmp_path / "sub-tree"), "-b", "b")
+    git(tmp_path, "clone", "-q", "--bare", str(source), str(tmp_path / "store.git"))
+    git(tmp_path / "store.git", "worktree", "add", "-q", str(tmp_path / "bare-tree"), "-b", "b")
+    git(tmp_path, "clone", "-q", "--bare", str(source), str(tmp_path / "hub" / ".git"))
+    git(tmp_path / "hub" / ".git", "worktree", "add", "-q", str(tmp_path / "hub-tree"), "-b", "b")
+    assert crew_circle.circle_of(top / "sub") == 5
     for tree in ("sub-tree", "bare-tree"):
-        (base / tree / "deep").mkdir()
-        for place in (base / tree, base / tree / "deep", crew_circle.checkout_of(base / tree)):
+        (tmp_path / tree / "deep").mkdir()
+        for place in (tmp_path / tree, tmp_path / tree / "deep"):
             with pytest.raises(crew_circle.CircleUnreadableError):
                 crew_circle.circle_of(place)
-    assert crew_circle.checkout_of(base / "hub-tree") == (base / "hub").resolve()
+    assert crew_lookup.checkout_of(tmp_path / "hub-tree") == (tmp_path / "hub").resolve()
+    main = repo(tmp_path / "main", 6, repos=["acme/top", "acme/source"])
+    directory(main)
+    (tmp_path / "bare-tree" / ".weside" / "crew.json").unlink()
+    git(tmp_path / "store.git", "remote", "set-url", "origin", "https://github.com/acme/source")
+    assert crew_circle.circle_of(tmp_path / "bare-tree") == 6
 
 
 @pytest.mark.parametrize("named", ["../own/.git/worktrees/pruned", "../gone/.git/modules/x", ""])
-def test_a_mark_that_leads_nowhere_is_a_doubt(tmp_path, named):
-    """A pruned worktree, a submodule whose repo moved: not the circle of what the path spells, nor
-    of the folder above."""
-    config(tmp_path, 5)
-    repo(tmp_path / "own", 7)
+def test_a_mark_that_leads_nowhere_is_a_doubt(tmp_path, directory, named):
+    """A pruned worktree, a submodule whose repo moved: not the circle of what the path spells."""
+    directory(repo(tmp_path / "own", 7))
     (tmp_path / "tree").mkdir()
     (tmp_path / "tree" / ".git").write_text(f"gitdir: {named}\n")
     with pytest.raises(crew_circle.CircleUnreadableError):
@@ -138,7 +168,7 @@ def test_an_inherited_git_dir_decides_nothing(tmp_path, monkeypatch):
     git(own, "worktree", "add", "-q", str(tmp_path / "tree"), "-b", "b")
     monkeypatch.setenv("GIT_DIR", str(own / ".git"))
     monkeypatch.setenv("GIT_WORK_TREE", str(own))
-    assert crew_circle.circle_of(plain) is None and crew_circle.checkout_of(plain) == plain
+    assert crew_circle.circle_of(plain) is None and crew_lookup.checkout_of(plain) == plain
     assert crew_circle.circle_of(tmp_path / "tree") == 7
 
 
@@ -179,6 +209,7 @@ def test_setup_asks_only_where_a_choice_leads_somewhere(
 ):
     """AC 1, 15: collector, CLI and login; the default circle is never offered."""
     config(tmp_path, 7)
+    git(tmp_path, "init", "-q")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     called = tmp_path / "called"
@@ -209,7 +240,19 @@ def test_setup_asks_only_where_a_choice_leads_somewhere(
     assert called.exists() == (case in ("not logged in", "all there"))
 
 
+def test_setup_does_not_ask_in_a_repo_a_main_repo_lists(tmp_path, directory):
+    main = repo(tmp_path / "main", 7, repos=["acme/listed"])
+    listed = repo(tmp_path / "listed", crew=False)
+    directory(main)
+    got = crew_circle.may_ask(listed)
+    assert got["ask"] is False and str(main) in got["why"]
+    directory(main, tmp_path / "gone")
+    (main / ".weside" / "crew.json").write_text("{")
+    got = crew_circle.may_ask(listed)
+    assert got["ask"] is False and "cannot be told" in got["why"]
+
+
 def test_a_worktree_answers_like_the_launcher(tmp_path):
     """`checkout_of` and `worker_launch.main_checkout` name one main checkout."""
     own = repo(tmp_path / "own", 7)
-    assert crew_circle.checkout_of(own) == worker_launch.main_checkout(own).resolve()
+    assert crew_lookup.checkout_of(own) == worker_launch.main_checkout(own).resolve()

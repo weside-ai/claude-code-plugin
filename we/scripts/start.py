@@ -94,13 +94,13 @@ class Target(NamedTuple):
 
 
 def _crew(start: str | Path | None) -> tuple[Path, dict[str, Any]]:
-    path = crewlib.find(start)
-    if path is None:
-        raise StartError("no .weside/crew.json here; run /we:setup")
     try:
-        return path, crewlib.load(path)
+        path, crew = crewlib.told_and_load(start)
     except crewlib.CrewError as exc:
         raise StartError(str(exc)) from exc
+    if path is None or crew is None:
+        raise StartError("no .weside/crew.json here; run /we:setup")
+    return path, crew
 
 
 def startable(crew: dict[str, Any], human: str) -> list[str]:
@@ -220,16 +220,18 @@ def _rows(name: str, sessions: Any) -> list[dict]:
         ) from exc
 
 
+def bare_name(name: Any) -> str:
+    """A session's name without the ``(N)`` of a second one: the same companion twice."""
+    return re.sub(r" \(\d+\)$", "", str(name or ""))
+
+
 def live(name: str, rows: list[dict]) -> dict | None:
-    """The live row of that companion: its name (a ``(N)`` suffix is the same companion twice) or its
+    """The live row of that companion: its name (``bare_name``) or its
     companion pin is ``name``; None when none runs."""
     for r in rows:
         if not r.get("pid"):
             continue
-        if (
-            re.sub(r" \(\d+\)$", "", r.get("name") or "") == name
-            or companion_pin(r["pid"]) == name
-        ):
+        if bare_name(r.get("name")) == name or companion_pin(r["pid"]) == name:
             return r
     return None
 
@@ -545,7 +547,7 @@ def launch_command(
     # the worker's settings path: worker_supervisor.py gc ages it out once the session is gone
     settings_file = worker_supervisor.state_dir() / f"{safe}.settings.json"
     argv = [*base, "--bg", "-n", t.name, "--settings", str(settings_file)]
-    if (t.crew.get("launch") or {}).get("allow_bypass"):
+    if crewlib.launch_block(t.crew, place)["allow_bypass"]:
         argv.append("--allow-dangerously-skip-permissions")
     sid = "" if fresh else last_session(t.name, place, projects_dir(env))
     if sid:

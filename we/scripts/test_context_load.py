@@ -12,6 +12,7 @@ import context_load as cl
 import crew as crewlib
 import pytest
 import render_process
+from test_crew import join
 
 HERE = Path(__file__).parent
 SHARED = "A sentence long enough to count, standing verbatim in two loaded files of the repo."
@@ -155,17 +156,16 @@ def test_write_writes_the_report_and_the_next_run_shows_the_delta(
     assert row.split()[-1] == "+10"
 
 
-def test_a_repo_pointing_at_a_foreign_crew_measures_itself(tmp_path, monkeypatch, capsys):
-    """Repo B's config points at repo A's crew file: B's master and worker are measured in B
+def test_a_repo_another_crew_lists_measures_itself(tmp_path, monkeypatch, capsys, own_state_dir):
+    """Repo A's crew lists repo B: B's master and worker are measured in B
     (its chain, rules, memory, transcripts), a member working in A is one line."""
     a, home = world(tmp_path, monkeypatch)
     b = tmp_path / "b"
     (b / ".weside").mkdir(parents=True)
     (b / ".claude" / "rules").mkdir(parents=True)
-    (b / ".weside" / "config.json").write_text(json.dumps({"crew": "../repo/.weside/crew.json"}))
     (b / "AGENTS.md").write_text("# B\n\n" + "b" * 77 + "\n")
     (b / ".claude" / "rules" / "b.md").write_text("# B rule\n\n" + "r" * 33 + "\n")
-    subprocess.run(["git", "init", "-q", str(b)], check=True)
+    join(own_state_dir, a, b)
     cfg = Path(cl.claude_home.config_dir())
     project = cfg / "projects" / cl.project_slug(b.resolve())
     (project / "memory").mkdir(parents=True)

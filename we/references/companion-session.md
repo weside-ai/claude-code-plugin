@@ -266,8 +266,10 @@ key only warns at read, so a binding may carry a key a newer reader knows; `crew
 `/we:setup` writes it, `wclaude` lists its members, `/we:council` seats its members by role key,
 `specialist` and lens `keeper` (`scripts/council_lens.py`), the SessionStart hooks read the roles
 and find each member's role skill through `workplace` (`crew.py workplace <slug>` adds
-`extra_repos`). One repo holds the file; another points at it
-with `.weside/config.json` → `"crew"`.
+`extra_repos`). One repo holds the file, the crew's main repo; its `repos` lists the crew's others as
+`owner/repo`. A session in a checkout of a listed repo has the crew and its role, found by the checkout's
+`origin`, on the main repo's host; a repo never joins by a key of its own (`scripts/crew_lookup.py`). A machine knows a main repo once
+a session started in it.
 
 `crew.json` holds only members with a Claude Code workplace; a handbook member without one is not
 drift. Drift: HR compares `crew.py show` with the handbook's role notes field by field (name, title,

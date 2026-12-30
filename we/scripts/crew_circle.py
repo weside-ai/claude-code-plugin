@@ -10,16 +10,15 @@ A crew's sessions, questions and state texts leave the machine for the circle th
 for no other (`command_center/crew_document.py`), so a wrong answer here shows one circle's work in
 another. Every doubt therefore ends in "no circle", which sends nothing.
 
-The rule. The repo names its circle in `.weside/config.json`, `weside.circle_id`, a bare number. It
-opens nothing: only the circle's creator may write to its board. What counts is the repo's **main
-checkout** (`checkout_of`), never the worktree a session stands in: a branch cut
-before the key was set would lose it. A `.weside/config.json` there ends the search, with the key or
-without it. Only a checkout without that file, or a folder that is no repo, takes the nearest one
-above. A file that cannot be read, or whose `circle_id` is there and no positive
-number, ends the search too and raises `CircleUnreadableError`: a caller
-that keeps a document must not read a half-written file as "this repo left its circle".
-
-One exception to the rule, for a member's state text alone: `text_circle`.
+The rule. A folder has the circle of its crew (`crew_lookup.py` tells which), and the crew's one main
+repo names it: `weside.circle_id` in its `.weside/config.json`, a bare number. The same key in any
+other repo is not read. It opens nothing: only the circle's creator may write to its board. Asked is
+the repo's **main checkout** (`crew_lookup.checkout_of`), never the worktree a session stands in: a
+branch cut before the key was set would lose it. Without a crew, or without the key, there is no
+circle. Where it cannot be told, `CircleUnreadableError` is raised: the crew is in doubt (also while
+one main repo of the directory cannot be read), or the config that decides cannot be read or holds
+no positive number. A caller that keeps a document must not read a half-written file as "this repo left
+its circle".
 
 `asker_checkout` is what `board.py` writes beside a question: both outlive their session, so the
 place they were written in is kept, not the session. `carries` keeps a board line, which goes over
@@ -47,6 +46,8 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import crew as crew_mod  # noqa: E402
+import crew_lookup  # noqa: E402
+from crew_lookup import checkout_of  # noqa: E402
 
 CONFIG = Path(".weside") / "config.json"
 FOLDER = "crew"  # below the crew's state directory: every file plugin and CLI share
@@ -56,40 +57,7 @@ CLI_TIMEOUT_S = 20
 
 
 class CircleUnreadableError(Exception):
-    """The config that decides exists and cannot be read; the message names the file."""
-
-
-def checkout_of(cwd: str | Path) -> Path:
-    """The main checkout of the repo `cwd` lies in; `cwd` itself where there is no repo. Read from
-    the `.git` marks and not asked of git, whose answer an inherited `GIT_DIR` bends. A linked
-    worktree that no main checkout stands behind (a submodule's, a bare repo's, a removed one's)
-    answers with its own root, which `circle_of` then refuses to place."""
-    here = Path(cwd).expanduser().resolve()
-    root, linked, gitdir = _repo(here)
-    if not linked:
-        return root or here
-    common = gitdir.parent.parent if gitdir else None
-    return common.parent if common and common.name == ".git" and common.is_dir() else root
-
-
-def _repo(folder: Path) -> tuple:
-    """(root, whether it is a linked worktree, its git dir) of the checkout `folder` lies in; the
-    root is None in no repo. A mark that cannot be read or leads nowhere counts as linked, to a git
-    dir of None."""
-    for root in (folder, *folder.parents):
-        mark = root / ".git"
-        if mark.is_dir():
-            return root, False, mark
-        if mark.is_file():
-            try:
-                named = mark.read_text(encoding="utf-8").partition("gitdir:")[2].strip()
-            except (OSError, UnicodeDecodeError):
-                return root, True, None
-            gitdir = (root / named).resolve()
-            if not named or not gitdir.is_dir():
-                return root, True, None
-            return root, gitdir.parent.name == "worktrees", gitdir
-    return None, False, None
+    """It cannot be told right now; the message names what could not be read."""
 
 
 def carries(old: str | None, new: str | None) -> bool:
@@ -120,23 +88,37 @@ def asker_checkout(rows: list, lines: list, env=None) -> str | None:
     return str(checkout_of(place)) if place else None
 
 
+def crew_of(cwd: str | Path) -> Path | None:
+    """The crew file whose circle may have what is done in the folder `cwd`, None without a crew.
+    Raises `CircleUnreadableError` where only the role could be told."""
+    answer = crew_lookup.lookup(checkout_of(cwd))
+    if answer.kind == crew_lookup.UNKNOWN or not answer.sure:
+        raise CircleUnreadableError(answer.why)
+    return answer.path
+
+
 def circle_of(cwd: str | Path | None) -> int | None:
-    """The circle of the repo `cwd` lies in, None without one (module docstring § The rule)."""
+    """The circle of the crew the folder `cwd` belongs to, None without one (module docstring § The
+    rule)."""
     if not cwd:
         return None
     here = Path(cwd).expanduser()
     if not here.is_absolute() or not here.is_dir():
         return None  # a removed worktree says nothing about its repo any more
-    start = checkout_of(here)
-    if _repo(start)[1]:
-        raise CircleUnreadableError(f"{start}: a worktree without a main checkout")
-    if not (start / CONFIG).is_file():
-        start = next((d for d in start.parents if (d / CONFIG).is_file()), None)
-        if start is None:
-            return None
-    path = start / CONFIG
+    crew_file = crew_of(here)
+    return named_in(crew_file.parent.parent) if crew_file else None
+
+
+def named_in(repo: Path) -> int | None:
+    """The circle the main checkout of `repo` names in its config, None without the key."""
+    home = checkout_of(repo)
+    if crew_lookup.repo_of(home)[1]:
+        raise CircleUnreadableError(f"{home}: a worktree without a main checkout")
+    path = home / CONFIG
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
     except (OSError, ValueError) as exc:
         raise CircleUnreadableError(f"{path}: {type(exc).__name__}") from None
     block = data.get("weside", {}) if isinstance(data, dict) else None
@@ -146,37 +128,6 @@ def circle_of(cwd: str | Path | None) -> int | None:
     if isinstance(number, bool) or not isinstance(number, int) or number <= 0:
         raise CircleUnreadableError(f"{path}: weside.circle_id is no circle's number")
     return number
-
-
-def text_circle(checkout: str | Path, crew_file: Path) -> tuple[int | None, str]:
-    """(the circle a state text written in `checkout` goes to, "") for a member of the crew of
-    `crew_file`, or (None, why it goes to none). The repo's own circle comes first; a repo of this
-    crew that names none takes the circle of the repo that holds the crew file. Only for the state
-    text: sessions, lines and questions go by `circle_of` alone. Raises `CircleUnreadableError`
-    where that cannot be told right now, so what was sent stays."""
-    here = Path(checkout).expanduser()
-    if not here.is_dir():
-        raise CircleUnreadableError(f"{here}: the folder is gone")
-    own = circle_of(here)
-    start = checkout_of(here)
-    try:
-        found = crew_mod.find(start)
-        if found is None:
-            if own is not None:
-                return own, ""
-            if crew_mod.declaring_root(start) is not None:
-                raise CircleUnreadableError(f"{start}: the crew file it points to is not there")
-            return None, f"{start} belongs to no crew and names no circle"
-        crew_file = Path(crew_file).resolve()
-        if found.resolve() != crew_file and crew_mod.crew_id(found) != crew_mod.crew_id(crew_file):
-            return None, f"{start} belongs to another crew"
-    except (crew_mod.CrewError, OSError) as exc:
-        raise CircleUnreadableError(f"{start}: {exc}") from None
-    if own is not None:
-        return own, ""
-    home = checkout_of(crew_file.parent)
-    number = circle_of(home)
-    return number, "" if number is not None else f"neither {start} nor {home} names a circle"
 
 
 def folder(state_dir: Path) -> Path:
@@ -226,9 +177,18 @@ def _circles() -> list[dict] | None:
 
 
 def may_ask(cwd: str | Path | None = None) -> dict:
-    """What `/we:setup` needs to ask its circle question, or why it does not ask."""
+    """What `/we:setup` needs to ask its circle question, or why it does not ask. A repo another
+    main repo lists is never asked: that one names the circle."""
     here = Path(cwd or Path.cwd())
     out: dict = {"ask": False, "why": "", "current": None, "circles": []}
+    answer = crew_lookup.lookup(here)
+    if answer.kind == crew_lookup.UNKNOWN:
+        return {**out, "why": f"the crew cannot be told: {answer.why}"}
+    if answer.listed:
+        return {
+            **out,
+            "why": f"the crew's main repo names the circle: {answer.path.parent.parent}",
+        }
     try:
         crew_path, crew = crew_mod.find_and_load(here)
     except crew_mod.CrewError:
@@ -239,7 +199,7 @@ def may_ask(cwd: str | Path | None = None) -> dict:
     if circles is None:
         return {**out, "why": f"the {CLI} CLI is missing or not logged in"}
     with contextlib.suppress(CircleUnreadableError):
-        out["current"] = circle_of(here)
+        out["current"] = named_in(here)
     return {**out, "ask": True, "circles": circles}
 
 

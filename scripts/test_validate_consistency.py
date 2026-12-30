@@ -361,10 +361,10 @@ def humans_tree(tmp_path: Path, mutate) -> Path:
         tmp_path,
         {
             "we/skills/setup/references/humans.md": body,
-            "we/scripts/crew.py": (scripts / "crew.py").read_text(encoding="utf-8"),
-            "we/scripts/worker_launch.py": (scripts / "worker_launch.py").read_text(
-                encoding="utf-8"
-            ),
+            **{
+                f"we/scripts/{name}": (scripts / name).read_text(encoding="utf-8")
+                for name in ("crew.py", "crew_lookup.py", "worker_launch.py")
+            },
         },
     )
 

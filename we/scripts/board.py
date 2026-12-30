@@ -1209,7 +1209,8 @@ def cmd_state_text(state, args, _crew, now):
         )
         return 0
     try:
-        circle, why = crew_circle.text_circle(checkout, member.crew_file)
+        circle = crew_circle.circle_of(checkout)
+        why = f"the crew of {checkout} names no circle (`weside.circle_id` in its main repo)"
     except crew_circle.CircleUnreadableError as exc:
         circle, why = None, str(exc)
     if circle is None:
@@ -1686,7 +1687,7 @@ def _measurement():
         if "at" in found:
             return found
     try:
-        return json.loads((folder / "load.json").read_text(encoding="utf-8"))
+        return json.loads((folder / "measured.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
 
@@ -5317,7 +5318,7 @@ def crew_guard(args, env=None, cwd=None):
             return None, None
         owner = f"crew {stamp}" if stamp else "the default board, no crew stamped yet"
         return _guard_text(verb, why, target, owner), None
-    if stamp is not None and stamp != cid:
+    if stamp is not None and not crew_mod.is_stamp_of(stamp, cid):
         return _guard_text(verb, why or f"crew {cid}", target, f"crew {stamp}", mine), None
     own = mine is not None and _same_file(mine, target)
     return None, (target if own and stamp is None else None)
