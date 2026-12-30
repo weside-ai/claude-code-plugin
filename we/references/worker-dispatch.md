@@ -155,7 +155,8 @@ it started in (`WE_WORKER_LANE` in its settings file, `lane` in its marker and `
 line). The master starts a utility worker with `worker_launch.py launch --utility --model <model>` (the template's
 `{lane}`); a full build never.
 
-**Room on the machine.** Both lanes also wait for memory room and, where the repo's `workers` sets
+**Room on the machine.** Both lanes also wait for memory room, for the measured load to fall below the
+machine's load target (`docs/board.md` § Limits) and, where the repo's `workers` sets
 `max_anon_gib` or `max_waiting_test_runs`, for those (exit 4; a `--bg` start queues itself, a window start cannot):
 `we-worker --help` § Room. A `dead waiter` in `we-worker status` starts nothing until `we-worker status --restart-waiters`.
 

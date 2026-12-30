@@ -154,3 +154,27 @@ def test_an_answer_that_is_no_list_is_an_error_not_an_empty_host(monkeypatch, ca
     _agents(monkeypatch, {"agents": [{"name": "x"}]})
     assert probe.main([]) == 0
     assert json.loads(capsys.readouterr().out) == {"error": "claude agents --json printed no list"}
+
+
+def test_a_starter_names_its_workers_past_the_limit_while_they_run(tmp_path, monkeypatch, capsys):
+    """The worker runs in a repo of no crew, so the pane's list leaves its own row out."""
+    a, crew_a = _crew(tmp_path, "a")
+    monkeypatch.setenv("WE_WORKER_STATE_DIR", str(tmp_path))
+    launch = probe.worker_launch.record_launch
+    launch("AC-4-again", "AC-4", "lead", over_limit=True)
+    launch("AC-4-again", "AC-4", "lead")  # its newest start passed the check
+    for name in ("AC-1-now", "AC-2-ended"):
+        launch(name, name[:4], "lead", over_limit=True)
+    launch("AC-3-room", "AC-3", "lead")
+    me = os.getpid()
+    rows = [{"name": "lead", "cwd": str(a), "pid": me}]
+    rows += [{"name": n, "cwd": str(tmp_path), "pid": me} for n in ("AC-1-now", "AC-3-room")]
+    rows += [{"name": "AC-4-again", "cwd": str(tmp_path), "pid": me}]
+    rows += [{"name": "AC-2-ended", "cwd": str(tmp_path), "pid": 2**22 + 7}]  # no such process
+    _agents(monkeypatch, rows)
+    assert probe.main(["--crew", str(crew_a)]) == 0
+    [lead] = json.loads(capsys.readouterr().out)["sessions"]
+    assert lead["overLimit"] == ["AC-1-now"]
+    (tmp_path / "launched.jsonl").write_bytes(b"\xff\n")  # unreadable: the live list stands
+    assert probe.main(["--crew", str(crew_a)]) == 0
+    assert "overLimit" not in json.loads(capsys.readouterr().out)["sessions"][0]

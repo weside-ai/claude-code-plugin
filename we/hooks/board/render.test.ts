@@ -44,7 +44,7 @@ const BOARD = JSON.stringify({
 
 const PROBE = JSON.stringify({
   sessions: [
-    { name: 'lead', pid: 1, status: 'waiting', weRole: 'master', profile: '3-me_example.com', envRead: true, mode: 'bypassPermissions' },
+    { name: 'lead', pid: 1, status: 'waiting', weRole: 'master', profile: '3-me_example.com', envRead: true, mode: 'bypassPermissions', overLimit: ['PROJ-41-fix', 'PROJ-42-fix'] },
     { name: 'apps', pid: 2, status: 'busy', weRole: null, profile: null, envRead: true, mode: 'bypassPermissions' },
     { name: 'img', pid: 3, status: 'busy', weRole: 'worker', profile: null, envRead: true, mode: 'bypassPermissions' },
     { name: 'billing', pid: 4, status: 'busy', weRole: 'master', profile: '3-me_example.com', envRead: true, mode: 'bypassPermissions' },
@@ -118,6 +118,7 @@ Finish what is open → money → marketing. The kernel runs on its own.
 │ ◉ lead  [Lead]  PROJ-40  waiting  ● bypass  P1                                                   │
 │ Handoffs companion ↔ company                                                                     │
 │ waits for the v2.4.1 rollout, then a re-test                                                     │
+│ ⚠ started past the limit: PROJ-41-fix, PROJ-42-fix                                               │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ ◉ billing  [Vera]  PROJ-60  #562  busy  ● bypass                                                 │
@@ -194,6 +195,7 @@ its own.
 │ ◉ lead  [Lead]  PROJ-40  waiting  ● bypass  P1           │
 │ Handoffs companion ↔ company                             │
 │ waits for the v2.4.1 rollout, then a re-test             │
+│ ⚠ started past the limit: PROJ-41-fix, PROJ-42-fix       │
 ╰──────────────────────────────────────────────────────────╯
 ╭──────────────────────────────────────────────────────────╮
 │ ◉ billing  [Vera]  PROJ-60  #562  busy  ● bypass         │

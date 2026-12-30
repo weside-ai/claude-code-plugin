@@ -790,3 +790,34 @@ def test_amend_and_prio_never_show_the_waiter_a_half_written_entry(queue, monkey
     queue["clock"].sleep(3600)
     assert queue["wait"]("AC-2-b", [0]) == "started"
     assert "started after 59 min" in queue["sent"][0]  # queued at t + 1, not at its new place
+
+
+# --- the load target ---------------------------------------------------------------------------
+
+
+def test_the_waiter_holds_at_the_target_and_its_line_names_it(queue, tmp_path, monkeypatch):
+    row = {"what": "machine load", "value": "72% (memory)", "want": "< 65%", "ok": False}
+    monkeypatch.setattr(ws.wl, "load_row", lambda: row)
+    assert not ws.machine_room(queue["state"])
+    assert "starts wait" in ws.resource_line(queue["state"])
+    assert "machine load 72% (memory) (needs < 65%)" in ws.resource_line(queue["state"])
+    calls = []
+
+    def room(state):
+        calls.append(state)
+        row["ok"] = len(calls) > 2  # the load fell below the target
+        return ws.machine_room(state)
+
+    queue["put"]("AC-1-a", queue["clock"]())
+    assert queue["wait"]("AC-1-a", [0], room=room) == "started"
+    assert len(calls) == 3 and queue["tried"] == ["AC-1-a"]
+
+
+def test_at_a_reached_target_the_deadline_ends_the_wait_and_the_caller_is_told(queue, monkeypatch):
+    row = {"what": "machine load", "value": "72% (memory)", "want": "< 65%", "ok": False}
+    monkeypatch.setattr(ws.wl, "load_row", lambda: row)
+    queue["put"]("AC-1-a", queue["clock"]())
+    assert queue["wait"]("AC-1-a", [0], room=ws.machine_room) == "timeout"
+    assert not queue["tried"]
+    (line,) = queue["sent"]
+    assert "timed out after 120 min" in line and "nothing started" in line

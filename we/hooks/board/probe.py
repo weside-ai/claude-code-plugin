@@ -15,7 +15,9 @@ crew drops out, and one whose `cwd` is missing or no longer exists stays with `c
 Without the flag every session on the host is listed.
 
 A session in a tree whose launcher marker (`we-worker-<name>.json` in its git dir, `scripts/worker_launch.py`)
-names it carries the marker's `role`, `starter` and `tree`.
+names it carries the marker's `role`, `starter` and `tree`. A session that started a worker past the
+limit (`we-worker start-now`) carries that worker's name in `overLimit` while it runs, whichever
+crew's repo the worker works in (`worker_launch.over_limit`).
 
 A failing, unparsable or non-list `claude agents --json` prints `{"error": …}`: the pane shows the
 error instead of an empty live column; nothing brakes on it.
@@ -33,6 +35,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "scripts"))
 import claude_home
 import crew as crewlib
+import worker_launch
 
 SWAP_SESSIONS = f"{claude_home.swap_sessions()}/"
 CLAUDE_HOME = str(claude_home.config_dir({"HOME": os.path.expanduser("~")}))
@@ -150,6 +153,12 @@ def main(argv=None):
         # an answer of another shape is unreadable, never an empty host: the pane names it
         print(json.dumps({"error": "claude agents --json printed no list"}))
         return 0
+    living = {
+        str(a["name"])
+        for a in agents
+        if isinstance(a, dict) and a.get("name") and worker_launch._pid_lives(a.get("pid", "-"))
+    }
+    over = worker_launch.over_limit(living)
     out = []
     for agent in agents:
         if not isinstance(agent, dict):
@@ -174,6 +183,7 @@ def main(argv=None):
                     (env or {}).get("CLAUDE_CONFIG_DIR"), agent.get("cwd"), agent.get("sessionId")
                 ),
                 **marker_of(agent.get("cwd"), agent.get("name")),
+                **({"overLimit": over[agent["name"]]} if agent.get("name") in over else {}),
                 **({"crew": "unknown"} if crew == "unknown" else {}),
             }
         )
