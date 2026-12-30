@@ -799,32 +799,44 @@ def _load_target():
     return load_target
 
 
+def _last_measurement(lt, now: float) -> tuple[dict | None, str | None]:
+    """`(the stored result, None)`, `(None, why)` for one that cannot be used, `(None, None)`
+    without one."""
+    try:
+        text = _host(str(lt.path().parent / "load.json")).read_text(encoding="utf-8")
+        found = json.loads(text)
+        # a time ahead of the clock never grows old: it would hold every start for good
+        if not found["at"] <= now + lt.STALE_S:
+            return None, "measured in the future"
+        return found, None
+    except FileNotFoundError:
+        return None, None
+    except Exception as exc:
+        return None, type(exc).__name__
+
+
 def load_row() -> dict | None:
     """The condition that the measured load is below the machine's target, as a row of `resources`;
     None on a machine without one (no measurement and no target set, or a limits command that
     prints no safe limits).
 
     Both are the machine's, from `load_target.path()`'s folder, never from the start's own repo or
-    the queue's folder: every start of this machine obeys one target. Only a reached target holds a
-    start. Whatever cannot be read or measured lets it go on, with the reason as the row's
-    `warning`: a mistake here would otherwise stop every start on the machine."""
+    the queue's folder: every start of this machine obeys one target. Only a reached target or one
+    of 0 holds a start. A measurement or a target that cannot be read lets it go on, with the reason
+    as the row's `warning`: a mistake here would otherwise stop every start on the machine."""
     row = {"what": LOAD, "value": None, "want": "below its target", "ok": True}
     try:
-        lt = _load_target()
-        try:
-            text = _host(str(lt.path().parent / "load.json")).read_text(encoding="utf-8")
-        except FileNotFoundError:
-            if not _host(str(lt.path())).is_file():
-                return None
-            return {**row, "warning": "not_measured"}
-        found, now = json.loads(text), time.time()
-        # a time ahead of the clock never grows old: it would hold every start for good
-        if not found["at"] <= now + lt.STALE_S:
-            return {**row, "warning": "measured in the future"}
+        lt, now = _load_target(), time.time()
+        is_set = _host(str(lt.path())).exists()
+        if is_set and lt.read() is None:
+            return {**row, "warning": f"{lt.path().name} is unreadable"}
+        found, why = _last_measurement(lt, now)
         got = lt.answer(found, now)
         if got is None:
-            # a run that failed before any good one says nothing about the safe limits
-            return None if "printed" in found else {**row, "warning": "not_measured"}
+            # a target nothing measures, or only failed runs, which say nothing of the safe limits
+            if why is None and (is_set if found is None else "printed" not in found):
+                why = "not_measured"
+            return {**row, "warning": why} if why else None
     except Exception as exc:
         return {**row, "warning": type(exc).__name__}
     target = got["target"]

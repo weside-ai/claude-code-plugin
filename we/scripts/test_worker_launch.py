@@ -1502,6 +1502,8 @@ def test_without_a_measurement_a_start_goes_on_with_one_warning(lanes, load, cap
 
 def test_a_target_of_0_holds_without_a_fresh_measurement(lanes, load):
     load["put"](0, 10, age=4000)
+    assert lanes["run"](0, 0, "build")[0] == wl.RESOURCE_HALT
+    load["file"].unlink()
     code, err = lanes["run"](0, 0, "build")
     assert code == wl.RESOURCE_HALT and "machine load n/a" in err and "it is 0%" in err
 
@@ -1514,17 +1516,23 @@ def test_a_target_of_0_holds_without_a_fresh_measurement(lanes, load):
      '{"at": 5, "error": "limits command exit 1", "safe": null}'],
 )  # fmt: skip
 def test_a_broken_or_foreign_measurement_never_holds_a_start(lanes, load, capsys, content):
-    load["put"](0, 90)
+    load["put"](40, 90)
     load["file"].write_bytes(content.encode("utf-8", "surrogateescape"))
     assert lanes["run"](0, 0, "build") == (0, "")
     [line] = capsys.readouterr().err.splitlines()
     assert "warning" in line
+    wl._load_target().set_target(0)  # the target alone answers: nothing new starts
+    code, err = lanes["run"](0, 0, "build")
+    assert code == wl.RESOURCE_HALT and "it is 0%" in err
 
 
 def test_no_error_of_the_target_itself_holds_a_start(lanes, load, capsys, monkeypatch):
-    load["put"](40, 50)
-    load["target"].write_text("{half")  # no target set: 65
+    load["put"](40, 90)
+    load["target"].write_text("{half")
     assert lanes["run"](0, 0, "build") == (0, "")
+    assert "target.json" in capsys.readouterr().err
+    load["target"].unlink()  # none set: 65
+    assert lanes["run"](0, 0, "build")[0] == wl.RESOURCE_HALT
     load["file"].unlink()
     load["file"].mkdir()  # not a file
     assert lanes["run"](0, 0, "build") == (0, "")
