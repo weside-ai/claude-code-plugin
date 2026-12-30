@@ -999,14 +999,16 @@ sample is over 5 minutes old; a counter that fell drops the samples before it.
 (`warming_up`, `stale`, `not_measured`), `age_s`, and `memory_now`, the memory of the last sample alone.
 `target` is null on a machine that takes none. `--set` writes the target first.
 
-**Every start of a worker obeys it**, from any session and any repo of the machine
+**Every `we-worker` start obeys it**, from any session and any repo of the machine
 (`scripts/worker_launch.py` `load_row`, one condition of its room rule): while new work may not start,
 `we-worker` puts the start into its lane's queue and says target, measured value and until when it
 waits there; it begins once the measured load is below the target, and at the queue's deadline its
 starter reads that nothing started. What runs goes on. Without a measurement the start goes on under
 the memory rule with one warning, so a broken reading never stops the crew; only a target of 0 holds
-without a fresh one, as in the table. The check reads the last result in the folder of `target.json`
-and measures nothing itself. `we-worker start-now` passes it on the owner's word: the
+on an old one, as in the table. The check reads the last result in the folder of `target.json`
+and measures nothing itself: a crew with a `state_dir` of its own keeps its result elsewhere, and of
+two crews that share the folder the last result counts. A `launch.worker` template that starts
+`claude` without `we-worker` is not held. `we-worker start-now` passes it on the owner's word: the
 starter's frame then carries `⚠ started past the limit: <workers>` until they end (the live column).
 Companions and masters are not held.
 
@@ -1050,7 +1052,7 @@ only the facts a verdict needs: busy, waiting, blocked, idle or gone; the `WE_RO
 variable as `master`, `worker` or `other`; the claude-swap profile's folder name from
 `CLAUDE_CONFIG_DIR`; and the newest permission mode in the session's transcript. Of a process's
 environment it looks at those two keys alone and prints neither value as read. A session's running
-workers that `we-worker start-now` started past the limit come from the launcher's log
+workers that `we-worker start-now` started past the limit, listed over every claude-swap profile, come from the launcher's log
 (`launched.jsonl`, `over_limit`), whichever repo they work in. A session that runs
 but is not on the board is named in one warning line below the board, `⚠ Live, not on the board:
 <names>`, outside the **+ N idle/other** fold, so a session that never wrote its line shows. In a

@@ -1105,6 +1105,7 @@ export const registerBoard = (on: On, options: PluginOptions) => {
         <Box key={`w-${w.name}`} flexDirection="column">
           {lines([parts], inner, `w-${w.name}`)}
           {startReason(start, `w-${w.name}-start`, 4)}
+          {own?.overLimit?.length ? <Box paddingLeft={4}><Text color="warning">{`⚠ started past the limit: ${own.overLimit.join(', ')}`}</Text></Box> : null}
           {w.note && <Box paddingLeft={4}><Text color="warning">{`⚠ ${w.note}`}</Text></Box>}
         </Box>
       )

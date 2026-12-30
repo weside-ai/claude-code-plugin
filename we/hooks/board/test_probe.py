@@ -163,7 +163,7 @@ def test_a_starter_names_its_workers_past_the_limit_while_they_run(tmp_path, mon
     launch = probe.worker_launch.record_launch
     launch("AC-4-again", "AC-4", "lead", over_limit=True)
     launch("AC-4-again", "AC-4", "lead")  # its newest start passed the check
-    for name in ("AC-1-now", "AC-2-ended"):
+    for name in ("AC-1-now", "AC-2-ended", "AC-5-limit"):
         launch(name, name[:4], "lead", over_limit=True)
     launch("AC-3-room", "AC-3", "lead")
     me = os.getpid()
@@ -171,7 +171,10 @@ def test_a_starter_names_its_workers_past_the_limit_while_they_run(tmp_path, mon
     rows += [{"name": n, "cwd": str(tmp_path), "pid": me} for n in ("AC-1-now", "AC-3-room")]
     rows += [{"name": "AC-4-again", "cwd": str(tmp_path), "pid": me}]
     rows += [{"name": "AC-2-ended", "cwd": str(tmp_path), "pid": 2**22 + 7}]  # no such process
-    _agents(monkeypatch, rows)
+    rows += [{"name": "AC-5-limit", "cwd": str(tmp_path), "state": "blocked"}]  # kept, no pid
+    # a pinned pane: its own listing has the starter alone, the other profile's the workers
+    _agents(monkeypatch, rows[:1])
+    monkeypatch.setattr(probe.session_listing, "all_sessions", lambda: rows)
     assert probe.main(["--crew", str(crew_a)]) == 0
     [lead] = json.loads(capsys.readouterr().out)["sessions"]
     assert lead["overLimit"] == ["AC-1-now"]

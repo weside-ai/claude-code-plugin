@@ -1388,18 +1388,19 @@ def read_launched(state: Path) -> tuple[list[dict], int]:
     return rows, bad
 
 
-def over_limit(living: set[str]) -> dict[str, list[str]]:
-    """`{starter: its workers among `living` whose newest start went past the limit}`."""
+def over_limit() -> dict[str, str]:
+    """`{worker: its starter}` of every worker whose newest start went past the limit, ended ones
+    included."""
     try:
         rows, _bad = read_launched(_state_dir())
     except (OSError, ValueError):
         return {}
     newest = {d["name"]: d for d in rows}  # the file only grows: its last line is the newest
-    out: dict[str, list[str]] = {}
-    for name in sorted(living & set(newest)):
-        if newest[name].get("over_limit") is True and newest[name].get("starter"):
-            out.setdefault(str(newest[name]["starter"]), []).append(name)
-    return out
+    return {
+        name: str(d["starter"])
+        for name, d in newest.items()
+        if d.get("over_limit") is True and d.get("starter")
+    }
 
 
 def starters_doc(state: Path) -> dict:

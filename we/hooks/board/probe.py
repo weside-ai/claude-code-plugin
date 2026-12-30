@@ -25,6 +25,7 @@ error instead of an empty live column; nothing brakes on it.
 Usage: probe.py [--crew FILE]
 """
 
+import contextlib
 import json
 import os
 import re
@@ -35,6 +36,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "scripts"))
 import claude_home
 import crew as crewlib
+import session_listing
 import worker_launch
 
 SWAP_SESSIONS = f"{claude_home.swap_sessions()}/"
@@ -128,6 +130,23 @@ def crew_of(cwd, cache):
     return cache["by_cwd"][cwd]
 
 
+def over_limit(agents):
+    """`{starter: [its running workers started past the limit]}`. A pinned master's own listing
+    holds none of its workers, so every profile is asked, and only once such a start is on record.
+    A row without a pid is an ended worker the listing still keeps."""
+    past = worker_launch.over_limit()
+    if not past:
+        return {}
+    with contextlib.suppress(worker_launch.LaunchError):  # else this profile's own rows
+        agents = session_listing.all_sessions()
+    out = {}
+    for a in agents:
+        name = a.get("name") if isinstance(a, dict) else None
+        if name in past and a.get("pid") and worker_launch._pid_lives(a["pid"]):
+            out.setdefault(past[name], set()).add(name)
+    return {starter: sorted(names) for starter, names in out.items()}
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     want = None
@@ -153,12 +172,7 @@ def main(argv=None):
         # an answer of another shape is unreadable, never an empty host: the pane names it
         print(json.dumps({"error": "claude agents --json printed no list"}))
         return 0
-    living = {
-        str(a["name"])
-        for a in agents
-        if isinstance(a, dict) and a.get("name") and worker_launch._pid_lives(a.get("pid", "-"))
-    }
-    over = worker_launch.over_limit(living)
+    over = over_limit(agents)
     out = []
     for agent in agents:
         if not isinstance(agent, dict):
