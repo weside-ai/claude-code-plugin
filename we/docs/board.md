@@ -1148,8 +1148,9 @@ a listed repo counts to that repo, also when git ignores the folder. A repo in n
 config names. `<state dir>/crews.json` holds the paths of the main checkouts of this machine. A
 session's start in a main repo and the collector enter them, and a session's start drops the folders that are gone. While
 a listed main repo there cannot be read, or two list the same repo, nobody can tell whose the work is:
-nothing new of a listed repo is sent, not even the answer to a question already there, and what was sent
-stays (`scripts/crew_lookup.py`).
+nothing new of a listed repo is sent and what was sent stays (`scripts/crew_lookup.py`). A question
+already there still closes, also when the folder it was asked in is gone: that it is answered or
+withdrawn, the verdict and the time are sent, the words of the answer are not.
 
 A crew whose other repos still name it in their config moves over in three steps: put each repo's
 `owner/repo` into the main repo's `repos`, start a session in the main repo once, delete `crew` and

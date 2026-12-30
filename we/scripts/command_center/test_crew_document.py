@@ -401,7 +401,8 @@ def test_what_cannot_be_told_keeps_what_was_sent_and_sends_nothing_new(world, do
 
 
 @pytest.mark.parametrize("doubt", ["two crews", "gone"])
-def test_a_question_in_doubt_stays_as_it_was_also_when_it_is_answered(world, doubt):
+def test_a_question_in_doubt_closes_without_words(world, doubt):
+    """Its owner answered it; the place it was asked in is gone, or two crews claim it."""
     place = {"checkout": str(world.site), "uid": "u1"}
     world.session("Ada", world.site)
     world.ask("Q1", ask="Which?", **place)
@@ -411,17 +412,22 @@ def test_a_question_in_doubt_stays_as_it_was_also_when_it_is_answered(world, dou
     else:
         world.crews(world.app, world.other)
         world.list_repos(world.other, "acme/site")
-    world.queue.clear()
-    row = {"id": "Q1", "answer": "accept", "ts": at(3), "session": "pane", "quote": "new words"}
-    jsonl(world.state / "board-answers.jsonl", [row])
+    world.queue[0].update(ask="new words", key_title="new words")
+    world.ask("Q2", ask="new words", checkout=str(world.site), uid="u2")
     doc = world.write(1)[5]
-    assert "new words" not in json.dumps(doc)
     for kind in ("question", "open_end"):
-        assert items(before, kind), before
-        assert items(doc, kind) == items(before, kind), kind
+        assert items(before, kind) and items(doc, kind) == items(before, kind), kind
+    world.queue.clear()
+    row = {"id": "Q1", "answer": "accept", "ts": at(3), "session": "pane"}
+    jsonl(world.state / "board-answers.jsonl", [{**row, "quote": "new words"}])
+    doc = world.write(2)[5]
+    assert "new words" not in json.dumps(doc) and not items(doc, "open_end")
+    [old], [q] = items(before, "question").values(), items(doc, "question").values()
+    told = {"state": "answered", "closed_at": at(3), "answer": "accept"}
+    told.update(answered_at=at(3), answered_via="board")
+    assert q["facts"] == {**old["facts"], **told} and q["text"] == old["text"]
     world.site.with_name("moved").rename(world.site) if doubt == "gone" else world.crews(world.app)
-    [q] = items(world.write(2)[5], "question").values()
-    assert (q["facts"]["state"], q["text"]["answer_text"]) == ("answered", "new words")
+    assert items(world.write(3)[5], "question")["u1"]["text"]["answer_text"] == "new words"
 
 
 @pytest.mark.parametrize("what", ["a listed repo", "a main repo"])

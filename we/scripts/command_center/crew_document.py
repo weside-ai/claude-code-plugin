@@ -20,7 +20,8 @@ What may leave the machine is decided here, twice, and nowhere else:
   other (`crew_lookup.py`: the rule). Work of any other repo is in none, whatever that repo names;
   its sessions are only counted (`without_circle`), those of another crew not even that. A place that
   cannot be told right now (a main repo of the directory unread, a repo two crews list, a folder gone)
-  lets nothing new out: the item stays as the last document had it, or is in none. A name
+  lets nothing new out: the item stays as the last document had it, or is in none. A question that was
+  sent still closes there: its state, the verdict and the time go out (`STATE`), no words. A name
   (who holds an open end, who asked) goes only where every session it can mean is; one nobody can
   place stays here, and so does a board line that a session shares its name with only (`Run.where`).
   Tickets, escalations, the main verdict and a question asked before `board.py` wrote its place
@@ -372,6 +373,10 @@ def item_key(key: str) -> str:
 def _again(item: dict) -> dict:
     """An item of the last document once more: today's fields and today's redaction."""
     return _item(*_key(item), item["source"], item["facts"], item["text"], item["written_at"])
+
+
+# what still goes out of a question whose place cannot be told: that the owner is done with it
+STATE = ("state", "closed_at", "answer", "answered_at", "answered_via")
 
 
 def question_key(qid: str, asked: dict, q: dict) -> str:
@@ -1343,7 +1348,7 @@ class Run:
             answers.setdefault(x.get("id"), []).append(x)
         oldest = iso(self.until - timedelta(days=CLOSED_DAYS))
         self.question_place: dict = {}  # number → (circle, its asker's name as shown)
-        self.kept_questions: set = set()
+        self.doubted_questions: set = set()
         for row in sorted(
             self.deliveries, key=lambda r: str(r.get("ts"))
         ):  # the newest one counts
@@ -1356,29 +1361,28 @@ class Run:
                 continue
             key = question_key(qid, asked, q)
             circle = self.home
-            if self.places.of(asked.get("checkout")) is UNKNOWN:
-                self.keep_question(qid, key)
-                continue
             if "checkout" in asked:
                 circle = self.question_circle(asked, key)
                 if circle is None and state == "open" and asked["checkout"] is None:
                     self.log(f"{qid}: nobody can tell where it was asked; in no circle")
             item = self.question(qid, key, q, state, asked_at, closed_at, circle)
             self.answered(item, answers.get(qid, []), q.get("session"), circle)
+            if self.places.of(asked.get("checkout")) is UNKNOWN:
+                item = self.in_doubt(qid, key, item, circle)
+                if item is None:
+                    continue
             self.question_place[qid] = circle, item["facts"]["session_name"]
             self.add(circle, item)
 
-    def keep_question(self, qid: str, key: str) -> None:
-        """Nobody can tell the place it was asked in: it and its open end stay as last read, an
-        answer included, in the circle that has them."""
-        self.kept_questions.add(qid)
-        circle = self.had("question", key)
-        if circle is None:
-            return
-        self.keep("question", key, [circle])
-        for kind, end in self.prior[circle]["by_key"]:
-            if kind == "open_end" and end.split(":", 1)[1] == item_key(f"question:{qid}"):
-                self.keep(kind, end, [circle])
+    def in_doubt(self, qid: str, key: str, item: dict, circle) -> dict | None:
+        """The question as last sent, with today's `STATE` alone; None where it is in no document."""
+        self.doubted_questions.add(qid)
+        last = self.before(circle, "question", key)
+        if last is None:
+            return None
+        kept = _again(last)
+        kept["facts"].update({f: item["facts"][f] for f in STATE})
+        return kept
 
     def question_circle(self, asked: dict, key: str):
         """The circle of the checkout it was asked in. A null one means that no listing named the
@@ -1498,10 +1502,12 @@ class Run:
             row, source = found, "board"
             kind, item = row["kind"], row["item"]
             circle, rule = self.home, {}
-            if kind == "question" and item in self.kept_questions:
-                continue
             if kind == "question":
                 circle, asker = self.question_place.get(item, (None, None))
+                if item in self.doubted_questions:
+                    for section in self.sections(row):
+                        self.keep("open_end", item_key(f"{section}:question:{item}"), [circle])
+                    continue
                 row = {**row, "for": asker if row["for"] else None}
             elif kind == "wait":
                 circle = self.only_place(item)
