@@ -1115,10 +1115,9 @@ Optional, and off until the crew's main repo names a circle (`.weside/config.jso
 question 9 of `/we:setup`; `scripts/crew_circle.py`). Then two processes
 without a model keep the crew on the weside board of that circle: the plugin's **collector**
 (`scripts/command_center/crew_document.py loop`) writes one document per circle, and the
-**carrier** of the `weside` CLI sends it and brings weside's board and its entries back. The plugin
-starts neither: a launcher of the operator's own runs both, and again when one ended after an update;
-a launcher for everyone is still to come. While no collector runs, `/we:setup` asks for no circle and
-nothing leaves the machine. Neither calls the other's code: these files are the seam. All lie in
+**carrier** of the `weside` CLI sends it and brings weside's board and its entries back. One
+background program keeps both alive, `weside crew service` (below); while it does not run, nothing
+leaves the machine. Neither calls the other's code: these files are the seam. All lie in
 `<state dir>/crew/`, mode 600, each replaced whole through a temp file and a rename, so a reader
 never sees half of one.
 
@@ -1133,7 +1132,26 @@ never sees half of one.
 | `<circle id>.entries/stopped/` | the carrier | entries a move of the board ended; nobody applies them |
 | `profiles.last` | the collector | the sessions each claude-swap profile listed last; it stays on the machine |
 | `measured.json`, `measured.lock` | `hooks/board/limits.py`, for the collector or an open `/board` | the last measurement of the load (§ Limits), and the lock of the one that measures; older versions still write `load.json` beside it, which nothing here reads |
+| `sessions/<session id>.json` | each session's start (`hooks/events_on_start.py`) in a repo with a circle | `role`, `companion`: what it was started as, for a system without `/proc`, where no other process can read it. It stays on the machine, and the collector drops it once the session is gone |
 | `collector.lock` | the collector | held (`flock`) while it runs, one per machine |
+
+**The service.** `/we:setup` installs it when a person picks a circle, and nothing else does: no hook,
+no session start, no circle that came with the repo (`scripts/crew_circle.py install`). It registers the
+main checkout, the state directory and one command, `~/.local/bin/we-crew-collector <main checkout>`,
+and starts with the machine where the system allows it. `weside crew service status` says whether it runs
+and weside takes what it sends, and for each fault what to do; `stop`, `start`, `uninstall` and `log` are beside it.
+
+- **Exit codes** of `we-crew-collector`, all the service knows of the plugin. 0: the installed plugin or
+  the state directory changed, start it again at once. 78: the plugin is missing or below the version the
+  script names; the service ends the carriers too, so nothing an outdated collector wrote is sent. Any
+  other: again after 10 to 240 s.
+- **A carrier** starts for a document written since the collector was started and ends when the
+  document is five minutes old: the file's modification time counts, never `revision`.
+- **Detached programs.** The service starts each program in a process group of its own and `stop` ends the
+  whole group. What has to outlive the collector therefore gets a session of its own
+  (`start_new_session`): a coordinator, an update run, a measurement of the load, the crew's event poller.
+  They go on after a `stop` and send nothing to weside. Everything else the collector starts must
+  not detach itself, or a stop would leave it behind.
 
 **Which repos.** The main repo is the one with `.weside/crew.json`; its `repos` lists the crew's others
 as `owner/repo`. The work of the main repo and of every listed one goes into the main repo's circle,
@@ -1283,6 +1301,8 @@ effect at the first try.
 
 - `read_at`: when weside last confirmed what stands here (an answer or a heartbeat with this cursor),
   UTC. The carrier writes the file with every heartbeat, so an old `read_at` means that it is gone.
+- `sent_at`: when weside last confirmed a batch or a heartbeat, null: never, and absent from an older
+  CLI. It stays young while weside refuses the content, so it is read beside `reason`.
 - `reachable`: whether the last contact worked; true also with the reasons `refused` and `version`,
   since weside answers then and only takes nothing. `false` keeps `read_at`, `state` and `changes` of the
   last good one.
@@ -1299,6 +1319,7 @@ effect at the first try.
   | `login` | the login is revoked or missing | |
   | `second_factor` | the account's second factor stands in the way | |
   | `no_circle` | the circle is gone, not this person's, or the default one, which takes no board | |
+  | `other_account` | another account is signed in than when the service was installed; the carrier sends nothing for it | |
   | `other_machine` | the board belongs to another machine | `moved_at`: when it moved, UTC, or null |
   | `no_document` | there is no crew document of this circle: never written, or deleted. The carrier sends nothing, closes its stream and takes no entry until there is one | |
   | `refused` | weside refused a batch for its content | |

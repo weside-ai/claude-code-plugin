@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-"""SessionStart hook: starts the crew's event poller and this session's event tail.
+"""SessionStart hook: starts the crew's event poller and this session's event tail, and notes what the
+session was started as.
 
-Only in a project whose ``.weside/config.json`` has an ``events:`` block, or whose crew file
+The note (``crew_circle.note_session``) comes first and for every session, a worker's too, but only in a
+repo whose crew names a circle: the crew document reads it where no process can be read from outside.
+
+Poller and tail only in a project whose ``.weside/config.json`` has an ``events:`` block, or whose crew file
 (``crew.find``: its own or the one of the main repo that lists it) lies in a repo with that block:
 then poller and tail are that repo's, so a session in a listed repo still gets the crew's lines
 without a second poller. Its own block wins. Elsewhere nothing, exit 0. A worker's
@@ -34,6 +38,7 @@ sys.path.insert(0, str(SCRIPTS / "command_center"))
 def start(hook_input: dict, environ: dict) -> list[str]:
     """What it started (``events: …`` lines); [] when neither the project nor its crew's repo
     has ``events:``."""
+    _note(hook_input, environ)
     import crew as crew_mod  # noqa: PLC0415  (import cost only where the hook acts)
     import event_poller  # noqa: PLC0415
     import event_tail  # noqa: PLC0415
@@ -55,6 +60,17 @@ def start(hook_input: dict, environ: dict) -> list[str]:
         event_tail.hand_over(root, env, hook_input.get("source"))
     said.append(event_tail.spawn(root, env))
     return said
+
+
+def _note(hook_input: dict, environ: dict) -> None:
+    """Never at the cost of poller and tail."""
+    try:
+        import crew_circle  # noqa: PLC0415
+
+        cwd = hook_input.get("cwd") or os.getcwd()
+        crew_circle.note_session(cwd, str(hook_input.get("session_id") or ""), environ)
+    except Exception as exc:
+        print(f"events_on_start: no note ({type(exc).__name__}: {exc})", file=sys.stderr)
 
 
 def _has_events(event_poller, root: Path) -> bool:

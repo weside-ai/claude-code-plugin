@@ -650,6 +650,7 @@ RESOLVER = r"""python3 -c 'if True:
 RESOLVER_FILES = (
     "we/scripts/we-worker",
     "we/scripts/wclaude",
+    "we/scripts/we-crew-collector",
     "we/templates/agents-skill/SKILL.md",
     "we/references/optimization-store.md",
 )
