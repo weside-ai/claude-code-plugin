@@ -224,8 +224,8 @@ const partText = (name: string, p: LimitsPart) =>
     : `${name}${p.window ? ` ${p.window}` : ''} ${ratioText(p.ratio)}`
 
 // The header's load line (docs/board.md § Limits): with a target, the measured percent of it in the
-// colour of the state; without one, the larger of the quota's and the pod's ratio. Then the sessions
-// the pod holds and the next resets. Undefined while the crew sets no limits command (or before its
+// colour of the state; without one, the larger of the quota's and the machine's ratio. Then the sessions
+// the machine holds and the next resets. Undefined while the crew sets no limits command (or before its
 // first run): the header stays as it was. A failed run, a missing or a stale part shows `?`, never an
 // older value.
 export const limitsLine = (view: LimitsView | null | undefined): Part[][] | undefined => {
@@ -241,7 +241,7 @@ export const limitsLine = (view: LimitsView | null | undefined): Part[][] | unde
       ]
     : [
         value === null ? { text: 'Load ?', bold: true, color: 'warning' } : { text: `Load ${ratioText(value)}`, bold: true },
-        { text: ` (${partText('quota', quota)} · ${partText('pod', pod)})`, dim: true },
+        { text: ` (${partText('quota', quota)} · ${partText('machine', pod)})`, dim: true },
       ]
   const out: Part[][] = [head]
   if (pod.sessions !== undefined) out.push([{ text: `Sessions ${pod.sessions}/${pod.max_sessions === undefined ? '?' : `≈${pod.max_sessions}`}` }])

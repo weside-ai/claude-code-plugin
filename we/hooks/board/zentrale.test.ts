@@ -111,7 +111,7 @@ test('/board: Zentrale opens the sections in order, an empty one says nothing, a
   const { ui, lines } = await draw($)
   await ui.unmount()
   expect(lines.filter(Boolean)).toEqual([
-    'Zentrale · acme',
+    'Command centre · acme',
     'Web: https://crew.example.org/crew/ · server answers',
     'Project: acme',
     'With the owner',
@@ -136,7 +136,7 @@ test('/board: Zentrale opens the sections in order, an empty one says nothing, a
 for (const [name, web, line] of [
   ['answers', WEB, 'Web: https://crew.example.org/crew/ · server answers'],
   ['down', { ...WEB, alive: false }, 'Web: https://crew.example.org/crew/ · server does not answer'],
-  ['no url', { ...WEB, url: null }, 'Web: no link (zentrale.web_url unset) · server answers'],
+  ['no url', { ...WEB, url: null }, 'Web: no link · server answers'],
 ] as const) {
   test(`Zentrale: the web line, ${name} (AC9)`, async ($, on) => {
     const { clock, ran } = world(on, () => RUN(JSON.stringify(doc(false))), web)

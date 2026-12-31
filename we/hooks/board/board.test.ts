@@ -371,7 +371,7 @@ test('limitsLine shows the target in the colour of its state and stays off witho
   expect(head('off').color).toBe('warning')
   expect(text(view({ percent: 40, measured: null, tightest: null, state: null }))).toBe('Load ? of 40% (quota 7d 0.90)')
   expect(limitsLine(view())![0]![0]).toEqual({ text: 'Load 0.90', bold: true })
-  expect(text(view())).toBe('Load 0.90 (quota 7d 0.90 · pod 0.50)')
+  expect(text(view())).toBe('Load 0.90 (quota 7d 0.90 · machine 0.50)')
   expect(limitsLine({ at: 0, off: true })).toBeUndefined()
   expect(limitsLine(null)).toBeUndefined()
 })

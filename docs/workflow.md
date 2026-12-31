@@ -152,7 +152,7 @@ worker or you moved the story. Its buttons start the verb the state calls for. D
 
 `/board` is the inbox of the person at this machine. Each question comes with a recommendation and
 **Accept** (**Go** on a one-way merge), **Deny**, **Follow-up** and **Update**; the answer goes to
-the session that asked. Its **Zentrale** button opens the command centre: what waits for you, what
+the session that asked. Its **Command centre** button opens the command centre: what waits for you, what
 is red, what waits, who works, CI and accounts. Details: [we/docs/board.md](../we/docs/board.md).
 
 ## Deliver: from merge to prod

@@ -1426,13 +1426,13 @@ export const registerBoard = (on: On, options: PluginOptions) => {
         )}
         {l?.error && <Text color="warning">{`Live column: ${l.error}`}</Text>}
 
-        {pack([{ key: 'refresh', width: 11 }, { key: 'zentrale', width: 12 }, { key: 'stamp', width: stampText.length }], b => b.width, width).map((line, i) => (
+        {pack([{ key: 'refresh', width: 11 }, { key: 'zentrale', width: 18 }, { key: 'stamp', width: stampText.length }], b => b.width, width).map((line, i) => (
           <Box key={`foot-${i}`} flexDirection="row" gap={2} marginTop={i ? 0 : 1}>
             {line.map(b =>
               b.key === 'refresh' ? (
                 <Button key="refresh" hotkey="r" label="Refresh" onPress={() => refreshPressed($, file)} />
               ) : b.key === 'zentrale' ? (
-                <Button key="zentrale" label="Zentrale" onPress={() => void openZentrale($, v?.path)} />
+                <Button key="zentrale" label="Command centre" onPress={() => void openZentrale($, v?.path)} />
               ) : (
                 <Text key="stamp" dimColor>{stampText}</Text>
               ),

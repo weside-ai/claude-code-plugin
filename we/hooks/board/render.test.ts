@@ -142,7 +142,7 @@ Finish what is open → money → marketing. The kernel runs on its own.
 [ + 1 idle/other ]
 ⚠ Live, not on the board: stray
 
-[ Refresh ]  [ Zentrale ]  file 21:11 UTC · live 21:11 UTC · watch 3 s, all 1 min
+[ Refresh ]  [ Command centre ]  file 21:11 UTC · live 21:11 UTC · watch 3 s, all 1 min
 ● runs  ◉ waits for you  ○ rests  ? unknown  second ● = start mode`
 
 const AT_60 = `
@@ -222,7 +222,7 @@ its own.
 [ + 1 idle/other ]
 ⚠ Live, not on the board: stray
 
-[ Refresh ]  [ Zentrale ]
+[ Refresh ]  [ Command centre ]
 file 21:11 UTC · live 21:11 UTC · watch 3 s, all 1 min
 ● runs  ◉ waits for you  ○ rests  ? unknown
 second ● = start mode`
@@ -452,7 +452,7 @@ const limitsPane = async ($: Parameters<Parameters<typeof test>[2]>[0], on: Para
 
 test('/board with a limits command shows the load, its parts, the sessions and the next resets, without the masters counter', async ($, on) => {
   const { drawn } = await limitsPane($, on, RUN(loadOf(0.72, 0.58)))
-  expect(drawn).toContain('Load 0.72 (quota 7d 0.72 · pod 0.58) · Sessions 14/≈19 · next resets: account 4 Tue 06:00, account 14 Sat 22:00')
+  expect(drawn).toContain('Load 0.72 (quota 7d 0.72 · machine 0.58) · Sessions 14/≈19 · next resets: account 4 Tue 06:00, account 14 Sat 22:00')
   expect(drawn).toContain('1 waiting for you')
   expect(drawn.some(line => line.includes('masters active'))).toBe(false)
 })
@@ -464,7 +464,7 @@ test('/board with a target shows the measured percent of it and the tightest res
 
 test('/board shows ? and the age for a stale part, never the older value', async ($, on) => {
   const { drawn } = await limitsPane($, on, RUN(loadOf(null, 0.58)))
-  expect(drawn.some(line => line.startsWith('Load ? (quota ? (2 h) · pod 0.58) · Sessions 14/≈19'))).toBe(true)
+  expect(drawn.some(line => line.startsWith('Load ? (quota ? (2 h) · machine 0.58) · Sessions 14/≈19'))).toBe(true)
 })
 
 test('/board shows Load ? when the limits command fails', async ($, on) => {
