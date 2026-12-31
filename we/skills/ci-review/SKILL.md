@@ -55,12 +55,13 @@ A skip is legitimate only when one of these holds:
 ## 1 · Collect
 
 Each Bash call is a fresh shell. Prepend this block to every later block that uses its variables:
-an empty `$ALLOW` matches every login, and the resolve step then touches human threads.
+an empty `$ALLOW` matches every login, and the resolve step then touches human threads (a repo with
+no review bot, `review.available: []`, gets a pattern that matches none).
 
 ```bash
 PR=$(gh pr view --json number --jq .number); REPO=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
 OWNER=${REPO%%/*}; NAME=${REPO#*/}; BASE=$(gh pr view $PR --json baseRefName --jq .baseRefName)
-ALLOW=$(jq -r '(.review.available // ["claude","codex","coderabbit"]) | join("|")' .weside/config.json 2>/dev/null || echo "claude|codex|coderabbit")
+ALLOW=$(jq -r '(.review.available // ["claude","codex","coderabbit"]) | if . == [] then "^$" else join("|") end' .weside/config.json 2>/dev/null || echo "claude|codex|coderabbit")
 THREADS_Q='query($pr:Int!,$owner:String!,$repo:String!){repository(owner:$owner,name:$repo){pullRequest(number:$pr){reviewThreads(first:100){nodes{id isResolved comments(first:1){nodes{databaseId author{login} body path line}}}}}}}'
 BOT_OPEN='.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved==false) | select(.comments.nodes[0].author.login | endswith("[bot]") or test("'"$ALLOW"'";"i"))'
 ```

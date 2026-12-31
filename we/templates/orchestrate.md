@@ -22,6 +22,10 @@ The classifier reads every PR's class from `.weside/risk-paths` (or the crew's `
 default branch. In a repo with a crew and neither, you approve every merge until a rules file is on the
 default branch. TODO: name who owns the rules.
 
+## Merge method
+
+merge
+
 ## Ticket states
 
 TODO: this repo's ticketing status names for idea, backlog, selected, in progress, in review, done.

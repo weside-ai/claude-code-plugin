@@ -57,6 +57,8 @@ we/                               plugin root
                                   member_state.py (a member's state text and when it is stale),
                                   render_process.py, start.py,
                                   state_move.py, council_lens.py
+    setup                         setup_check.py (what setup tells about the repo: default branch, GitHub settings,
+                                  what is missing; read-only)
     board                         board.py, board_humans.py, board_staging.py, cold_reader.py,
                                   accept.py, ticket_adapter.py, epic_state.py
     gates                         ready_gate.py, plan_tier.py, risk_paths.py, risk_runner.py, lens_verdict.py,
