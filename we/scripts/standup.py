@@ -30,7 +30,7 @@ side, each within its `SOURCE_BUDGET_S`; one past its budget is the gap `<source
 
 | Source | Call | Gives |
 |---|---|---|
-| plans | `epic_state.frontmatter` over `docs/plans/*.md` of `origin/main` (`plan_files`, one `git cat-file --batch`; not `_archive/`), `epic_state.finish_line` | epics, line, intent, story plans, their `## Open Fork` |
+| plans | `epic_state.frontmatter` over `docs/plans/*.md` of origin's default branch (`plan_files`, one `git cat-file --batch`; not `_archive/`), `epic_state.finish_line` | epics, line, intent, story plans, their `## Open Fork` |
 | board | `board.StateDir`: `board()`, `last_rows()` (stage per key), `transitions()` (moves in the window), `open_questions` | lines, questions, stages |
 | tickets | `ticket_snapshot.read` | stage of keys without a board move (only when fresh) |
 | flow | `flow_intervals.build` once over both windows | touch hours per key, worker hours, waits per `waiting_on`, story efficiency |

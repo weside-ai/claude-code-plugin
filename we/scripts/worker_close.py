@@ -376,12 +376,7 @@ def procs_in(path: Path) -> list[tuple[int, str]]:
 
 
 def _token(key: str, text: str) -> bool:
-    return (
-        re.search(
-            r"(?<![A-Za-z0-9-])(?<!(?-i:[A-Z0-9])_)" + re.escape(key) + r"(?![0-9])", text, re.I
-        )
-        is not None
-    )
+    return re.search(crew_mod.whole_key(key), text, re.I) is not None
 
 
 def trees_of(top: Path, key: str, branches: set) -> list[dict]:

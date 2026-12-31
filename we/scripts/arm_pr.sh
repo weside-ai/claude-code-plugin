@@ -176,7 +176,8 @@ read_pr() {  # sets ID STATE DRAFT HEAD BASE MSTATE REVIEW LABELS CHECKS; exits 
 }
 
 one_way() {  # the PR head's class against its base, wherever this runs; fail closed
-  # The crew's classifier (risk_runner.py: `risk.command`, else risk_paths.py, else no rules = T0).
+  # The crew's classifier (risk_runner.py: `risk.command`, else risk_paths.py; without
+  # rules a crew's repo is `T2 one-way no-rules`, any other T0).
   # In a checkout whose HEAD is the PR head it runs on the checkout, so an uncommitted risk path
   # is seen (risk_paths.py's exit 3); anywhere else on the head commit, fetched first. A non-zero
   # exit or an unknown line 1 is no class.

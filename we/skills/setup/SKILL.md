@@ -36,7 +36,16 @@ never commit yourself.
    carries `serves: <metric>`): its path, or a link or short text → `.weside/goals.md`. The Ready
    gate reads it only through the crew: step 4a.3 binds `files.goals` to this path. Without a crew,
    the goal check needs a crew binding and stays off; skip → no goal file, no goal check.
-2. **Ticketing** tool confirmed; for Jira, the project key. Without Jira, the prefix of the story
+2. **Ticketing** tool confirmed; for Jira, the project key. With GitHub Issues say, before anything is
+   written:
+
+   > The board does not move GitHub Issues yet. You can use the board without a ticketing system.
+
+   German:
+
+   > Das Board bewegt GitHub Issues noch nicht. Du kannst das Board ohne Ticketsystem nutzen.
+
+   Without Jira, the prefix of the story
    keys, which goes to `ticketing.project_key` too: a branch, a plan and a worker are found by it.
    Propose one from the repo's name; it starts with a letter and holds capitals, digits and `_`. Ask:
 
@@ -279,14 +288,7 @@ the crew process L0 (`${CLAUDE_PLUGIN_ROOT}/process/L0.md`) and `${CLAUDE_PLUGIN
    statuses the project lacks and let the user add them in Jira before you write the mapping.
 
    With GitHub Issues write `board.ticketing: none`; `ticketing.tool` in the config stays
-   `github-issues`, which the skills read. Say:
-
-   > The board does not move GitHub Issues yet. You can use the board without a ticketing system.
-
-   German:
-
-   > Das Board bewegt GitHub Issues noch nicht. Du kannst das Board ohne Ticketsystem nutzen.
-
+   `github-issues`, which the skills read (question 2 said why).
    Without a ticketing system the default `none` holds: nothing to write.
 4. `crew.py stubs` lists members without a role skill in their workplace; on yes `--write`
    creates them from `templates/companion-skill/SKILL.md` (a member with a `.weside/roles/<slug>.md`

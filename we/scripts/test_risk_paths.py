@@ -1,4 +1,4 @@
-"""risk_paths.py: the plugin repo classifies its own brake changes, rules from origin/main only.
+"""risk_paths.py: the plugin repo classifies its own brake changes, rules from the default branch only.
 
 Each case builds a throwaway repo whose `refs/remotes/origin/main` carries this checkout's
 `.weside/risk-paths`; `HEAD` carries the fixture change. No network.
@@ -518,6 +518,18 @@ def test_a_crew_that_was_never_pushed_lists_nobody_and_a_missing_one_stays_unkno
     git(main, "remote", "remove", "origin")
     main.rename(tmp_path / "gone")
     assert run_here(site, "origin/main", **state)[0] == 2
+
+
+def test_a_repo_whose_own_crew_came_after_this_clones_last_fetch_has_it(
+    neighbour: tuple[Path, Path, dict], tmp_path: Path
+) -> None:
+    """The base here is from before the crew file; the look at the lists fetches the repo itself."""
+    _site, main, state = neighbour
+    git(main, "checkout", "-q", "main")
+    commit(main, "crew")
+    git(tmp_path, "clone", "-q", "--bare", str(main), "there.git")
+    git(main, "remote", "add", "origin", f"file://{tmp_path}/there.git")
+    assert run_here(main, "origin/main", **state) == (0, "T2 one-way no-rules")
 
 
 def test_the_list_counts_as_origin_has_it_not_as_the_clone_last_saw_it(

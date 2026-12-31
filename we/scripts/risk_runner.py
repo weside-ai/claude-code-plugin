@@ -205,7 +205,7 @@ def crew_present(root: str, git: Git, ref: str, fetch: bool = False) -> bool:
             f"cannot tell whether this repo belongs to a crew: {answer.why}; clone or fetch that main "
             f"repo there again, or take its entry out of {crew_lookup.DIRECTORY} in the state folder"
         )
-    return answer.listed
+    return answer.kind == crew_lookup.FOUND  # its own too: a crew file newer than `ref`
 
 
 def crew_on(root: str, git: Git, ref: str) -> dict:
