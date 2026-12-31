@@ -8,7 +8,7 @@ description: >
 
 # /we:setup
 
-Every question has a skip path and a default; setup never blocks. Ask one question at a time, each
+Every question has a skip path and a default; only an unknown default branch stops setup (§ 1). Ask one question at a time, each
 with one sentence on why the pipeline needs it. Idempotent: on a re-run, show the current value
 and ask before replacing it. Create `.weside/` only with the user's consent. Suggest a commit;
 never commit yourself.
@@ -24,6 +24,29 @@ never commit yourself.
   - weside MCP: `mcp__plugin_we_weside-mcp__get_companion_identity` is listed (materialize,
     Companion-backed council).
   A missing tool is reported with its install command and never blocks.
+- **The repo**: `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/setup_check.py repo`, which only reads.
+  `default_branch` is {main} in every text below. With `stop`, say this and end setup, nothing written:
+
+  > I cannot tell which branch is the default here: {reason}. Please run {command} and start setup again.
+
+  German:
+
+  > Ich kann nicht erkennen, welcher Branch hier der Standard ist: {Grund}. Führ bitte {Befehl} aus und starte Setup noch einmal.
+
+  Otherwise say one line per entry of `github`, only those, before question 1; `unread` never means
+  that the setting is fine:
+
+  | `id` | English | German |
+  |---|---|---|
+  | `auto_merge_off` | Auto-merge is off: {link}. | Auto-Merge ist aus: {Link}. |
+  | `no_required_check` | No check is required on {main}, so a merge waits for nothing: {link}. | Auf {main} ist kein Check Pflicht, ein Merge wartet also auf nichts: {Link}. |
+  | `no_checks` | This repo has no checks yet. Until there is one, your crew cannot merge even after your yes. You can do it on GitHub yourself. | Dieses Repo hat noch keine Checks. Bis es einen gibt, kann deine Crew auch nach deinem Ja nicht mergen. Du kannst es selbst auf GitHub tun. |
+  | `unread` | I could not read {setting}: {reason}. | {Einstellung} konnte ich nicht lesen: {Grund}. |
+  | `merge_commits_off` | Merge commits are off: {link}. So your crew merges with {squash} here. | Merge-Commits sind aus: {Link}. Deine Crew mergt hier deshalb mit {Squash}. |
+
+  A `merge_method` other than `merge` goes to `.weside/orchestrate.md` § Merge method, which
+  `/we:master` reads before it arms; write it in step 3, the file copied from
+  `${CLAUDE_PLUGIN_ROOT}/templates/orchestrate.md` when absent.
 - `.pre-commit-config.yaml` present → activate the hooks: `pre-commit` missing → offer
   `pip install pre-commit`; `git config core.hooksPath` set to a custom directory (Husky) → warn and
   skip; otherwise `pre-commit install --hook-type <stage>` once per stage the config declares
@@ -65,7 +88,8 @@ never commit yourself.
    says how the change was observed, or `not-observed — <reason>`. On `yes`, offer to scaffold
    `.weside/verify.md` from what step 1 found: the repo's CLI, its dev bring-up command, whether a
    browser driver exists.
-6. **Worker cap**: how many sessions may work at once on this machine, and above which share of
+6. **Worker cap**: how many sessions may work at once on this machine, and, asked only where `cswap` is
+   on PATH, above which share of
    the 5h window an account counts as full (no new worker starts while every account in rotation is)? Defaults `8` and `80` (skip keeps them). Process
    workers share one machine and one login; `we-worker` refuses a start over either
    (`${CLAUDE_PLUGIN_ROOT}/scripts/worker_launch.py` `capacity`). Both are the machine's, for
@@ -73,7 +97,7 @@ never commit yourself.
    that file exists, show its values as the defaults and keep them on a skip: another repo's
    setup set them for the whole machine.
 7. **Plan landing**, asked only when the default branch has a ruleset
-   (`gh api repos/{owner}/{repo}/rules/branches/<default>` returns a rule): do plans reach it by a
+   (`gh api repos/{owner}/{repo}/rules/branches/<default_branch>` returns a rule): do plans reach it by a
    docs PR or by direct push? `pr` (default) · `push` (only when this session's account may bypass the
    ruleset). `push` lands plan commits through `plan_push.py`
    (`${CLAUDE_PLUGIN_ROOT}/references/plan-commit.md` step 5), and only once `.weside/config.json`
@@ -126,7 +150,7 @@ never commit yourself.
 
 Review gates are detected, not asked: a Claude or Codex review workflow in `.github/workflows/`, a
 CodeRabbit or Greptile app. The ids go to `review.available`; `/we:ci-review` collects threads from
-exactly these. Default `["claude"]`. A Codex job named other than `Codex Review` goes to
+exactly these. Nothing detected → `[]`. A Codex job named other than `Codex Review` goes to
 `review.codex_check`; the merge waits for it only where the base branch requires that check.
 
 Offer once: additive repo checks on top of the plugin's → `.weside/dor.md`, seeded with the user's
@@ -146,7 +170,7 @@ Written always, also when step 4 is declined. Only keys a verb reads:
   "test_discipline": "tests-after",
   "verification": { "required": true,
                     "pre_merge_receipt": "<command with {KEY}: prints report:/skip:/not-run:, exit 0 green, 1 red>" },
-  "review": { "available": ["claude"] },
+  "review": { "available": ["<id detected in step 2>"] },
   "agents": { "worker_launch": "subagent",
               "accounts_command": "<command printing the chosen account as JSON, or null>" },
   "build": { "pr_owner": "master|worker" },
@@ -160,8 +184,8 @@ Written always, also when step 4 is declined. Only keys a verb reads:
   "plans": { "land": "pr", "push_paths": ["docs/plans/**"], "secret_scan": null },
   "checkout_pull": true,
   "time": { "zone": "<IANA zone, e.g. Europe/Berlin>" },
-  "acceptance": { "receipts_workflow": "<workflow path whose RC run uploads accept.json, or null>",
-                  "rc_tag_glob": "<RC tag glob, e.g. v*-rc.*>" },
+  "acceptance": { "receipts_workflow": null,
+                  "rc_tag_glob": null },
   "weside": { "circle_id": 1234 }
 }
 ```
@@ -170,6 +194,9 @@ The Done-row sample sits beside them but in the crew file's `acceptance` block (
 `board.py` reads: `acceptance.done_sample` (default 5, `null` = off) samples every n-th Done by
 receipt for the acceptance keeper; `lenses.acceptance.sample` stays the lens sampler's
 (`${CLAUDE_PLUGIN_ROOT}/docs/board.md` § Acceptance).
+
+`acceptance.receipts_workflow` is the path of the workflow whose run on a release candidate uploads
+`accept.json`; without one it stays `null` and so does `rc_tag_glob`.
 
 `weside.circle_id` (a number, only from question 9; absent otherwise) names the circle the repo's
 crew is shown in, with the work of every repo in the crew's `repos`; in a listed repo the key is not read.
@@ -404,7 +431,23 @@ that is registered already. By `state` of its output, print into the closing blo
    sibling git repos of this one, one per remote URL, each the main checkout
    (`git rev-parse --git-dir` equals `--git-common-dir`). Ask which siblings to include.
 
-## 7. Next
+## 7. What is not set up
+
+Last, `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/setup_check.py missing`. Print one line per entry of `missing`,
+in the user's language, and nothing about what is there; an entry with a `role` names the role, and its
+`holder`, that needs it. An empty list: print nothing. An entry of `unread` is a file you wrote and must repair.
+
+> Not set up here:
+>
+> {part}: without it, {what does not work}.
+
+German:
+
+> Hier nicht eingerichtet:
+>
+> {Teil}: Ohne das geht {was} nicht.
+
+## 8. Next
 
 `/we:epic` (one epic plan) → `/we:master <epic>` (refiner worker per story without a plan
 (`/we:plan-story`), one PR per repo and package; auto-merge unless the computed class is one-way) → `/we:merged`.
