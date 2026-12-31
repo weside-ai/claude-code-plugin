@@ -3219,6 +3219,16 @@ class TestJiraTransport:
         assert len(carried) == 2
         assert transitions(moving)[-1]["ticket"] == "pending"
 
+    def test_select_reads_the_plan_and_its_epic_on_a_default_branch_by_another_name(self, moving):
+        """The panel bound the plan on `develop` while select looked for it on `main`."""
+        root = _crew_with(moving, risk={}).parent.parent  # its fake classifier reads `main`
+        git(root, "update-ref", "refs/remotes/origin/develop", "refs/remotes/origin/main")
+        git(root, "update-ref", "-d", "refs/remotes/origin/main")
+        git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+        green_lenses(moving)
+        assert act(moving, "select", KEY, adapter=fake()) == 0
+        assert transitions(moving)[-1]["to"] == "selected"
+
     def test_select_removes_the_crews_select_labels(self, moving, capsys):
         """Red arm: every select needed the owner's release label removed by hand."""
         with_jira(moving)

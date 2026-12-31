@@ -335,6 +335,7 @@ import lens_verdict  # noqa: E402
 import member_state  # noqa: E402
 import plan_tier  # noqa: E402
 import ready_gate  # noqa: E402
+import risk_runner  # noqa: E402
 import session_listing  # noqa: E402
 import ticket_adapter  # noqa: E402
 import worker_launch as wl  # noqa: E402  (the one reader of `claude agents --json`)
@@ -3878,10 +3879,10 @@ def rule_owner(m):
 
 
 def rule_plan_on_main(m):
-    """The plan file is on `risk.rules_from` (default `origin/main`), after the select's one
+    """The plan file is on `risk.rules_from` (default: the default branch), after the select's one
     `git fetch` (`plan_tier.fetch_origin`); its blob goes into the select comment."""
     rel = _rel(m.root, m.plan)
-    ref = str((m.crew.get("risk") or {}).get("rules_from") or "origin/main")
+    ref = risk_runner.crew_ref(m.root, m.crew)
     if rel is None:
         return [f"plan {m.plan} lies outside {m.root}"]
     # the one fetch of a select (bounded): the tier after it reads the same ref unfetched
@@ -4005,7 +4006,7 @@ def rule_refiner(m):
 def _epic_plans(m):
     """(ref, epic, hits) of the story: its `epic:` in the plan blob on main ("" without one) and the
     epic plans on `risk.rules_from` naming it (`_epics_on_ref`)."""
-    ref = str((m.crew.get("risk") or {}).get("rules_from") or "origin/main")
+    ref = risk_runner.crew_ref(m.root, m.crew)
     story = _show(m.root, str(m.selected.get("plan") or "")) or ""
     epic = ready_gate.frontmatter(story).get("epic", "").strip()
     if not epic or epic == "null":

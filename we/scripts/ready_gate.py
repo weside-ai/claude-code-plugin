@@ -13,7 +13,7 @@ as a missing section), 2 usage or an unreadable plan. Warnings go to stderr, eac
 ``warning:``, and never change the exit. There is no option: no caller can switch a check off.
 
 The gate reads the plan file it is given and the crew of its checkout, not the plan from
-``origin/main``: it runs on a refiner's branch before the plan lands. The epic plan comes from
+the default branch: it runs on a refiner's branch before the plan lands. The epic plan comes from
 ``risk.rules_from`` when it is there (a checkout behind a fence extension saw a scope change
 the ref no longer has), else from beside the plan. Only the
 tier (check 10) needs the plan on ``risk.rules_from`` and defers there with one warning; the short
@@ -40,7 +40,7 @@ Ready gate reads); this docstring only lists the story checks in their order:
    paths come from ``## Files`` (at most ``plans.short_max_files`` of ``.weside/config.json``,
    default 3), and a path on a rule of ``.weside/risk-paths``, a path marked ``(other repo)``,
    or no rules file at all refuses with "use the full form"; both files are read from
-   ``risk.rules_from`` (default ``origin/main``), never from the tree that holds the plan;
+   ``risk.rules_from`` (default: origin's default branch), never from the tree that holds the plan;
 10. the plan's tier (``plan_tier.py``): the repo's ``risk.command`` on the plan alone, in a
     scratch tree at ``risk.rules_from``. A success prints ``tier: <line 1>`` on stderr, a
     failure is one stdout line ``<plan>: tier: tier not computed: <reason>``; without a
@@ -76,6 +76,7 @@ if _HERE not in sys.path:
 import crew  # noqa: E402
 import plan_tier  # noqa: E402
 import risk_paths  # noqa: E402
+import risk_runner  # noqa: E402
 
 _HOOKS = str(Path(__file__).resolve().parent.parent / "hooks")
 if _HOOKS not in sys.path:
@@ -584,7 +585,7 @@ class Gate:
         return value
 
     def _ref(self) -> str:
-        return str((self.crew.get("risk") or {}).get("rules_from") or "origin/main")
+        return risk_runner.crew_ref(self.root, self.crew)
 
     def _on_ref(self, rel: str) -> str | None:
         """``rel`` as committed on ``risk.rules_from``, None when absent or unreadable: the short

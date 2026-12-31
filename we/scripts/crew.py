@@ -322,7 +322,7 @@ DEFAULTS: dict[str, Any] = {
             "terraform-secrets",
             "brake-change",
         ],
-        "rules_from": "origin/main",
+        "rules_from": None,  # the default branch (risk_runner.crew_ref)
     },
     "fallback": {},
     "local_rules": [],

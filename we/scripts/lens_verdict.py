@@ -10,7 +10,7 @@ Usage:
                                                  dispatch entry per Ready lens as JSON
                                                  refused (exit 1) by the Ready gate, and while
                                                  a ``depends_on`` key has no story plan on
-                                                 origin/main (the lenses would only say so); a
+                                                 the default branch (the lenses would only say so); a
                                                  key with a repo prefix (``repo/KEY``) lives in
                                                  another repo: one warning, no refusal; refused
                                                  too on the same subject while the panel has
@@ -32,7 +32,7 @@ Usage:
                                                  a stale Ready panel in any round: it rebinds that
                                                  one lens to today's plan (see Rebound lens)
   lens_verdict.py check ID                       one line per lens and the panel; exit 0 only green
-                                                 (a Ready plan neither here nor on origin/main
+                                                 (a Ready plan neither here nor on the default branch
                                                  is read on every branch and worktree holding
                                                  it; any differing state is stale, none is red:
                                                  ``binding_elsewhere``)
@@ -81,7 +81,7 @@ verdict and the status are computed here from the findings, never taken from the
 ``check`` recomputes them from the stored findings.
 
 Which plan (Ready): ``plan ready``, ``decide`` and ``check`` fetch once and read the plan on
-``origin/main``, as ``board.py select`` does, so holders in different checkouts judge one blob; only
+origin's default branch, as ``board.py select`` does, so holders in different checkouts judge one blob; only
 a plan main does not carry yet is read from this checkout (``current_binding``).
 
 Subject (Ready): a panel judges the plan without the sections ``## Updates Log``, ``## Documentation
@@ -386,7 +386,7 @@ def fetch_main(root: Path) -> None:
 
 def plan_source(root: Path, subject: str, rel: str | None, blob: str) -> tuple[Path, str]:
     """(the file a lens reads, the ref it came from): the plan in this checkout when it is the
-    bound blob, else that blob written beside the verdict files (``<we-lens>/plans/<blob>.md``) from ``origin/main``."""
+    bound blob, else that blob written beside the verdict files (``<we-lens>/plans/<blob>.md``) from ``plan_ref``."""
     path = plan_path(root, subject, rel)
     if path.is_file() and _git(root, "hash-object", str(path)) == blob:
         return path, "worktree"
@@ -647,7 +647,7 @@ def _plan_states(root: Path, rel: str) -> list[tuple[str, str, str]]:
 def binding_elsewhere(
     root: Path, vid: str, subject: str, plan: str | None, bound: dict[str, str]
 ) -> tuple[dict[str, str] | None, str]:
-    """A Ready check where the plan is neither in this checkout nor on ``origin/main`` (it lives
+    """A Ready check where the plan is neither in this checkout nor on ``plan_ref`` (it lives
     only on its plan branch or in its worktree): (the binding, the line that says where it came
     from). Every state ``_plan_states`` finds counts: when any one's subject differs from the
     bound one, that state is the binding and the panel is stale; a newer commit date never hides
@@ -989,7 +989,7 @@ def t2_hit(root: Path, crew: dict[str, Any], text: str) -> tuple[str, str] | Non
     form's ``## Files``; another repo's paths left out) that lies on a ``path`` rule of
     ``.weside/risk-paths`` on ``risk.rules_from``, read like the Ready gate's short-form check;
     None when no file hits or the ref holds no rules file."""
-    ref = str((crew.get("risk") or {}).get("rules_from") or plan_ref(root))
+    ref = risk_runner.crew_ref(root, crew)
     done = subprocess.run(
         ["git", "-C", str(root), "show", f"{ref}:{ready_gate.RISK_RULES}"],
         capture_output=True,

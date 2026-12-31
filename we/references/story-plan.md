@@ -222,7 +222,7 @@ forms; the short form names them in the AC's `ci:` detail.
 The Ready gate accepts it only while `## Files` names at most `plans.short_max_files` paths
 (`.weside/config.json`, default 3), none of them marked `(other repo)`, and none on a `path` rule
 of any section of `.weside/risk-paths` (a repo without the file gets no short form). Both files are
-read on the crew's `risk.rules_from` (default `origin/main`), never in the tree that holds the plan.
+read on the crew's `risk.rules_from` (default: origin's default branch), never in the tree that holds the plan.
 Everything else refuses with "use the full form": rewrite the plan in § Sections, never trim the
 files to fit.
 

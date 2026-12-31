@@ -1759,6 +1759,17 @@ def test_a_t2_plan_adds_the_lenses_when_t2(repo, rules, extra, lenses, hit):
     assert doc["expected"][3:] == lenses
 
 
+def test_the_lenses_when_t2_read_the_rules_on_a_default_branch_by_another_name(repo):
+    write_plan(repo, T2_PLAN)
+    _t2_crew(repo, "[t2]\npath src/auth/**\n", ["security"])
+    _git(repo, "update-ref", "refs/remotes/origin/develop", "HEAD")
+    _git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+    _git(repo, "update-ref", "-d", "refs/remotes/origin/main")
+    code, out, err = run("plan", "ready", KEY)
+    assert code == 0, err
+    assert json.loads(out)["entries"][-1]["lens"] == "security"
+
+
 def test_lenses_when_t2_names_only_defined_lenses(repo):
     crew = json.loads(json.dumps(CREW))
     crew["ready_panel"] = {"lenses_when_t2": ["nonesuch"]}

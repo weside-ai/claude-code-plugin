@@ -360,7 +360,7 @@ def test_a_name_without_the_story_key_refuses_before_claude(tmp_path, name):
     proc = run(project, env, name, "--bg", GO)
     assert proc.returncode == 2
     assert proc.stderr.startswith(
-        f"we-worker: worker name {name} carries no story key ([A-Z]+-\\d+), e.g. "
+        f"we-worker: worker name {name} carries no story key ([A-Z][A-Z0-9_]*-\\d+), e.g. "
     )
     assert not started(tmp_path)
 
@@ -880,7 +880,7 @@ def test_without_a_crew_the_default_key_pattern_decides(tmp_path, name, code):
     project, env = setup(tmp_path, crew=None)
     proc = run(project, env, name, "--bg", GO)
     assert proc.returncode == code
-    assert ("carries no story key ([A-Z]+-\\d+)" in proc.stderr) is bool(code)
+    assert ("carries no story key ([A-Z][A-Z0-9_]*-\\d+)" in proc.stderr) is bool(code)
 
 
 def test_an_unknown_flag_before_the_claude_args_refuses(tmp_path):

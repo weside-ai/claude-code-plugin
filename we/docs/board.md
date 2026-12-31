@@ -861,9 +861,9 @@ a writer pins a byte copy of it.
 
 **Provenance.** `accept.py run --run-id <id>` takes a run id, never a file, and reads before any
 download, through one `gh` seam: the run's `path` is `.weside/config.json` `acceptance.receipts_workflow`
-(a trailing `@<ref>` ignored) and that file exists on `origin/main`; its `event` is `push` and its
+(a trailing `@<ref>` ignored) and that file exists on origin's default branch; its `event` is `push` and its
 `head_branch` matches `acceptance.rc_tag_glob`; its `head_sha` is the tag's peeled commit
-(`git ls-remote --tags origin`) and an ancestor of `origin/main`. Then the artifact must be listed
+(`git ls-remote --tags origin`) and an ancestor of that branch. Then the artifact must be listed
 and not `expired`, and the downloaded verdict must name that `rc` and `run_id`. A failure exits 1
 with `refused: run <id> <reason>` (`verdict expired, rerun receipts on the RC` for the artifact) and
 writes nothing. Without both config keys it exits 2.
@@ -1482,7 +1482,7 @@ has not gone out is withdrawn.
 { "commands": { "update": [ { "name": "app", "run": "app update", "version": "app --version" } ] } }
 ```
 
-- The lines are read from the merged state (`risk.rules_from`, default `origin/main`) after a fetch, never from
+- The lines are read from the merged state (`risk.rules_from`, default: origin's default branch) after a fetch, never from
   the working tree. No shell runs them; a program is absolute or on `PATH`, since one relative to the
   checkout would be whatever branch is there. Where a pipe is needed, `sh -c '…'` is the program.
 - They run in the home folder with `HOME`, `PATH` and `LANG` alone, one after the other, in a process

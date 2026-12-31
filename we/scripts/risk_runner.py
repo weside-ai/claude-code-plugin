@@ -234,6 +234,13 @@ def rules_ref(crew_doc: dict, default: str) -> str:
     return _risk(crew_doc, default)[0]
 
 
+def crew_ref(root: Any, crew: dict) -> str:
+    """The ref a loaded crew reads its plans and rules on: `risk.rules_from`, else the default branch,
+    `origin/main` where that is unknown."""
+    named = (crew.get("risk") or {}).get("rules_from")
+    return str(named or default_ref(str(root), plain_git) or "origin/main")
+
+
 def fetch_rules(root: str, ref: str, git: Git) -> bool:
     """Fetch `origin/<branch>` so the rules are current; False when it cannot be fetched (a ref
     outside `origin/` is not fetched and must exist)."""

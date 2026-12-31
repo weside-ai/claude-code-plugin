@@ -34,7 +34,7 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/accept.py run --run-id <run-id> [--hold <K
 
 - Pass the run id of the RC's receipts run, never a file: the script checks the run's provenance
   (the repo's `acceptance.receipts_workflow`, a `push` of a tag matching `acceptance.rc_tag_glob`,
-  the tag's commit on `origin/main`, the verdict naming that RC and run) and downloads the artifact
+  the tag's commit on origin's default branch, the verdict naming that RC and run) and downloads the artifact
   itself.
 - `refused: run <id> …` or `verdict expired, rerun receipts on the RC`: report the line to the
   machinery owner and stop. Never work around it: no downloaded file, no hand-made verdict.
