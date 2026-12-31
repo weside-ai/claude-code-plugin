@@ -303,13 +303,16 @@ def test_refusals_never_arm(tmp_path, reads, arms, code, line):
         assert arm_calls(calls) == []
 
 
-def test_a_repo_with_auto_merge_off_hears_the_way_out(tmp_path):
+@pytest.mark.parametrize("extra", [(), ("--method", "squash")], ids=["as-is", "squash"])
+def test_a_repo_with_auto_merge_off_hears_the_way_out(tmp_path, extra):
+    """The command it names repeats the caller's own `--repo` and `--method`."""
     off = "gh: Auto merge is not allowed for this repository"
-    got, out, calls = run(tmp_path, [{"head": NEW, "checks": PENDING}], [off])
+    got, out, calls = run(tmp_path, [{"head": NEW, "checks": PENDING}], [off], extra=extra)
     assert (got, len(arm_calls(calls))) == (2, 1)
+    again = " ".join(["arm_pr.sh 7 --repo o/r", *extra, "--check"])
     assert out[-1] == (
         f"gh failed: {off} — switch it on at https://github.com/o/r/settings, or run "
-        "`arm_pr.sh 7 --check` once the checks are green: it prints the merge line"
+        f"`{again}` once the checks are green: it prints the merge line"
     )
 
 

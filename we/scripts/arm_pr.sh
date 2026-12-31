@@ -82,11 +82,11 @@ set -uo pipefail
 
 usage() { echo "gh failed: usage: arm_pr.sh <PR> [--method merge|squash|rebase] [--repo <owner/repo>] [--check [--sha <sha>]]"; exit 2; }
 
-PR="" METHOD=merge REPO="" CHECK="" SHA="" ONE_WAY="" DFLT=""
+PR="" METHOD=merge REPO="" CHECK="" SHA="" ONE_WAY="" DFLT="" GIVEN=""  # GIVEN: the caller's --method and --repo, for a command named to it
 while [ $# -gt 0 ]; do
   case "$1" in
-    --method) METHOD=${2:-}; shift 2 || usage ;;
-    --repo|-R) REPO=${2:-}; shift 2 || usage ;;
+    --method) METHOD=${2:-}; GIVEN="$GIVEN --method $METHOD"; shift 2 || usage ;;
+    --repo|-R) REPO=${2:-}; GIVEN="$GIVEN --repo $REPO"; shift 2 || usage ;;
     --check) CHECK=1; shift ;;
     --sha) SHA=${2:-}; shift 2 || usage ;;
     -h|--help) sed -n '3,/^set -uo/p' "$0" | sed '$d'; exit 0 ;;
@@ -257,7 +257,7 @@ arm() {  # 0 armed (exits), 1 GitHub calls the PR clean, exits on any other answ
   if grep -qiE 'is in (clean|unstable) status' "$GH_ERR"; then return 1; fi
   read_pr  # a head that moved since the read refuses here, with both SHAs
   if grep -qi 'auto merge is not allowed for this repository' <<<"$why"; then
-    why="$why — switch it on at https://github.com/$REPO/settings, or run \`arm_pr.sh $PR --check\` once the checks are green: it prints the merge line"
+    why="$why — switch it on at https://github.com/$REPO/settings, or run \`arm_pr.sh $PR$GIVEN --check\` once the checks are green: it prints the merge line"
   fi
   echo "gh failed: $why"; exit 2
 }
