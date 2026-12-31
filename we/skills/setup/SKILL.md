@@ -245,7 +245,9 @@ the crew process L0 (`${CLAUDE_PLUGIN_ROOT}/process/L0.md`) and `${CLAUDE_PLUGIN
    skill prefix once (default: the team's or repo's name).
 3. Write `.weside/crew.json` v2 (tracked; no identity text, no companion ids): `"version": 2`,
    `roles` (role key → member slug), `members`, and only the keys whose value differs from
-   `crew.py`'s `DEFAULTS`; `weside_account: true` only when the MCP was connected. A goal file from
+   `crew.py`'s `DEFAULTS`; `weside_account: true` only when the MCP was connected. A
+   default branch other than `main` → `risk.rules_from: "origin/<branch>"`, where the gates read plans
+   and rules. A goal file from
    question 1 → bind `files.goals` to its path, or the Ready gate's goal check stays off. The
    tickets: as below (§ Tickets of the crew). The humans
    (one `human`, or `humans` with their board signals and labels, and how each human

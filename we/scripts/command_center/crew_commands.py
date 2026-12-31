@@ -276,7 +276,7 @@ def merged_crew(crew_file: Path, fetch: bool = True) -> dict | None:
             if found is None or found[0].startswith("..") or os.path.isabs(found[0]):
                 return None  # a file outside the repo is as somebody left it, not as merged
             crew = crew_mod.load_text(f"{ref}:{found[0]}", found[1])
-            read, ref = ref, crew["risk"]["rules_from"]
+            read, ref = ref, risk_runner.rules_ref(json.loads(found[1]), ref)
             if ref == read:
                 break
     except crew_mod.CrewError:

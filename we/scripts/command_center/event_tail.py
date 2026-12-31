@@ -21,6 +21,9 @@ Lifecycle
     cycle. The presence then names it as ``current_session``; ``session_id`` stays the id the tail
     started with, which the board line of a master may still carry.
 
+    The crew's events folder becomes another one when its repo gets an address (``event_poller.py``
+    ``moved``): the tail leaves the old one and goes on in the new one.
+
 Per cycle (15 s)
     Write ``presence/<socket key>.json``: ``name`` (the socket key), ``member``, ``session_id``
     (the poller skips this session for an event about itself), ``roles`` (every
@@ -58,6 +61,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import errno
+import functools
 import json
 import os
 import re
@@ -351,7 +355,7 @@ class Tail:
     def save(self) -> None:
         ep.write_json(self.state_file, self.state)
 
-    def run(self, cycles: int | None = None) -> str:
+    def run(self, cycles: int | None = None, moved: Callable[[], bool] = lambda: False) -> str:
         n = 0
         self.state["started"] = self.clock()
         with contextlib.suppress(OSError):
@@ -368,6 +372,9 @@ class Tail:
                 if cycles is not None and n >= cycles:
                     return "cycles"
                 time.sleep(CYCLE_S)
+                if moved():
+                    self.leave()
+                    return "moved"
         except SessionGoneError:
             self.leave()
             return "gone"
@@ -442,21 +449,19 @@ def main(argv: list[str] | None = None) -> int:
     member, roles = member_and_roles(root, dict(os.environ))
     if fcntl is None or not sock or not token or not (member or is_master(os.environ)):
         return 2
-    folder = ep.events_dir(root)
-    fd = take_lock(folder, socket_key(sock))
-    if fd is None:
-        return 0
-    tail = Tail(
-        root,
-        folder,
-        sock,
-        token,
-        member,
-        roles,
-        session_id=os.environ.get("CLAUDE_CODE_SESSION_ID", ""),
-    )
-    tail.run(a.cycles)
-    return 0
+    session_id, current = os.environ.get("CLAUDE_CODE_SESSION_ID", ""), None
+    while True:
+        folder = ep.events_dir(root)
+        fd = take_lock(folder, socket_key(sock))
+        if fd is None:
+            return 0
+        tail = Tail(root, folder, sock, token, member, roles, session_id=session_id)
+        tail.current = current or tail.current
+        end = tail.run(a.cycles, functools.partial(ep.moved, root, folder))
+        os.close(fd)
+        if end != "moved":
+            return 0
+        current = tail.current
 
 
 def spawn(root: Path, environ: dict[str, Any]) -> str:

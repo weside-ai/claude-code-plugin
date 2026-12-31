@@ -6,10 +6,12 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -649,3 +651,36 @@ def test_a_command_for_a_crashed_window_is_noted_as_gone(commanded):
     with pytest.raises(et.SessionGoneError):
         t.cycle()
     assert reasons() == ["gone"]
+
+
+def test_a_running_tail_follows_the_crews_folder(short_tmp, monkeypatch):
+    """The repo got its address: the old folder gets no row any more. A session id left by `/clear`
+    goes along."""
+    root = ter.project(short_tmp, ROUTES)
+    monkeypatch.setenv("WE_STATE_DIR", str(short_tmp / "state"))
+    monkeypatch.setenv("WESIDE_COMPANION", "kiska")
+    monkeypatch.delenv("WE_ROLE", raising=False)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "first")
+    monkeypatch.setenv("CLAUDE_CODE_MESSAGING_TOKEN", TOKEN)
+    old, inbox = ep.events_dir(root), FakeInbox(short_tmp / "k.sock")
+    monkeypatch.setenv("CLAUDE_CODE_MESSAGING_SOCKET", str(inbox.path))
+    key = et.socket_key(str(inbox.path))
+    (old / "tails").mkdir(parents=True)
+    et.session_file(old, key).write_text("second")
+
+    def push(_seconds):
+        if not (root / ".git").exists():
+            url = "https://github.com/acme/app.git"
+            subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(root), "remote", "add", "origin", url], check=True)
+
+    monkeypatch.setattr(et, "time", SimpleNamespace(time=time.time, sleep=push))
+    try:
+        assert et.main(["run", "--root", str(root), "--cycles", "2"]) == 0
+    finally:
+        inbox.close()
+    new = ep.events_dir(root)
+    assert new != old and not list((old / "presence").iterdir())
+    (seen,) = (new / "presence").iterdir()
+    doc = json.loads(seen.read_text())
+    assert (doc["session_id"], doc["current_session"]) == ("first", "second")

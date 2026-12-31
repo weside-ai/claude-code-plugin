@@ -8,6 +8,7 @@ Run: `python3 -m pytest -q we/scripts/test_risk_paths.py`
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -461,3 +462,49 @@ def test_rules_on_the_ref_the_crew_names_classify(tmp_path: Path) -> None:
     git(repo, "update-ref", "-d", "refs/remotes/origin/rules")
     code, line = run_here(repo, "origin/develop")
     assert code == 2 and "origin/rules" in line
+
+
+def test_a_head_that_names_a_pruned_branch_does_not_hide_main(tmp_path: Path) -> None:
+    """The remote renamed `master` to `main`; `origin/HEAD` still names the old branch."""
+    repo = on_branch(tmp_path, "main", {".weside/risk-paths": MONEY})
+    points_at(repo, "master")
+    assert run_here(repo, "origin/main") == (0, "T2 one-way money")
+
+
+@pytest.fixture
+def neighbour(tmp_path: Path) -> tuple[Path, Path, dict]:
+    """(`acme/site` without crew or rules, the main repo beside it, the state folder with its entry)."""
+    site = on_branch(tmp_path / "site", "main", {})
+    git(site, "remote", "add", "origin", "https://github.com/acme/site.git")
+    main = on_branch(tmp_path / "core", "main", {})
+    state = tmp_path / "state"
+    write(state, "crews.json", json.dumps({"crews": [str(main)]}))
+    write(main, ".weside/crew.json", CREW + ', "repos": ["acme/site"]}')
+    return site, main, {"WE_STATE_DIR": str(state)}
+
+
+def test_a_crew_that_was_never_pushed_lists_nobody_and_a_missing_one_stays_unknown(
+    neighbour: tuple[Path, Path, dict], tmp_path: Path
+) -> None:
+    site, main, state = neighbour
+    git(main, "update-ref", "-d", "refs/remotes/origin/main")
+    assert run_here(site, "origin/main", **state) == (0, "T0")
+    git(main, "remote", "add", "origin", str(tmp_path / "nowhere"))
+    assert run_here(site, "origin/main", **state)[0] == 2
+    git(main, "remote", "remove", "origin")
+    main.rename(tmp_path / "gone")
+    assert run_here(site, "origin/main", **state)[0] == 2
+
+
+def test_the_list_counts_as_origin_has_it_not_as_the_clone_last_saw_it(
+    neighbour: tuple[Path, Path, dict], tmp_path: Path
+) -> None:
+    site, main, state = neighbour
+    assert run_here(site, "origin/main", **state) == (0, "T0")
+    git(main, "checkout", "-q", "main")
+    commit(main, "list the site")
+    git(tmp_path, "clone", "-q", "--bare", str(main), "there.git")
+    url = f"file://{tmp_path}/there.git"
+    git(main, "remote", "add", "origin", "https://github.com/acme/core.git")
+    git(main, "config", f"url.{url}.insteadOf", "https://github.com/acme/core.git")
+    assert run_here(site, "origin/main", **state) == (0, "T2 one-way no-rules")

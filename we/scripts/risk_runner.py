@@ -85,19 +85,30 @@ def plain_git(root: str, *args: str, timeout: float = 20, env: dict | None = Non
     return out.stdout if out.returncode == 0 else None
 
 
+# how git reaches a remote, whichever repo it is
+REACH_ENV = (
+    "GIT_ALLOW_PROTOCOL",
+    "GIT_ASKPASS",
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_TERMINAL_PROMPT",
+)
+
+
 class CrewUnknownError(Exception):
     """Whether the repo belongs to a crew cannot be told; the message says why. Never "no crew"."""
 
 
 def default_branch(root: Any, git: Git, remote: str = "origin") -> str | None:
-    """The default branch of `remote` as this clone knows it (module docstring), None when unknown."""
+    """The default branch of `remote` as this clone knows it (module docstring), None when unknown.
+    A HEAD whose branch is gone here (renamed on the remote, then pruned) counts only when neither
+    `main` nor `master` is here."""
     head = (git(root, "symbolic-ref", "--short", f"refs/remotes/{remote}/HEAD") or "").strip()
-    if head.startswith(f"{remote}/"):
-        return head[len(remote) + 1 :]
-    for name in ("main", "master"):
+    named = head[len(remote) + 1 :] if head.startswith(f"{remote}/") else ""
+    for name in filter(None, (named, "main", "master")):
         if git(root, "rev-parse", "--verify", "-q", f"refs/remotes/{remote}/{name}") is not None:
             return name
-    return None
+    return named or None
 
 
 def default_ref(root: str, git: Git) -> str | None:
@@ -115,19 +126,22 @@ def on_ref(root: str, git: Git, ref: str, path: str) -> bool | None:
     return None if listed is None else bool(listed.strip())
 
 
-def _merged_crew(file: Path) -> dict:
+def _merged_crew(file: Path, fetch: bool = False) -> dict:
     """A main repo's crew file as origin's default branch holds it, a reader for `crew_lookup`. One
-    that is only in the working tree is no crew yet. Raises `LookupUnreadError`."""
+    that is only in the working tree, or in a repo without an origin, is no crew yet. `fetch`: ask
+    origin first; without an answer the clone's own state holds. Raises `LookupUnreadError`."""
     root = str(file.parent.parent)
     # the caller's GIT_DIR names its own repo, never the main one
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k in REACH_ENV}
 
-    def git(at: str, *args: str) -> str | None:
-        return plain_git(at, *args, env=env)
+    def git(at: str, *args: str, timeout: float = 20) -> str | None:
+        return plain_git(at, *args, timeout=timeout, env=env)
 
     branch = default_branch(root, git)
+    if branch and fetch:
+        fetch_rules(root, f"origin/{branch}", git)
     there = on_ref(root, git, f"origin/{branch}", CREW_FILE) if branch else None
-    if there is False:
+    if there is False or (not branch and file.is_file() and crew_lookup.origin(root) is None):
         raise crew_lookup.NoCrewError(f"{file}: not on origin's default branch")
     try:
         data = (
@@ -140,21 +154,21 @@ def _merged_crew(file: Path) -> dict:
     return data
 
 
-def listed_crew(root: str | Path) -> tuple[crew_lookup.Answer, dict]:
+def listed_crew(root: str | Path, fetch: bool = False) -> tuple[crew_lookup.Answer, dict]:
     """(the crew whose main repo lists the repo at `root`, that crew file's content; {} without one),
     by the rule of `crew_lookup` over the main repos' default branches: a file in a working tree never
-    counts, the PR it brakes could edit it."""
+    counts, the PR it brakes could edit it. `fetch`: with the lists as origin has them now."""
     held: dict[Path, dict] = {}
 
     def read(file: Path) -> dict:
-        held[file] = _merged_crew(file)
+        held[file] = _merged_crew(file, fetch)
         return held[file]
 
     answer = crew_lookup.in_lists(root, read)
     return answer, held.get(answer.path, {}) if answer.path else {}
 
 
-def crew_present(root: str, git: Git, ref: str) -> bool:
+def crew_present(root: str, git: Git, ref: str, fetch: bool = False) -> bool:
     """Whether the repo belongs to a crew: `ref` holds a crew file of its own, parsing or not, or a
     main repo lists the repo (`listed_crew`). Raises `CrewUnknownError`."""
     own = on_ref(root, git, ref, CREW_FILE)
@@ -162,7 +176,7 @@ def crew_present(root: str, git: Git, ref: str) -> bool:
         raise CrewUnknownError(f"cannot read {ref} (fetch it)")
     if own:
         return True
-    answer, _crew = listed_crew(root)
+    answer, _crew = listed_crew(root, fetch)
     if answer.kind == crew_lookup.UNKNOWN:
         raise CrewUnknownError(f"cannot tell whether this repo belongs to a crew: {answer.why}")
     return answer.listed
@@ -187,6 +201,11 @@ def _risk(crew_doc: dict, default: str) -> tuple[str, str | None]:
         ref if isinstance(ref, str) and ref.strip() else default,
         command if isinstance(command, str) and command.strip() else None,
     )
+
+
+def rules_ref(crew_doc: dict, default: str) -> str:
+    """The ref a crew file (as written, without `crew.py`'s defaults) keeps its rules on."""
+    return _risk(crew_doc, default)[0]
 
 
 def fetch_rules(root: str, ref: str, git: Git) -> bool:
@@ -231,7 +250,7 @@ def rules(root: str, git: Git, fetch: bool = True) -> Found | None | str:  # noq
         return f"no {rules_from} here (fetch it)"
     if not there:
         try:
-            present = crew_present(root, git, default)
+            present = crew_present(root, git, default, fetch)
         except CrewUnknownError as exc:
             return str(exc)
         if not present:
@@ -373,7 +392,7 @@ def _without_rules(root: str, base: str, git: Git) -> tuple[int, str] | None:  #
     if default is not None and _another_branch(root, git, base, default):
         return 0, "T0"
     try:
-        if not crew_present(root, git, base):
+        if not crew_present(root, git, base, fetch=True):
             return 0, "T0"
     except CrewUnknownError as exc:
         return 2, str(exc)

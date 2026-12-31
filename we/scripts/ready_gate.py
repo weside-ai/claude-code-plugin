@@ -123,6 +123,7 @@ _SPAN = re.compile(r"`([^`]+)`")
 _LINE_SUFFIX = re.compile(r":\d+(?:-\d+)?$")
 _EXTENSION = re.compile(r"\.[A-Za-z0-9]{1,5}$")
 _OTHER_REPO = re.compile(r"^\s*\(other repo\)")
+_PERIOD = re.compile(r"[QH]\d-\d{4}")  # `Q3-2026` in a goal file is a date, no ticket
 _METRIC = re.compile(r"^\s*[-*]\s+metric:\s*(.+?)\s*$")
 _LINK = re.compile(r"\]\(([^)\s]+)\)")
 
@@ -978,7 +979,8 @@ class Gate:
             metric = _METRIC.match(line)
             # On a metric line only the name part can name work; its definition may hold UTF-8.
             named = re.split(r"\s+—\s+", metric.group(1))[0] if metric else line
-            key = key_re.search(" ".join([named, *_LINK.findall(line)]))
+            text = " ".join([named, *_LINK.findall(line)])
+            key = next((k for k in key_re.finditer(text) if not _PERIOD.fullmatch(k[0])), None)
             if plans:
                 self.failures.append(f"{place}: goal file links the plan {plans[0]}")
             elif key:

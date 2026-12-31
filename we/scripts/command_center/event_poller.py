@@ -21,8 +21,8 @@ Lifecycle
     starts nothing or ends; then the running poller goes on and tries again in an hour.
 
     A poller whose folder is no longer the crew's (``moved``: the repo got its address after the start)
-    ends, or it would poll beside the one the next session starts in the new folder. That one knows
-    no earlier event and may report an open one once more.
+    starts one for the new folder and ends. That one knows no earlier event and may report an open one
+    once more; a running tail follows (``event_tail.py``).
 
 Orders (a crew with a circle only: ``orders/<object>.json`` below the events folder)
     The owner's command to chosen sessions. Whoever orders lays the file down whole (tmp file, then
@@ -954,6 +954,7 @@ def run_loop(root: Path, rounds: int | None = None) -> int:
         if moved(root, folder):
             log("stop: the crew's events folder is another one now")
             os.close(fd)
+            log(ensure(root))
             return 0
         newer = newer_poller(poller.root)
         if newer and (newer != failed or time.monotonic() >= retry):
