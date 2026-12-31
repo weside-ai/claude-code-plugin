@@ -270,6 +270,22 @@ def test_a_classifier_failure_carries_nothing(pr):
     assert code == 1 and "the PR's class is not computed" in out
 
 
+def test_a_pr_that_brings_the_crew_carries_nothing(pr):
+    """Its class is `no-rules` on every head: the rules it brings do not count yet."""
+    root = pr["root"]
+    git(root, "checkout", "-q", "main")
+    git(root, "rm", "-q", "-r", ".weside")
+    commit(root, {"README.md": "x\n"}, "no crew here")
+    git(root, "push", "-q", "origin", "main")
+    git(root, "checkout", "-q", "-b", "next")
+    old = commit(root, {"a.py": "x = 1\n"}, "a")
+    assert lv.carry(root, old, commit(root, {"a.py": "x = 2\n"}, "b"))[0]  # no crew: T0, carried
+    setup = {".weside/crew.json": json.dumps(CREW), ".weside/risk-paths": RULES}
+    old = commit(root, setup, "setup")
+    carries, why = lv.carry(root, old, commit(root, {"a.py": "x = 3\n"}, "c"))
+    assert not carries and "this repo's crew has no risk rules on origin/main" in why
+
+
 def test_a_repo_a_crew_lists_carries_nothing_without_rules(pr, tmp_path, monkeypatch):
     """Red arm: such a repo had no crew here, so a moved head read as T0 and the panel was carried."""
     root, core, state = pr["root"], tmp_path / "core", tmp_path / "state"

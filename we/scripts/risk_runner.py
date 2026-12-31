@@ -192,9 +192,12 @@ def listed_crew(root: str | Path, fetch: bool = False) -> tuple[crew_lookup.Answ
     return answer, held.get(answer.path, {}) if answer.path else {}
 
 
-def crew_present(root: str, git: Git, ref: str, fetch: bool = False) -> bool:
-    """Whether the repo belongs to a crew: `ref` holds a crew file of its own, parsing or not, or a
-    main repo lists the repo (`listed_crew`). Raises `CrewUnknownError`."""
+def crew_present(
+    root: str, git: Git, ref: str, fetch: bool = False, head: str | None = None
+) -> bool:
+    """Whether the repo belongs to a crew: `ref` holds a crew file of its own, parsing or not, a main
+    repo lists the repo (`listed_crew`), or the PR's `head` brings the crew file (setup's first PR).
+    Raises `CrewUnknownError`."""
     own = on_ref(root, git, ref, CREW_FILE)
     if own is None:
         raise CrewUnknownError(f"cannot read {ref} (fetch it)")
@@ -206,7 +209,12 @@ def crew_present(root: str, git: Git, ref: str, fetch: bool = False) -> bool:
             f"cannot tell whether this repo belongs to a crew: {answer.why}; clone or fetch that main "
             f"repo there again, or take its entry out of {crew_lookup.DIRECTORY} in the state folder"
         )
-    return answer.kind == crew_lookup.FOUND  # its own too: a crew file newer than `ref`
+    if answer.kind == crew_lookup.FOUND:  # its own too: a crew file newer than `ref`
+        return True
+    brings = on_ref(root, git, head, CREW_FILE) if head else False
+    if brings is None:
+        raise CrewUnknownError(f"head {head[:12]} not here (fetch it)")
+    return brings
 
 
 def crew_on(root: str, git: Git, ref: str) -> dict:
@@ -264,10 +272,13 @@ def _default_fetched(root: str, git: Git) -> str | None:
     return next((r for r in ("origin/main", "origin/master") if fetch_rules(root, r, git)), None)
 
 
-def rules(root: str, git: Git, fetch: bool = True) -> Found | None | str:  # noqa: PLR0911
+def rules(  # noqa: PLR0911
+    root: str, git: Git, fetch: bool = True, head: str | None = None
+) -> Found | None | str:
     """(argv prefix with a {file} slot, blob spec to write there or None, rules ref);
     None when the repo uses no rules (class T0); a str is the reason it cannot be computed.
-    `fetch=False`: the caller fetched; the default branch only has to exist here."""
+    `fetch=False`: the caller fetched; the default branch only has to exist here. `head`: the PR's
+    head, whose crew file counts as the repo's (`crew_present`)."""
     default = _default_fetched(root, git) if fetch else default_ref(root, git)
     if default is None:
         return NO_DEFAULT
@@ -286,7 +297,7 @@ def rules(root: str, git: Git, fetch: bool = True) -> Found | None | str:  # noq
         return f"no {rules_from} here (fetch it)"
     if not there:
         try:
-            present = crew_present(root, git, default, fetch)
+            present = crew_present(root, git, default, fetch, head)
         except CrewUnknownError as exc:
             return str(exc)
         if not present:
@@ -422,20 +433,16 @@ def _another_branch(root: str, git: Git, base: str, default: str) -> bool:
 
 
 def _without_rules(  # noqa: PLR0911
-    root: str, base: str, git: Git, sha: str | None = None
+    root: str, base: str, git: Git, sha: str
 ) -> tuple[int, str] | None:
     """The answer for a `base` without rules (module docstring); None when the crew keeps its rules
-    on another ref, which then classify. `sha`: the PR's head, the checkout's HEAD without one."""
+    on another ref, which then classify. `sha`: the PR's head."""
     default = default_ref(root, git)
     if default is not None and _another_branch(root, git, base, default):
         return 0, "T0"
     try:
-        if not crew_present(root, git, base, fetch=True):
-            brings = on_ref(root, git, sha or "HEAD", CREW_FILE)  # setup's first PR
-            if brings is None:
-                return 2, f"head {(sha or 'HEAD')[:12]} not here (fetch it)"
-            if not brings:
-                return 0, "T0"
+        if not crew_present(root, git, base, fetch=True, head=sha):
+            return 0, "T0"
     except CrewUnknownError as exc:
         return 2, str(exc)
     if default is None:
@@ -465,7 +472,7 @@ def _classifier(  # noqa: PLR0911
     if there is None:
         return None, (2, f"cannot read {base} (fetch it)")
     if not there:
-        answer = _without_rules(root, base, git, sha)
+        answer = _without_rules(root, base, git, sha or "HEAD")
         if answer is not None:
             return None, answer
     if sha is not None and git(root, "cat-file", "-e", f"{sha}^{{commit}}") is None:
@@ -476,7 +483,7 @@ def _classifier(  # noqa: PLR0911
         rules_from, _command = _risk(crew_on(root, git, default), default)
         if rules_from != default:
             fetch_rules(root, rules_from, git)
-    found = rules(root, git, fetch=False)
+    found = rules(root, git, fetch=False, head=sha or "HEAD")
     if found is None:
         return None, (0, "T0")
     if isinstance(found, str):

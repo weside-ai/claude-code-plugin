@@ -1742,11 +1742,11 @@ def carry(  # noqa: PLR0911
     """(carries, why): whether a green T2 panel on head ``old`` holds for head ``new`` (see
     Carried panel). Any failure carries nothing. ``git`` and ``timeout`` are the caller's."""
     r = str(root)
-    found = risk_runner.rules(r, git)
-    if isinstance(found, str):
-        return False, f"the rules are not readable: {found}"
     if git(r, "cat-file", "-e", f"{new}^{{commit}}") is None:
         git(r, "fetch", "-q", "--no-tags", "origin", new, timeout=60)
+    found = risk_runner.rules(r, git, head=new)
+    if isinstance(found, str):
+        return False, f"the rules are not readable: {found}"
     if git(r, "merge-base", "--is-ancestor", old, new) is None:
         return False, f"{old[:8]} is no ancestor of {new[:8]}"
     if found is None:
