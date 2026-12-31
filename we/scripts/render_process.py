@@ -45,7 +45,7 @@ a crew with ``humans``), ``specialists (``Name
 dropped when there is none), a key of ``crew.OPTIONAL_ROLE_KEYS`` without a holder (the line holding
 its bare token is dropped, so an unbound crew renders as before), the empty markers of ``MARKERS``
 (the line holding one is dropped where it does not apply: ``rc`` and ``no_rc``, the crew cuts release
-candidates or not, ``crew.has_train``; ``native``, an entry of the deciding human's ``decides`` names
+candidates or not, ``crew.has_train``; ``native``, an entry in any human's ``decides`` names
 native builds; ``roles``, somebody holds a role; ``companions``, the same or a specialist),
 ``challengers`` (the architecture and the security role with their verb, one name once),
 ``local_rules`` (one bullet each; the section holding it is dropped when there is none),
@@ -365,7 +365,10 @@ CONDITIONS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "rc": crewlib.has_train,
     "rc_rhythm": lambda crew: bool(crew["cadences"]["rc_train"]),
     "receipt": lambda crew: bool(crew["oracles"]["receipt_check"]),
-    "native": lambda crew: "native build" in (_decides(crew) or "").lower(),
+    "native": lambda crew: any(
+        "native build" in (_show(entry["decides"]) or "").lower()
+        for entry in crewlib.humans(crew).values()
+    ),
 }
 NOT = {"no_rc": "rc"}
 MARKERS = (*CONDITIONS, *NOT)

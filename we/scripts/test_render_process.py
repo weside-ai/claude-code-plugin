@@ -1195,6 +1195,11 @@ def test_the_receipt_class_and_native_builds_follow_their_own_keys():
     assert "store and native builds, one-way classes" in l0
     assert "(the release runbook). Native builds only on Hal's go." in l0
     assert "a prod release or native build needs Hal's word" in rp.render_card(crew, "coordinator")
+    crew = all_bound()  # any human's entry brings the rule; it names the one who decides
+    crew["humans"]["hale"]["decides"] = ["prod"]
+    assert "Native builds only on" not in rp.render_l0(crew)
+    crew["humans"]["marisol"]["decides"] = ["native builds"]
+    assert f"Native builds only on {crew['humans']['hale']['name']}'s go." in rp.render_l0(crew)
 
 
 def test_the_train_is_read_beside_the_crew_file_from_every_repo(tmp_path, monkeypatch):
