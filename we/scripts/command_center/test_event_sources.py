@@ -404,6 +404,7 @@ def test_rc_verdict_line_names_its_suite(tmp_path):
         (52895609606, "night", "success"),
         (52898183375, "rc", "failure"),
         (7, None, "failure"),
+        (8, "coverage", "success"),
     ]
     gh[runs_key] = {"workflow_runs": [dict(run, id=i, conclusion=c) for i, _, c in lanes]}
     statuses = []
@@ -431,6 +432,7 @@ def test_rc_verdict_line_names_its_suite(tmp_path):
         if e.kind.startswith("rc_verdict")
     ]
     assert sorted(line.split(" · run ")[0] for line in lines_of(events, data["now"])) == [
+        "RC v1.2.3-rc.1 green · lane coverage",
         "RC v1.2.3-rc.1 green · night suite",
         "RC v1.2.3-rc.1 red · RC suite",
         "RC v1.2.3-rc.1 red · suite unreadable",

@@ -66,7 +66,7 @@ Kinds and their config keys (``events.sources.<key>``):
 tag_pattern, tag_refs, clone, issue_titles: {red, infra}}``)
     Per completed ``workflow_dispatch`` run of the loop workflow on a release candidate: the plan
     job's log names ``"target": "rc"``, the sha (fallback the ``REF: <sha>`` line) and the lane,
-    which the line names as its suite (RC suite, night suite, else suite unreadable); the verdict
+    which the line names as its suite (RC suite, night suite, another lane by name, none: suite unreadable); the verdict
     is the commit status of that run on the sha under the first of ``status_contexts`` (a list, in
     order: a renamed context runs beside the old one for a while) the sha carries (``success``
     green, ``failure`` red, ``error`` infra), else the run's conclusion (``cancelled``, ``timed_out``: infra). The tag
