@@ -225,7 +225,7 @@ the crew process L0 (`${CLAUDE_PLUGIN_ROOT}/process/L0.md`) and `${CLAUDE_PLUGIN
 
 1. Another repo holds the crew → add this repo's `owner/repo` (its `origin`) to `repos` in that main
    repo's `.weside/crew.json`, checked with `crew.py validate --strict --from <main repo>`; nothing is written
-   here, and a `crew` key in this repo's config stays (`docs/board.md` § The crew in weside). After a session started in the main repo once, `crew.py path` here prints its crew file. Go to
+   here, and a `crew` key in this repo's config is not read any more: delete it once the entry is merged (`docs/board.md` § The crew in weside). After a session started in the main repo once, `crew.py path` here prints its crew file. Go to
    4a.4 (its humans stay that repo's).
 2. Propose: with the weside MCP, `list_companions` plus the handbook's role notes
    (`references/companion-session.md` § Role owners) as one block the user corrects; without it, ask

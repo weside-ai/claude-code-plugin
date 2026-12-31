@@ -1186,10 +1186,9 @@ already there still closes, also when the folder it was asked in is gone: that i
 withdrawn, the verdict and the time are sent, the words of the answer are not.
 
 A crew whose other repos still name it in their config moves over in three steps: put each repo's
-`owner/repo` into the main repo's `repos`, start a session in the main repo once, delete
-`weside.circle_id` from the other repos' `.weside/config.json`. It is not read there any more, and
-`flow.repos` nowhere. The key `crew` no longer decides crew or circle but stays there until a later release
-reads the workers' rights through `repos` too (`scripts/worker_rights.py`). `repos` also names the repos whose pull requests the command centre reads.
+`owner/repo` into the main repo's `repos` on its default branch, start a session in the main repo once, delete
+`crew` and `weside.circle_id` from the other repos' `.weside/config.json`. Neither is read there any more, and
+`flow.repos` nowhere. `repos` also names the repos whose pull requests the command centre reads.
 
 **The document.** `schema_version` (1), `document_id`, `revision`, `sources`, `items`, `members`,
 `settings`, `without_circle`, `load`, `commands`, `message_to`, `command_reach`.

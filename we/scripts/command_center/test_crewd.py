@@ -104,9 +104,12 @@ def account(name, **extra):
 
 def doc(**sections):
     base = {
-        "owner": [row("Q4"), row("acme/app#24", kind="pr", title=XSS, classes=["user merge"])],
+        "owner": [row("Q4")],
         "red": [row("acme/app#22", kind="pr", red=True, url="javascript:alert(1)")],
-        "waiting": [row("Q9", title=f"question for {EMAIL}: {XSS}")],
+        "waiting": [
+            row("acme/app#24", kind="pr", holder="lead", title=XSS, classes=["user merge"]),
+            row("Q9", title=f"question for {EMAIL}: {XSS}"),
+        ],
         "working": [session("lead", doing=XSS), session("w-1", role="worker", doing=BREAK)],
         "ci": {
             "repos": [{"repo": "acme/app", "default_head": "green", "checks": []}],
