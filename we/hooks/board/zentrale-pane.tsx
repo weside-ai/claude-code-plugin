@@ -211,7 +211,7 @@ export const registerZentrale = (on: On) => {
         <Box flexDirection="column" marginTop={1}>
           {doc && sectionLines(doc).map(l => (
             <Box key={l.key} paddingLeft={l.indent ?? 0}>
-              <Text color={l.color} bold={l.bold} dimColor={l.dim}>{clip(l.text, width - (l.indent ?? 0))}</Text>
+              <Text color={l.color} bold={l.bold} dimColor={l.dim}>{l.isWhole ? l.text : clip(l.text, width - (l.indent ?? 0))}</Text>
             </Box>
           ))}
         </Box>

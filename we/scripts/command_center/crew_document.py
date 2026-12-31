@@ -225,6 +225,8 @@ TITLES = {
 CUT = {"state_text": 3000, "wakes_on": 200}
 TEXT_CHARS, FACT_CHARS, KEY_CHARS = 8000, 200, 200
 SOURCE_CHARS, LIST_ITEMS = 64, 200
+# the roles whose companion may order every backlog in weside; another member its own components
+ORDERS_EVERY = ("product", "coordinator")
 UNSTORABLE = re.compile("[\x00\ud800-\udfff]")
 ACTIVITIES = (
     "working",
@@ -1632,11 +1634,16 @@ class Run:
         doc = {"sources": dict(sorted(sources.items())), "items": items}
         ours = circle in self.members_of
         if ours and self.crew is not None:
+            roles = self.crew.get("roles") or {}
+            every = {roles.get(role) for role in ORDERS_EVERY}
             doc["members"] = [
                 {
                     "key": slug,
                     "name": _clean(entry.get("name") or slug, FACT_CHARS),
                     "running": self.running(slug, items),
+                    "order_reach": "all"
+                    if slug in every
+                    else _clean(entry.get("components") or [], FACT_CHARS),
                 }
                 for slug, entry in crew_mod.members(self.crew).items()
             ]

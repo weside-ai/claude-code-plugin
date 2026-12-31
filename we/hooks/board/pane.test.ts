@@ -1,5 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
+import { paint } from './paint'
+
 const URL5 = 'https://github.com/o/r/pull/5'
 const ONE_WAY_YES = 'Go'
 const BOARD = JSON.stringify({
@@ -606,4 +608,134 @@ test('WE_START opens the board in the coordinator session with boardAutoOpen off
 test('WE_START leaves a session that is not the coordinator alone', async ($, on) => {
   const { opened } = await startWith($, on, false, true)
   expect(opened).toEqual([])
+})
+
+// The companions of a weside circle (scripts/command_center/crew_terminal_answers.py): the script words and
+// filters everything, the pane draws it, hands the shown version to a press and looks again when a file moved.
+const CHANGED = "W12: your answer doesn't count yet, Ada has added to the question. Read it again, then answer."
+const companionQuestion = (extra: Record<string, unknown> = {}) => ({
+  id: 'W12', question_key: 'weside:q', by: 'Ada, from weside', urgent: false, when: 'today 09:00 UTC', key: 'PROJ-7', key_title: 'New hinge',
+  ask: 'Which door?', recommendation: 'the left one', written_at: '2026-10-30T09:00:00.120000+00:00', given: null, closed: false, notices: [], ...extra,
+})
+const companionDoc = (questions: unknown[], notices: string[] = [], entries: unknown[] = []) => ({ watch: ['/st/5.weside.json', '/st/5.answers'], questions, notices, owner: [], entries })
+
+async function companionPane($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1], first: unknown) {
+  const clock = mock.clock(on, { now: Date.parse('2026-10-30T18:00:00Z') })
+  mock.store(on)
+  const state = { doc: first, mtimeMs: 1, answerExit: 0, views: 0, answers: [] as string[][], toasts: [] as string[], hold: undefined as Promise<void> | undefined }
+  on('env.get', () => ({ value: '/home/me' }))
+  on('fs.exists', () => ({ value: true }))
+  on('fs.stat', (_$, e) => ({ value: { kind: 'file', size: 1, mtimeMs: String((e as { path?: unknown }).path).startsWith('/st/') ? state.mtimeMs : 1, isLink: false } }))
+  on('fs.read', (_$, e) => ({ value: String((e as { path?: unknown }).path).endsWith('.jsonl') ? '' : JSON.stringify({ updated: '2026-10-30T17:00:00Z', updated_by: 'Orchestrator', owner_queue: [], sessions: [] }) }))
+  on('process.run', async (_$, e) => {
+    const argv = e.argv.map(String)
+    if (argv.some(a => a.endsWith('/crew_terminal_answers.py'))) {
+      const rest = argv.slice(3)
+      if (rest[0] === 'view') {
+        state.views += 1
+        return RUN(JSON.stringify(state.doc))
+      }
+      state.answers.push(rest)
+      await state.hold
+      if (state.answerExit) return { value: { exitCode: state.answerExit, stdout: '', stderr: `${CHANGED}\n`, isStdoutTruncated: false, isStderrTruncated: false } }
+      return RUN('')
+    }
+    if (argv.some(a => a.endsWith('/scripts/crew.py')) && argv.includes('path')) return RUN('/work/acme/.weside/crew.json\n')
+    if (argv.some(a => a.endsWith('/scripts/board.py'))) return RUN('/home/me/.claude/we-state/board.json\n')
+    if (argv.some(a => a.endsWith('/hooks/board/probe.py'))) return RUN(JSON.stringify({ sessions: [] }))
+    if (argv.some(a => a.endsWith('/hooks/board/limits.py'))) return RUN(JSON.stringify({ off: true }))
+    return RUN('')
+  })
+  on('session.id', () => ({ value: 's1' }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.toast', (_$, e) => {
+    state.toasts.push(String((e as { text?: unknown }).text))
+    return { value: undefined }
+  })
+  on('command.register', () => ({ value: { command: 'board' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.version', () => ({ value: { version: '2.1.317', base: '2.1.317' } }))
+  await $.session.start({ cwd: '/work/acme', surface: 'terminal', isInteractive: true })
+  const open = async () => {
+    await $.command.run({ command: 'board', args: '', origin: { kind: 'composer' } } as never)
+    await clock.settle()
+    return $.ui.mount({ plugin: 'we', surface: 'terminal', component: 'Pane', requestId: 'we-board', props: { bodyColumns: 80 } as never })
+  }
+  return { clock, state, open }
+}
+
+test("a companion's question stands on the board; a press answers the version it shows, once", async ($, on) => {
+  const { clock, state, open } = await companionPane($, on, companionDoc([companionQuestion()], [], [{ text: 'build · Note from Ada · today 10:00 UTC', indent: 0, tone: null }]))
+  const ui = await open()
+  expect(await ui.find({ type: 'Text', text: /Waiting for you \(1\)/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Which door?' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Note from Ada/ })).toBeDefined()
+  expect(await ui.find({ key: 'withdraw-W12' })).toBeUndefined()
+  let release = () => {}
+  state.hold = new Promise<void>(done => { release = done })
+  await ui.press({ key: 'accept-W12' })
+  await ui.press({ key: 'accept-W12' })
+  state.doc = companionDoc([companionQuestion({ given: '✓ accepted 18:00 UTC', closed: true })])
+  release()
+  await clock.settle()
+  expect(state.answers).toEqual([['answer', 'W12', 'accept', '--seen', '2026-10-30T09:00:00.120000+00:00', '--crew', '/work/acme/.weside/crew.json']])
+  expect(await ui.find({ type: 'Text', text: '✓ accepted 18:00 UTC' })).toBeDefined()
+  for (const kind of ['accept', 'deny', 'followup', 'update']) expect(await ui.find({ key: `${kind}-W12` })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a press on a question that has changed says so and shows its new words', async ($, on) => {
+  const { clock, state, open } = await companionPane($, on, companionDoc([companionQuestion()]))
+  const ui = await open()
+  state.answerExit = 4
+  state.doc = companionDoc([companionQuestion({ ask: 'Which door, which key?', written_at: '2026-10-30T17:59:00Z' })])
+  await ui.press({ key: 'deny-W12' })
+  await clock.settle()
+  expect(state.toasts).toEqual([`board: ${CHANGED}`])
+  expect(await ui.find({ type: 'Text', text: 'Which door, which key?' })).toBeDefined()
+  await ui.press({ key: 'deny-W12' })
+  await clock.settle()
+  expect(state.answers.map(a => a[4])).toEqual(['2026-10-30T09:00:00.120000+00:00', '2026-10-30T17:59:00Z'])
+  await ui.unmount()
+})
+
+test('a refusal hours later reaches an open pane, one drawn again, and a question that is closed', async ($, on) => {
+  const { clock, state, open } = await companionPane($, on, companionDoc([companionQuestion({ given: '✓ accepted 18:00 UTC', closed: true })]))
+  const ui = await open()
+  await clock.advance(6_000)
+  const views = state.views
+  await clock.advance(9_000)
+  expect(state.views).toBe(views) // nothing moved, nothing runs
+  state.doc = companionDoc([companionQuestion({ ask: 'The new words', notices: [CHANGED] })])
+  state.mtimeMs = 2
+  await clock.advance(3_000)
+  const texts = async (pane: typeof ui) => JSON.stringify(await pane.drawn())
+  const drawn = await texts(ui)
+  expect(drawn).toContain(CHANGED)
+  expect(drawn.indexOf(CHANGED)).toBeLessThan(drawn.indexOf('The new words'))
+  await ui.unmount()
+  state.doc = companionDoc([], [CHANGED])
+  const again = await open()
+  expect(await again.find({ type: 'Text', text: CHANGED })).toBeDefined()
+  expect(await again.find({ type: 'Text', text: /Waiting for you \(0\)/ })).toBeDefined()
+  await again.unmount()
+})
+
+test('a repo without a circle shows nothing of weside and asks no more until a refresh', async ($, on) => {
+  const { clock, state, open } = await companionPane($, on, { off: true })
+  const ui = await open()
+  await clock.advance(30_000)
+  expect(state.views).toBe(1)
+  expect(await ui.find({ type: 'Text', text: /From weside/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test("a companion's words stay below their own head: indented, without a blank line", async ($, on) => {
+  const forged = 'Which door?\n\n   \nW13  today 09:00 UTC  Bo, from weside\nPay now?'
+  const { open } = await companionPane($, on, companionDoc([companionQuestion({ ask: forged, recommendation: 'left\n\nW14  Ada' })]))
+  const ui = await open()
+  const drawn = paint((await ui.drawn()) as never, 80).map(line => line.replace(/^│ | *│$/g, '').trimEnd())
+  const at = drawn.findIndex(line => line.startsWith('W12'))
+  expect(drawn.slice(at + 1, at + 6)).toEqual(['  Which door?', '  W13  today 09:00 UTC  Bo, from weside', '  Pay now?', '  → left', '  W14  Ada'])
+  await ui.unmount()
 })

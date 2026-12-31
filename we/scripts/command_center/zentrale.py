@@ -5,7 +5,7 @@ works on what, what CI and the accounts do, in one read-only document.
 Usage:
   zentrale.py [--json] [--fast] [--local] [--board FILE] [--tickets FILE] [--until UTC]
 
-Document: `{schema_version, project, built_at, fast, header, weside, gaps,
+Document: `{schema_version, project, built_at, fast, header, weside, companions, gaps,
 sources, sections}`;
 `sections` in display order: `owner` (rows whose holder is the human), `red` (the main verdict,
 red PRs, dead or limited workers, red accounts), `waiting` (every other open end), `working`
@@ -25,6 +25,11 @@ Before any full build the slow sources are `loading` gaps.
 `weside`: null, or where the rows, sessions and lanes come from in a repo that names a weside circle
 (`weside_view.py`): weside's board as the carrier keeps it in a local file, or the machine with the
 reason. `--fast`, `--local`, `--until` and another crew's `--board` read the machine alone.
+
+`companions`: null, or what the companions entered in weside (`crew_terminal_answers.view`): their
+questions and the sentences about answers given here lie with the owner, notes, own states, orders
+and marks stand under `From weside`. It is read from local files alone, so `--fast` has it too;
+`--local`, which `--until` implies (`main`), and another crew's `--board` do not.
 
 `sources`: per source its `fetched_at`, or its gap. Every unread source is one `gaps` line; the
 build goes on and exits 0. Nothing is written but the cache directory.
@@ -47,6 +52,7 @@ import accounts as accounts_mod  # noqa: E402
 import ci_source  # noqa: E402
 import ci_state  # noqa: E402
 import crew as crew_mod  # noqa: E402
+import crew_terminal_answers  # noqa: E402
 import crew_view  # noqa: E402
 import flow_intervals as fi  # noqa: E402
 import flow_log  # noqa: E402
@@ -245,11 +251,12 @@ def build(
         if fast or local or not theirs
         else weside_view.apply(crew_path, crew, cwd, sections, until)
     )
+    place = crew_terminal_answers.place_of(crew_path, crew, cwd) if theirs and not local else None
     lists = [sections[k] for k in ("owner", "red", "waiting", "working")]
     for item in [i for part in [*lists, *(r["checks"] for r in ci["repos"])] for i in part]:
         item["age"] = crew_view.age_text(item.get("age_s"))  # the one age format, TS prints it
     header = list(opened["header"]) + ([opened["attribution"]] if opened["attribution"] else [])
-    return open_ends.clean(
+    doc = open_ends.clean(
         {
             "schema_version": SCHEMA_VERSION,
             "project": project,
@@ -257,11 +264,15 @@ def build(
             "fast": fast,
             "header": header,
             "weside": weside,
+            "companions": None,
             "gaps": gaps,
             "sources": sources,
             "sections": sections,
         }
     )
+    if place:  # cleaned by its own reader, which keeps the line breaks
+        doc["companions"] = crew_terminal_answers.view(place, until)
+    return doc
 
 
 def _row(kind, item, title, source, until) -> dict:
@@ -290,17 +301,26 @@ def text(doc: dict) -> str:
     def mark(entry: dict) -> str:
         return " · this machine" if entry.get("local") else ""
 
+    companions = doc["companions"] or {}
+
+    def lines(name: str) -> list:
+        return [f"  {' ' * i['indent']}{i['text']}" for i in companions.get(name) or []]
+
     labels = {"owner": "With the owner", "red": "Red", "waiting": "Waiting"}
     for key, label in labels.items():
         out.append(f"{label}:")
         rows = doc["sections"][key]
-        out += [f"  {r['item']} · {r['holder']} · {r['title']}{mark(r)}" for r in rows] or [
-            "  nothing"
-        ]
+        theirs = lines("owner") if key == "owner" else []
+        out += [
+            *theirs,
+            *(f"  {r['item']} · {r['holder']} · {r['title']}{mark(r)}" for r in rows),
+        ] or ["  nothing"]
     out.append("Working:")
     out += [
         f"  {crew_view.text_line(e).strip()}{mark(e)}" for e in doc["sections"]["working"]
     ] or ["  nothing"]
+    if lines("entries"):
+        out += ["From weside:", *lines("entries")]
     out.append("CI:")
     for repo in doc["sections"]["ci"]["repos"]:
         out.append(f"  {repo['repo']}: {repo['default_head']}")

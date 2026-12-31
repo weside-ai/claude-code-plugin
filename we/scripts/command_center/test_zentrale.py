@@ -267,6 +267,7 @@ SNAPSHOT = {
         "fast",
         "header",
         "weside",
+        "companions",
         "gaps",
         "sources",
         "sections",
@@ -724,3 +725,69 @@ def test_another_time_or_another_board_is_the_machines_own(seen, monkeypatch, ca
     zentrale.main(["--json", "--until", "2026-04-01T12:00:00Z"])
     zentrale.main(["--json"])
     assert asked == [True, False]
+
+
+def of_companion(kind, row_key, text=None, minutes=5, **facts):
+    facts = {"companion_id": 7, "companion_name": "Ada", **facts}
+    row = {"kind": kind, "key": row_key, "origin": "weside", "written_at": at(minutes)}
+    return {**row, "facts": facts, "text": text}
+
+
+def asked(ask, **facts):
+    base = {"question_id": "W12", "state": "open", "key": "ABC-7", "asked_at": at(30)}
+    text = {"ask": ask, "recommendation": "the left one", "key_title": None}
+    return of_companion("question", "weside:q", text, **{**base, **facts})
+
+
+def test_what_a_companion_entered_stands_on_the_terminal_board(seen):
+    """Red arm: a session's text and its line breaks, joined or with an escape in it."""
+    note = {"text": "Look at the \x1b[2Jhinge.\nThen the door."}
+    doc = seen["put"](
+        [
+            asked("Which door?\nAnd why?"),
+            of_companion("note", "n", note, target_kind="work_item", target_key="ABC-7"),
+        ]
+    )
+    shown = zentrale.text(doc).splitlines()
+    owner = shown.index("With the owner:")
+    assert shown[owner + 1].startswith("  W12 · Ada, from weside · ")
+    assert shown[owner + 2 : owner + 5] == [
+        "    Which door?",
+        "    And why?",
+        "    → the left one",
+    ]
+    entries = shown.index("From weside:")
+    assert shown[entries + 1].startswith("  ABC-7 · Note from Ada · ")
+    assert shown[entries + 2 : entries + 4] == ["    Look at the hinge.", "    Then the door."]
+    assert "\x1b" not in json.dumps(doc, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("state", ["open", "answered"])
+def test_a_refusal_hours_after_the_press_stands_on_the_board(seen, state):
+    """Red arm: the outcome came while no pane was open, and weside is not reachable now."""
+    folder = seen["state"] / "crew" / "5.answers"
+    folder.mkdir()
+    end = {"outcome": "changed", "reason": None, "answered_from": None, "at": at(300)}
+    end.update(question_key="weside:q", question_id="W12", companion_name="Ada")
+    (folder / "0b7e6f3c-9a52-4d0e-8f4e-2a1f3f0f7a11.outcome.json").write_text(json.dumps(end))
+    offline = {"reachable": False, "reason": {"code": "network"}}
+    doc = seen["put"]([asked("The new words?", state=state)], **offline)
+    shown = [line.strip() for line in zentrale.text(doc).splitlines()]
+    sentence = (
+        "W12: your answer doesn't count yet, Ada has added to the question. "
+        "Read it again, then answer."
+    )
+    assert doc["weside"]["from"] == "machine"
+    if state == "open":  # the question's own line names the number
+        sentence = sentence.replace("W12: your", "Your")
+    after = shown[shown.index(sentence) + 1]
+    assert (after == "The new words?") is (state == "open")
+
+
+def test_the_companions_entries_come_with_the_fast_read_and_only_for_the_own_board(seen):
+    seen["put"]([asked("Which door?")])
+    assert zbuild(seen, fast=True)["companions"]["questions"][0]["id"] == "W12"
+    assert zbuild(seen, local=True)["companions"] is None
+    other = seen["state"] / "other.json"
+    other.write_text((seen["state"] / "board.json").read_text())
+    assert zbuild(seen, board=str(other))["companions"] is None
