@@ -469,6 +469,17 @@ def test_a_comment_the_system_does_not_take_leaves_row_and_snapshot(bare, status
     assert (bare.server.moves(), len(bare.server.comments()), len(bare.rows())) == (1, 1, 1)
 
 
+def test_a_comment_that_is_never_taken_ends_with_the_wishs_time(bare):
+    """Red arm: a try a minute for good."""
+    bare.server.change(fail=[[f"POST /rest/api/3/issue/{KEY}/comment", 400]] * 9)
+    file = bare.lay()
+    with pytest.raises(cw.LaterError):
+        bare.run(file)
+    bare.ahead = WEEK + 1
+    assert bare.run(file) == ("done", None, None)
+    assert (bare.server.moves(), bare.server.comments(), len(bare.rows())) == (1, [], 1)
+
+
 def test_a_refusal_without_a_call_says_nothing_of_the_access(bare):
     """Red arm: a wish of nobody ends the gap, and the offer looks as if it worked."""
     cw._note(bare.folder, 1000.0, "unreachable")
@@ -932,7 +943,7 @@ def test_an_access_that_fails_is_tried_again_ever_later(bare, status, gap):
         bare.turn()
         assert bare.state_file()["gap"] == gap
         pauses.append(bare.wishes.pause)
-        bare.ahead += max(cw.AGAIN_S, bare.wishes.pause)
+        bare.ahead += bare.wishes.pause + cw.AGAIN_S
     assert pauses == [5, 10, 20]
     assert bare.ends(file) == ("done", None, None) and bare.state_file()["gap"] is None
 
@@ -959,11 +970,13 @@ def test_a_wish_that_fails_here_holds_up_no_other(bare):
     assert bare.result(bad) is None and any("KeyError" in line for line in bare.log)
 
 
-def test_one_ticket_that_gets_no_answer_holds_up_no_other(bare):
+@pytest.mark.parametrize("pause", [0, 40, 300])  # of 80 seconds and of the longest one next
+def test_one_ticket_that_gets_no_answer_holds_up_no_other(bare, pause):
     """Red arm: the oldest wish is tried again first after each pause, and the next one never."""
     bare.access()
     bare.collector()
     bare.turn()
+    bare.wishes.pause = pause
     bare.server.issue("PROJ-13")
     bare.server.change(fail=[[f"/issue/{KEY}", 503]] * 99)
     bad, good = bare.lay(), bare.lay(target={"kind": "work_item", "key": "PROJ-13"})
@@ -973,6 +986,21 @@ def test_one_ticket_that_gets_no_answer_holds_up_no_other(bare):
         bare.ahead += bare.wishes.pause
     assert json.loads(done.read_text())["result"] == "done"
     assert bare.result(bad) is None and bare.server.moves() == 1
+
+
+def test_why_a_wish_waits_stands_in_the_log_once(bare):
+    """Red arm: a remote that never answers, and seven days without a word."""
+    bare.access()
+    bare.collector()
+    bare.server.put("In Progress")
+    file = bare.lay("to_backlog", "in_progress")
+    for _ in range(3):
+        bare.turn()
+        bare.ahead += cw.AGAIN_S
+    assert len(bare.started("apply")) > 1
+    assert [line for line in bare.log if file.stem in line] == [
+        f"wish {file.stem}: waits, origin/main cannot be fetched"
+    ]
 
 
 def test_a_moved_wish_is_never_refused_when_the_crews_circle_changes(bare, monkeypatch):

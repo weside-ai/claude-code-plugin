@@ -31,7 +31,8 @@ mark and later holds the result; the trigger never stands in it.
 5. Read back, then note `moved_at` in the mark. From here on the wish is `done` wherever the ticket
    goes next: only the steps below still run, and it is never moved a second time.
 6. The comment, unless one with this entry id is there, or the ticket was deleted since.
-   Where the system does not take it, 7 and 8 still run, and the wish waits without a result.
+   Where the system does not take it, 7 and 8 still run, and the wish waits without a result
+   until its time is over; then it is `done`.
 7. The row in the local transitions log, unless one with this entry id is there or a newer one of
    the same item: an old row behind it would pass for the last move. Looked up and written under the
    lock of `board.py move`.
@@ -342,6 +343,7 @@ class Wishes:
         self.probe_at = self.not_before = 0.0
         self.pause = 0
         self.later: dict = {}  # entry id → not before
+        self.waits: dict = {}  # entry id → why it waited last
         self.said: str | None = None  # what the log says of the access file
 
     def clock(self) -> float:
@@ -400,6 +402,7 @@ class Wishes:
         if now >= self.probe_at and not self.busy():
             self.probe_at = now + (PROBE_S if self.start("probe", board) else AGAIN_S)
             self.later = {k: at for k, at in self.later.items() if at > now}
+            self.waits = {k: why for k, why in self.waits.items() if why}
             for old in self.folder.glob("*.wishes/*.json"):
                 with contextlib.suppress(OSError):
                     if now - old.stat().st_mtime > cc.KEEP_S:
@@ -445,12 +448,15 @@ class Wishes:
                 self.log(f"{what}: the helper got no token (exit {code})")
                 self.gap_stands("locked")
             return
-        if code not in (0, LATER):
+        if code == LATER and found["fault"] and self.waits.get(entry_id) != found["fault"]:
+            self.log(f"{what}: waits, {found['fault']}")  # once, not with every try
+        elif code not in (0, LATER):
             self.log(f"{what}: the helper ended with {code} ({found['fault']})")
+        self.waits[entry_id] = found["fault"]
         if found["gap"]:
             self.gap_stands()
             if entry_id:  # it may be this one ticket: the other wishes go first
-                self.later[entry_id] = self.clock() + max(AGAIN_S, self.pause)
+                self.later[entry_id] = self.not_before + AGAIN_S
         else:
             self.pause, self.not_before = 0, 0.0
             if entry_id and code:
@@ -676,7 +682,7 @@ class Carrier:
         self.row(wish, mark, file.stem)
         with contextlib.suppress(Refused):
             self.snapshot(*self.read(wish.key))
-        if not commented:
+        if not commented and _in_time(file, entry, self.clock()):
             raise LaterError("the ticketing system does not take the comment")
         _note(self.folder, self.clock(), None)
         self.end(path, mark, "done")
@@ -804,7 +810,8 @@ def main(argv: list, open_=None) -> int:
     except ticket_rest.AccessError as exc:
         _note(folder, time.time(), exc.gap)
         return LATER
-    except LaterError:
+    except LaterError as exc:
+        cc._save(folder / STATE, {**state_of_access(folder), "fault": str(exc)})
         return LATER
     except Exception as exc:
         cc._save(folder / STATE, {**state_of_access(folder), "fault": _fault(exc)})
