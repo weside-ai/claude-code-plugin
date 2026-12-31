@@ -1212,6 +1212,7 @@ export const registerBoard = (on: On, options: PluginOptions) => {
         <Box key={`w-${w.name}`} flexDirection="column">
           {lines([parts], inner, `w-${w.name}`)}
           {startReason(start, `w-${w.name}-start`, 4)}
+          {own?.overLimit?.length ? <Box paddingLeft={4}><Text color="warning">{`⚠ started past the limit: ${own.overLimit.join(', ')}`}</Text></Box> : null}
           {w.note && <Box paddingLeft={4}><Text color="warning">{`⚠ ${w.note}`}</Text></Box>}
         </Box>
       )
@@ -1226,6 +1227,7 @@ export const registerBoard = (on: On, options: PluginOptions) => {
       }
       const s = group.head
       const { lamp, liveness, start } = verdictOf(s)
+      const over = liveMap?.get(s.name)?.overLimit ?? []
       const keys = (s.keys ?? []).filter(Boolean)
       const title: Part[][] = [
         [{ text: lamp.glyph, color: lamp.color, bold: true }, { text: ` ${s.name}`, bold: true }],
@@ -1278,6 +1280,7 @@ export const registerBoard = (on: On, options: PluginOptions) => {
         s.now ? <Text key="now">{s.now}</Text> : null,
         steer ? <Text key="steer" color="suggestion">{steer}</Text> : null,
         s.note ? <Text key="note" color="warning">{`⚠ ${s.note}`}</Text> : null,
+        over.length ? <Text key="over" color="warning">{`⚠ started past the limit: ${over.join(', ')}`}</Text> : null,
         workBox,
         group.workers.length ? <Box key="workers" flexDirection="column" marginTop={1}>{group.workers.map(workerLine)}</Box> : null,
       ])

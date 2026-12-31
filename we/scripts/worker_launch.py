@@ -409,9 +409,10 @@ LANE_ENV = "WE_WORKER_LANE"
 WHY_ENV = "WE_WORKER_WHY"
 NAME_ENV = "WE_WORKER_NAME"
 QUEUE_TURN_ENV = "WE_WORKER_QUEUE_TURN"
-# a start past the lane cap and the room rule (`we-worker start-now`); its value is the reason: the
-# owner's word or an approved standing exception by question number, kept in the brakes log
-# (`worker_supervisor.start_now`)
+# a start past the lane cap, the room rule and the load target (`we-worker start-now`); its value is
+# the reason: the owner's word or an approved standing exception by question number, kept in the
+# brakes log (`worker_supervisor.start_now`); the start's line in launched.jsonl says `over_limit`,
+# by which /board names the worker under its starter
 OVER_LIMIT_ENV = "WE_WORKER_OVER_LIMIT"
 CSWAP_TIMEOUT_S = 20
 
@@ -786,14 +787,78 @@ def _anon(cgroup: Path | None) -> int | None:
     return None
 
 
+LOAD = "machine load"
+
+
+def _load_target():
+    """`command_center/load_target.py`: the one owner of the machine's target and the answer."""
+    folder = str(Path(__file__).resolve().parent / "command_center")
+    if folder not in sys.path:
+        sys.path.append(folder)
+    import load_target  # noqa: PLC0415
+
+    return load_target
+
+
+def _last_measurement(lt, now: float) -> tuple[dict | None, str | None]:
+    """`(the stored result, None)`, `(None, why)` for one that cannot be used, `(None, None)`
+    without one."""
+    try:
+        text = _host(str(lt.path().parent / "measured.json")).read_text(encoding="utf-8")
+        found = json.loads(text)
+        # a time ahead of the clock never grows old: it would hold every start for good
+        if not found["at"] <= now + lt.STALE_S:
+            return None, "measured in the future"
+        return found, None
+    except FileNotFoundError:
+        return None, None
+    except Exception as exc:
+        return None, type(exc).__name__
+
+
+def load_row() -> dict | None:
+    """The condition that the measured load is below the machine's target, as a row of `resources`;
+    None on a machine without one (no measurement and no target set, or a limits command that
+    prints no safe limits).
+
+    Both are the machine's, from `load_target.path()`'s folder, never from the start's own repo or
+    the queue's folder: every start of this machine obeys one target. Only a reached target or one
+    of 0 holds a start. A measurement or a target that cannot be read lets it go on, with the reason
+    as the row's `warning`: a mistake here would otherwise stop every start on the machine."""
+    row = {"what": LOAD, "value": None, "want": "below its target", "ok": True}
+    try:
+        lt, now = _load_target(), time.time()
+        is_set = _host(str(lt.path())).exists()
+        if is_set and lt.read() is None:
+            return {**row, "warning": f"{lt.path().name} is unreadable"}
+        found, why = _last_measurement(lt, now)
+        got = lt.answer(found, now)
+        if got is None:
+            # a target nothing measures, or only failed runs, which say nothing of the safe limits
+            if why is None and (is_set if found is None else "printed" not in found):
+                why = "not_measured"
+            return {**row, "warning": why} if why else None
+    except Exception as exc:
+        return {**row, "warning": type(exc).__name__}
+    target = got["target"]
+    row["want"] = f"< {target}%, its target" if target else "a target above 0%, it is 0%"
+    row["ok"] = got["may_start"] is not False
+    if got["measured"] is not None:
+        row["value"] = f"{got['measured']}% ({got['tightest']})"
+    elif row["ok"]:
+        row["warning"] = got["gap"]
+    return row
+
+
 def resources(
     limits: dict[str, float],
     cgroup: Path | None = None,
     meminfo: Path | None = None,
 ) -> list[dict]:
-    """The two conditions of a start in either lane, each `{what, value, want, ok}`: the own
-    cgroup's working set (`working_set`) below `max_working_set_ratio` of its ceiling and memory
-    pressure `full avg60` below `max_pressure_full_avg60`. `value` None: unreadable, `ok`.
+    """The conditions of a start in either lane, each `{what, value, want, ok}`: the own
+    cgroup's working set (`working_set`) below `max_working_set_ratio` of its ceiling, memory
+    pressure `full avg60` below `max_pressure_full_avg60`, and on a machine with a load target the
+    measured load below it (`load_row`). `value` None: unreadable, `ok`.
     `cgroup` None reads this process's own (`own_cgroup`)."""
     group = own_cgroup() if cgroup is None else cgroup
     ws = working_set(group, _host("/proc/meminfo") if meminfo is None else meminfo)
@@ -824,6 +889,9 @@ def resources(
                 "ok": waiting < limits[WAITING_KEY],
             }
         )
+    load = load_row()
+    if load is not None:
+        extra.append(load)
     return [
         {
             "what": "working set",
@@ -892,16 +960,30 @@ def capacity(
     (`busy_by_lane`), each behind its own queue; the 5h check holds for both. A start of either lane
     that passes them also needs room on the machine (`resources`), else it halts with exit 4
     (`RESOURCE_HALT`): no refusal, `we-worker` queues it in its lane's queue, and the line names the
-    missed condition, its value and its threshold.
+    missed condition, its value and its threshold. A reached load target (`load_row`) halts before
+    the queue and the caps are asked: each start then reads target and value and gets its place in
+    the queue, instead of the refusal "queued start(s) ahead". A load that could not be measured is
+    one stderr warning.
 
     `quota_only` (`we-worker start-now`, a start past the limit): only the accounts'
-    check runs; the queue, the lane cap and the room rule are passed."""
+    check runs; the queue, the lane cap and the room rule with its load target are passed."""
     machine = pool_limits()
     sources: dict[str, str] = {}
     limits = cap_limits(repo, sources=sources)
     cap_key = lane_key(lane)
     max_busy, max_pct = limits[cap_key], limits[PCT_KEY]
     state = _state_dir()
+    rows = [] if quota_only else resources(limits, cgroup, meminfo)
+    missed = [r for r in rows if not r["ok"]]
+    for r in rows:
+        if r.get("warning"):
+            print(
+                f"{prefix}: warning: no reading of the machine's load ({r['warning']}); the start"
+                " goes on under the memory rule",
+                file=sys.stderr,
+            )
+    if any(r["what"] == LOAD for r in missed):
+        raise _no_room(lane, missed)
     ahead = [] if quota_only else queued_ahead(state, os.environ.get(QUEUE_TURN_ENV), lane)
     counts: dict[str, int] | None = None
     busy: int | None = None
@@ -970,13 +1052,16 @@ def capacity(
             " starts as soon as the check passes",
             3,
         )
-    missed = [] if quota_only else [r for r in resources(limits, cgroup, meminfo) if not r["ok"]]
     if missed:
-        raise LaunchError(
-            f"{lane} lane waits for room on the machine: {resource_text(missed)} ({pool_path()});"
-            " the start waits in its lane's queue and starts as soon as the check passes",
-            RESOURCE_HALT,
-        )
+        raise _no_room(lane, missed)
+
+
+def _no_room(lane: str, missed: list[dict]) -> LaunchError:
+    return LaunchError(
+        f"{lane} lane waits for room on the machine: {resource_text(missed)} ({pool_path()});"
+        " the start waits in its lane's queue and starts as soon as the check passes",
+        RESOURCE_HALT,
+    )
 
 
 def _quota_text(room: tuple[int, int] | None, pct: float | None, max_pct: float) -> str:
@@ -1272,7 +1357,9 @@ def record_launch(
     **extra: object,
 ) -> None:
     """Append the start of `name` to `launched.jsonl`; a failed write is one stderr line, the
-    start goes on."""
+    start goes on. A start past the limit (`OVER_LIMIT_ENV`) is marked `over_limit`."""
+    if os.environ.get(OVER_LIMIT_ENV):
+        extra = {**extra, "over_limit": True}
     doc = {
         "name": name,
         "key": key or None,
@@ -1312,6 +1399,25 @@ def read_launched(state: Path) -> tuple[list[dict], int]:
         else:
             bad += 1
     return rows, bad
+
+
+def over_limit() -> dict[str, str]:
+    """`{worker: its starter}` of every worker whose newest start went past the limit and whose
+    settings file is still there: it goes with the worker's end (`worker_supervisor`), while the
+    log keeps every start for good. One that a usage limit ended keeps it for a resume."""
+    state = _state_dir()
+    try:
+        rows, _bad = read_launched(state)
+    except (OSError, ValueError):
+        return {}
+    newest = {d["name"]: d for d in rows}  # the file only grows: its last line is the newest
+    return {
+        name: str(d["starter"])
+        for name, d in newest.items()
+        if d.get("over_limit") is True
+        and d.get("starter")
+        and (state / f"{name}.settings.json").is_file()
+    }
 
 
 def starters_doc(state: Path) -> dict:

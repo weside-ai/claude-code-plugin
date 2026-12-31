@@ -44,11 +44,11 @@ const BOARD = JSON.stringify({
 
 const PROBE = JSON.stringify({
   sessions: [
-    { name: 'lead', pid: 1, status: 'waiting', weRole: 'master', profile: '3-me_example.com', envRead: true, mode: 'bypassPermissions' },
+    { name: 'lead', pid: 1, status: 'waiting', weRole: 'master', profile: '3-me_example.com', envRead: true, mode: 'bypassPermissions', overLimit: ['PROJ-41-fix', 'PROJ-42-fix'] },
     { name: 'apps', pid: 2, status: 'busy', weRole: null, profile: null, envRead: true, mode: 'bypassPermissions' },
     { name: 'img', pid: 3, status: 'busy', weRole: 'worker', profile: null, envRead: true, mode: 'bypassPermissions' },
     { name: 'billing', pid: 4, status: 'busy', weRole: 'master', profile: '3-me_example.com', envRead: true, mode: 'bypassPermissions' },
-    { name: 'meter', pid: 5, status: 'busy', weRole: 'worker', profile: null, envRead: true, mode: 'auto', role: 'worker', starter: 'billing', tree: '/home/me/work/billing-PROJ-63' },
+    { name: 'meter', pid: 5, status: 'busy', weRole: 'worker', profile: null, envRead: true, mode: 'auto', role: 'worker', starter: 'billing', tree: '/home/me/work/billing-PROJ-63', overLimit: ['PROJ-64-fix'] },
     { name: 'stray', pid: 6, status: 'idle', envRead: true, mode: 'bypassPermissions' },
   ],
 })
@@ -118,6 +118,7 @@ Finish what is open → money → marketing. The kernel runs on its own.
 │ ◉ lead  [Lead]  PROJ-40  waiting  ● bypass  P1                                                   │
 │ Handoffs companion ↔ company                                                                     │
 │ waits for the v2.4.1 rollout, then a re-test                                                     │
+│ ⚠ started past the limit: PROJ-41-fix, PROJ-42-fix                                               │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ ◉ billing  [Vera]  PROJ-60  #562  busy  ● bypass                                                 │
@@ -127,6 +128,7 @@ Finish what is open → money → marketing. The kernel runs on its own.
 │                                                                                                  │
 │ └ ● meter  PROJ-63  #564  busy  ●  ⌂ billing-PROJ-63  ← billing  CI                              │
 │     mode auto differs (most run bypass)                                                          │
+│     ⚠ started past the limit: PROJ-64-fix                                                        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ ● apps  PROJ-65 PROJ-66 PROJ-67 PROJ-68  busy  ● bypass  P2                                      │
@@ -194,6 +196,7 @@ its own.
 │ ◉ lead  [Lead]  PROJ-40  waiting  ● bypass  P1           │
 │ Handoffs companion ↔ company                             │
 │ waits for the v2.4.1 rollout, then a re-test             │
+│ ⚠ started past the limit: PROJ-41-fix, PROJ-42-fix       │
 ╰──────────────────────────────────────────────────────────╯
 ╭──────────────────────────────────────────────────────────╮
 │ ◉ billing  [Vera]  PROJ-60  #562  busy  ● bypass         │
@@ -204,6 +207,7 @@ its own.
 │                                                          │
 │ └ ● meter  PROJ-63  #564  busy  ●  CI                    │
 │     mode auto differs (most run bypass)                  │
+│     ⚠ started past the limit: PROJ-64-fix                │
 ╰──────────────────────────────────────────────────────────╯
 ╭──────────────────────────────────────────────────────────╮
 │ ● apps  PROJ-65 PROJ-66 PROJ-67 PROJ-68  busy  ● bypass  │

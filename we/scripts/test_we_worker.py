@@ -547,6 +547,45 @@ def test_a_start_without_room_waits_in_its_lane_without_queue(tmp_path):
     assert not started(tmp_path)
 
 
+def test_a_target_set_to_0_holds_a_start_from_a_repo_without_a_crew(tmp_path):
+    """The red arm of a check that looks for the target in the queue's folder or in the repo's crew:
+    it finds none there and lets every start through without a word."""
+    project, env = setup(tmp_path, crew=None)
+    machine = tmp_path / "home/.claude/we-state/crew"
+    machine.mkdir(parents=True)
+    shown = tmp_path / "host" / str(machine).lstrip("/")
+    shown.parent.mkdir(parents=True)
+    shown.symlink_to(machine)
+    env["WE_WORKER_HOST_ROOT"] = str(tmp_path / "host")
+    env.pop("WE_STATE_DIR", None)
+    now = time.time()
+    safe = {"memory_bytes": 1000, "cpu_share": 0.8, "memory_window_s": 1800, "cpu_window_s": 1800}
+    samples = [{"at": now - 600, "anon": 550}, {"at": now, "anon": 550}]
+    doc = {"at": now, "printed": {}, "safe": {**safe, "settle_s": 300}, "samples": samples}
+    (machine / "measured.json").write_text(json.dumps(doc))
+    (machine / "target.json").write_text(json.dumps({"percent": 0}))
+    proc = run(project, env, "AC-12-impl", "--bg", GO)
+    assert proc.returncode == 0, proc.stderr
+    [line] = [x for x in proc.stdout.splitlines() if " queued (" in x]
+    assert "until " in line and "machine load 55% (memory)" in line and "it is 0%" in line
+    proc = run(project, env, "AC-13-impl", "--bg", GO)  # behind it: the same sentence, no refusal
+    assert "position 2" in proc.stdout and "machine load 55%" in proc.stdout, proc.stderr
+    assert run(project, env, "AC-14-win", GO).returncode == 4
+    assert not started(tmp_path)
+    rerun = {**env, "WE_WORKER_QUEUE_TURN": "AC-12-impl"}
+    assert run(project, rerun, "AC-12-impl", "--bg", GO).returncode == 4
+    proc = run(project, env, "start-now", "AC-13-impl", "--reason", "owner: needed tonight")
+    assert proc.returncode == 0 and len(started(tmp_path)) == 1, proc.stdout + proc.stderr
+    log = tmp_path / "home/.claude/we-state/workers/launched.jsonl"
+    [start] = [json.loads(x) for x in log.read_text().splitlines()]
+    assert (start["name"], start["over_limit"]) == ("AC-13-impl", True)
+    (machine / "target.json").write_text(json.dumps({"percent": 60}))
+    assert run(project, rerun, "AC-12-impl", "--bg", GO).returncode == 0
+    assert len(started(tmp_path)) == 2
+    assert "over_limit" not in json.loads(log.read_text().splitlines()[-1])
+    assert run(project, env, "stop", "AC-12-impl").returncode == 0
+
+
 def test_a_develop_brief_starts_without_the_ticketing_plugin(tmp_path):
     project, env = setup(tmp_path)
     (project / ".weside" / "config.json").write_text(json.dumps({"ticketing": {"tool": "jira"}}))
