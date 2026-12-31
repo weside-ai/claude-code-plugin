@@ -178,8 +178,10 @@ KINDS = (
     "pr_green",
     "pr_merged",
     "crew_command",
+    "crew_message",
 )
 COMMAND = "crew_command"
+MESSAGE = "crew_message"
 # kinds an older config may still route: the route is ignored, never refused
 RETIRED_KINDS = ("dispatch_superseded",)
 PR_KINDS = ("pr_checks_red", "pr_conflict", "pr_review_verdict", "pr_green", "pr_merged")

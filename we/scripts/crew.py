@@ -109,7 +109,9 @@ worker starts in ``permissions.defaultMode``; ``auto`` reads the same) or ``bypa
 ``we-worker --bg`` worker starts in (``bypass`` adds ``--permission-mode bypassPermissions``, because
 in the background nobody answers a prompt; a window worker keeps the default mode); ``worker_timer``: a script ``we-worker`` registers each worker's time
 limit with, null = none; ``restore``: the crew's restore command after a host crash, which prints its plan without arguments
-and starts with ``--apply``; ``/we:start`` offers it), ``merge`` (who arms a ready PR: ``armer``
+and starts with ``--apply``; ``/we:start`` offers it; ``coordinator_window``: null or a command line that opens
+a window with the coordinator's session, run once for a message of the owner while that session does not run;
+split and read like ``commands.update``, from the merged state only, ``command_center/crew_commands.py``), ``merge`` (who arms a ready PR: ``armer``
 ``session`` (the default: a session runs ``arm_pr.sh``) or ``workflow`` (the repo's own workflow arms
 every ready PR, so ``arm_pr.sh`` refuses and the session's step is ``gh pr ready``); ``hold_labels``:
 a list of label names, a PR carrying one is merged by a human only, ``arm_pr.sh`` refuses it and
@@ -381,6 +383,7 @@ DEFAULTS: dict[str, Any] = {
         "worker_mode": "default",
         "worker_timer": None,
         "restore": None,
+        "coordinator_window": None,  # opened for a message of the owner (command_center/crew_commands.py)
     },
     "release": {
         "runbook": None,
@@ -628,14 +631,16 @@ def _check_update(path: Path, value: Any) -> None:
             raise _fail(path, f"{dotted}.name {name} is there twice")
         names.add(name)
         for key in ("run", "version"):
-            try:
-                argv = shlex.split(tool[key]) if isinstance(tool[key], str) else []
-            except ValueError:
-                argv = []
-            if not argv or ("/" in argv[0] and not argv[0].startswith("/")):
-                raise _fail(
-                    path, f"{dotted}.{key} must be a command line, its program absolute or on PATH"
-                )
+            _check_line(path, tool[key], f"{dotted}.{key}")
+
+
+def _check_line(path: Path, value: Any, dotted: str) -> None:
+    try:
+        argv = shlex.split(value) if isinstance(value, str) else []
+    except ValueError:
+        argv = []
+    if not argv or ("/" in argv[0] and not argv[0].startswith("/")):
+        raise _fail(path, f"{dotted} must be a command line, its program absolute or on PATH")
 
 
 def load(
@@ -790,6 +795,8 @@ def _check(path: Path, value: Any, default: Any, dotted: str) -> None:
         _check_signals(path, value)
     elif dotted == "commands.update":
         _check_update(path, value)
+    elif dotted == "launch.coordinator_window" and value is not None:
+        _check_line(path, value, dotted)
     elif isinstance(default, dict):
         if not isinstance(value, dict):
             raise _fail(path, f"{dotted} must be an object")

@@ -33,7 +33,7 @@ Per cycle (15 s)
       row carries ``object`` and ``session_id`` too, its ``reason`` is ``delivered``, ``lapsed``,
       ``repeated``, ``other session``, ``unreadable``, ``not delivered`` or ``gone`` (nobody took the
       connection, so the poller may address the session's next tail). A tail that does not
-      know the kind writes ``not routed``;
+      know the kind writes ``not routed``. A ``crew_message`` goes the same way, to a parked session too;
     - a kind the current ``events:`` block does not route to one of the member's roles (or to the
       member, or to ``epic_master``; a damage row also as ``coordinator``, an escalated open prompt
       also as ``machinery``) → ledger row ``not routed``, no line;
@@ -77,7 +77,7 @@ sys.path.insert(0, str(HERE.parent))
 import crew as crew_mod  # noqa: E402
 import event_poller as ep  # noqa: E402
 import event_routes as routes_mod  # noqa: E402
-from event_sources import COMMAND, epoch, event_id, iso  # noqa: E402
+from event_sources import COMMAND, MESSAGE, epoch, event_id, iso  # noqa: E402
 from worker_supervisor import deliver  # noqa: E402
 
 CYCLE_S = 15
@@ -276,7 +276,7 @@ class Tail:
         extra = {}
         line = routes_mod.render(row)
         fkey = f"{row.get('kind')}|{row.get('object')}"
-        if row.get("kind") == COMMAND:
+        if row.get("kind") in (COMMAND, MESSAGE):
             reason = self.command(row, now)
             delivered = reason == "delivered"
             sid = (row.get("fields") or {}).get("session_id")
@@ -318,10 +318,10 @@ class Tail:
         return reason
 
     def command(self, row: dict, now: float) -> str:  # noqa: PLR0911
-        """Deliver a command's line or say why not. Marked as taken first: a line that is lost shows
+        """Deliver a command's or a message's line or say why not. Marked as taken first: a line that is lost shows
         as not delivered, one that came twice would run twice."""
         f = row.get("fields") or {}
-        text = routes_mod.command_line(row)
+        text = routes_mod.order_line(row)
         mark = f"{row.get('object')}|{self.current}"
         taken = self.state.setdefault("commands", [])
         sent, latest = epoch(row.get("observed_at")), epoch(f.get("latest"))
