@@ -568,20 +568,27 @@ def pr_line(k: str, f: dict[str, Any]) -> str:
     return f"PR #{n} {repo} · {PR_WORDS.get(k, k)} · head {sha} · {pr_url}"
 
 
+SUITES = {"rc": " · RC suite", "night": " · night suite"}
+
+
 def line(row: dict[str, Any]) -> str:  # noqa: PLR0911, PLR0912
     """The line's text without the push suffix: also the text a push posts."""
     k, f = row.get("kind"), row.get("fields") or {}
     repo = _repo(f.get("repo"))
     run = run_url(repo, _int(f.get("run_id"))) if "run_id" in f else ""
+    suite = SUITES.get(str(f.get("lane")))
+    lane = str(f.get("lane") or "?")  # a lane beyond the two (coverage, …) keeps its own name
+    rc_suite = suite or (" · suite unreadable" if lane == "?" else f" · lane {lane}")
     if k == "rc_verdict_green":
-        return f"RC {f.get('tag')} green · run {run}{_by(f)}"
+        return f"RC {f.get('tag')} green{rc_suite} · run {run}{_by(f)}"
     if k == "rc_verdict_red":
         if f.get("issue"):
             cause = f"{GH}/{repo}/issues/{_int(f.get('issue'))}"
         else:
             cause = ", ".join(str(j) for j in f.get("jobs") or []) or "unknown"
         unread = " · plan log unreadable" if f.get("unread") else ""
-        return f"RC {f.get('tag')} {f.get('verdict')} · run {run} · cause: {cause}{unread}{_by(f)}"
+        head = f"RC {f.get('tag')} {f.get('verdict')}{rc_suite}"
+        return f"{head} · run {run} · cause: {cause}{unread}{_by(f)}"
     if k == "prod_gate_blocked" and "run_id" in f:
         what = (
             f"waiting {_int(f.get('mins'))} min ({f.get('status')})"
@@ -610,8 +617,7 @@ def line(row: dict[str, Any]) -> str:  # noqa: PLR0911, PLR0912
     if k == "main_red" and f.get("origin") == "marker":
         ids = [i for i in f.get("failing") or [] if isinstance(i, str) and _NODE_ID.match(i)]
         failing = ", ".join(ids) if ids else "ids unreadable"
-        lane = {"rc": " · RC suite", "night": " · night suite"}.get(str(f.get("lane")), "")
-        return f"main red {repo}{lane} · {f.get('sha')} · failing: {failing} · run {run}"
+        return f"main red {repo}{suite or ''} · {f.get('sha')} · failing: {failing} · run {run}"
     if k == "main_red":
         return f"main red {repo} · {f.get('workflow')} ({f.get('event')}, {f.get('sha')}, {f.get('why')}) · run {run}"
     if k in PR_WORDS or k == "pr_review_verdict":
