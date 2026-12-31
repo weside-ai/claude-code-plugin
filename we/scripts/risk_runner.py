@@ -23,15 +23,16 @@ check included), for `arm_pr.sh`: stdout is the classifier's output and exit 0 w
 `CLASS_LINE`; otherwise one line `<classifier> exit <rc>: <why>` or `<classifier> line 1: <line>`
 (or the runner's reason) and exit 2. A base without any rules prints `T2 one-way no-rules` when the
 base is the default branch of a repo that belongs to a crew, so that nothing its owner never sorted
-merges unseen, and `T0` in a repo without a crew and on an integration branch; where the crew cannot
-be told the reason is the answer (exit 2). The refs are fetched best-effort: offline, the ref at
-hand decides.
+merges unseen, and `T0` in a repo without a crew and on an integration branch. A PR whose head brings
+the crew file belongs to that crew already; its rules still count from the default branch only. Where
+the crew cannot be told the reason is the answer (exit 2). The refs are fetched best-effort: offline,
+the ref at hand decides.
 
 `risk_runner.py head <sha> <base>` classifies the commit `sha` instead of the checkout: the same
 classifier on `base` in a no-checkout worktree of `sha` (`exec_in_tree`), with the output and exit
-codes of `here`. A base without rules is answered before the commit is looked at; otherwise a commit
-missing from this clone is a reason (`head <sha> not here (fetch it)`), exit 2. `arm_pr.sh` runs it
-when its checkout is not the PR head, so the class never depends on where the arm runs.
+codes of `here`. A crew's base without rules is answered before the commit is looked at; otherwise a
+commit missing from this clone is a reason (`head <sha> not here (fetch it)`), exit 2. `arm_pr.sh`
+runs it when its checkout is not the PR head, so the class never depends on where the arm runs.
 
 `git(root, *args, timeout=...)` is the caller's git: stdout, or None on any failure. Python 3.9, stdlib only.
 """
@@ -420,15 +421,21 @@ def _another_branch(root: str, git: Git, base: str, default: str) -> bool:
     return full.startswith("refs/remotes/origin/") and full != f"refs/remotes/{default}"
 
 
-def _without_rules(root: str, base: str, git: Git) -> tuple[int, str] | None:  # noqa: PLR0911
+def _without_rules(  # noqa: PLR0911
+    root: str, base: str, git: Git, sha: str | None = None
+) -> tuple[int, str] | None:
     """The answer for a `base` without rules (module docstring); None when the crew keeps its rules
-    on another ref, which then classify."""
+    on another ref, which then classify. `sha`: the PR's head, the checkout's HEAD without one."""
     default = default_ref(root, git)
     if default is not None and _another_branch(root, git, base, default):
         return 0, "T0"
     try:
         if not crew_present(root, git, base, fetch=True):
-            return 0, "T0"
+            brings = on_ref(root, git, sha or "HEAD", CREW_FILE)  # setup's first PR
+            if brings is None:
+                return 2, f"head {(sha or 'HEAD')[:12]} not here (fetch it)"
+            if not brings:
+                return 0, "T0"
     except CrewUnknownError as exc:
         return 2, str(exc)
     if default is None:
@@ -458,7 +465,7 @@ def _classifier(  # noqa: PLR0911
     if there is None:
         return None, (2, f"cannot read {base} (fetch it)")
     if not there:
-        answer = _without_rules(root, base, git)
+        answer = _without_rules(root, base, git, sha)
         if answer is not None:
             return None, answer
     if sha is not None and git(root, "cat-file", "-e", f"{sha}^{{commit}}") is None:

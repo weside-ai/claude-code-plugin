@@ -40,6 +40,7 @@
 #     then one more line, what the merge waits for: `pending: <names>` (the head's required checks
 #     still running or not yet registered), `pending: none`, or `pending: unknown (<error>)`
 #   gh failed: <error>                                                           exit 2  (also usage)
+#     where the repo has auto-merge off, the line names the two ways out
 #   crew: <reason> (the crew file's merge block is unreadable)                   exit 2
 #   ready: all required checks green on <sha> — merge: gh pr merge <PR> --<method> --match-head-commit <sha>
 #                                                                                exit 3
@@ -255,6 +256,9 @@ arm() {  # 0 armed (exits), 1 GitHub calls the PR clean, exits on any other answ
   local why; why=$(gh_err)
   if grep -qiE 'is in (clean|unstable) status' "$GH_ERR"; then return 1; fi
   read_pr  # a head that moved since the read refuses here, with both SHAs
+  if grep -qi 'auto merge is not allowed for this repository' <<<"$why"; then
+    why="$why — switch it on at https://github.com/$REPO/settings, or run \`arm_pr.sh $PR --check\` once the checks are green: it prints the merge line"
+  fi
   echo "gh failed: $why"; exit 2
 }
 
