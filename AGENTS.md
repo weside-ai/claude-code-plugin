@@ -114,7 +114,7 @@ we/                               plugin root
                                   auto-merge, never merges), required_checks.sh (a branch's required checks,
                                   read by arm_pr.sh and flow_report.py), review_unread.sh (hint: a quota left
                                   the head unread by Claude Review; arm_pr.sh, the watcher), test-delta.py,
-                                  session_tokens.py, retro_claim.sh, retro_write.py, optimization_close.py,
+                                  session_tokens.py, plan_archive.py (a closed epic's story plans into `_archive/`), retro_claim.sh, retro_write.py, optimization_close.py,
                                   pr_ready.sh (draft to ready and back with its `**Draft:**` line)
     statusline                    statusline.js, install_statusline.py
     hook state                    state_prune.py (ages out per-session hook files), claude_home.py (Claude Code's config dir),

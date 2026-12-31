@@ -1918,3 +1918,15 @@ def test_a_lens_without_blocking_stays_green_on_a_changed_plan(repo, severity, o
         check=False,
     ).stdout.strip()
     assert lv.check_panel(repo, vid, {"plan_blob": blob})[0] is green  # what `select` reads
+
+
+def test_an_archived_depends_on_plan_counts_as_on_main(repo):
+    plans = repo / "docs" / "plans"
+    (plans / f"{KEY}-story.md").write_text("---\nstory: PROJ-1\ndepends_on: [PROJ-0]\n---\n# P\n")
+    (plans / "_archive").mkdir()
+    (plans / "_archive" / "PROJ-0-story.md").write_text("# the dependency\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "dep")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    code, _, err = run("plan", "ready", KEY)
+    assert code == 0, err

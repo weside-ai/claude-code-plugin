@@ -78,6 +78,7 @@ The human approves an epic together with its finish line (L0 §Units); the line 
   **X is missing** → a small new line on this epic; **an extension** → a follow-up epic. No story of
   the epic is built until the answer. A **good** answer is logged in `## Updates Log` as
   `good as is? answered (Q<n>): good`, so `epic_state.py line` stops reporting the line as reached.
+  Closing ends with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/plan_archive.py <epic plan>`, which moves the finished story plans to `docs/plans/_archive/` and names those that stay (exit 3: land the named tree the PR way).
 - **Running epics** approved before the finish line have no `line:`: `board.py move … backlog` warns
   and moves until their master draws the line (a proposal the human approves like a new epic).
 
