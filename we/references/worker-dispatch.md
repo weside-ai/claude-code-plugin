@@ -314,8 +314,10 @@ arms only when its brief says `PR owner: worker`; it may run the ready merge lin
   `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/command_center/transcript.py model` from the worker's own transcript.
 - Tests: only the ones `references/test-economy.md` asks for.
 - Local gates: the repo's linter, formatter and type-checker on the changed files, plus only the
-  tests the change affects (importers of the touched code, its callers' tests, the contract suites
-  when a route or boundary changed). Never the whole suite; CI runs it. A test needing a database or
+  change's own tests: the test files it adds or touches and those of the touched code, by name (the
+  contract suites when a route or boundary changed). The repo's test selector is not a step of the
+  build: it runs only when the repo's rules set a time for it, a run before the arm as the first
+  part of the arming step (`/we:master` § Close the run). Never the whole suite; CI runs it. A test needing a database or
   a network service is skipped and listed, unless the brief names an integration suite for a
   critical chunk (money, auth, tenant isolation, migration): then the worker runs it and quotes the
   last 20 lines in the report.
@@ -384,9 +386,8 @@ commands may stand beside it.
 The session or worker that writes last on the PR branch runs this once over
 `git diff origin/<default-branch>...HEAD`, committing after each step:
 
-1. The affected tests over the finished branch: those the repo's test selector picks (its
-   rules name it), by name only where it has none; except a test whose last green run in this
-   session was on the current HEAD. The static gates run once, in the pre-push hook of the push and
+1. The change's own tests over the finished branch (§ Dev-only worker contract, Local gates), except
+   a test whose last green run in this session was on the current HEAD. The static gates run once, in the pre-push hook of the push and
    again in CI: never by hand before it.
 2. Only when the diff touches money, auth, tenant isolation or a migration: the contract's
    `code-review` at `high` through the Skill tool, never as a slash command written into a subagent
