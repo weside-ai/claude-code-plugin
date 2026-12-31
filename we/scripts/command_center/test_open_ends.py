@@ -283,6 +283,28 @@ def test_an_unread_board_says_no_question_is_missing(tmp_path):
     assert (row["classes"], row["holder"]) == (["user merge"], "no holder")
 
 
+def test_a_change_is_led_by_the_line_that_names_its_repo_too(tmp_path):
+    """Two repos have a PR 7: a line that names a repo leads that one alone, a bare number any."""
+    board = make_board(tmp_path)
+    red = [pr(7, [ctx("test", conclusion="FAILURE", done=at(30))])]
+    repos = [{**repo_doc(red), "repo": repo} for repo in ("acme/other", "acme/infra")]
+
+    def leaders(*values):
+        lines = [{"name": f"s{n}", "role": "master", "pr": v} for n, v in enumerate(values)]
+        board.write_text(json.dumps({"sessions": lines, "owner_queue": []}))
+        rows = build(board, repos=repos)["rows"]
+        return {r["item"]: r["holder"] for r in rows}
+
+    other, infra = "acme/other#7", "acme/infra#7"
+    url = "https://github.com/acme/{}/pull/7"
+    for named in ("acme/other#7", "Acme/Other#7", url.format("other")):
+        assert leaders(named) == {other: "s0", infra: "no holder"}, named
+        assert leaders(named, url.format("infra")) == {other: "s0", infra: "s1"}, named
+    assert leaders("acme/other#7, acme/infra#7") == {other: "s0", infra: "s0"}
+    for bare in (7, "7", "#7", "PR #7"):
+        assert leaders(bare) == {other: "s0", infra: "s0"}, bare
+
+
 def test_absent_required_check_is_waiting_not_green(tmp_path):
     """A required name with no check on the head is pending (absent is not green): after the
     limit the PR waits on CI, never `green, not armed`."""

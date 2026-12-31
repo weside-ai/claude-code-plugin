@@ -99,6 +99,7 @@ END_KINDS = {
 }
 _CONTROL = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-_]|[\x00-\x1f\x7f-\x9f]")
 _USER_MERGE = re.compile(r"^\s*user merge:", re.IGNORECASE | re.MULTILINE)
+_REF = re.compile(r"[\w.-]+/[\w.-]+(?:/pull/|#)\d+")  # one PR with its repo, as `_pr_ref` reads it
 ISO = "%Y-%m-%dT%H:%M:%SZ"
 
 
@@ -160,12 +161,12 @@ class Crew:
             return starter[1]
         return str(line.get("name") or name) if line.get("role") == "master" else ""
 
-    def leader(self, key: str | None, number: int | None = None) -> str:
-        """The session that leads a key or PR: the line whose `pr` names the number, else the
-        worker line holding the key, else any line holding it."""
+    def leader(self, key: str | None, repo: str = "", number: int | None = None) -> str:
+        """The session that leads a key or PR: the line whose `pr` names the PR, else the worker line
+        holding the key, else any line holding it."""
         if number is not None:
             for x in self.lines:
-                if re.search(rf"(?:#|/pull/|^){number}$", str(x.get("pr") or "")):
+                if _names_pr(str(x.get("pr") or ""), repo, number):
                     return x["name"]
         if key:
             holding = [
@@ -246,6 +247,14 @@ def _pr_ref(url: str) -> str | None:
         r"^([\w.-]+)/([\w.-]+)#(\d+)$", str(url)
     )
     return f"{found.group(1)}/{found.group(2)}#{found.group(3)}".lower() if found else None
+
+
+def _names_pr(text: str, repo: str, number: int) -> bool:
+    """Whether a board line's `pr` names PR `number` of `repo`: a URL or `owner/repo#n` names its own
+    repo alone, a bare number any."""
+    refs = [_pr_ref(found) for found in _REF.findall(text)]
+    bare = _REF.sub("", text)
+    return f"{repo}#{number}".lower() in refs or bool(re.search(rf"(?:#|/pull/|^){number}$", bare))
 
 
 def wait_rows(who: Crew, until) -> list:
@@ -441,7 +450,7 @@ def pr_rows(
         key = fr.story_key(
             {"title": pr.get("title") or "", "branch": pr.get("headRefName") or ""}, fr.DEFAULT_KEY
         )
-        leader = who.leader(key, number)
+        leader = who.leader(key, repo, number)
         out.append(
             row(
                 "pr",

@@ -1510,7 +1510,7 @@ coordinator's session gets one fixed line without a word of it and fetches the t
   string of ASCII characters, and what the text is not: a go for a merge, a production release, a
   deletion, money, secrets or a native build. A message sent with the CLI login may come from a session, is never
   quoted as the owner's words and withdraws no question. To a message from the app the session answers once,
-  in its companion's own direct chat in weside.
+  in its companion's own direct chat with the owner in weside.
 - **It has to run without a permission prompt**, or a message to a session nobody sits at lapses. The
   plugin adds no rule: a crew whose coordinator starts with prompts allows this script alone in its own
   settings, with the plugin's path written out up to `we/` as the session types it:

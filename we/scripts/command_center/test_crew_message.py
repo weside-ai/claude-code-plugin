@@ -653,7 +653,13 @@ def test_every_text_comes_with_what_it_is_not(world, sent_from):
     assert "the question on the board" in said
     if sent_from == "app":
         assert "from the owner, sent in the app" in said and "word for word" in said
-        for word in ("Answer once", '{"kind":"dm"}', "`send_to_other_room`", '"surface":"app"'):
+        for word in (
+            "Answer once",
+            "own direct chat with the owner",
+            '{"kind":"dm"}',
+            "`send_to_other_room`",
+            '"surface":"app"',
+        ):
             assert word in said, word
     else:
         assert (
