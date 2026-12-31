@@ -9,7 +9,8 @@ description: "Account pin of a master session: status, on, off. Trigger: \"/we:p
    its one line. Never read or print a credential; the script reads only the account's e-mail.
 2. `on`/`off` schedule a successor (`--resume` of this session id, same companion, `WE_ROLE=master`)
    that waits until this session ends. Tell the user to `/exit` now; save nothing in between.
-   `WCLAUDE_PIN` unset: this machine has no account switcher to pin with. Say so and stop; `status` still works.
+   `on` with `WCLAUDE_PIN` unset: this machine has no command to pin with. Say so and stop; `off` and
+   `status` work without it.
 3. Outside tmux the script prints the command instead: relay it verbatim, the user runs it after `/exit`.
 
 Pinned means the session was started through `$WCLAUDE_PIN` (`wclaude --pin`) and runs in its own
