@@ -1051,9 +1051,11 @@ class Messages:
 
     def start(self, path: Path, run: dict, file: Path) -> None:
         """Open the coordinator's window, once for this message, when it surely does not run."""
-        if self.clock() < self.next_look.get(path.stem, 0):
+        now = self.clock()
+        self.next_look = {entry: at for entry, at in self.next_look.items() if at > now}
+        if path.stem in self.next_look:
             return
-        self.next_look[path.stem] = self.clock() + LOOK_S
+        self.next_look[path.stem] = now + LOOK_S
         place = self.commands.place()
         crew, to = merged_crew(place.crew_file), message_to(place)
         line = crew["launch"]["coordinator_window"] if crew else None
