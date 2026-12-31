@@ -67,7 +67,6 @@ KINDS = {
     "update": "update asked",
 }
 CLOSING = ("accept", "deny")
-NUMBER = re.compile(r"W[0-9]{1,9}")
 ANSWER_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 NOBODY = "your companion"  # in a sentence, for a name of which no letter is left
 # A work item's states, as the app names its columns.
@@ -99,6 +98,9 @@ SIGN_IN = (
 SIGN_IN_AGAIN = "Sign in again: `weside auth login`"  # a second factor would refuse it again
 NOT_ARRIVED = (
     "{number}: your answer didn't arrive. Check in the app whether the question is still open."
+)
+WAITING = (
+    "{number}: your earlier answer ({kind}) is already waiting to be sent. This one wasn't saved."
 )
 
 
@@ -269,7 +271,8 @@ def _sentence(end: dict) -> str | None:
 
 
 def sentences(lying: list, ends: list, unreachable: bool) -> dict:
-    """question key → the sentences that stand there now, the oldest first."""
+    """question key → the sentences that stand there now, the oldest first. An answer given after an
+    outcome hides it here until the carrier deletes it, which it does before it sends that answer."""
     found = []
     for end in ends:
         at = _instant(end.get("at"))
@@ -289,6 +292,12 @@ def sentences(lying: list, ends: list, unreachable: bool) -> dict:
             if said not in here:
                 here.append(said)
     return out
+
+
+def _beside(notices: list, number: str) -> list:
+    """The sentences as they stand at their question: its own line already begins with the number."""
+    short = [n[len(number) + 2 :] if n.startswith(f"{number}: ") else n for n in notices]
+    return [f"Y{n[1:]}" if n.startswith("your ") else n for n in short]
 
 
 # --- the document -----------------------------------------------------------------------------
@@ -420,12 +429,12 @@ def view(place: Place, now: datetime) -> dict:
     """What the terminal shows: `questions` (the open ones, each with its `notices`), `notices` (the
     sentences about questions that are not open any more), the same as text lines (`owner`), the other
     `entries` as text lines, and `watch`, the paths whose change makes another read worthwhile."""
-    board = _board(place)
     lying, ends = _given(place)
+    board = _board(place)
     said = sentences(lying, ends, board.unreachable)
     shown = [q for q in questions(board.items, lying, now) if q["state"] == "open"]
     for q in shown:
-        q["notices"] = said.pop(q["question_key"], [])
+        q["notices"] = _beside(said.pop(q["question_key"], []), q["id"])
     notices = [n for here in said.values() for n in here]
     return {
         "watch": [str(place.board), str(place.answers)],
@@ -436,18 +445,29 @@ def view(place: Place, now: datetime) -> dict:
     }
 
 
+def told(place: Place, number: str) -> list:
+    """The sentences about a question by its number, each with it: for a message that stands alone."""
+    lying, ends = _given(place)
+    keys = {
+        str(a.get("question_key"))
+        for a in [*lying, *ends]
+        if _line(a.get("question_id")) == number
+    }
+    said = sentences(lying, ends, _board(place).unreachable)
+    return [n for key in sorted(keys) for n in said.get(key, [])]
+
+
 def question(place: Place, number: str, now: datetime) -> dict | None:
     """One question by its number, closed ones too, with its sentences; of one that left the board
     only these."""
-    board = _board(place)
     lying, ends = _given(place)
+    board = _board(place)
     said = sentences(lying, ends, board.unreachable)
     found = [q for q in questions(board.items, lying, now) if q["id"] == number]
     if found:
         q = next((q for q in found if q["state"] == "open"), found[-1])
-        return {**q, "notices": said.get(q["question_key"], [])}
-    keys = {e["question_key"] for e in ends if _line(e.get("question_id")) == number}
-    notices = [n for key in sorted(keys) for n in said.get(key, [])]
+        return {**q, "notices": _beside(said.get(q["question_key"], []), number)}
+    notices = _beside(told(place, number), number)
     return {"id": number, "state": "off the board", "notices": notices} if notices else None
 
 
@@ -472,8 +492,19 @@ def _text_of(number: str, text: str | None) -> str | None:
     return said or None
 
 
+def _sync_folder(path: Path) -> None:
+    """A new name is on disk only with its folder."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def _write(place: Place, answer: dict) -> None:
-    place.answers.mkdir(mode=0o700, exist_ok=True)
+    if not place.answers.exists():
+        place.answers.mkdir(mode=0o700, exist_ok=True)
+        _sync_folder(place.folder)
     fd, temp = tempfile.mkstemp(prefix=".answer.", suffix=".tmp", dir=place.answers)  # mode 600
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as out:
@@ -484,18 +515,11 @@ def _write(place: Place, answer: dict) -> None:
     except BaseException:
         Path(temp).unlink(missing_ok=True)
         raise
+    _sync_folder(place.answers)
 
 
-def answer(
-    place: Place, number: str, kind: str, *, seen: str | None, text: str | None, now: datetime
-) -> dict:
-    """Writes the owner's answer once: `code` `given`, or `waiting` when one that says the same or
-    closes the question already waits, and `given`, the answer that lies there now. Raises
-    `NotTakenError`. `seen`: the `written_at` of the question as it was shown."""
-    if kind not in KINDS:
-        raise NotTakenError("kind", f"{number}: a companion's question takes {', '.join(KINDS)}")
-    text = _text_of(number, text)
-    board = _board(place)
+def _asked(board: _Board, number: str) -> dict:
+    """The open question with this number; raises `NotTakenError`."""
     if not board.read:
         raise NotTakenError("board", f"{number}: the board from weside can't be read")
     found = [i for i in _of(board.items, "question") if i["facts"].get("question_id") == number]
@@ -504,30 +528,55 @@ def answer(
     item = next((i for i in found if i["facts"].get("state") == "open"), None)
     if item is None:
         raise NotTakenError("closed", f"{number} is already settled")
-    version, name = item.get("written_at"), item["facts"].get("companion_name")
-    if kind in CLOSING:
-        if not seen:
-            raise NotTakenError("unseen", f"{number}: which version was read is missing")
-        if not _same_version(version, seen):
-            raise NotTakenError("changed", CHANGED.format(number=number, name=_name(name)))
-    elif not _instant(seen):
-        version = None  # these two go through to any version
-    else:
-        version = seen
+    return item
+
+
+def _version(item: dict, number: str, kind: str, seen: str | None) -> str | None:
+    """The version of the question this answer is for; raises `NotTakenError` for a yes or no to
+    another one than the board has."""
+    if kind not in CLOSING:
+        return seen if _instant(seen) else None  # these two go through to any version
+    if not seen:
+        raise NotTakenError("unseen", f"{number}: which version was read is missing")
+    if not _same_version(item.get("written_at"), seen):
+        name = _name(item["facts"].get("companion_name"))
+        raise NotTakenError("changed", CHANGED.format(number=number, name=name))
     if kind == "accept" and not _words(item["text"].get("recommendation")):
         raise NotTakenError("kind", f"{number} has no recommendation to accept")
+    return item["written_at"]
+
+
+def answer(
+    place: Place, number: str, kind: str, *, seen: str | None, text: str | None, now: datetime
+) -> dict:
+    """Writes the owner's answer once: `code` `given`, or `waiting` when the same one already waits,
+    and `given`, the answer that lies there now. Raises `NotTakenError`, also when a yes or no of
+    another kind waits. `seen`: the `written_at` of the question as it was shown."""
+    if kind not in KINDS:
+        raise NotTakenError("kind", f"{number}: a companion's question takes {', '.join(KINDS)}")
+    text = _text_of(number, text)
+    if not place.folder.is_dir():
+        raise NotTakenError("board", f"{number}: the board from weside can't be read")
     with _locked(place):
-        mine = [a for a in _given(place)[0] if a.get("question_key") == item["key"]]
+        # The answers first: one the carrier sends between the two reads is still seen as waiting.
+        lying = _given(place)[0]
+        item = _asked(_board(place), number)
+        version = _version(item, number, kind, seen)
+        mine = [a for a in lying if a.get("question_key") == item["key"]]
         for old in mine:
-            if old["kind"] in CLOSING or (old["kind"], old.get("text")) == (kind, text):
+            if old["kind"] == kind and (kind in CLOSING or old.get("text") == text):
                 return {"code": "waiting", "given": old}
+        for old in mine:
+            if old["kind"] in CLOSING:
+                said = WAITING.format(number=number, kind=KINDS[old["kind"]])
+                raise NotTakenError("waiting", said)
         # the carrier sends a question's answers in this order
         at = max([now, *(_instant(a["answered_at"]) + timedelta(milliseconds=1) for a in mine)])
         given = {
             "client_answer_id": str(uuid.uuid4()),
             "question_key": item["key"],
             "question_id": number,
-            "companion_name": companion_name(name) or None,
+            "companion_name": companion_name(item["facts"].get("companion_name")) or None,
             "kind": kind,
             "text": text,
             "question_written_at": version,

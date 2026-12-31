@@ -86,8 +86,11 @@ _CONTROL = re.compile(
     r"|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"  # CSI
     r"|\x1b[ -/]*[0-~]"  # the other escapes
     r"|[\x00-\x08\x0b-\x1f\x7f-\x9f]"  # every other control but tab and newline
-    r"|[\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]"  # direction marks, invisible ones
-    r"|[\U000e0000-\U000e007f]"  # invisible tags (three flags turn black); the joiners stay
+    r"|[\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]"
+    # direction marks, invisible ones
+    r"|[\u115f\u1160\u2800\u3164\uffa0]"  # letters and a sign by category that show nothing
+    r"|[\U000e0000-\U000e007f\U000e0100-\U000e01ef]"  # invisible tags (three flags turn black) and
+    # variation selectors; the joiners and U+FE0F of an emoji stay
 )
 
 
@@ -101,7 +104,6 @@ def _one_line(text):
 
 
 NAME_CHARS = 60
-_UNSEEN = "\u115f\u1160\u3164\uffa0"  # letters by category that show nothing
 
 
 def companion_name(value):
@@ -114,7 +116,6 @@ def companion_name(value):
     kept = (
         c if c in " -.'\u2019" or unicodedata.category(c)[0] in "LMN" else " "
         for c in clean(value)
-        if c not in _UNSEEN
     )
     name = " ".join("".join(kept).split())[:NAME_CHARS].rstrip()
     return name if any(unicodedata.category(c)[0] in "LN" for c in name) else ""

@@ -1373,9 +1373,9 @@ whole through a temp file and a rename, mode 600 in a folder of mode 700:
 | `seen_answer` | null: the carrier's file says nothing of answers, so weside compares none |
 | `answered_at` | when it was given, with its zone; answers to one question rise by at least a millisecond |
 
-While an Accept or Deny waits to be sent, the question takes no other answer; the same Follow-up or Update
-counts once. An answer cannot be taken back. What became of it is a sentence at the question, or above the list
-once the question is closed, read anew from these files each time; one that comes hours later stands there
+While an Accept or Deny waits to be sent, the question takes no other answer: another kind is refused and
+says which one waits. The same answer again counts once. An answer cannot be taken back. What became of it is a sentence at the question, or above the list,
+with the number in front, once the question is closed, read anew from these files each time; one that comes hours later stands there
 also in a pane that was closed meanwhile:
 
 | Outcome | Sentence |
@@ -1387,7 +1387,8 @@ also in a pane that was closed meanwhile:
 | `refused` with another reason | look in the app whether the question is still open |
 | none, and `reachable` is false | the answer is kept and sent later; none with the reason `other_account` |
 
-A sentence of `changed` or `refused` goes with a later answer to the same question. An outcome that cannot be
+A sentence of `changed` or `refused` goes with a later answer to the same question: while that one waits it is
+hidden, and the carrier deletes the outcome before it sends that answer. An outcome that cannot be
 read says nothing, and its answer counts as over.
 
 **The load target from weside** is an entry of kind `load_target` (§ Limits), applied by the same loop:

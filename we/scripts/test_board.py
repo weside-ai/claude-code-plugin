@@ -5144,7 +5144,9 @@ def test_a_companions_question_is_shown_and_answered_in_the_version_that_was_rea
     held = json.loads(path.read_text())
     assert (held["kind"], held["text"], held["question_written_at"]) == ("accept", "yes", changed)
     assert not (here.root / "board-answers.jsonl").exists()
-    assert go(here.root, "answer", "W12", "deny", *say, "--seen", changed) == 0
+    assert go(here.root, "answer", "W12", "deny", *say, "--seen", changed) == 1
+    assert "your earlier answer (accepted) is already waiting" in capsys.readouterr().err
+    assert go(here.root, "answer", "W12", "accept", *say, "--seen", changed) == 0
     assert (
         "nothing was written" in capsys.readouterr().err and len(list(here.answers.iterdir())) == 1
     )
@@ -5161,8 +5163,7 @@ def test_show_says_a_late_refusal_right_above_the_new_words(from_weside, capsys)
     assert go(here.root, "show", "W12") == 0
     out = capsys.readouterr().out
     sentence = (
-        "W12: your answer doesn't count yet, Ada has added to the question. "
-        "Read it again, then answer."
+        "Your answer doesn't count yet, Ada has added to the question. Read it again, then answer."
     )
     assert json.loads(out)["notices"] == [sentence]
     assert out.index(sentence) < out.index("The new words")
@@ -5178,6 +5179,13 @@ def test_an_unreachable_weside_says_so_after_the_answer(from_weside, capsys):
     assert capsys.readouterr().err.strip() == (
         "W12: weside can't be reached. Your answer is saved and will be sent later by itself."
     )
+
+
+def test_an_answer_the_disk_refuses_is_an_error_of_the_verb(from_weside, capsys):
+    from_weside.answers.write_text("no folder")
+    say = ("--session", "lead-12", "--via", "chat")
+    assert go(from_weside.root, "answer", "W12", "followup", *say) == 1
+    assert capsys.readouterr().err.startswith("board.py answer: W12: ")
 
 
 def test_show_prints_the_notes_at_a_ticket_and_at_a_session(from_weside, capsys):

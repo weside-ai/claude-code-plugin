@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import subprocess
@@ -27,6 +28,12 @@ CHANGED = (
 UNREACHABLE = (
     "W12: weside can't be reached. Your answer is saved and will be sent later by itself."
 )
+
+
+def beside(sentence: str) -> str:
+    """The sentence as it stands at its question, whose line already begins with the number."""
+    text = sentence.replace("W12: ", "", 1)
+    return f"Y{text[1:]}" if text.startswith("your ") else text
 
 
 def ago(**delta) -> str:
@@ -183,8 +190,54 @@ def test_one_press_is_one_answer(place):
     with ThreadPoolExecutor(8) as pool:
         codes = list(pool.map(lambda _i: give(place)["code"], range(8)))
     assert sorted(codes) == ["given", *["waiting"] * 7]
-    assert give(place, "deny")["code"] == "waiting"
+    for other in ("deny", "followup"):
+        with pytest.raises(cta.NotTakenError) as refused:
+            give(place, other)
+        assert str(refused.value) == (
+            "W12: your earlier answer (accepted) is already waiting to be sent. "
+            "This one wasn't saved."
+        )
     assert len(files(place)) == 1
+
+
+def test_the_answers_are_read_before_the_board_and_both_under_the_lock(place, monkeypatch):
+    """Red arm: the carrier sent a follow-up between the two reads, and the press wrote it again."""
+    place.lay(question())
+    order = []
+    for name in ("_given", "_board"):
+        real = getattr(cta, name)
+        monkeypatch.setattr(
+            cta, name, lambda p, name=name, real=real: (order.append((name, held(p))), real(p))[1]
+        )
+
+    def held(p):
+        with (p.folder / "5.answers.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return True
+        return False
+
+    give(place, "followup", text="Why?")
+    assert order == [("_given", True), ("_board", True)]
+
+
+def test_the_folder_is_on_disk_with_the_answer(place, monkeypatch):
+    place.lay(question())
+    synced = []
+    real = os.fsync
+
+    def note(fd):
+        synced.append(os.readlink(f"/proc/self/fd/{fd}") if Path("/proc/self/fd").exists() else fd)
+        real(fd)
+
+    monkeypatch.setattr(cta.os, "fsync", note)
+    give(place, "followup", text="Why?")
+    assert len(synced) == 3  # the new folder's entry, the file, the file's name
+    give(place, "update")
+    assert len(synced) == 5
+    if isinstance(synced[0], str):
+        assert (synced[0], synced[2]) == (str(place.folder), str(place.answers))
 
 
 def test_a_follow_up_may_be_followed_by_a_yes(place):
@@ -243,7 +296,6 @@ def test_words_weside_cannot_take_are_refused_not_cut(place, text):
 def test_the_owners_words_lose_what_is_no_text(place):
     place.lay(question())
     assert give(place, "deny", text=" no\x00,\x1b[2J later \n")["given"]["text"] == "no, later"
-    assert give(place, "update", text=" \n")["code"] == "waiting"
 
 
 def test_without_a_readable_board_nothing_is_written(place):
@@ -308,7 +360,10 @@ def test_each_outcome_has_its_sentence_word_for_word(place, outcome, more, sente
     shown = cta.view(place, NOW)
     wanted = [sentence] if sentence else []
     if state == "open":
-        assert shown["questions"][0]["notices"] == wanted and shown["notices"] == []
+        assert (
+            shown["questions"][0]["notices"] == [beside(s) for s in wanted]
+            and shown["notices"] == []
+        )
     else:
         assert shown["notices"] == wanted and shown["questions"] == []
 
@@ -317,25 +372,27 @@ def test_a_changed_question_shows_its_new_text_right_below_the_sentence(place):
     place.lay(question("Which door?\nAnd which key?", written=ago(minutes=1)))
     end(place, "changed")
     lines = [line["text"] for line in cta.view(place, NOW)["owner"]]
-    at = lines.index(CHANGED)
+    at = lines.index(beside(CHANGED))
     assert lines[at + 1 : at + 3] == ["Which door?", "And which key?"]
 
 
 def test_a_later_answer_takes_the_old_sentence_away(place):
     place.lay(question())
     end(place, "changed", at=ago(minutes=5))
-    assert said(place) == [CHANGED]
+    assert said(place) == [
+        "Your answer doesn't count yet, Ada has added to the question. Read it again, then answer."
+    ]
     later = give(place, "deny")["given"]["client_answer_id"]
     assert said(place) == []
     end(place, "refused", reason="not_taken", at=NOW.isoformat(), answer=later)
-    assert said(place)[-1].startswith("W12: your answer didn't arrive.")
+    assert said(place)[-1].startswith("Your answer didn't arrive.")
 
 
 def test_an_unreachable_weside_says_the_answer_is_kept(place):
     place.lay(question(), reachable=False, reason={"code": "network"})
     assert said(place) == []
     give(place)
-    assert said(place) == [UNREACHABLE]
+    assert said(place) == [beside(UNREACHABLE)]
     place.lay(question(), reachable=False, reason={"code": "other_account"})
     assert said(place) == []  # the board's own line says why
     place.lay(question())
@@ -448,7 +505,8 @@ def test_open_questions_oldest_first_the_urgent_one_ahead(place):
     )
 
 
-EVIL = "\x1b]0;owned\x07\x1b[2J\x9b31mred\x00\u202e\u200b\U000e0041\x7f"
+UNSEEN = "\u00ad\u180e\u206a\u206f\ufff9\ufffb\u115f\u1160\u3164\uffa0\u2800\U000e0100\U000e01ef"
+EVIL = f"\x1b]0;owned\x07\x1b[2J\x9b31mred\x00\u202e\u200b\U000e0041\x7f{UNSEEN}"
 
 
 def strings(value):
@@ -477,8 +535,13 @@ def test_no_control_character_or_escape_leaves_in_any_field(place):
     shown = strings(cta.view(place, NOW)) + strings(cta.notes_of(place, "sred", NOW))
     assert "red" in shown
     for text in shown:
-        assert cta.clean(text) == text
+        assert cta.clean(text) == text and not set(UNSEEN) & set(text)
         assert not any((ord(c) < 32 and c != "\n") or 126 < ord(c) < 160 for c in text), text
+
+
+def test_an_emoji_keeps_what_joins_and_colours_it():
+    for text in ("\U0001f469\u200d\U0001f4bb", "\u2764\ufe0f"):
+        assert cta.clean(text) == text
 
 
 def test_a_name_that_is_no_name_keeps_the_sentence_whole(place):

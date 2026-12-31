@@ -1643,13 +1643,16 @@ def _answer_companion(state, args, now):
                 f"\nRun `board.py show {args.id}` first; --seen takes the `written_at` it prints"
             )
         raise BoardError(f"board.py answer: {exc}{hint}") from None
+    except OSError as exc:
+        why = exc.strerror or "not written"
+        raise BoardError(f"board.py answer: {args.id}: {why}; nothing was saved") from None
     print(json.dumps(got["given"], ensure_ascii=False))
     if got["code"] == "waiting":
         print(
             f"board.py answer: an answer to {args.id} waits to be sent already; nothing was written",
             file=sys.stderr,
         )
-    for sentence in (companions.question(place, args.id, now) or {}).get("notices", []):
+    for sentence in companions.told(place, args.id):
         print(sentence, file=sys.stderr)
     return 0
 

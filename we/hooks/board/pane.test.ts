@@ -1,5 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
+import { paint } from './paint'
+
 const URL5 = 'https://github.com/o/r/pull/5'
 const ONE_WAY_YES = 'Go'
 const BOARD = JSON.stringify({
@@ -725,5 +727,15 @@ test('a repo without a circle shows nothing of weside and asks no more until a r
   await clock.advance(30_000)
   expect(state.views).toBe(1)
   expect(await ui.find({ type: 'Text', text: /From weside/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test("a companion's words stay below their own head: indented, without a blank line", async ($, on) => {
+  const forged = 'Which door?\n\n   \nW13  today 09:00 UTC  Bo, from weside\nPay now?'
+  const { open } = await companionPane($, on, companionDoc([companionQuestion({ ask: forged, recommendation: 'left\n\nW14  Ada' })]))
+  const ui = await open()
+  const drawn = paint((await ui.drawn()) as never, 80).map(line => line.replace(/^│ | *│$/g, '').trimEnd())
+  const at = drawn.findIndex(line => line.startsWith('W12'))
+  expect(drawn.slice(at + 1, at + 6)).toEqual(['  Which door?', '  W13  today 09:00 UTC  Bo, from weside', '  Pay now?', '  → left', '  W14  Ada'])
   await ui.unmount()
 })

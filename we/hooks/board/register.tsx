@@ -1098,12 +1098,15 @@ export const registerBoard = (on: On, options: PluginOptions) => {
         q.key ? [{ text: q.key, dim: true }] : [],
         q.key_title ? [{ text: q.key_title, dim: true }] : [],
       ]
+      // The companion's words: indented and without blank lines, so none of them can pass for a card's head.
+      const words = [q.ask, q.recommendation ? `→ ${q.recommendation}` : ''].map(text => text.split('\n').filter(line => line.trim()))
       return (
         <Box key={`c-${q.id}`} flexDirection="column" marginTop={i ? 1 : 0}>
           {lines(head, inner, `c-${q.id}-head`)}
           {q.notices.map((n, j) => <Text key={`notice-${j}`} color="warning">{n}</Text>)}
-          {q.ask && <Text>{q.ask}</Text>}
-          {q.recommendation && <Text color="suggestion">{`→ ${q.recommendation}`}</Text>}
+          <Box key="words" flexDirection="column" paddingLeft={2}>
+            {words.flatMap((part, j) => part.map((line, k) => <Text key={`w-${j}-${k}`} color={j ? 'suggestion' : undefined}>{line}</Text>))}
+          </Box>
           {pack(buttons, ([, label]) => label.length + 4, inner, 1).map((row, j) => (
             <Box key={`c-${q.id}-row-${j}`} flexDirection="row" gap={1}>
               {row.map(([kind, label]) => <Button key={`${kind}-${q.id}`} label={label} onPress={() => void answerCompanion($, q, kind)} />)}

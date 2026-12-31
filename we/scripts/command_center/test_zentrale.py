@@ -778,6 +778,8 @@ def test_a_refusal_hours_after_the_press_stands_on_the_board(seen, state):
         "Read it again, then answer."
     )
     assert doc["weside"]["from"] == "machine"
+    if state == "open":  # the question's own line names the number
+        sentence = sentence.replace("W12: your", "Your")
     after = shown[shown.index(sentence) + 1]
     assert (after == "The new words?") is (state == "open")
 
