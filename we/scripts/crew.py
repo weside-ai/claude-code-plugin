@@ -181,8 +181,8 @@ their own sessions; ``humans.<slug>`` (the slug ``[a-z0-9][a-z0-9_-]*``) holds `
 (the human's ticketing account id, e.g. a Jira accountId, unique; with ``email`` the only accounts
 a ticket comment counts as that human's, ``board_humans.py``), ``decides``
 (list; the first human with ``decides`` is the crew's deciding human, ``{human}`` in the process
-text; an entry naming a "native build", here or in ``human.decides``, puts the rule that native builds
-wait for that human into it), ``owns_states`` (keys of ``STATES``; several humans may own one state, each of them moves a
+text; an entry of theirs naming a "native build", with one human one in ``human.decides``, puts the rule
+that native builds wait for them into it), ``owns_states`` (keys of ``STATES``; several humans may own one state, each of them moves a
 story on from it), ``runs`` (what
 starts on that human's machine: role keys, member slugs of specialists, and ``masters`` for epic
 masters and their workers) and ``companions`` (role key or member slug -> the display name that
