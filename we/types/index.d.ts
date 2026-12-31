@@ -250,6 +250,8 @@ export type LiveSession = {
   role?: string
   starter?: string
   tree?: string
+  // The running workers this session started past the load target or the lane cap (`we-worker start-now`).
+  overLimit?: string[]
 }
 
 export type BoardView = {

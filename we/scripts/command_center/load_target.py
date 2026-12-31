@@ -12,7 +12,8 @@ DEFAULT. Reading, comparing and writing happen under `target.lock`.
 **Measured** is the larger of two shares in whole percent: the mean of the memory samples against
 the safe memory, and the CPU counter's rise against the safe share of the cores. The limits and
 windows come from the crew's limits command (`pod.safe`); a command that prints none means no
-target. `hooks/board/limits.py` keeps the samples; there is no value before the settling time has
+target. A target set to 0 needs no measurement: it is `off` too where the last result is missing,
+broken or a failed run's. `hooks/board/limits.py` keeps the samples; there is no value before the settling time has
 passed, nor from samples older than STALE_S.
 
 | State | When, first match | New work may start |
@@ -236,14 +237,19 @@ def may_start(state: str | None) -> bool | None:
 
 
 def answer(found, now: float) -> dict | None:
-    """The answer from a stored result of `limits.py`; None for a crew without a target.
+    """The answer from a stored result of `limits.py`; None for a crew without a target, and
+    without a usable result unless the target was set to 0.
 
     `safe` is the contract's `load.machine.safe`, None without a measurement; `gap` then says why
     (`warming_up`, `stale`, `not_measured`). `memory_now` is the last sample alone."""
     safe = found.get("safe") if isinstance(found, dict) else None
+    kept = read()
     if not isinstance(safe, dict):
-        return None
-    percent = target()
+        ran = isinstance(found, dict) and isinstance(found.get("printed"), dict)
+        if ran or kept is None or kept["percent"] != 0:
+            return None
+        found, safe = {}, {}
+    percent = DEFAULT if kept is None else kept["percent"]
     out = {"target": percent, "measured": None, "tightest": None, "safe": None}
     out.update(gap="not_measured", age_s=None, memory_now=None)
     try:

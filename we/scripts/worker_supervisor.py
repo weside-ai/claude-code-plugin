@@ -1346,9 +1346,11 @@ def _queue_verb(args: argparse.Namespace, state: Path) -> int:
     spawn_waiter(args.name)
     pos = [d["name"] for d in queued(state) if wl.entry_lane(d) == args.lane].index(args.name) + 1
     until = dt.datetime.fromtimestamp(doc["deadline"], dt.timezone.utc)
+    load = wl.load_row()
+    why = f", {wl.resource_text([load])}" if load and not load["ok"] else ""
     print(
         f"we-worker: {args.name} queued (position {pos} of the {args.lane} lane, until"
-        f" {until:%H:%M} UTC); it starts"
+        f" {until:%H:%M} UTC{why}); it starts"
         " when the check passes and tells its starter; `we-worker status` lists it,"
         f" `we-worker stop {args.name}` removes it"
     )
