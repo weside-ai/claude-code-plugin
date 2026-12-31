@@ -656,9 +656,10 @@ def test_every_text_comes_with_what_it_is_not(world, sent_from):
         for word in (
             "Answer once",
             "own direct chat with the owner",
-            '{"kind":"dm"}',
-            "`send_to_other_room`",
-            '"surface":"app"',
+            "`execute_tool`",
+            """name="list_other_rooms", arguments='{"kind":"dm"}'""",
+            """name="send_to_other_room", arguments='{"ref":"room:<id>",""",
+            '"surface":"app"}',
         ):
             assert word in said, word
     else:
