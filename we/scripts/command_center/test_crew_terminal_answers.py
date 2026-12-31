@@ -505,7 +505,7 @@ def test_open_questions_oldest_first_the_urgent_one_ahead(place):
     )
 
 
-UNSEEN = "\u00ad\u180e\u206a\u206f\ufff9\ufffb\u115f\u1160\u3164\uffa0\u2800\U000e0100\U000e01ef"
+UNSEEN = "\u034f\u17b4\u17b5\ufe00\ufe0d\u00ad\u180e\u206a\u206f\ufff9\ufffb\u115f\u1160\u3164\uffa0\u2800\U000e0100\U000e01ef"
 EVIL = f"\x1b]0;owned\x07\x1b[2J\x9b31mred\x00\u202e\u200b\U000e0041\x7f{UNSEEN}"
 
 
@@ -539,8 +539,19 @@ def test_no_control_character_or_escape_leaves_in_any_field(place):
         assert not any((ord(c) < 32 and c != "\n") or 126 < ord(c) < 160 for c in text), text
 
 
+def test_an_answer_that_lies_there_is_never_reported_as_not_saved(place, monkeypatch):
+    place.lay(question())
+    place.answers.mkdir()
+
+    def fail(_path):
+        raise OSError("no sync of folders here")
+
+    monkeypatch.setattr(cta, "_sync_folder", fail)
+    assert give(place)["code"] == "given" and len(files(place)) == 1
+
+
 def test_an_emoji_keeps_what_joins_and_colours_it():
-    for text in ("\U0001f469\u200d\U0001f4bb", "\u2764\ufe0f"):
+    for text in ("\U0001f469\u200d\U0001f4bb", "\u2764\ufe0f", "\u2764\ufe0e"):
         assert cta.clean(text) == text
 
 

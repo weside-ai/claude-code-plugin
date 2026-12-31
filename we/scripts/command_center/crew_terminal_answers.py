@@ -515,7 +515,8 @@ def _write(place: Place, answer: dict) -> None:
     except BaseException:
         Path(temp).unlink(missing_ok=True)
         raise
-    _sync_folder(place.answers)
+    with contextlib.suppress(OSError):  # the answer lies there and will be sent
+        _sync_folder(place.answers)
 
 
 def _asked(board: _Board, number: str) -> dict:

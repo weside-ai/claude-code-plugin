@@ -29,7 +29,7 @@ reason. `--fast`, `--local`, `--until` and another crew's `--board` read the mac
 `companions`: null, or what the companions entered in weside (`crew_terminal_answers.view`): their
 questions and the sentences about answers given here lie with the owner, notes, own states, orders
 and marks stand under `From weside`. It is read from local files alone, so `--fast` has it too;
-`--local`, `--until` and another crew's `--board` do not.
+`--local`, which `--until` implies (`main`), and another crew's `--board` do not.
 
 `sources`: per source its `fetched_at`, or its gap. Every unread source is one `gaps` line; the
 build goes on and exits 0. Nothing is written but the cache directory.

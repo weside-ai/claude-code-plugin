@@ -86,11 +86,11 @@ _CONTROL = re.compile(
     r"|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"  # CSI
     r"|\x1b[ -/]*[0-~]"  # the other escapes
     r"|[\x00-\x08\x0b-\x1f\x7f-\x9f]"  # every other control but tab and newline
-    r"|[\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]"
+    r"|[\u00ad\u034f\u061c\u17b4\u17b5\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0d\ufeff\ufff9-\ufffb]"
     # direction marks, invisible ones
     r"|[\u115f\u1160\u2800\u3164\uffa0]"  # letters and a sign by category that show nothing
     r"|[\U000e0000-\U000e007f\U000e0100-\U000e01ef]"  # invisible tags (three flags turn black) and
-    # variation selectors; the joiners and U+FE0F of an emoji stay
+    # variation selectors; the joiners, U+FE0E and U+FE0F of an emoji stay
 )
 
 
