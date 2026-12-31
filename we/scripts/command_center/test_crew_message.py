@@ -470,6 +470,25 @@ def test_nothing_is_started_where_it_may_run_or_nobody_may(world, why):
     assert result(file) == (("refused", None) if why == "no events" else ("expired", None))
 
 
+def test_a_coordinator_who_comes_during_the_look_gets_no_second_window(world):
+    """Its tail is up only after the listing was read, which does not name it yet."""
+    came = []
+
+    def listing():
+        if not came:
+            came.append(world.up())
+            world.beat()
+        return []
+
+    world.mp.setattr(cc, "_every_session", listing)
+    file = world.send()
+    world.turn()
+    assert came and world.started == []
+    world.turn(20)
+    assert world.started == [] and world.message_lines() == came
+    assert MARKER in world.fetch(file, came[0])
+
+
 def test_the_working_trees_command_is_never_run(world):
     crew = {**tcc.CREW, "launch": {"coordinator_window": "evil --now"}}
     world.crew_file.write_text(json.dumps(crew))
@@ -566,6 +585,32 @@ def test_nobody_gets_one_whose_time_cannot_be_told_or_is_over(world, bad):
     file = world.send(**{"age": 10.0, **bad})
     world.turn()
     assert result(file) == ("expired", None) and world.heard == [] and world.started == []
+
+
+def test_a_document_that_does_not_say_who_gets_messages_lets_it_wait(world):
+    """The crew file could not be read for a moment; null in its place is a no."""
+    world.up()
+    whole = world.documents
+
+    def without():
+        whole()
+        path = world.folder / f"{CIRCLE}.json"
+        doc = json.loads(path.read_text())
+        del doc["message_to"]
+        path.write_text(json.dumps(doc))
+
+    world.mp.setattr(world, "documents", without)
+    without()
+    file, late = world.send(), world.send(left=100)
+    world.turn()
+    assert result(file) is None and world.heard == []
+    world.turn(101)
+    assert result(late) == ("expired", None) and result(file) is None
+    world.mp.setattr(world, "documents", whole)
+    whole()
+    world.turn(61)  # an entry that waits is looked at again each minute
+    world.turn(20)
+    assert world.message_lines() == ["sid-ada-0000"]
 
 
 def test_another_circles_message_reaches_nobody(world):

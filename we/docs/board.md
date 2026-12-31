@@ -1130,7 +1130,7 @@ never sees half of one.
 | `target.json`, `target.lock` | `load_target.py`, for an entry of weside or `board.py load --set` | the load target of the machine (§ Limits); it lies in the machine's state directory, also where the crew names its own |
 | `<circle id>.runs/<entry id>.json` | the collector (`crew_commands.py`) | one run of a command: its start mark, then how far it got. Beside it `.replies` (`board.py command-reply`) and, of an update, `.lock`, `.log` (what the tools printed) and `.update` (the outcome). All stay on the machine and go after 30 days. The run of a message lies there too, without its text; beside it `.message`, the text once the session fetched it, which goes at the message's deadline |
 | `messages.lock` | the collector and `board.py message` | held (`flock`) for the moment in which one of them writes a message's result, so that it lapses or is fetched, never both |
-| `<circle id>.entries/stopped/` | the carrier | entries a move of the board ended; nobody applies them |
+| `<circle id>.entries/stopped/` | the carrier | entries a move of the board ended; nobody applies them. Of a message only the id stays |
 | `profiles.last` | the collector | the sessions each claude-swap profile listed last; it stays on the machine |
 | `measured.json`, `measured.lock` | `hooks/board/limits.py`, for the collector or an open `/board` | the last measurement of the load (§ Limits), and the lock of the one that measures; older versions still write `load.json` beside it, which nothing here reads |
 | `sessions/<session id>.json` | each session's start (`hooks/events_on_start.py`) in a repo with a circle | `role`, `companion`: what it was started as, for a system without `/proc`, where no other process can read it. It stays on the machine, and the collector drops it once the session is gone |
@@ -1434,7 +1434,7 @@ coordinator's session gets one fixed line without a word of it and fetches the t
 | `delivered` | null | the session fetched the text in time |
 | `expired` | null | it did not, or nobody can tell the time left, or the session's window had crashed and its socket takes no connection: that ends the message at once, and the next one starts the coordinator. Nobody gets the text any more |
 | `refused` | `unreadable` | a name or value outside the above |
-| `refused` | null | the machine takes no message in this circle |
+| `refused` | null | the machine takes no message in this circle: the document's `message_to` is null. While it is missing the message waits |
 | `unknown` | null | the board moved, or the run's file cannot be read |
 
 - **The verb** gives the text only to the session the line went to (after `/clear` its new id) and only until the

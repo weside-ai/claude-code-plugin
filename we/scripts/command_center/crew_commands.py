@@ -969,7 +969,8 @@ class Messages:
         found = time_left(entry, file.stat().st_mtime, now)
         if found is None:
             raise NotStartedError("too late", "expired", None)
-        if not doc.get("message_to") or not _events_or_wait(place):
+        # Missing says nothing, so it waits: the crew file was not read. Null is a no.
+        if not doc["message_to"] or not _events_or_wait(place):
             raise NotStartedError("no message is taken here", detail=None)
         return {
             "kind": MESSAGE,
