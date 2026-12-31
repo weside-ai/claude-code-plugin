@@ -620,7 +620,9 @@ def test_a_queued_start_waits_for_room_and_tells_its_starter(queue):
     assert not brief.exists()
 
 
-def test_a_queued_start_holds_at_the_resource_rule_before_it_tries(queue, tmp_path, monkeypatch):
+def test_a_queued_start_holds_at_the_resource_rule_before_it_tries(
+    queue, tmp_path, monkeypatch, own_state_dir
+):
     """Kiska (22.11.): the waiter checks the room rule the start checks; a start's exit 4 (no room)
     keeps it waiting like the cap's 3."""
     host = tmp_path / "host"

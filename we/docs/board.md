@@ -312,7 +312,7 @@ Every field but `sessions[].name` may be missing or `null`; the pane leaves it o
 
 Each question with an `id` carries the buttons **Accept** (only with a `recommendation`; **Go** on a
 one-way merge question), **Deny**, **Follow-up** and **Update**; a question
-sent to a human on another machine (`to`) carries only **Withdraw**; each news item carries **Read**. A press appends one line to `board-answers.jsonl` in the board
+sent to a human on another machine (`to`) carries only **Withdraw**; a companion's question from weside carries the first four (§ The crew in weside); each news item carries **Read**. A press appends one line to `board-answers.jsonl` in the board
 file's folder (default `~/.claude/we-state/board-answers.jsonl`) and never writes `board.json`, so
 an `owner_queue` item keeps no answer: `board.py show <Q>` prints the question with its answer lines
 and its status, the read before any session repeats it or writes the same answer again; `show <Q>
@@ -1142,6 +1142,9 @@ never sees half of one.
 | `<circle id>.weside.json` | the carrier | weside's board as last read, and whether weside can be reached |
 | `<circle id>.entries/<entry id>.json` | the carrier | one entry from weside as it came, with `document_id` and the board's `moved_at` as the carrier knew them; `target` and `text` are there also when null |
 | `<circle id>.entries/<entry id>.result.json` | the collector (`crew_answers.py`) | `result`, `at`, `detail`; the carrier sends it and deletes both files once weside confirmed it |
+| `<circle id>.answers/<answer id>.json` | `crew_terminal_answers.py`, for a press in the board pane or `board.py answer W<n>` | the owner's answer to a companion's question; the carrier sends it and deletes it once weside took it |
+| `<circle id>.answers/<answer id>.outcome.json` | the carrier | why an answer did not count; it discards the answer beside it and deletes this file later itself |
+| `<circle id>.answers.lock` | `crew_terminal_answers.py` | held (`flock`) while an answer is laid down, so two presses are one answer |
 | `target.json`, `target.lock` | `load_target.py`, for an entry of weside or `board.py load --set` | the load target of the machine (§ Limits); it lies in the machine's state directory, also where the crew names its own |
 | `<circle id>.runs/<entry id>.json` | the collector (`crew_commands.py`) | one run of a command: its start mark, then how far it got. Beside it `.replies` (`board.py command-reply`) and, of an update, `.lock`, `.log` (what the tools printed) and `.update` (the outcome). All stay on the machine and go after 30 days. The run of a message lies there too, without its text; beside it `.message`, the text once the session fetched it, which goes at the message's deadline |
 | `messages.lock` | the collector and `board.py message` | held (`flock`) for the moment in which one of them writes a message's result, so that it lapses or is fetched, never both |
@@ -1218,11 +1221,13 @@ reads the workers' rights through `repos` too (`scripts/worker_rights.py`). `rep
   where `board.py close-merged` closed it and nobody answered), the
   owner's words as `answer_text`, and the session that has it: `delivered_to` (null where that session's
   name stays on the machine), `delivered_as` (`asker`, `starter`, `route`), `delivered_at`.
-- `members`: `key`, `name` and `running` of each member of the crew file; missing when that file could
+- `members`: `key`, `name`, `running` and `order_reach` of each member of the crew file; missing when that file could
   not be read, which is not the same as empty. `running` is true when the member's session stands in
   the document, false only when the sessions of every profile were read and none that lives is that
   member's, else null: a listing was not read or not whole, a second session is called `<name> (2)`, or a session of the member lives where the document may
-  not name it. The carrier leaves the field out for a weside that does not take it yet.
+  not name it. `order_reach` says whose backlog the member's companion may order in weside: `all` for
+  the holders of the roles `product` and `coordinator`, else the member's `components`, an empty list for
+  none. The carrier leaves each of the two out for a weside that does not take it yet.
 - `settings`: `work_item_url` and `change_word` from the crew's `board` block.
 - A session under a claude-swap profile stands there like every other, once. While its profile cannot be
   read it stays as last read. A parked session waits for nobody but through an open question of its own.
@@ -1352,6 +1357,54 @@ effect at the first try.
   and, for a silence (kind `carrier`), `after.silent_from` and `after.silent_until`.
 - Every text in it comes from outside: a reader strips control characters before it prints one. A
   reader that meets another `schema_version` shows the local state and says so.
+
+**What a companion entered in weside** stands in the same file as items without a machine behind them:
+`question` with `origin: weside` and a number of its own, `W<n>`, `note`, `own_state`, `column_order` and `mark`.
+The Zentrale (questions with the owner, the rest under **From weside**), the board pane and `board.py show`
+(`W<n>`; a ticket key or a session's name for the `notes` there) all take them from
+`scripts/command_center/crew_terminal_answers.py`: its one filter drops control characters, escape
+sequences and invisible characters from every string, and it words every line. A note always reads `Note
+from <companion>`, and no session is woken for one. A question's title is that of its work item on the
+board; withheld on either, only the key shows. They stand there also while the Zentrale shows this
+machine only.
+
+**An answer to a companion's question** never goes into `board-answers.jsonl`. The board pane gives it with
+the card's buttons, for the version the card shows; a session writes back what the owner said in its chat with
+
+```bash
+python3 <plugin>/scripts/board.py answer W12 accept --session lead --via chat --seen <written_at>
+```
+
+where `--seen` is the `written_at` that `board.py show W12` printed. Accept and Deny need it: with an older one, or
+none, nothing is written, and the refusal names no newer version, so the question is read first. The file, written
+whole through a temp file and a rename, mode 600 in a folder of mode 700:
+
+| Name | Value |
+|---|---|
+| `client_answer_id` | the file's name, a UUID; weside counts it once |
+| `question_key`, `question_id`, `companion_name` | the question's `key`, its `W<n>`, and the name for the sentences |
+| `kind`, `text` | `accept`, `deny`, `followup` or `update`; the owner's words, at most 4,000 characters, or null |
+| `question_written_at` | the question's `written_at` as it was shown; null where a Follow-up or Update came without one |
+| `seen_answer` | null: the carrier's file says nothing of answers, so weside compares none |
+| `answered_at` | when it was given, with its zone; answers to one question rise by at least a millisecond |
+
+While an Accept or Deny waits to be sent, the question takes no other answer: another kind is refused and
+says which one waits. The same answer again counts once. An answer cannot be taken back. What became of it is a sentence at the question, or above the list,
+with the number in front, once the question is closed, read anew from these files each time; one that comes hours later stands there
+also in a pane that was closed meanwhile:
+
+| Outcome | Sentence |
+|---|---|
+| `changed` | the answer does not count yet; the question's new words stand right below |
+| `superseded` with `answered_from: app` | the app's answer counts; from elsewhere none, the board shows it |
+| `withdrawn` | the companion took the question back |
+| `refused`, `reason` `signed_out` or `second_factor` | give the answer in the app; with `signed_out` also how to sign in again |
+| `refused` with another reason | look in the app whether the question is still open |
+| none, and `reachable` is false | the answer is kept and sent later; none with the reason `other_account` |
+
+A sentence of `changed` or `refused` goes with a later answer to the same question: while that one waits it is
+hidden, and the carrier deletes the outcome before it sends that answer. An outcome that cannot be
+read says nothing, and its answer counts as over.
 
 **The load target from weside** is an entry of kind `load_target` (§ Limits), applied by the same loop:
 

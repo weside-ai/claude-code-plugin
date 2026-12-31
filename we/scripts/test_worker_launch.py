@@ -1225,7 +1225,7 @@ def test_a_queued_start_held_only_by_its_own_repo_limit_holds_nobody_up(
 
 
 def test_capacity_without_cswap_on_path_skips_the_window_check_silently(
-    monkeypatch, tmp_path, capsys
+    monkeypatch, tmp_path, capsys, own_state_dir
 ):
     """Claude Review on #229: cswap is optional; its absence is no warning on every start."""
     monkeypatch.setattr(wl.shutil, "which", lambda _name: None)
@@ -1272,9 +1272,9 @@ def test_capacity_counts_busy_background_sessions_only(cap, env):
 
 
 @pytest.fixture
-def lanes(tmp_path, monkeypatch):
+def lanes(tmp_path, monkeypatch, own_state_dir):
     """In-process `capacity` with `build` and `utility` busy workers, no cswap, room on the
-    machine; returns `(code, stderr)` of a start in `lane`."""
+    machine and none of its load target; returns `(code, stderr)` of a start in `lane`."""
     state = tmp_path / "lanes"
     state.mkdir()
     monkeypatch.setenv("WE_WORKER_STATE_DIR", str(state))

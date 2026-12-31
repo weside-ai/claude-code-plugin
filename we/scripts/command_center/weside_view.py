@@ -30,8 +30,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
-import crew as crew_mod  # noqa: E402
 import crew_circle  # noqa: E402
+import crew_terminal_answers  # noqa: E402
 import crew_view  # noqa: E402
 import flow_intervals as fi  # noqa: E402
 import open_ends  # noqa: E402
@@ -115,14 +115,10 @@ def _reason(reason, until: datetime) -> tuple:
 
 def _file(crew_path, crew, cwd: Path) -> tuple:
     """(the carrier's file, whether a collector runs); (None, False) without a circle."""
-    try:
-        circle = crew_circle.circle_of(crew_path.parent.parent if crew_path else cwd)
-        state = crew_mod.state_dir(crew_path, crew if crew_path else None)
-    except (crew_circle.CircleUnreadableError, crew_mod.CrewError):
+    place = crew_terminal_answers.place_of(crew_path, crew, cwd)
+    if place is None:
         return None, False
-    if circle is None:
-        return None, False
-    return crew_circle.folder(state) / f"{circle}.weside.json", crew_circle.collector_runs(state)
+    return place.board, crew_circle.collector_runs(place.folder.parent)
 
 
 def load(path: Path) -> dict:

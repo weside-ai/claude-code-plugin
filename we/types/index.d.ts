@@ -388,6 +388,32 @@ export type ZentraleAccount = {
   red: boolean
 }
 
+// One line of a companion's entries, already filtered and worded by `command_center/crew_terminal_answers.py`.
+export type CompanionLine = { text: string; indent: number; tone: string | null }
+
+// An open question of a companion from weside; `written_at` is the version a press answers.
+export type CompanionQuestion = {
+  id: string
+  question_key: string
+  by: string
+  urgent: boolean
+  when: string
+  key: string | null
+  key_title: string | null
+  ask: string
+  recommendation: string | null
+  written_at: string | null
+  given: string | null // the answer that waits to be sent, as its stamp
+  closed: boolean // that answer is an Accept or Deny
+  notices: string[]
+}
+
+// `crew_terminal_answers.py view` (its `view` owns the fields).
+export type CompanionsDoc = { watch: string[]; notices: string[]; questions: CompanionQuestion[]; owner: CompanionLine[]; entries: CompanionLine[] }
+
+// The board pane's last read of it; `stamps` are the watched paths' times then. `off`: no circle.
+export type CompanionsView = { off?: boolean; doc?: CompanionsDoc; stamps: string; error?: string }
+
 // `command_center/zentrale.py --json` (its docstring owns the fields), schema 1.
 export type ZentraleDoc = {
   schema_version: number
@@ -397,6 +423,7 @@ export type ZentraleDoc = {
   header: string[]
   // null: a repo without a weside circle, or a read of the machine alone (`weside_view.py`)
   weside?: { from: 'weside' | 'machine'; ok: boolean; line: string; detail: string | null; lanes?: { who: string; kind: string; start: string; end: string }[]; gaps?: { start: string; end: string }[]; running?: string[]; gaps_unknown?: string | null } | null
+  companions?: CompanionsDoc | null
   gaps: string[]
   sources: Record<string, { fetched_at: string | null; gap: string | null }>
   sections: {
@@ -436,6 +463,7 @@ declare module 'claude-code' {
       boardLimits: Shaped<LimitsView | null>
       boardAnswers: Shaped<BoardAnswersView | null>
       boardDeliveries: Shaped<BoardDeliveriesView | null>
+      boardCompanions: Shaped<CompanionsView | null>
       boardOpen: boolean
       boardRestOpen: boolean
       boardNotesOpen: boolean
