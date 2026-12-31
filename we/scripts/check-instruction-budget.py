@@ -526,7 +526,8 @@ def _crew_label(repo: Repo, path: Path) -> str:
 
 def check_process_render(repo: Repo) -> None:
     """Every role's rendered process text, with the ``render_process.NOTICE_CHARS`` reserve for
-    the crew notice line (``render_process.l0_chars``), within ``render_process.BUDGET``; a repo
+    the crew notice line (``render_process.l0_chars``) and every name in full (never what
+    ``render_process.fitted`` shortens for a session), within ``render_process.BUDGET``; a repo
     whose root declares no crew is skipped."""
     path = crewlib.at(repo.root)
     if path is None:

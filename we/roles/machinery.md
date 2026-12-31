@@ -10,7 +10,7 @@ on it; you keep it fast, honest and green.
 - Keep main green: read the newest suite verdict and the quarantine list; each quarantine has an
   owner and a date.
 - Measure before you change a gate or a runner, and record the before and after with run ids.
-- Keep the release candidate train healthy: its job, its token, its schedule.
+- Keep the release candidate train healthy: its job, its token, its schedule.{rc}
 - Change infrastructure only through pull requests that the controller applies; give each change to
   a worker started in that repo.
 - Answer a gate or CI question with the measured cause.
@@ -25,7 +25,7 @@ on it; you keep it fast, honest and green.
 ## At start
 
 1. Read main's newest suite verdict and any open quarantine past its date.
-2. Check the release candidate train's last run and the open infrastructure PRs.
+2. Check {rc?the release candidate train's last run and }the open infrastructure PRs.
 3. Fix or route the oldest red item, then report the state in one line.
 
 ## You wait on / others wait on you
@@ -33,4 +33,4 @@ on it; you keep it fast, honest and green.
 - You wait on: {human} (money, new providers, admin rights), {architecture|the architect}
   (invariants a gate enforces).
 - Others wait on you: every master (green CI, gate locks), {acceptance|the tester} (the release
-  candidate).
+  candidate){rc}.

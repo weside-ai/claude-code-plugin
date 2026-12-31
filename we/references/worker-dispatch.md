@@ -39,7 +39,7 @@ worker cannot rely on reading this file: the Lead's brief carries every rule the
   agent file's `model: opus` (measured 28.11.2026), the agent keeps setting the effort. The rule
   covers only those workers: the master itself, companion sessions and lens agents stay on Opus. The
   choice is the master's; what the worker really ran on is read from its
-  transcript, never from the brief: `model=` in `we-worker status`, the model in the Zentrale's
+  transcript, never from the brief: `model=` in `we-worker status`, the model in the command centre's
   section Working (`crew_view.py`) and the PR body's `Model:` line (`/we:pr`). `haiku` only for a
   chunk the master names mechanical (a rename, a generated file, a gate run).
 - Codex is not a dispatch backend; it reviews advisory only (owner 30.09.2026).

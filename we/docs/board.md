@@ -60,7 +60,7 @@ Finish what is open → money → marketing.
 
 [ + 2 idle/other ]
 
-[ Refresh ]  [ Zentrale ]
+[ Refresh ]  [ Command centre ]
 file 18:10 UTC · live 18:10 UTC · watch 3 s, all 1 min
 ● runs  ◉ waits for you  ○ rests  ? unknown
 second ● = start mode
@@ -196,7 +196,7 @@ flow pane's **Board** button does the same. The Flow pane shows first its sectio
 queue and run per open PR, stories waiting on acceptance, every gap, and the swimlane page's path),
 read from the last snapshot of `scripts/flow_intervals.py --snapshot` with its age shown; a snapshot
 older than 5 min starts one refresh in the background. Below it come the story lights for what this
-session works on, when the session names a key. The board's **Zentrale** button opens the
+session works on, when the session names a key. The board's **Command centre** button opens the
 command centre in six sections: **With the owner**, **Red**, **Waiting**, **Working**, **CI** and
 **Accounts**. In a repo that names a weside circle its head says whether rows and lanes come from
 weside or from this machine, and why (§ The crew in weside; `weside_view.py`). weside's strips also show the times nothing is known of, as `?`, where an empty cell says that nobody
@@ -211,7 +211,7 @@ link from the crew's `zentrale.web_url` (none while it is unset) and whether `we
 this host (`scripts/command_center/crewd.py probe`). `we-crewd` serves the same document and the
 flow page read-only, for a browser or a phone behind the network's own gate; its docstring owns the
 bind rule, the field allowlist, the redaction and the headers, and a launcher of the host starts it
-with `crewd.py serve --bind "$(crewd.py pod-ip)"`. The server
+with `crewd.py serve --bind "$(crewd.py host-ip)"`. The server
 ends with code 0 once the installed plugin changes; the launcher starts it again after every end, not
 only after a failure. Until `/board` runs in a session the pane polls
 nothing; the deliverer (§ Answers) checks the board file every three seconds in every session, pane or not, and acts only in the one that holds the mark (§ Who delivers). Once open, the pane checks the file's modification time every three seconds and re-reads it
@@ -595,7 +595,7 @@ Every `ask` past the field check appends one line to `board-questions.jsonl`:
 since the numbers restart on an empty state directory) and `checkout` (the main checkout the asker
 works in, null when nobody could tell: then `asked_in` holds the session's id, and the question is
 in no document until a listing names that session within five minutes; after that it stays out, and
-the Zentrale marks it `this machine`); the crew document reads them (§ The crew in weside), the
+the command centre marks it `this machine`); the crew document reads them (§ The crew in weside), the
 board shows none. A duplicate answer adds a `duplicate-answer` line (§ Answers given in a chat). The
 line keeps the question's text after it leaves `owner_queue` (§ Pruning, `close-merged`), so
 questions per day and answer times come from this log joined with `board-answers.jsonl` by `id`.
@@ -732,8 +732,9 @@ the fold of its events by `id` in log order (`fold_escalations`). A party opens 
 
 - `self` → `escalation` (`waiting_on: escalation`) while the `roles.escalation` holder has a board
   line (`sessions[].name` equal to its slug or name) that is not `parked`; `idle` counts as there.
-- `self` → `crew.fallback.escalation` when that line is `parked` or missing: a role key gives stage
-  `escalation` waiting on that role; `human_bundle` or no fallback gives stage `bundle`.
+- `self` → along `crew.fallback` from `escalation` when that line is `parked` or missing: the first role
+  somebody holds gives stage `escalation` waiting on that role; `human_bundle`, a chain nobody on
+  holds a role or a circle gives stage `bundle`.
 - `self` with `touches` → `bundle` with `advice_from: escalation`, whatever the holder's line says.
 - `escalation` → `bundle` (`waiting_on: human`).
 
@@ -1013,8 +1014,8 @@ word or an approved standing exception: the starter's frame then carries `⚠ st
 column). Companions and masters are not held.
 
 A command that prints no `pod.safe` means the crew has no target: the line shows the larger of two
-ratios instead, `Load 0.72 (quota 7d 0.72 · pod 0.58)`, the **quota** (its burn until the resets over
-the headroom left; `window` names the window that binds) and the **pod** (the sessions' memory over the
+ratios instead, `Load 0.72 (quota 7d 0.72 · machine 0.58)`, the **quota** (its burn until the resets over
+the headroom left; `window` names the window that binds) and the **machine** (the sessions' memory over the
 usable memory). A part whose reading is missing or older than an hour shows `?` with its reason or age,
 and the load `?` with it; a failed command shows `Load ? (limits unread)`, never the older value.
 
@@ -1318,7 +1319,7 @@ change request cannot, or the go comment it owes is not posted. Each is tried ag
 comment after ever longer waits; after about an hour the result goes out without it, since the answer took
 effect at the first try.
 
-**The carrier's file** `<circle id>.weside.json`, which `weside_view.py` reads for the Zentrale:
+**The carrier's file** `<circle id>.weside.json`, which `weside_view.py` reads for the command centre:
 
 ```json
 {
@@ -1339,7 +1340,7 @@ effect at the first try.
   since weside answers then and only takes nothing. `false` keeps `read_at`, `state` and `changes` of the
   last good one.
 - `reason`: null, or `{"code": …, "text": …, "moved_at": …}` with a code of the closed list below.
-  With a reason the Zentrale shows this machine only. It has its own words for each code
+  With a reason the command centre shows this machine only. It has its own words for each code
   (`weside_view.py` `AT_THE_END`, `OWN_LINE`) and takes a code it does not know as no reason; `text` is for whoever
   reads the file, one sentence without a token, a path or an answer's body, and is not shown.
 
@@ -1367,12 +1368,12 @@ effect at the first try.
 
 **What a companion entered in weside** stands in the same file as items without a machine behind them:
 `question` with `origin: weside` and a number of its own, `W<n>`, `note`, `own_state`, `column_order` and `mark`.
-The Zentrale (questions with the owner, the rest under **From weside**), the board pane and `board.py show`
+The command centre (questions with the owner, the rest under **From weside**), the board pane and `board.py show`
 (`W<n>`; a ticket key or a session's name for the `notes` there) all take them from
 `scripts/command_center/crew_terminal_answers.py`: its one filter drops control characters, escape
 sequences and invisible characters from every string, and it words every line. A note always reads `Note
 from <companion>`, and no session is woken for one. A question's title is that of its work item on the
-board; withheld on either, only the key shows. They stand there also while the Zentrale shows this
+board; withheld on either, only the key shows. They stand there also while the command centre shows this
 machine only.
 
 **An answer to a companion's question** never goes into `board-answers.jsonl`. The board pane gives it with

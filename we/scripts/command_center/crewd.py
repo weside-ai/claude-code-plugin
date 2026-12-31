@@ -2,10 +2,10 @@
 """we-crewd: the command centre as a read-only web page, served from the workspace host.
 
 Usage:
-  crewd.py serve --bind IP [--port 8787]   the server (the launcher passes the pod IP); it ends
+  crewd.py serve --bind IP [--port 8787]   the server (the launcher passes `host-ip`); it ends
                                            once the installed plugin changed
-  crewd.py pod-ip                           the address `serve` binds to, for the launcher
-  crewd.py probe                            `{url, alive, bind}` for the Zentrale pane
+  crewd.py host-ip                          the address `serve` binds to, for the launcher
+  crewd.py probe                            `{url, alive, bind}` for the command centre's pane
 
 Seam: the server renders what `zentrale.py --json` prints (every section, so what lies with the
 owner is in it) and the data block `flow_intervals.py --page-data` prints; it has no source of its
@@ -16,7 +16,7 @@ the cache file (`cache_path()`, mode 600 from its first byte, rendered fields an
 only; loaded back through the same allowlist and redaction), then the fast read
 (`zentrale.py --fast`), then the full reads.
 
-Bind. Only the pod IP: `serve` refuses a loopback or wildcard address. Loopback stays closed on
+Bind. Only the host's own address: `serve` refuses a loopback or wildcard address. Loopback stays closed on
 purpose, because a userspace tailscaled hands incoming tailnet connections to 127.0.0.1, a path
 past the proxy's tailnet gate. The gate is the network policy in front (only the proxy reaches the
 port); the peer check here is the second line: a connection from an address outside
@@ -102,7 +102,7 @@ PR_ITEM = re.compile(r"([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([0-9]{1,7})")
 # --- address --------------------------------------------------------------------------------
 
 
-def pod_ip() -> str:
+def host_ip() -> str:
     """The host's own non-loopback address: the hostname's, else the default route's source."""
     try:
         ip = socket.gethostbyname(socket.gethostname())
@@ -284,7 +284,7 @@ def snapshot_of(doc: dict) -> dict:
     """The allowlisted, redacted fields of a `zentrale.py --json` document."""
     if not isinstance(doc, dict) or doc.get("schema_version") != SCHEMA_VERSION:
         return {
-            "error": f"zentrale.py schema_version {clean(doc.get('schema_version') if isinstance(doc, dict) else None)}"
+            "error": f"command centre: schema_version {clean(doc.get('schema_version') if isinstance(doc, dict) else None)}"
             f", this server reads {SCHEMA_VERSION}"
         }
     sec = doc.get("sections") or {}
@@ -448,14 +448,14 @@ def render_crew(snap: dict | None, status: dict, link_hosts) -> str:
             if s.get("fetched_at")
         ]
         state.append(
-            f"zentrale built_at {snap['generated_at']}" + (" (fast)" if snap["fast"] else "")
+            f"command centre built_at {snap['generated_at']}" + (" (fast)" if snap["fast"] else "")
         )
         state += fetched
     project = (snap or {}).get("project") or "?"
     return _page(
-        f"Zentrale · {project}",
+        f"Command centre · {project}",
         "crew.css",
-        f'<header><h1>{e(f"Zentrale · {project}")}</h1><nav><a href="/crew/flow">Flow</a></nav></header>'
+        f'<header><h1>{e(f"Command centre · {project}")}</h1><nav><a href="/crew/flow">Flow</a></nav></header>'
         + "".join(out)
         + "<footer>"
         + "".join(f"<div>{e(s)}</div>" for s in state)
@@ -467,7 +467,7 @@ def render_crew(snap: dict | None, status: dict, link_hosts) -> str:
 def render_flow(data: dict | None, status: dict) -> str:
     """The flow page: `flow_intervals.py`'s page under the CSP: CSS and JS as same-origin assets,
     the data as a non-executing JSON block with `<`, `>`, `&` escaped."""
-    nav = '<header><nav><a href="/crew/">← Zentrale</a></nav></header>'
+    nav = '<header><nav><a href="/crew/">← Command centre</a></nav></header>'
     if data is None:
         return _page("Crew flow", "flow.css", nav + '<p class="gap">No flow snapshot yet.</p>')
     body = (
@@ -645,7 +645,7 @@ def refresh_once(
         )
         snap = snapshot_of(doc)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
-        error = f"zentrale: {clean(exc)}"
+        error = f"command centre: {clean(exc)}"
     if not fast:
         try:
             flow = flow_of(
@@ -889,14 +889,14 @@ def serve(bind: str, port: int) -> int:
 
 
 def probe(port: int = PORT, timeout: float = 2.0) -> dict:
-    """What the Zentrale pane shows: the configured URL and whether the server answers here. The
+    """What the command centre's pane shows: the configured URL and whether the server answers here. The
     request goes direct, never through a proxy the session's environment names."""
     crew = _crew()
     url = (crew.get("zentrale") or {}).get("web_url")
     bind, alive = None, False
     direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        bind = check_bind(pod_ip())
+        bind = check_bind(host_ip())
         with direct.open(f"http://{bind}:{port}/crew/healthz", timeout=timeout) as r:
             alive = r.status == 200
     except (OSError, ValueError):
@@ -910,15 +910,18 @@ def main(argv=None) -> int:
     s = sub.add_parser("serve")
     s.add_argument("--bind", required=True)
     s.add_argument("--port", type=int, default=PORT)
-    sub.add_parser("pod-ip")
+    sub.add_parser("host-ip")
     pr = sub.add_parser("probe")
     pr.add_argument("--port", type=int, default=PORT)
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["pod-ip"]:  # the command's old name, for a launcher written for it
+        argv[0] = "host-ip"
     args = p.parse_args(argv)
     if args.cmd == "serve":
         return serve(args.bind, args.port)
-    if args.cmd == "pod-ip":
+    if args.cmd == "host-ip":
         try:
-            print(check_bind(pod_ip()))
+            print(check_bind(host_ip()))
         except (OSError, ValueError) as exc:
             print(f"we-crewd: {exc}", file=sys.stderr)
             return 2

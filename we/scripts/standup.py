@@ -160,6 +160,7 @@ SIGNALS = {
     ),
 }
 ISO = "%Y-%m-%dT%H:%M:%SZ"
+SHOWN = {"zentrale": "command centre"}  # a source whose key is not the word a reader sees
 # seconds a source may take before it becomes a gap line; the sources run side by side
 SOURCE_BUDGET_S = {"sampler": 30.0, "github": 50.0, "sessions": 20.0, "zentrale": 30.0}
 GH_POOL = 8  # gh calls at once over every repo (GitHub limits concurrent requests)
@@ -375,7 +376,7 @@ class Gather:
             why = (
                 str(exc).strip().splitlines()[0][:160] if str(exc).strip() else type(exc).__name__
             )
-            self.gaps.append(f"{name}: not read ({why})")
+            self.gaps.append(f"{SHOWN.get(name, name)}: not read ({why})")
             self.sources[name] = "not read"
             return None
         self.seconds[name] = later.seconds if later is not None else time.perf_counter() - t0
@@ -1233,7 +1234,7 @@ def _utilization(ctx) -> dict:  # noqa: PLR0915
         "used": busy,
         "limit": limit,
         "free": None if busy is None or limit is None else max(0, int(limit) - busy),
-        "source": "zentrale.working · worker_launch.cap_limits",
+        "source": "command centre, working · worker_launch.cap_limits",
     }
     # a crew member's session is a companion, not an epic's master (flow_intervals.member_names);
     # a master counts as a build master only when it leads an epic (the question is how many epics
@@ -1248,7 +1249,7 @@ def _utilization(ctx) -> dict:  # noqa: PLR0915
         "free": None,
         "other_masters": None if rest is None else len(rest) - len(masters),
         "companions": None if heads is None else len(heads) - len(rest),
-        "source": "zentrale.working: masters with a board line `epic` or a name after"
+        "source": "command centre, working: masters with a board line `epic` or a name after"
         " naming.master, without crew members (flow_intervals.member_names); no crew key for a"
         " limit",
     }
@@ -1267,17 +1268,17 @@ def _utilization(ctx) -> dict:  # noqa: PLR0915
     out["test_slot"] = {
         "holder": _lock(locks, "test slot") if locks else None,
         "waiting": waiters,
-        "source": "zentrale.ci.locks · worker_supervisor.status_records",
+        "source": "command centre, locks · worker_supervisor.status_records",
     }
     out["gate_lock"] = {
         "holder": _lock(locks, "gate lock") if locks else None,
-        "source": "zentrale.ci.locks",
+        "source": "command centre, locks",
     }
     accounts = (ctx["zentrale"].get("sections") or {}).get("accounts")
     out["accounts"] = {
         "with_room": None if accounts is None else _accounts_room(accounts),
         "total": None if accounts is None else len(accounts),
-        "source": "zentrale.accounts",
+        "source": "command centre, accounts",
     }
     live_starters = {e.get("starter") for e in sessions or [] if e.get("role") == "worker"}
     out["idle"] = {

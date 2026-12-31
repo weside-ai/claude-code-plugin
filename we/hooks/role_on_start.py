@@ -14,7 +14,8 @@ without a role (``crew.role_of_session`` → None) gets nothing: the L0 from ``p
 is all it needs; after a refused crew it gets that line alone. Otherwise it prints, in this order, what
 ``scripts/render_process.py`` composes (``card_parts``, ``compose``):
 
-1. the role card ``roles/<role>.md`` (a held role key, ``specialist``, ``master`` or ``worker``);
+1. the role card ``roles/<role>.md`` (a held role key, ``specialist``, ``master`` or ``worker``),
+   with the names the L0 uses (``render_process.fitted``);
 2. the repo addendum: a pinned member's ``<workplace>/.weside/roles/<slug>.md``, an unpinned
    master's or worker's ``<crew repo>/.weside/roles/<role>.md``, when present;
 3. the notes: the start notes (``render_process.start_notes``, two crews: a state directory held by
@@ -85,7 +86,8 @@ def output(hook_input: dict, environ: dict | None = None) -> tuple[str | None, s
     found = crewlib.member(crew, pin) if pin and kind != "worker" else None
     slug = found[0] if found else ""
     try:
-        parts = render_process.card_parts(crew_path, crew, role, slug, hook_input)
+        shown = render_process.fitted(crew, render_process.session_form(role))
+        parts = render_process.card_parts(crew_path, shown, role, slug, hook_input)
         lead = tuple(n for n in (notice, *start) if n)
         if lead:
             parts = parts._replace(notes=(*lead, *parts.notes))

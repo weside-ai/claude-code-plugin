@@ -1,4 +1,4 @@
-// The Zentrale pane, opened by the /board pane's Zentrale button: what lies with the owner, what is
+// The Zentrale pane, opened by the /board pane's Command centre button: what lies with the owner, what is
 // red, who waits on what, who works on what, CI and the accounts; Swimlanes draws who waited on whom
 // over the last 8 h or 24 h. It renders what `scripts/command_center/zentrale.py --json` and
 // `scripts/flow_intervals.py --json` print (those scripts own every rule) and reads nothing else. In a repo that names a weside circle the
@@ -50,7 +50,7 @@ async function readDoc($: $, board: string | undefined, fast: boolean) {
       // the machine, and the pane would show the other source for a moment
       if (fast && base.doc && !base.doc.fast && (base.at > at || base.doc.weside?.from === 'weside')) return base
       return run.exitCode !== 0 || !doc.sections
-        ? { ...base, ...(board ? { board } : {}), error: `zentrale.py exit ${run.exitCode}` }
+        ? { ...base, ...(board ? { board } : {}), error: `command centre: exit ${run.exitCode}` }
         : { ...base, ...(board ? { board } : {}), doc, at, error: undefined }
     })
   } catch (err) {
@@ -99,7 +99,7 @@ async function readWeb($: $) {
 }
 
 export const webLine = (web: { url: string | null; alive: boolean }) =>
-  `${web.url ? `Web: ${web.url}` : 'Web: no link (zentrale.web_url unset)'} · ${web.alive ? 'server answers' : 'server does not answer'}`
+  `${web.url ? `Web: ${web.url}` : 'Web: no link'} · ${web.alive ? 'server answers' : 'server does not answer'}`
 
 // The fast read first, awaited, so the first draw has the board; the full read runs on unawaited.
 async function load($: $, board: string | undefined) {
@@ -107,13 +107,13 @@ async function load($: $, board: string | undefined) {
   void readDoc($, board, false)
 }
 
-// The Zentrale button's work (a plugin's own $.command.run does not reach its own hook); `board` is the
+// The Command centre button's work (a plugin's own $.command.run does not reach its own hook); `board` is the
 // board file the /board pane shows.
 export async function openZentrale($: $, board?: string): Promise<string> {
   await update($, isOpen, () => true)
-  const opened = await $.ui.open({ id: PANE, title: 'Zentrale' })
+  const opened = await $.ui.open({ id: PANE, title: 'Command centre' })
   await load($, board)
-  return opened.isPlaced ? 'Zentrale opened.' : `Zentrale waits undrawn: ${opened.reason}`
+  return opened.isPlaced ? 'Command centre opened.' : `Command centre waits undrawn: ${opened.reason}`
 }
 
 // From the module's one session.start hook: the refresh while the pane is open (the full read; the
@@ -142,7 +142,7 @@ export const registerZentrale = (on: On) => {
     const width = Math.max(30, e.props.bodyColumns ?? e.viewport?.columns ?? 80)
     const now = await $.clock.now()
     zentrale.drawnAt = now
-    if (!v?.doc && !v?.error) return <Text dimColor>Reading the Zentrale…</Text>
+    if (!v?.doc && !v?.error) return <Text dimColor>Reading the command centre…</Text>
     const doc = v.doc
     const stale = now - v.at >= STALE_MS
     const stamp = doc ? `as of ${doc.built_at.slice(11, 16)} UTC${doc.fast ? ' (loading)' : ''}` : 'not read yet'
@@ -162,7 +162,7 @@ export const registerZentrale = (on: On) => {
       </Box>
     )
     const head = [
-      <Text key="title" bold>{clip(`Zentrale · ${doc?.project ?? '?'}`, width)}</Text>,
+      <Text key="title" bold>{clip(`Command centre · ${doc?.project ?? '?'}`, width)}</Text>,
       ...(v.web ? [<Text key="web" color={v.web.alive ? undefined : 'warning'}>{clip(webLine(v.web), width)}</Text>] : []),
       ...(doc?.weside ? wesideLines(doc.weside, width).map((l, i) => <Box key={`weside-${i}`} paddingLeft={i * 2}><Text color={doc.weside!.ok ? undefined : 'warning'}>{l}</Text></Box>) : []),
       ...(v.error ? [<Text key="error" color="error">{clip(`⚠ ${v.error}`, width)}</Text>] : []),

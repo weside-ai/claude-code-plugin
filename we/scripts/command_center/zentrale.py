@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The command centre ("Zentrale"): what lies with the owner, what is red, who waits on what, who
+"""The command centre: what lies with the owner, what is red, who waits on what, who
 works on what, what CI and the accounts do, in one read-only document.
 
 Usage:
