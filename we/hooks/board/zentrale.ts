@@ -1,10 +1,10 @@
 // Pure logic of the Zentrale pane: the lines of each section and the swimlanes. It renders what
 // `scripts/command_center/zentrale.py --json` and `scripts/flow_intervals.py --json` print; every
 // age arrives as text (`age`, crew_view.py age_text), so the pane formats none of its own.
-import type { CrewEntry, ZentraleDoc, ZentraleRow } from '../../types'
+import type { CompanionLine, CrewEntry, ZentraleDoc, ZentraleRow } from '../../types'
 import { clip } from './board'
 
-export type Line = { key: string; text: string; indent?: number; color?: string; bold?: boolean; dim?: boolean }
+export type Line = { key: string; text: string; indent?: number; color?: string; bold?: boolean; dim?: boolean; isWhole?: boolean }
 
 // The sections in display order with their labels (Pia 20.11.: what lies with the owner first).
 export const SECTIONS = [
@@ -57,13 +57,21 @@ const pct = (v: number | null) => (v === null ? '?' : `${Math.round(v)} %`)
 
 const nothing = (key: string): Line => ({ key: `${key}-nothing`, text: 'nothing', indent: 2, dim: true })
 
+// What a companion entered in weside, line by line and never cut: a sentence about an answer counts whole.
+const companionLines = (lines: readonly CompanionLine[] | undefined, key: string): Line[] =>
+  (lines ?? []).map((l, i) => ({ key: `${key}-${i}`, text: l.text, indent: 2 + l.indent, color: l.tone ?? undefined, isWhole: true }))
+
 // Every line of the pane below its header, section by section; an empty section is one line "nothing".
 export const sectionLines = (doc: ZentraleDoc): Line[] => {
   const out: Line[] = []
   for (const [key, label] of SECTIONS) {
     out.push({ key: `h-${key}`, text: label, bold: true })
     const body: Line[] = []
+    if (key === 'ci' && doc.companions?.entries.length) {
+      out.splice(-1, 0, { key: 'h-companions', text: 'From weside', bold: true }, ...companionLines(doc.companions.entries, 'companion'))
+    }
     if (key === 'owner' || key === 'red' || key === 'waiting') {
+      if (key === 'owner') body.push(...companionLines(doc.companions?.owner, 'companion-owner'))
       for (const r of doc.sections[key]) {
         body.push({ key: `${key}-${r.kind}-${r.item}`, text: rowLine(r), indent: 2, color: key === 'red' ? 'error' : key === 'owner' ? 'warning' : undefined })
       }

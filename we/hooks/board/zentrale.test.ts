@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import type { ZentraleDoc } from '../../types'
 import { paint } from './paint'
-import { crewLine, lanes, rowLine } from './zentrale'
+import { crewLine, lanes, rowLine, sectionLines } from './zentrale'
 
 const BOARD = JSON.stringify({ updated: '2026-11-20T21:00:00Z', updated_by: 'samu', sessions: [{ name: 'samu', role: 'master' }] })
 
@@ -349,4 +349,17 @@ test("Zentrale: Refresh keeps weside's board until the full read is there", asyn
   expect(lines[2]).toBe('from weside · 20 s ago')
   release(answer())
   await clock.settle()
+})
+
+test("the companions' lines stand with the owner and under From weside, whole", async () => {
+  const line = (text: string, indent = 0, tone: string | null = null) => ({ text, indent, tone })
+  const long = `W12: ${'a long sentence '.repeat(12)}`
+  const companions = { watch: [], notices: [], questions: [], owner: [line(long, 0, 'warning')], entries: [line('PROJ-7 · Note from Ada'), line('Look at the hinge.', 2)] }
+  const drawn = sectionLines({ ...doc(false), companions } as never)
+  const at = (text: string) => drawn.findIndex(l => l.text === text)
+  expect(at(long)).toBe(at('With the owner') + 1)
+  expect(drawn[at(long)]).toMatchObject({ isWhole: true, color: 'warning' })
+  expect(at('PROJ-7 · Note from Ada')).toBe(at('From weside') + 1)
+  expect(at('CI')).toBe(at('Look at the hinge.') + 1)
+  expect(sectionLines(doc(false) as never).some(l => l.text === 'From weside')).toBe(false)
 })

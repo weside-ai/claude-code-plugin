@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import ClassVar
 
 import pytest
@@ -5087,3 +5088,112 @@ def test_the_cold_reader_template_takes_a_step_with_its_release_as_one_decision(
 def test_a_wake_on_a_human_without_a_question_draws_a_notice(wake, noticed):
     crew = {"humans": {"ada": {"name": "Ada"}}}
     assert bool(board._wake_notice(wake, crew)) is noticed
+
+
+SEEN = "2026-11-03T08:00:00.120000+00:00"
+
+
+@pytest.fixture
+def from_weside(crewed, monkeypatch):
+    """A crew with circle 5; `lay(ask, written_at)` writes the carrier's file with question W12."""
+    monkeypatch.setenv("WE_STATE_DIR", str(crewed))
+    (crewed / "work" / ".weside" / "config.json").write_text('{"weside": {"circle_id": 5}}')
+    folder = crewed / "crew"
+    folder.mkdir()
+
+    def lay(ask="Which door?\nAnd why?", written=SEEN, **more):
+        who = {"companion_id": 7, "companion_name": "Ada"}
+        facts = {**who, "question_id": "W12", "state": "open", "key": "PROJ-7", "asked_at": SEEN}
+        text = {"ask": ask, "recommendation": "left", "key_title": None}
+        q = {"kind": "question", "key": "weside:q", "origin": "weside", "written_at": written}
+        note = {"kind": "note", "origin": "weside", "written_at": SEEN}
+        notes = [
+            {**note, "key": k, "facts": {**who, "target_key": target}, "text": {"text": text_}}
+            for k, target, text_ in (
+                ("a", "PROJ-7", "A \x1b[2Jhinge."),
+                ("b", "sid-12", "A door."),
+            )
+        ]
+        items = [{**q, "facts": facts, "text": text}, *notes]
+        doc = {"schema_version": 1, "reachable": True, "reason": None, "state": {"items": items}}
+        (folder / "5.weside.json").write_text(json.dumps({**doc, **more}), encoding="utf-8")
+
+    lay()
+    return SimpleNamespace(root=crewed, lay=lay, answers=folder / "5.answers")
+
+
+def test_a_companions_question_is_shown_and_answered_in_the_version_that_was_read(
+    from_weside, capsys
+):
+    """Red arm: an answer sent for a changed question, or one written to the crew's own log."""
+    here = from_weside
+    say = ("--session", "lead-12", "--via", "chat")
+    assert go(here.root, "show", "W12") == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert (shown["by"], shown["ask"]) == ("Ada, from weside", "Which door?\nAnd why?")
+    assert shown["written_at"] == SEEN
+    changed = "2026-11-03T09:30:00Z"
+    here.lay("Which door, which key?", changed)
+    for given in ((), ("--seen", SEEN)):
+        assert go(here.root, "answer", "W12", "accept", *say, *given) == 1
+        said = capsys.readouterr().err
+        assert "board.py show W12" in said and changed not in said
+    assert not here.answers.exists()
+    assert go(here.root, "answer", "W12", "accept", *say, "--seen", changed, "--quote", "yes") == 0
+    [path] = here.answers.iterdir()
+    held = json.loads(path.read_text())
+    assert (held["kind"], held["text"], held["question_written_at"]) == ("accept", "yes", changed)
+    assert not (here.root / "board-answers.jsonl").exists()
+    assert go(here.root, "answer", "W12", "deny", *say, "--seen", changed) == 0
+    assert (
+        "nothing was written" in capsys.readouterr().err and len(list(here.answers.iterdir())) == 1
+    )
+
+
+def test_show_says_a_late_refusal_right_above_the_new_words(from_weside, capsys):
+    here = from_weside
+    here.answers.mkdir()
+    end = {"outcome": "changed", "question_key": "weside:q", "question_id": "W12"}
+    end.update(companion_name="Ada", at="2026-11-03T01:00:00Z", reason=None, answered_from=None)
+    name = "0b7e6f3c-9a52-4d0e-8f4e-2a1f3f0f7a11.outcome.json"
+    (here.answers / name).write_text(json.dumps(end))
+    here.lay("The new words")
+    assert go(here.root, "show", "W12") == 0
+    out = capsys.readouterr().out
+    sentence = (
+        "W12: your answer doesn't count yet, Ada has added to the question. "
+        "Read it again, then answer."
+    )
+    assert json.loads(out)["notices"] == [sentence]
+    assert out.index(sentence) < out.index("The new words")
+    assert go(here.root, "show", "W12", "W9") == 1
+    first, second = capsys.readouterr().out.splitlines()
+    assert sentence in first and second == "W9 unknown"
+
+
+def test_an_unreachable_weside_says_so_after_the_answer(from_weside, capsys):
+    from_weside.lay(reachable=False, reason={"code": "network"})
+    say = ("--session", "lead-12", "--via", "chat")
+    assert go(from_weside.root, "answer", "W12", "followup", *say, "--quote", "Which?") == 0
+    assert capsys.readouterr().err.strip() == (
+        "W12: weside can't be reached. Your answer is saved and will be sent later by itself."
+    )
+
+
+def test_show_prints_the_notes_at_a_ticket_and_at_a_session(from_weside, capsys):
+    note = {"by": "Note from Ada", "written_at": SEEN}
+    assert go(from_weside.root, "show", "PROJ-7") == 0
+    assert json.loads(capsys.readouterr().out)["notes"] == [{**note, "text": "A hinge."}]
+    data = board_of(from_weside.root)
+    data["sessions"] = [{"name": "lead-12", "session_id": "sid-12"}]
+    (from_weside.root / "board.json").write_text(json.dumps(data))
+    assert go(from_weside.root, "show", "lead-12") == 0
+    assert json.loads(capsys.readouterr().out)["notes"] == [{**note, "text": "A door."}]
+
+
+def test_another_boards_file_has_no_companions_question(from_weside, capsys):
+    other = from_weside.root / "other"
+    other.mkdir()
+    (other / "board.json").write_text("{}")
+    assert go(other, "show", "W12") == 1
+    assert "W12" in capsys.readouterr().err

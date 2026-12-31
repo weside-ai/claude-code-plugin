@@ -1,6 +1,7 @@
 // /board: a pane with the workspace board an orchestrator session keeps (~/.claude/we-state/board.json;
 // the crew's resolved board, else option boardFile), the live state of each session and a start-mode lamp. Never writes the board file; a
 // question's Accept, Deny, Follow-up or Update, and a news item's Read, append one line to the answers file beside it (<stem>-answers.jsonl).
+// An answer to a companion's question from weside goes into a file of its own (scripts/command_center/crew_terminal_answers.py).
 // In the orchestrator's own session, or a deputy's, the module is also the deliverer of those lines (deliver.ts, lease.ts), pane open or not.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, PluginOptions, Register, RenderChildren } from 'claude-code'
@@ -9,7 +10,7 @@ type On = Parameters<Register>[0]
 
 import type {
   BoardAnswerKind, BoardAnswersView, BoardDeliveriesView, BoardDelivery, BoardLogItem, BoardNewsItem, BoardNewsKind, BoardQueueItem, BoardSession, BoardView,
-  BoardWork, FlowPhase, LimitsView, LiveView, WorkNode,
+  BoardWork, CompanionQuestion, CompanionsDoc, CompanionsView, FlowPhase, LimitsView, LiveView, WorkNode,
 } from '../../types'
 import {
   acceptVariantOf, ageDays, answersPathOf, clip, countBoard, deliveriesPathOf, freshness, groupSessions, isClosed, isMasterOf, isResting, lampOf, lastAnswers,
@@ -45,6 +46,7 @@ const LIMITS_MS = 60_000
 const LIMITS_WAIT_MS = 20_000
 const answers = atom({ plugin: 'we', key: 'boardAnswers' } as const, null, { shape: 'board-answers-1' })
 const deliveries = atom({ plugin: 'we', key: 'boardDeliveries' } as const, null, { shape: 'board-deliveries-1' })
+const companions = atom({ plugin: 'we', key: 'boardCompanions' } as const, null, { shape: 'board-companions-1' })
 const isOpen = atom({ plugin: 'we', key: 'boardOpen' } as const, false)
 const isRestOpen = atom({ plugin: 'we', key: 'boardRestOpen' } as const, false)
 const isNotesOpen = atom({ plugin: 'we', key: 'boardNotesOpen' } as const, false)
@@ -163,6 +165,73 @@ async function loadDeliveries($: $, file: string, force = false) {
     await update($, deliveries, () => next)
   } catch (err) {
     $.ui.log(`board: ledger ${path}: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
+// What the companions entered in weside and what became of an answer given here. The script owns every
+// text and names the paths to watch; it runs only when one of them moved, or on a refresh, which also
+// finds a circle named since. Without a crew no process runs. A read asked for while one runs follows it.
+const reading = { isBusy: false, isOwed: false }
+const COMPANIONS_WAIT_MS = 20_000
+
+async function companionStamps($: $, watch: readonly string[]): Promise<string> {
+  const stamps: number[] = []
+  for (const path of watch) stamps.push((await $.fs.exists(path)) ? (await $.fs.stat(path)).mtimeMs : 0)
+  return stamps.join(' ')
+}
+
+async function loadCompanions($: $, force = false) {
+  if (!crewFile) return
+  if (reading.isBusy) {
+    reading.isOwed ||= force
+    return
+  }
+  reading.isBusy = true
+  let stamps = ''
+  try {
+    const before = await read($, companions)
+    if (!force && before?.off) return
+    // The first read learns the paths: its stamps stay empty, so the next look reads once more.
+    stamps = await companionStamps($, before?.doc?.watch ?? [])
+    if (!force && before && before.stamps === stamps) return
+    const run = await $.process.run(['python3', '-I', `${$.plugin.root}/scripts/command_center/crew_terminal_answers.py`, 'view', '--crew', crewFile], { timeoutMs: COMPANIONS_WAIT_MS })
+    if (run.exitCode !== 0) throw new Error(run.stderr.trim() || `crew_terminal_answers.py exit ${run.exitCode}`)
+    const out = JSON.parse(run.stdout || '{}') as Partial<CompanionsDoc>
+    const doc = out.watch && out.questions ? (out as CompanionsDoc) : undefined
+    await update($, companions, () => (doc ? { doc, stamps } : { off: true, stamps: '' }))
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err)
+    $.ui.log(`board: companions: ${error}`)
+    await update($, companions, v => ({ ...v, stamps, error }))
+  } finally {
+    reading.isBusy = false
+    if (reading.isOwed) {
+      reading.isOwed = false
+      $.clock.after(0, () => void loadCompanions($, true))
+    }
+  }
+}
+
+// The questions a press runs for: a second press of a card before its answer shows does nothing.
+const pressed = new Set<string>()
+
+// A press on a companion's question: one answer laid down for weside, for the version this card shows.
+async function answerCompanion($: $, q: CompanionQuestion, kind: 'accept' | 'deny' | 'followup' | 'update') {
+  if (!crewFile || pressed.has(q.id)) return
+  pressed.add(q.id)
+  try {
+    const run = await $.process.run(
+      ['python3', '-I', `${$.plugin.root}/scripts/command_center/crew_terminal_answers.py`, 'answer', q.id, kind, ...(q.written_at ? ['--seen', q.written_at] : []), '--crew', crewFile],
+      { timeoutMs: COMPANIONS_WAIT_MS },
+    )
+    // Exit 4: the answer was not taken (the question has changed or is settled); the note says why.
+    if (run.exitCode === 4) $.ui.toast(`board: ${run.stderr.trim()}`)
+    else if (run.exitCode !== 0) throw new Error(run.stderr.trim() || `crew_terminal_answers.py exit ${run.exitCode}`)
+    await loadCompanions($, true)
+  } catch (err) {
+    $.ui.toast(`board: answer ${q.id} not saved: ${err instanceof Error ? err.message : String(err)}`)
+  } finally {
+    pressed.delete(q.id)
   }
 }
 
@@ -753,6 +822,7 @@ function refreshAll($: $, file: string) {
     void loadBoard($, file, true)
     void loadAnswers($, file, true)
     void loadDeliveries($, file, true)
+    void loadCompanions($, true)
     void probe($).then(() => markStale($, file))
     void loadLimits($, true)
     void loadWork($, undefined, true)
@@ -816,6 +886,7 @@ export async function startBoard($: $, options: PluginOptions) {
       void loadBoard($, file)
       void loadAnswers($, file)
       void loadDeliveries($, file)
+      void loadCompanions($)
     })
   })
   $.clock.every(REFRESH_MS, () => {
@@ -824,6 +895,7 @@ export async function startBoard($: $, options: PluginOptions) {
       void loadBoard($, file, true)
       void loadAnswers($, file, true)
       void loadDeliveries($, file, true)
+      void loadCompanions($, true)
       void probe($).then(() => markStale($, file))
       void loadLimits($)
     })
@@ -896,6 +968,8 @@ export const registerBoard = (on: On, options: PluginOptions) => {
     const given = (await read($, answers))?.byId ?? {}
     const deliveriesView = await read($, deliveries)
     const ledgerRows = deliveriesView?.rows ?? {}
+    const weside = await read($, companions)
+    const theirs = weside?.doc
     const restOpen = await read($, isRestOpen)
     const notesOpen = await read($, isNotesOpen)
     const logOpen = await read($, isLogOpen)
@@ -1006,6 +1080,36 @@ export const registerBoard = (on: On, options: PluginOptions) => {
           {delivered && (
             <Text key={`delivery-${q.id}`} color={delivered.isDelivered ? 'inactive' : 'warning'}>{clip(delivered.text, inner)}</Text>
           )}
+        </Box>
+      )
+    }
+
+    // A companion's question: the sentences about an answer given here stand right above its words. It
+    // has no Withdraw, as only its companion takes it back, and an answer that waits to be sent stays.
+    const companionCard = (q: CompanionQuestion, i: number) => {
+      const buttons = q.closed
+        ? []
+        : ([...(q.recommendation ? [['accept', 'Accept']] : []), ['deny', 'Deny'], ['followup', 'Follow-up'], ['update', 'Update']] as ['accept' | 'deny' | 'followup' | 'update', string][])
+      const head: Part[][] = [
+        [{ text: q.id, bold: true }],
+        q.urgent ? [{ text: 'urgent', color: 'error', bold: true }] : [],
+        q.when ? [{ text: q.when }] : [],
+        [{ text: q.by }],
+        q.key ? [{ text: q.key, dim: true }] : [],
+        q.key_title ? [{ text: q.key_title, dim: true }] : [],
+      ]
+      return (
+        <Box key={`c-${q.id}`} flexDirection="column" marginTop={i ? 1 : 0}>
+          {lines(head, inner, `c-${q.id}-head`)}
+          {q.notices.map((n, j) => <Text key={`notice-${j}`} color="warning">{n}</Text>)}
+          {q.ask && <Text>{q.ask}</Text>}
+          {q.recommendation && <Text color="suggestion">{`→ ${q.recommendation}`}</Text>}
+          {pack(buttons, ([, label]) => label.length + 4, inner, 1).map((row, j) => (
+            <Box key={`c-${q.id}-row-${j}`} flexDirection="row" gap={1}>
+              {row.map(([kind, label]) => <Button key={`${kind}-${q.id}`} label={label} onPress={() => void answerCompanion($, q, kind)} />)}
+            </Box>
+          ))}
+          {q.given && <Text key={`given-${q.id}`}>{q.given}</Text>}
         </Box>
       )
     }
@@ -1186,6 +1290,9 @@ export const registerBoard = (on: On, options: PluginOptions) => {
     const { news, log } = board ? shelveNews(board, given) : { news: [], log: [] }
     const queue = waitingQueue(board?.queue ?? [], given, board?.updated, now, new Set(stuck))
     const cards = [...queue.open, ...queue.struck]
+    const asked = theirs?.questions ?? []
+    const notices = theirs?.notices ?? []
+    const openCount = queue.open.length + asked.filter(q => !q.closed).length
     const counts = countBoard(sessions)
     const barWidth = Math.min(20, counts.masters * 4, width - 2)
     const cells = (n: number) => (counts.masters ? Math.round((n / counts.masters) * barWidth) : 0)
@@ -1203,7 +1310,7 @@ export const registerBoard = (on: On, options: PluginOptions) => {
             { text: '░'.repeat(barWidth - runCells - waitCells), color: 'inactive' },
             { text: `  ${counts.runs + counts.waits}/${counts.masters} masters active`, bold: true },
           ],
-      queue.open.length ? [{ text: `${queue.open.length} waiting for you`, color: 'warning', bold: true }] : [],
+      openCount ? [{ text: `${openCount} waiting for you`, color: 'warning', bold: true }] : [],
       counts.ci ? [{ text: `${counts.ci} in CI` }] : [],
     ]
 
@@ -1270,11 +1377,26 @@ export const registerBoard = (on: On, options: PluginOptions) => {
           </Text>
         )}
 
-        {cards.length > 0 && (
+        {weside?.error && <Text color="error">{clip(`⚠ From weside: ${weside.error}`, width)}</Text>}
+
+        {cards.length + asked.length + notices.length > 0 && (
           <Box flexDirection="column" marginTop={1}>
             {frame('queue', 'warning', [
-              <Text key="t" color="warning" bold>{`Waiting for you (${queue.open.length})`}</Text>,
-              <Box key="cards" flexDirection="column" marginTop={1}>{cards.map(queueCard)}</Box>,
+              <Text key="t" color="warning" bold>{`Waiting for you (${openCount})`}</Text>,
+              ...notices.map((n, i) => <Text key={`notice-${i}`} color="warning">{n}</Text>),
+              <Box key="cards" flexDirection="column" marginTop={1}>
+                {asked.map(companionCard)}
+                {cards.map((q, i) => queueCard(q, i + asked.length))}
+              </Box>,
+            ])}
+          </Box>
+        )}
+
+        {!!theirs?.entries.length && (
+          <Box flexDirection="column" marginTop={1}>
+            {frame('weside', 'inactive', [
+              <Text key="t" bold>From weside</Text>,
+              ...theirs.entries.map((l, i) => <Box key={`entry-${i}`} paddingLeft={l.indent}><Text dimColor={l.indent > 0}>{l.text}</Text></Box>),
             ])}
           </Box>
         )}

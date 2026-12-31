@@ -98,6 +98,8 @@ we/                               plugin root
                                   crew_brief.py (the crew's brief as lines of that document, and which line is old),
                                   crew_answers.py (the owner's answers and load targets from weside: which entry is
                                   one, and its result; hooks/board/answer.py applies an answer),
+                                  crew_terminal_answers.py (what companions entered in weside as the terminal shows
+                                  it, its one filter, the owner's answer to a companion's question and what became of it),
                                   crew_commands.py (the owner's commands and messages from weside: the fixed table, one start at
                                   most over any crash, whom each one reached, the update's own process),
                                   load_target.py (the machine's load target: its one file, the measurement

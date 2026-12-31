@@ -1605,10 +1605,61 @@ def _clear_blocked(state, args, crew, now):
     return 0
 
 
+# A companion's question from weside carries its own numbers; it is on no board file of the crew.
+COMPANION_ID = re.compile(r"W[0-9]+")
+
+
+def _companions(state):
+    """(`crew_terminal_answers`, where this crew's files from weside lie or None): None without a
+    circle, and for a --board that is not the session's own crew's."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "command_center"))
+    import crew_terminal_answers  # noqa: PLC0415
+
+    try:
+        crew_path, crew = crew_mod.find_and_load()
+    except crew_mod.CrewError:
+        return crew_terminal_answers, None
+    own = crew_path and crew_mod.board_file(crew_path, crew, os.environ, DEFAULT_BOARD)
+    if not own or not _same_file(own, state.board_path):
+        return crew_terminal_answers, None
+    return crew_terminal_answers, crew_terminal_answers.place_of(crew_path, crew, Path.cwd())
+
+
+def _answer_companion(state, args, now):
+    """The owner's answer to a companion's question, laid down for weside
+    (`crew_terminal_answers.answer`). A yes or no names the version that was read (--seen); the
+    refusal of a missing or older one does not print the current one, so nobody takes it unread."""
+    companions, place = _companions(state)
+    if place is None:
+        raise BoardError(f"board.py answer: {args.id}: this crew has no board from weside here")
+    try:
+        got = companions.answer(
+            place, args.id, args.kind, seen=args.seen, text=args.quote, now=now
+        )
+    except companions.NotTakenError as exc:
+        hint = ""
+        if exc.code in ("unseen", "changed"):
+            hint = (
+                f"\nRun `board.py show {args.id}` first; --seen takes the `written_at` it prints"
+            )
+        raise BoardError(f"board.py answer: {exc}{hint}") from None
+    print(json.dumps(got["given"], ensure_ascii=False))
+    if got["code"] == "waiting":
+        print(
+            f"board.py answer: an answer to {args.id} waits to be sent already; nothing was written",
+            file=sys.stderr,
+        )
+    for sentence in (companions.question(place, args.id, now) or {}).get("notices", []):
+        print(sentence, file=sys.stderr)
+    return 0
+
+
 def cmd_answer(state, args, crew, now):
     """answer.py `apply` decides and writes; this verb only words what came out. board.py carries no
     risk rule for that reason: a line written here would take effect without the head check."""
     _text_file(args, "quote", "answer")
+    if COMPANION_ID.fullmatch(args.id):
+        return _answer_companion(state, args, now)
     module = _answer_module()
     got = module.apply(
         state, args.id, args.kind, args.session, via=args.via, quote=args.quote, now=now
@@ -1797,20 +1848,68 @@ def _status_line(state, qid, board, logs):
     )
 
 
-def cmd_show(state, args, _crew, _now):
+COMPANION_FIELDS = (
+    "id",
+    "by",
+    "asked_at",
+    "urgent",
+    "key",
+    "key_title",
+    "notices",
+    "ask",
+    "recommendation",
+    "written_at",
+    "given",
+)
+
+
+def _show_companion(state, qid, now, line):
+    """A companion's question as text, None for an unknown one: with the sentences about an answer
+    given here right above its words, which may be newer than that answer."""
+    companions, place = _companions(state)
+    q = companions.question(place, qid, now) if place else None
+    if q is None:
+        return None
+    if not line:
+        shown = {k: q[k] for k in COMPANION_FIELDS if k in q}
+        return json.dumps({**shown, "status": q["state"]}, ensure_ascii=False, indent=1)
+    ask = (q.get("ask") or "").splitlines()
+    parts = [f"{qid} {q['state']} {q.get('asked_at') or '-'}", q.get("key") or "-"]
+    return " · ".join([*parts, *q["notices"], (ask[0] if ask else "")[:80]])
+
+
+def _notes_at(state, target, now):
+    """The companions' notes at a session (its id) or a ticket key."""
+    companions, place = _companions(state)
+    found = companions.notes_of(place, target, now) if place and target else []
+    return [{k: n[k] for k in ("by", "written_at", "text")} for n in found]
+
+
+def cmd_show(state, args, _crew, now):
     """One question as every session sees it: the open item (or its posted line), its answers
     from the answers file and its status (`question_status`); exit 1 for an id the board never had.
     With `--line`, or more than one id, one status line per id (`_status_line`) to paste when a
-    question is passed on; exit 1 when any id is unknown."""
+    question is passed on; exit 1 when any id is unknown. `W<n>` is a companion's question from
+    weside. A session's line carries the companions' `notes` at it, a ticket key shows its own."""
     if args.line or len(args.id) > 1:
         board, logs = state.board(), (state.questions(), state.answers())
         unknown = 0
         for qid in args.id:
-            text = _status_line(state, qid, board, logs)
+            text = (
+                _show_companion(state, qid, now, True)
+                if COMPANION_ID.fullmatch(qid)
+                else _status_line(state, qid, board, logs)
+            )
             unknown += text is None
             print(text or f"{qid} unknown")
         return 1 if unknown else 0
     qid = args.id[0]
+    if COMPANION_ID.fullmatch(qid):
+        text = _show_companion(state, qid, now, False)
+        if text is None:
+            raise BoardError(f"board.py show: {qid} is no question on the board from weside")
+        print(text)
+        return 0
     status, item, lines, answers = question_status(state, qid)
     if status is None:
         # a session's own board line: `show <session>` is what a restarted master tries first
@@ -1822,8 +1921,10 @@ def cmd_show(state, args, _crew, _now):
             ),
             None,
         )
-        if line is not None:
-            print(json.dumps(line, ensure_ascii=False, indent=1))
+        notes = _notes_at(state, line.get("session_id") if line else qid, now)
+        if line is not None or notes:
+            shown = {**(line or {"key": qid}), **({"notes": notes} if notes else {})}
+            print(json.dumps(shown, ensure_ascii=False, indent=1))
             return 0
         raise BoardError(
             f"board.py show: {qid} is in neither owner_queue nor the logs, and no session line"
@@ -5172,13 +5273,7 @@ def _add_cleanup_verbs(verbs):
     rm.set_defaults(run=cmd_remove)
 
 
-def parser():
-    p = argparse.ArgumentParser(prog="board.py", description="The board's verbs for a session.")
-    p.add_argument(
-        "--board",
-        help=f"the board file (default: the crew's board.file, else {DEFAULT_BOARD})",
-    )
-    verbs = p.add_subparsers(dest="verb", required=True)
+def _add_answer_verb(verbs):
     a = verbs.add_parser("answer", help="write back an answer the owner gave in a chat")
     a.add_argument("id")
     a.add_argument("kind", choices=KINDS)
@@ -5186,9 +5281,25 @@ def parser():
     a.add_argument("--via", required=True, choices=("chat",))
     a.add_argument("--quote", help="the owner's own words")
     a.add_argument(
+        "--seen",
+        metavar="WRITTEN_AT",
+        help="for a companion's question W<n>: the written_at `show` printed with the words the "
+        "owner answered; accept and deny need it",
+    )
+    a.add_argument(
         "--text-file", metavar="PATH", help="the owner's words from a file, - for stdin"
     )
     a.set_defaults(run=cmd_answer)
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="board.py", description="The board's verbs for a session.")
+    p.add_argument(
+        "--board",
+        help=f"the board file (default: the crew's board.file, else {DEFAULT_BOARD})",
+    )
+    verbs = p.add_subparsers(dest="verb", required=True)
+    _add_answer_verb(verbs)
     _add_delivered_verb(verbs)
     _add_read_verbs(verbs)
 

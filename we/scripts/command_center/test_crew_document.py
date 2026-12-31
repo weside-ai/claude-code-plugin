@@ -615,8 +615,8 @@ def test_only_the_contracts_fields_leave(world):
         "command_reach",
     ]
     assert docs[5]["members"] == [
-        {"key": "ada", "name": "Ada", "running": True},
-        {"key": "bo", "name": "Bo", "running": False},
+        {"key": "ada", "name": "Ada", "running": True, "order_reach": "all"},
+        {"key": "bo", "name": "Bo", "running": False, "order_reach": []},
     ]
     assert docs[5]["settings"] == {
         "work_item_url": "https://tickets.example.org/browse/{key}",
@@ -1107,6 +1107,18 @@ def test_an_unread_profile_hides_no_session(world, profiles, monkeypatch, capsys
     assert names(run(3)[5]) == {"ABC-7-build"}
 
 
+def test_the_crew_file_says_whose_backlog_a_member_may_order(world):
+    """Product and the coordinator every one, another member its components, else none."""
+    crew = json.loads((world.app / ".weside" / "crew.json").read_text())
+    crew["roles"] = {"product": "pat", "coordinator": "ada", "architecture": "bo"}
+    crew["members"]["pat"] = {"name": "Pat", "components": ["Shop"]}
+    crew["members"]["bo"]["components"] = ["Architecture", "Infra"]
+    crew["members"]["cy"] = {"name": "Cy"}
+    (world.app / ".weside" / "crew.json").write_text(json.dumps(crew))
+    members = {m["key"]: m["order_reach"] for m in world.write()[5]["members"]}
+    assert members == {"ada": "all", "pat": "all", "bo": ["Architecture", "Infra"], "cy": []}
+
+
 def running(doc) -> dict:
     return {m["key"]: m["running"] for m in doc["members"]}
 
@@ -1180,7 +1192,7 @@ def test_a_member_is_not_running_only_where_every_session_is_known(
         "ada": None if unknown else False,
         "bo": said,
     }
-    assert set(doc["members"][0]) == {"key", "name", "running"}
+    assert set(doc["members"][0]) == {"key", "name", "running", "order_reach"}
 
 
 @pytest.mark.parametrize("answer", ['{"error": "x"}', '["x"]'])
