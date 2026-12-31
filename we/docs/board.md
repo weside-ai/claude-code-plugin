@@ -921,8 +921,8 @@ source reads one GraphQL query per repo and round and gives one line per transit
 issue marker (`event_sources.py`) and ends `· owner <session>`; without a running master of its
 epic it lands in the delta as `owner delta: coordinator · <epic>`, and a parked master still gets
 it (damage to its own epic). One red run is one message per receiver: whoever got
-`rc_verdict_red` gets no `main_red` for it, and the other way round. A marker's line names its suite
-(RC or night). `issue_new` stays quiet for a marker's issue and for `issues.skip_labels`; with a
+`rc_verdict_red` gets no `main_red` for it, and the other way round. A marker's line and every RC verdict line name their suite
+(RC or night; a verdict line names any other lane, and says `suite unreadable` where the plan log names none). `issue_new` stays quiet for a marker's issue and for `issues.skip_labels`; with a
 `red[].repair_branch_prefix` a red run waits for the automatic repair from such a branch
 (`event_sources.py`). `event_poller.py owners --since 24h` lists every red event of the
 window with its owner: the receiving session and its delivery time, the delta row, or `owner none`.
