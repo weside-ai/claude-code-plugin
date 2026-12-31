@@ -38,7 +38,7 @@ never commit yourself.
 
   | `id` | English | German |
   |---|---|---|
-  | `auto_merge_off` | Auto-merge is off: {link}. | Auto-Merge ist aus: {Link}. |
+  | `auto_merge_off` | Auto-merge is off: {link}. Without it, a pull request does not merge by itself once its checks are green. | Auto-Merge ist aus: {Link}. Ohne das wird ein Pull Request nicht von allein gemergt, sobald seine Checks grün sind. |
   | `no_required_check` | No check is required on {main}, so a merge waits for nothing: {link}. | Auf {main} ist kein Check Pflicht, ein Merge wartet also auf nichts: {Link}. |
   | `no_checks` | This repo has no checks yet. Until there is one, your crew cannot merge even after your yes. You can do it on GitHub yourself. | Dieses Repo hat noch keine Checks. Bis es einen gibt, kann deine Crew auch nach deinem Ja nicht mergen. Du kannst es selbst auf GitHub tun. |
   | `unread` | I could not read {setting}: {reason}. | {Einstellung} konnte ich nicht lesen: {Grund}. |

@@ -378,10 +378,10 @@ MONEY = "[money]\npath pay/**\n"
 CREW = '{"version": 2, "roles": {}, "members": {}'
 
 
-def run_here(repo: Path, base: str, **env: str) -> tuple[int, str]:
-    """(exit code, line 1) of `risk_runner.py here <base>`; the state folder is an empty one."""
+def run_here(repo: Path, *args: str, verb: str = "here", **env: str) -> tuple[int, str]:
+    """(exit code, line 1) of `risk_runner.py <verb> <args>`; the state folder is an empty one."""
     found = subprocess.run(
-        [sys.executable, str(RUNNER), "here", base],
+        [sys.executable, str(RUNNER), verb, *args],
         cwd=repo,
         capture_output=True,
         text=True,
@@ -439,6 +439,28 @@ def test_a_crew_without_rules_is_one_way_on_its_default_branch(
     repo = on_branch(tmp_path, branch, {".weside/crew.json": CREW + "}"})
     points_at(repo, branch)
     assert run_here(repo, f"origin/{branch}") == (0, "T2 one-way no-rules")
+
+
+@pytest.mark.parametrize("verb", ["here", "head"])
+def test_a_crew_that_comes_with_its_rules_in_the_pr_is_one_way(tmp_path: Path, verb: str) -> None:
+    """The rules count from the default branch only, so the PR that brings both has none yet."""
+    repo = on_branch(tmp_path, "main", {})
+    write(repo, ".weside/crew.json", CREW + "}")
+    assert run_here(repo, "origin/main") == (0, "T0")  # not in the PR yet
+    write(repo, ".weside/risk-paths", MONEY)
+    sha = commit(repo, "setup")
+    git(repo, "update-ref", "refs/remotes/origin/epic", "origin/main")
+    if verb == "head":
+        git(repo, "checkout", "-q", "--detach", "origin/main")
+    args = (sha,) if verb == "head" else ()
+    assert run_here(repo, *args, "origin/main", verb=verb) == (0, "T2 one-way no-rules")
+    assert run_here(repo, *args, "origin/epic", verb=verb) == (0, "T0")
+
+
+def test_a_head_that_is_not_here_could_bring_a_crew(tmp_path: Path) -> None:
+    repo = on_branch(tmp_path, "main", {})
+    code, line = run_here(repo, "b" * 40, "origin/main", verb="head")
+    assert (code, line) == (2, f"head {'b' * 12} not here (fetch it)")
 
 
 def test_a_crew_file_that_does_not_parse_is_still_a_crew(tmp_path: Path) -> None:

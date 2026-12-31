@@ -16,7 +16,8 @@ import pytest
 
 HERE = Path(__file__).parent
 SCRIPT = Path(os.environ.get("ARM_PR_UNDER_TEST") or HERE / "arm_pr.sh")
-OLD, NEW = "a" * 40, "b" * 40
+OLD = "a" * 40
+NEW = "50f17c2e2276d8e7ef4def509d5ea4b046d9c791"  # the PR head `plain_checkout` makes, the same in every clone
 REQUIRED = ["lint", "Claude Review"]
 CLEAN = "GraphQL: Pull request Pull request is in clean status (enablePullRequestAutoMerge)"
 MOVED = "GraphQL: Head sha didn't match expected head oid (enablePullRequestAutoMerge)"
@@ -115,6 +116,18 @@ def plain_checkout(tmp_path):
         "i",
     )
     _git(tmp_path, "update-ref", "refs/remotes/origin/main", "HEAD")
+    who = {"NAME": "t", "EMAIL": "t@t", "DATE": "2026-01-01T00:00:00Z"}
+    fixed = {f"GIT_{by}_{k}": v for by in ("AUTHOR", "COMMITTER") for k, v in who.items()}
+    tree = "HEAD^{tree}"
+    made = subprocess.run(
+        ["git", "commit-tree", tree, "-m", "head"],
+        cwd=tmp_path,
+        env={**os.environ, **fixed},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert made.stdout.strip() == NEW
 
 
 def run(
@@ -288,6 +301,19 @@ def test_refusals_never_arm(tmp_path, reads, arms, code, line):
     assert (got, out[-1]) == (code, line)
     if code == 4:
         assert arm_calls(calls) == []
+
+
+@pytest.mark.parametrize("extra", [(), ("--method", "squash")], ids=["as-is", "squash"])
+def test_a_repo_with_auto_merge_off_hears_the_way_out(tmp_path, extra):
+    """The command it names repeats the caller's own `--repo` and `--method`."""
+    off = "gh: Auto merge is not allowed for this repository"
+    got, out, calls = run(tmp_path, [{"head": NEW, "checks": PENDING}], [off], extra=extra)
+    assert (got, len(arm_calls(calls))) == (2, 1)
+    again = " ".join(["arm_pr.sh 7 --repo o/r", *extra, "--check"])
+    assert out[-1] == (
+        f"gh failed: {off} — switch it on at https://github.com/o/r/settings, or run "
+        f"`{again}` once the checks are green: it prints the merge line"
+    )
 
 
 @pytest.mark.parametrize(
@@ -996,12 +1022,24 @@ def test_a_repo_without_a_crew_stays_two_way(tmp_path, text, publish):
         assert (got, out[0]) == (0, f"armed: auto-merge on {sha} (merge)")
 
 
-def test_the_first_crew_file_of_a_repo_is_no_crew_until_it_is_merged(tmp_path):
-    """Setup enters the repo into the directory before its first PR: that PR is not refused."""
+@pytest.mark.parametrize("elsewhere", [False, True], ids=["on-the-head", "another-checkout"])
+def test_the_pr_that_brings_the_crew_with_its_rules_waits_for_the_yes(tmp_path, elsewhere):
+    """Setup's first PR: neither the crew file nor the rules are on the default branch yet."""
     _site, _sha, env = listed_repo(tmp_path, json.dumps(CREW), publish=False)
     core = tmp_path / "core"
-    for got, out, _arms in both_arms(core, head_of(core), env):
-        assert (got, out[0]) == (0, f"armed: auto-merge on {head_of(core)} (merge)")
+    (core / ".weside" / "risk-paths").write_text("# none\n")
+    _git(core, "add", ".weside")
+    _git(core, "commit", "-q", "-m", "setup")
+    sha = head_of(core)
+    if elsewhere:
+        _git(core, "checkout", "-q", "--detach", "origin/main")
+    master, worker = both_arms(core, sha, env)
+    assert (master[0], master[1][:3], master[2]) == (
+        0,
+        [WAY_OUT, NO_RULES, f"armed: auto-merge on {sha} (merge)"],
+        1,
+    )
+    assert worker == (6, [WAY_OUT, WORKER_NO], 0)
 
 
 @pytest.mark.parametrize("rules", ["", "# nothing is one-way here\n"], ids=["empty", "comment"])
