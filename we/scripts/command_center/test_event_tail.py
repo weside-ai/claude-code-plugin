@@ -89,6 +89,7 @@ def rc_red(run_id: int = 401, source_at: float = NOW - 290) -> es.Event:
             "tag": "v1.2.3-rc.1",
             "verdict": "red",
             "run_id": run_id,
+            "lane": "rc",
             "issue": 53,
         },
     )
@@ -104,7 +105,7 @@ def test_delivers_once_with_ledger(short_tmp, monkeypatch):
         clock.t += et.CYCLE_S
         assert [tails[m].cycle() for m in ("kiska", "smoke")] == [1, 1]
         line = (
-            "RC v1.2.3-rc.1 red · run https://github.com/acme/app/actions/runs/401 · cause: "
+            "RC v1.2.3-rc.1 red · RC suite · run https://github.com/acme/app/actions/runs/401 · cause: "
             "https://github.com/acme/app/issues/53"
         )
         assert user_lines(inboxes["kiska"]) == [line] and user_lines(inboxes["smoke"]) == [line]

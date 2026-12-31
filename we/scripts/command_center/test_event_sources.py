@@ -329,25 +329,25 @@ RC_ONLY = ("issues", "rc")
         (
             "failure",
             "failure",
-            "RC v1.2.3-rc.1 red · run https://github.com/acme/app/actions/runs/401 · cause: "
+            "RC v1.2.3-rc.1 red · RC suite · run https://github.com/acme/app/actions/runs/401 · cause: "
             "https://github.com/acme/app/issues/53",
         ),
         (
             "failure",
             "error",
-            "RC v1.2.3-rc.1 infra · run https://github.com/acme/app/actions/runs/401 · cause: "
+            "RC v1.2.3-rc.1 infra · RC suite · run https://github.com/acme/app/actions/runs/401 · cause: "
             "suite (full)",
         ),
         (
             "cancelled",
             None,
-            "RC v1.2.3-rc.1 infra · run https://github.com/acme/app/actions/runs/401 · cause: "
+            "RC v1.2.3-rc.1 infra · RC suite · run https://github.com/acme/app/actions/runs/401 · cause: "
             "suite (full)",
         ),
         (
             "success",
             "success",
-            "RC v1.2.3-rc.1 green · run https://github.com/acme/app/actions/runs/401",
+            "RC v1.2.3-rc.1 green · RC suite · run https://github.com/acme/app/actions/runs/401",
         ),
     ],
 )
@@ -387,7 +387,53 @@ def test_rc_plan_log_with_escape_sequences_is_read(tmp_path):
         if e.kind.startswith("rc_verdict")
     ]
     assert lines_of(events, data["now"]) == [
-        "RC v1.2.3-rc.1 green · run https://github.com/acme/app/actions/runs/401"
+        "RC v1.2.3-rc.1 green · RC suite · run https://github.com/acme/app/actions/runs/401"
+    ]
+
+
+def test_rc_verdict_line_names_its_suite(tmp_path):
+    """Red: on 31.12. the night suite's `RC v8.23.1-rc.1 green` (run 52895609606) read as the
+    RC's verdict; the RC suite of the same candidate went red an hour later (run 52898183375).
+    A run whose plan job names no lane says so."""
+    data = rc_data("success", "success", home()["now"])
+    gh = data["gh"]
+    runs_key = "repos/acme/app/actions/workflows/main-loop.yml/runs?event=workflow_dispatch&status=completed&per_page=5"
+    run = gh[runs_key]["workflow_runs"][0]
+    sha = "a" * 40
+    lanes = [
+        (52895609606, "night", "success"),
+        (52898183375, "rc", "failure"),
+        (7, None, "failure"),
+    ]
+    gh[runs_key] = {"workflow_runs": [dict(run, id=i, conclusion=c) for i, _, c in lanes]}
+    statuses = []
+    for i, lane, c in lanes:
+        job = i * 10
+        gh[f"repos/acme/app/actions/runs/{i}/jobs?filter=latest&per_page=30"] = {
+            "jobs": [{"conclusion": "success", "id": job, "name": "Suite plan"}]
+        }
+        named = f'"lane": "{lane}", ' if lane else '"lane": null, '
+        gh[f"repos/acme/app/actions/jobs/{job}/logs"] = (
+            f'2026-12-31T03:42:32Z {{{named}"target": "rc", "sha": "{sha}"}}\n'
+        )
+        statuses.append(
+            {
+                "context": "suite/full",
+                "state": c,
+                "target_url": f"https://github.com/acme/app/actions/runs/{i}/job/{job}",
+            }
+        )
+    gh[f"repos/acme/app/commits/{sha}/statuses?per_page=100"] = statuses
+    srcs = {k: v for k, v in sources(tmp_path).items() if k in RC_ONLY}
+    events = [
+        e
+        for e in run_round(tmp_path, data, seeded(), srcs=srcs)
+        if e.kind.startswith("rc_verdict")
+    ]
+    assert sorted(line.split(" · run ")[0] for line in lines_of(events, data["now"])) == [
+        "RC v1.2.3-rc.1 green · night suite",
+        "RC v1.2.3-rc.1 red · RC suite",
+        "RC v1.2.3-rc.1 red · suite unreadable",
     ]
 
 
