@@ -111,6 +111,7 @@ import flow_intervals as fi  # noqa: E402
 import flow_log  # noqa: E402
 import flow_report  # noqa: E402
 import ready_gate  # noqa: E402
+import risk_runner  # noqa: E402
 
 SCHEMA_VERSION = 1
 FIELDS = (
@@ -235,7 +236,7 @@ def _items(lines: list) -> list:
 
 def plan_files(root: Path, runner=subprocess.run) -> tuple:
     """`({file name: text} of `docs/plans/*.md` without `_archive/`, where)`: from the remote's
-    default branch (`origin/HEAD`, else `origin/main`) in one `git cat-file --batch`, as `/flow`
+    default branch (`risk_runner.default_branch`) in one `git cat-file --batch`, as `/flow`
     and `plan_push.py` read plans, since a session's checkout may lag behind `main`; the working
     tree only where the repo has no such ref (no git, no remote)."""
 
@@ -271,11 +272,10 @@ def plan_files(root: Path, runner=subprocess.run) -> tuple:
                 pos += size + 1
         return found
 
-    head = (git("symbolic-ref", "--short", "refs/remotes/origin/HEAD") or "").strip()
-    for ref in [r for r in (head, "origin/main") if r]:
-        listing = git("ls-tree", "--name-only", f"{ref}:docs/plans")
-        if listing is None:
-            continue
+    branch = risk_runner.default_branch(root, lambda _root, *args: git(*args))
+    ref = f"origin/{branch}"
+    listing = git("ls-tree", "--name-only", f"{ref}:docs/plans") if branch else None
+    if listing is not None:
         names = [n for n in listing.splitlines() if n.endswith(".md")]
         blobs = batch([f"{ref}:docs/plans/{n}" for n in names])
         files = {

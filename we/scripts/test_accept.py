@@ -79,7 +79,10 @@ class FakeGh:
         self.calls.append(("tag_commit", tag))
         return self.tags.get(tag)
 
-    def is_ancestor(self, sha, of="origin/main"):
+    def main_ref(self):
+        return "origin/main"
+
+    def is_ancestor(self, sha, of):
         self.calls.append(("is_ancestor", sha, of))
         return sha in (self.ancestors if of == "origin/main" else self.in_rc)
 
@@ -377,6 +380,25 @@ class TestMergeCommit:
             gh, "_api", lambda path, _what: {"repos/acme/app/pulls/7": answer}[path]
         )
         assert gh.merge_commit("acme/app", 7) == want
+
+    def test_the_receipts_workflow_is_read_on_the_default_branch(self, tmp_path):
+        """Red arm: a repo on `develop` had no `origin/main` to hold it."""
+
+        def git(*a):
+            argv = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", *a]
+            subprocess.run(argv, capture_output=True, text=True, check=True)
+
+        git("init", "-q")
+        (tmp_path / "r.yml").write_text("on: push\n")
+        git("add", "r.yml")
+        git("commit", "-q", "-m", "a")
+        gh = accept.Gh(cwd=tmp_path)
+        with pytest.raises(accept.AcceptError, match="git remote set-head origin -a"):
+            gh.on_main("r.yml")
+        git("update-ref", "refs/remotes/origin/develop", "HEAD")
+        git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+        assert gh.main_ref() == "origin/develop"
+        assert gh.on_main("r.yml") and not gh.on_main("other.yml")
 
     def test_is_ancestor_asks_the_named_commit(self, tmp_path):
         def git(*a):

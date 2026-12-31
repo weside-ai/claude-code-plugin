@@ -157,6 +157,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import risk_runner
+
 PLACEHOLDERS = ("name", "agent", "brief", "lane", "model")
 REQUIRED = ("name", "brief")
 SUBAGENT = "subagent"
@@ -1198,9 +1200,8 @@ def main_checkout(cwd: Path) -> Path | None:
 
 
 def default_branch(top: Path) -> str:
-    """`origin/HEAD`'s branch, else `main`."""
-    ref = _git(top, "symbolic-ref", "--short", "refs/remotes/origin/HEAD") or ""
-    return ref.split("/", 1)[1] if "/" in ref else "main"
+    """`risk_runner.default_branch`, `main` where it is unknown."""
+    return risk_runner.default_branch(top, _git) or "main"
 
 
 def tree_path(top: Path, name: str) -> Path:

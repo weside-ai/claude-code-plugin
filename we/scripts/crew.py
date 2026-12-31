@@ -2093,8 +2093,8 @@ def _validate_cli(argv: list[str], crew_path: Path, crew: dict[str, Any]) -> int
     if not has_command and not (crew_path.parent / "risk-paths").is_file():
         print(
             "warning: no risk rules: the crew sets no `risk.command` and "
-            f"{crew_path.parent / 'risk-paths'} is missing; the risk class reads the rules from "
-            "origin/main only and is not computed until a rules file lands there",
+            f"{crew_path.parent / 'risk-paths'} is missing; you approve every merge until "
+            "a rules file is on the default branch",
             file=sys.stderr,
         )
     print(f"ok {crew_path}")

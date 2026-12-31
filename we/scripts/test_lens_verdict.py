@@ -1193,14 +1193,17 @@ def test_plan_ready_runs_the_ready_gate_first_and_starts_no_panel_on_a_failure(r
     assert not verdict_file(repo, f"ready-{KEY}").exists()
 
 
-def test_plan_ready_reads_the_plan_from_origin_main_when_this_checkout_lacks_it(repo, tmp_path):
+@pytest.mark.parametrize("branch", ["main", "develop"])
+def test_plan_ready_reads_the_plan_from_origin_main_when_this_checkout_lacks_it(repo, branch):
     """A checkout behind main right after the plan PR merged: the panel binds main's plan blob and
     hands the lenses a copy of it (with ref origin/main)."""
     plan = repo / "docs" / "plans" / f"{KEY}-story.md"
     plan.write_text("# Plan on main\n")
     _git(repo, "add", "-A")
     _git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "plan")
-    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(repo, "update-ref", f"refs/remotes/origin/{branch}", "HEAD")
+    if branch != "main":
+        _git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", f"refs/remotes/origin/{branch}")
     blob = subprocess.run(
         ["git", "-C", str(repo), "rev-parse", f"HEAD:docs/plans/{KEY}-story.md"],
         capture_output=True,
@@ -1211,7 +1214,7 @@ def test_plan_ready_reads_the_plan_from_origin_main_when_this_checkout_lacks_it(
     code, out, err = run("plan", "ready", KEY)
     assert code == 0, err
     entry = json.loads(out)["entries"][0]
-    assert entry["plan_blob"] == blob and entry["ref"] == "origin/main"
+    assert entry["plan_blob"] == blob and entry["ref"] == f"origin/{branch}"
     assert Path(entry["plan"]).read_text() == "# Plan on main\n"
     assert run("write", f"ready-{KEY}", "product", stdin=GREEN)[0] == 0
 

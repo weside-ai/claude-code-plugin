@@ -87,6 +87,7 @@ def make_repo(tmp_path: Path, name="app", rights=RIGHTS, branch=BRANCH, crew=Tru
         (repo / ".weside").mkdir()
         body = {**CREW, "worker_rights": rights} if rights is not None else CREW
         (repo / ".weside" / "crew.json").write_text(json.dumps(body))
+        (repo / ".weside" / "risk-paths").write_text("# nothing is one-way here\n")
         _git(repo, "add", ".weside")
     _commit(repo)
     _git(repo, "remote", "add", "origin", f"git@github.com:{owner}/{name}.git")

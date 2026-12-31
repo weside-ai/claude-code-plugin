@@ -96,7 +96,13 @@ export async function git($: $, cwd: string, argv: string[], timeoutMs = 30_000)
 
 export async function defaultBranch($: $, top: string): Promise<string> {
   const head = await $.process.run(['git', 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], { cwd: top })
-  return head.exitCode === 0 && head.stdout.trim() ? head.stdout.trim() : 'origin/main'
+  if (head.exitCode === 0 && head.stdout.trim()) return head.stdout.trim()
+  // the order of risk_runner.default_branch: `master` only where origin has no `main`
+  for (const ref of ['origin/main', 'origin/master']) {
+    const found = await $.process.run(['git', 'rev-parse', '--verify', '-q', `refs/remotes/${ref}`], { cwd: top })
+    if (found.exitCode === 0) return ref
+  }
+  return 'origin/main'
 }
 
 const PR_FIELDS = 'number,state,headRefName,title,autoMergeRequest,isDraft'

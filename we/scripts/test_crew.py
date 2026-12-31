@@ -466,13 +466,14 @@ def test_validate_strict_refuses_a_wrong_events_entry_by_name(tmp_path, routes, 
 
 
 def test_validate_warns_when_the_crew_has_no_risk_rules(tmp_path):
-    """A crew repo without rules gets no risk class; validate says so."""
+    """A crew repo without rules has every PR wait for the yes; validate says so."""
     core, _ = workspace(tmp_path)
     rules = core / ".weside" / "risk-paths"
     rules.unlink(missing_ok=True)
     out = run(core, "validate")
     assert out.returncode == 0
     assert out.stderr.startswith("warning: no risk rules: the crew sets no `risk.command`")
+    assert "you approve every merge until a rules file is on the default branch" in out.stderr
     rules.write_text("# no brake, on purpose\n")
     assert run(core, "validate").stderr == ""
 

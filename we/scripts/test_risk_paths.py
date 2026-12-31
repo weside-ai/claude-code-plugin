@@ -8,6 +8,7 @@ Run: `python3 -m pytest -q we/scripts/test_risk_paths.py`
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -367,3 +368,96 @@ def test_only_added_rule_lines_are_two_way(
     out = classify(repo)
     assert out.returncode == 0, out.stderr
     assert out.stdout.splitlines()[0] == first
+
+
+# --- risk_runner.py: the default branch and a crew without rules --------------------------------
+
+RUNNER = SCRIPT.with_name("risk_runner.py")
+MONEY = "[money]\npath pay/**\n"
+CREW = '{"version": 2, "roles": {}, "members": {}'
+
+
+def run_here(repo: Path, base: str, **env: str) -> tuple[int, str]:
+    """(exit code, line 1) of `risk_runner.py here <base>`; the state folder is an empty one."""
+    found = subprocess.run(
+        [sys.executable, str(RUNNER), "here", base],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "WE_STATE_DIR": str(repo / "none"), **env},
+    )
+    return found.returncode, (found.stdout.splitlines() or [""])[0]
+
+
+def on_branch(tmp_path: Path, branch: str, files: dict[str, str]) -> Path:
+    """A repo whose only remote branch is `origin/<branch>`, holding `files`; HEAD, one commit
+    ahead, changes `pay/a.py`."""
+    tmp_path.mkdir(exist_ok=True)
+    git(tmp_path, "init", "-q", "-b", branch)
+    git(tmp_path, "config", "user.email", "t@example.invalid")
+    git(tmp_path, "config", "user.name", "t")
+    for rel, text in {"README.md": "x\n", **files}.items():
+        write(tmp_path, rel, text)
+    git(tmp_path, "update-ref", f"refs/remotes/origin/{branch}", commit(tmp_path, "base"))
+    git(tmp_path, "checkout", "-q", "-b", "feat")
+    write(tmp_path, "pay/a.py", "x\n")
+    commit(tmp_path, "pay")
+    return tmp_path
+
+
+def points_at(repo: Path, branch: str) -> None:
+    git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", f"refs/remotes/origin/{branch}")
+
+
+def test_the_rules_of_a_default_branch_by_another_name_classify(tmp_path: Path) -> None:
+    repo = on_branch(tmp_path, "develop", {".weside/risk-paths": MONEY})
+    points_at(repo, "develop")
+    assert run_here(repo, "origin/develop") == (0, "T2 one-way money")
+
+
+def test_without_origin_head_master_is_found_and_develop_is_not(tmp_path: Path) -> None:
+    master = on_branch(tmp_path / "m", "master", {".weside/risk-paths": MONEY})
+    assert run_here(master, "origin/master") == (0, "T2 one-way money")
+    develop = on_branch(tmp_path / "d", "develop", {".weside/risk-paths": MONEY})
+    code, line = run_here(develop, "origin/develop")
+    assert code == 2 and "git remote set-head origin -a" in line
+    told = run_here(develop, "origin/develop", WE_DEFAULT_REF="origin/develop")
+    assert told == (0, "T2 one-way money")
+
+
+@pytest.mark.parametrize("branch", ["master", "develop"])
+def test_a_crew_without_rules_is_one_way_on_its_default_branch(
+    tmp_path: Path, branch: str
+) -> None:
+    repo = on_branch(tmp_path, branch, {".weside/crew.json": CREW + "}"})
+    points_at(repo, branch)
+    assert run_here(repo, f"origin/{branch}") == (0, "T2 one-way no-rules")
+
+
+def test_a_crew_file_that_does_not_parse_is_still_a_crew(tmp_path: Path) -> None:
+    repo = on_branch(tmp_path, "main", {".weside/crew.json": "{half"})
+    assert run_here(repo, "origin/main") == (0, "T2 one-way no-rules")
+
+
+def test_an_integration_branch_of_a_crew_without_rules_waits_for_nobody(tmp_path: Path) -> None:
+    """`arm_pr.sh` classifies no PR into it, so the watcher must not ask for a yes there."""
+    repo = on_branch(tmp_path, "main", {".weside/crew.json": CREW + "}"})
+    git(repo, "update-ref", "refs/remotes/origin/feat/int", "refs/remotes/origin/main")
+    assert run_here(repo, "origin/feat/int") == (0, "T0")
+
+
+def test_rules_on_the_ref_the_crew_names_classify(tmp_path: Path) -> None:
+    """`risk.rules_from` names another branch than the default: its rules hold, and the base still
+    has to be an ancestor of the default branch, not of that one."""
+    crew = CREW + ', "risk": {"rules_from": "origin/rules"}}'
+    repo = on_branch(tmp_path, "develop", {".weside/crew.json": crew})
+    points_at(repo, "develop")
+    git(repo, "checkout", "-q", "--orphan", "rules")
+    write(repo, ".weside/risk-paths", MONEY)
+    git(repo, "update-ref", "refs/remotes/origin/rules", commit(repo, "rules"))
+    git(repo, "checkout", "-q", "feat")
+    assert run_here(repo, "origin/develop") == (0, "T2 one-way money")
+    git(repo, "update-ref", "-d", "refs/remotes/origin/rules")
+    code, line = run_here(repo, "origin/develop")
+    assert code == 2 and "origin/rules" in line

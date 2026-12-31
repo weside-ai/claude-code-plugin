@@ -264,7 +264,9 @@ def merged_crew(crew_file: Path, fetch: bool = True) -> dict | None:
     """The crew file as the merged state has it (`risk.rules_from` of the crew file, which is
     itself read there); None when it cannot be read. The checkout's own file is never asked."""
     root, git = str(crew_file.parent.parent), risk_runner.plain_git
-    ref = read = risk_runner.RULES_FROM
+    ref = read = risk_runner.default_ref(root, git)
+    if ref is None:
+        return None
     crew: dict = {}
     try:
         for _ in range(2):

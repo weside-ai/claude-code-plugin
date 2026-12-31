@@ -25,7 +25,7 @@ read counts, so a throwaway clone takes nothing over. A missing directory means 
 A listed main repo whose crew file is gone from the merged state too has no crew any more (`_gave_up`).
 
 The rule reads the crew files on disk. `in_lists` takes another reader of them, so the workers' rights
-follow the same rule over origin's default branch (`worker_rights._crew_on_default`).
+and the risk class follow the same rule over origin's default branch (`risk_runner.listed_crew`).
 
 An origin is read from the git config behind the `.git` mark, not asked of git: a lookup runs in every
 hook (`_gave_up` asks it, where a crew file is missing), and an inherited `GIT_DIR` would bend git's answer.
@@ -57,6 +57,10 @@ _NAMED = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
 class LookupUnreadError(Exception):
     """Something the rule needs is there and cannot be read; the message names it."""
+
+
+class NoCrewError(LookupUnreadError):
+    """A main repo of the directory has no crew file in the state a reader reads: it lists nobody."""
 
 
 class Answer(NamedTuple):
@@ -278,7 +282,7 @@ def _on_disk(file: Path) -> Any:
         raise LookupUnreadError(f"{file}: not read ({type(exc).__name__})") from None
 
 
-Reader = Callable[[Path], Any]  # a crew file's content; raises `LookupUnreadError`
+Reader = Callable[[Path], Any]  # a crew file's content; raises `LookupUnreadError`, `NoCrewError`
 
 
 def _crew_in(main: str, read: Reader = _on_disk) -> Crew:
@@ -297,13 +301,15 @@ def _crew_in(main: str, read: Reader = _on_disk) -> Crew:
 
 def crews(env: Any = None, read: Reader = _on_disk) -> tuple:
     """(the crews of the directory that can be read, one per main repo; why each other entry cannot).
-    An entry whose repo gave its crew up (`_gave_up`) is neither.
+    An entry whose repo gave its crew up (`_gave_up`) or has none where `read` looks is neither.
     Raises `LookupUnreadError` for the directory itself."""
     found: dict = {}
     unread = []
     for main in _entries(directory_file(env)) or []:
         try:
             crew = _crew_in(main, read)
+        except NoCrewError:
+            continue
         except LookupUnreadError as exc:
             if not _gave_up(main):
                 unread.append(str(exc))

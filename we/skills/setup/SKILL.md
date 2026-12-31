@@ -180,8 +180,8 @@ prints as a warning: a worker started for that skill is refused.
 (`${CLAUDE_PLUGIN_ROOT}/references/worker-dispatch.md` § PR-carrying worker); it opens that worker's PR
 rights once on the default branch. Write it only when the user asks for it. The rights hang on the
 switch, not on the brief: every process worker on a branch carrying its key holds them, a refiner
-or a multi-chunk build too. A repo that sets `worker` carries a `.weside/risk-paths`: without it the
-one-way check before a worker's merge has no rules.
+or a multi-chunk build too. A repo that sets `worker` carries a `.weside/risk-paths`: without it every
+PR is one-way (`no-rules`), which no worker merges.
 
 `plans.secret_scan` stays `null` (gitleaks) unless the user names a scanner: a command with `{range}`
 and an optional `{report}`, or `"none"` (`${CLAUDE_PLUGIN_ROOT}/scripts/plan_push.py`).
@@ -259,8 +259,24 @@ the crew process L0 (`${CLAUDE_PLUGIN_ROOT}/process/L0.md`) and `${CLAUDE_PLUGIN
    its tools only). The SessionStart hook warns while it is missing.
 6. Copy `${CLAUDE_PLUGIN_ROOT}/templates/orchestrate.md` to `.weside/orchestrate.md` and
    `${CLAUDE_PLUGIN_ROOT}/templates/risk-paths` to `.weside/risk-paths`, each only when absent, and fill
-   the `TODO` lines you detected (bootstrap, ticket states); name the rest to the user. A crew
-   without risk rules on its default branch gets no class until one lands there.
+   the `TODO` lines you detected (bootstrap, ticket states); name the rest to the user. Without
+   risk rules on the default branch every PR is one-way (`no-rules`): you approve every merge until a
+   rules file is on the default branch, the PR that brings it included. Say so before you copy the file:
+
+   > This repo has no risk rules yet. Until they are on {main}, nothing merges without your yes. Shall I add a starter file?
+
+   German:
+
+   > Dieses Repo hat noch keine Risiko-Regeln. Bis sie auf {main} liegen, wird nichts ohne dein Ja gemergt. Soll ich eine Startdatei anlegen?
+
+   Where a workflow of the repo arms by itself (`merge.armer: workflow`), say this instead:
+
+   > A workflow in this repo merges pull requests by itself. You are not asked first.
+
+   German:
+
+   > Ein Workflow in diesem Repo mergt Pull Requests von allein. Du wirst vorher nicht gefragt.
+
    A team that wants no one-way class deletes the sections and keeps the file.
 
 ## 4b. The crew's service

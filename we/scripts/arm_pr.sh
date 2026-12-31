@@ -21,7 +21,7 @@
 # reaches main directly, the later PR integration branch -> main carries the whole diff. Its
 # required checks gate it all the same.
 # Before the arm the crew's risk classifier (the crew's `risk.command`, else `risk_paths.py` over
-# `.weside/risk-paths`, both from origin/main) classifies the PR head against its base, wherever the
+# `.weside/risk-paths`, both from the default branch GitHub names) classifies the PR head against its base, wherever the
 # helper runs: in a checkout whose HEAD is the PR head on the checkout itself (`risk_runner.py here`,
 # uncommitted risk paths included), elsewhere on the head commit after a fetch of `pull/<PR>/head`
 # into `refs/we-arm/pr-<PR>`, dropped again after the class (`risk_runner.py head`). Outside a git
@@ -50,9 +50,12 @@
 #   refused: armed by workflow — the step is gh pr ready                         exit 4
 #   refused: head moved <old> -> <new>                                           exit 5
 #   refused: one-way <class> — the session that asked the human arms it        exit 6  (WE_ROLE=worker)
+#     before either one-way line of the class `no-rules` (a crew without risk rules) one line
+#     `no-rules: …` names the way out
 #   refused: one-way not classified (<why>) — the classifier failed or printed no class   exit 6
 #   red: <names> on <sha> — not armed                                            exit 7
 #   no checks on <sha> after <n>s — not armed, run again                         exit 8
+#     where the default branch has no workflow either, it says instead that no check will come
 #   not armed on <sha> after <n>s (<mergeStateStatus>, review <decision>) — run again   exit 8
 #
 # The crew's `merge` block (crew.py merge) decides two refusals right after the first PR read:
@@ -78,7 +81,7 @@ set -uo pipefail
 
 usage() { echo "gh failed: usage: arm_pr.sh <PR> [--method merge|squash|rebase] [--repo <owner/repo>] [--check [--sha <sha>]]"; exit 2; }
 
-PR="" METHOD=merge REPO="" CHECK="" SHA="" ONE_WAY=""
+PR="" METHOD=merge REPO="" CHECK="" SHA="" ONE_WAY="" DFLT=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --method) METHOD=${2:-}; shift 2 || usage ;;
@@ -177,22 +180,22 @@ one_way() {  # the PR head's class against its base, wherever this runs; fail cl
   # In a checkout whose HEAD is the PR head it runs on the checkout, so an uncommitted risk path
   # is seen (risk_paths.py's exit 3); anywhere else on the head commit, fetched first. A non-zero
   # exit or an unknown line 1 is no class.
-  local out line rc=0 dflt
+  local out line rc=0
   # A PR into a branch other than the repo's default never reaches main directly: the later PR
   # integration branch -> main is classified with the whole diff. The required checks still gate it.
   # A PR retargeted to the default branch is armed again with this helper, so it is classified then.
-  dflt=$(gh repo view "$REPO" --json defaultBranchRef --jq .defaultBranchRef.name 2>"$GH_ERR") \
-    && [ -n "$dflt" ] || { echo "gh failed: default branch: $(gh_err)"; exit 2; }
-  [ "$BASE" = "$dflt" ] || return 0
+  DFLT=$(gh repo view "$REPO" --json defaultBranchRef --jq .defaultBranchRef.name 2>"$GH_ERR") \
+    && [ -n "$DFLT" ] || { echo "gh failed: default branch: $(gh_err)"; exit 2; }
+  [ "$BASE" = "$DFLT" ] || return 0
   if [ "$(git rev-parse HEAD 2>/dev/null)" = "$SHA" ]; then
-    out=$(python3 "$HERE/risk_runner.py" here "origin/$BASE" 2>/dev/null) || rc=$?
+    out=$(WE_DEFAULT_REF="origin/$DFLT" python3 "$HERE/risk_runner.py" here "origin/$BASE" 2>/dev/null) || rc=$?
   else
     if ! git cat-file -e "$SHA^{commit}" 2>/dev/null; then
       ARM_REF="refs/we-arm/pr-$PR"  # the EXIT trap drops it too, whatever ends the run
       git fetch -q --no-tags origin "+refs/pull/$PR/head:$ARM_REF" 2>/dev/null \
         || git fetch -q --no-tags origin "$SHA" 2>/dev/null || true
     fi
-    out=$(python3 "$HERE/risk_runner.py" head "$SHA" "origin/$BASE" 2>/dev/null) || rc=$?
+    out=$(WE_DEFAULT_REF="origin/$DFLT" python3 "$HERE/risk_runner.py" head "$SHA" "origin/$BASE" 2>/dev/null) || rc=$?
     drop_ref
   fi
   line=$(head -n 1 <<<"$out")
@@ -200,6 +203,9 @@ one_way() {  # the PR head's class against its base, wherever this runs; fail cl
   case "$line" in
     "T2 one-way "*)
       ONE_WAY=${line#T2 one-way }
+      if [ "$ONE_WAY" = no-rules ]; then
+        echo "no-rules: this repo's crew has no risk rules on $DFLT; create .weside/risk-paths (/we:setup brings a starter): you approve every merge until a rules file is on the default branch"
+      fi
       if [ "${WE_ROLE:-}" = worker ]; then echo "refused: one-way $ONE_WAY — the session that asked the human arms it"; exit 6; fi
       echo "one-way $ONE_WAY: merges only after the human's yes on the board (L0)" ;;
     T0 | T2) ;;
@@ -278,6 +284,11 @@ verdict() {  # pending | pass | fail:<names> for the required checks on the head
   else echo pass; fi
 }
 
+no_workflow() {  # the default branch holds no workflow at all; anything unread is not that
+  gh api "repos/$REPO/contents/.github/workflows?ref=$DFLT" --jq length >/dev/null 2>"$GH_ERR" && return 1
+  grep -q "HTTP 404" "$GH_ERR"
+}
+
 ready_line() { echo "ready: all required checks green on $SHA — merge: gh pr merge $PR --$METHOD --match-head-commit $SHA"; }
 
 if [ -n "$CHECK" ]; then  # one read, no arm, no wait
@@ -308,7 +319,12 @@ arm  # returns only on a clean answer
 start=$(date +%s)
 while :; do
   if [ $(($(date +%s) - start)) -ge "$TIMEOUT" ]; then
-    if [ -z "${CHECKS:-}" ]; then echo "no checks on $SHA after ${TIMEOUT}s — not armed, run again"
+    if [ -z "${CHECKS:-}" ]; then
+      again="run again"
+      if no_workflow; then
+        again="This repo has no checks yet. Until there is one, your crew cannot merge even after your yes. You can do it on GitHub yourself."
+      fi
+      echo "no checks on $SHA after ${TIMEOUT}s — not armed, $again"
     else echo "not armed on $SHA after ${TIMEOUT}s ($MSTATE, review $REVIEW) — run again"; fi
     exit 8
   fi

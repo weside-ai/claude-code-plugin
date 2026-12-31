@@ -82,6 +82,7 @@ if _HERE not in sys.path:
 
 import crew  # noqa: E402
 import redaction  # noqa: E402
+import risk_runner  # noqa: E402
 from risk_paths import _expand, _glob_regex  # noqa: E402
 
 DEFAULT_PATHS = ["docs/plans/**"]
@@ -137,18 +138,10 @@ def push(remote: str, branch: str) -> subprocess.CompletedProcess:
 
 
 def default_branch(remote: str) -> str:
-    head = git("symbolic-ref", "--short", f"refs/remotes/{remote}/HEAD", check=False)
-    if head.returncode == 0 and head.stdout.strip():
-        return head.stdout.strip().split("/", 1)[1]
-    for name in ("main", "master"):
-        if (
-            git(
-                "rev-parse", "--verify", "-q", f"refs/remotes/{remote}/{name}", check=False
-            ).returncode
-            == 0
-        ):
-            return name
-    raise PushError(FAILED, f"no default branch on {remote}; pass --branch")
+    branch = risk_runner.default_branch(".", risk_runner.plain_git, remote)
+    if branch is None:
+        raise PushError(FAILED, f"no default branch on {remote}; pass --branch")
+    return branch
 
 
 def load_config(base: str) -> dict[str, Any]:
