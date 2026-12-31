@@ -376,3 +376,133 @@ def test_more_open_prs_than_read_is_a_gap(tmp_path):
     doc["more"] = True
     out = build(make_board(tmp_path), repos=[doc])
     assert "PRs acme/app: only the oldest 1 open PRs read" in out["gaps"]
+
+
+# --- done in the ticket system ----------------------------------------------------------------
+
+DAY = 24 * 60
+
+
+def story_board(tmp_path, moves, stories=None, parked=None, taken=10, **crew):
+    """A board whose log moved each key to in_progress `minutes` ago, beside a snapshot."""
+    board = make_board(tmp_path)
+    jsonl(
+        tmp_path / "board-transitions.jsonl",
+        [
+            {"key": k, "from": "selected", "to": "in_progress", "ts": at(m) if m else None}
+            for k, m in moves.items()
+        ],
+    )
+    if stories is not None:
+        doc = snapshot(at(taken), stories)
+        if parked is not None:
+            doc["board"] = {k: {"status": v} for k, v in parked.items()}
+        (tmp_path / "board-tickets.json").write_text(json.dumps(doc))
+    return open_ends.build(board, None, {**CREW, **crew}, UNTIL)
+
+
+def stories_of(doc):
+    return sorted(r["item"] for r in doc["rows"] if r["kind"] == "story")
+
+
+def left_out(doc):
+    return [h for h in doc["header"] if h.startswith("stories left out")]
+
+
+def test_a_move_later_than_the_snapshot_stays(tmp_path):
+    doc = story_board(tmp_path, {"ABC-1": 5}, stories={"ABC-1": "Done"}, taken=10)
+    assert stories_of(doc) == ["ABC-1"] and not left_out(doc)
+
+
+def test_a_stale_or_missing_snapshot_leaves_the_log(tmp_path):
+    moves = {"ABC-1": 90 * DAY, "ABC-2": 90 * DAY}
+    for stories, taken in (({"ABC-1": "Done"}, 46), (None, 0)):
+        (tmp_path / "board-tickets.json").unlink(missing_ok=True)
+        doc = story_board(tmp_path, moves, stories=stories, taken=taken)
+        assert stories_of(doc) == ["ABC-1", "ABC-2"] and not left_out(doc)
+
+
+def test_an_open_or_lately_missing_story_stays(tmp_path):
+    """Every open state of the crew, a mapped name, and a key missing for 30 days or less."""
+    states = {"states": {"in_review": "Reviewing", "in_test": "In Test"}}
+    open_as = {"ABC-1": "In Progress", "ABC-2": "reviewing", "ABC-3": "In Test"}
+    open_as |= {"ABC-4": "On Hold", "ABC-5": "Backlog", "ABC-6": "Selected for Development"}
+    moves = dict.fromkeys(open_as, 40 * DAY) | {"ABC-7": 30 * DAY, "ABC-8": 60, "ABC-9": None}
+    moves["ABC-10"] = 60
+    open_as["ABC-10"] = "Blocked"  # a status the crew has not mapped says nothing about "done"
+    doc = story_board(tmp_path, moves, stories=open_as, board=states)
+    assert stories_of(doc) == sorted(moves) and not left_out(doc)
+
+
+def test_a_renamed_done_and_closed_are_done_in_any_case(tmp_path):
+    moves = {"ABC-1": 60, "ABC-2": 60}
+    statuses = {"ABC-1": "shipped", "ABC-2": "CLOSED"}
+    doc = story_board(tmp_path, moves, stories=statuses, board={"states": {"done": "Shipped"}})
+    assert stories_of(doc) == []
+
+
+def test_a_day_stamp_starts_in_the_crews_zone(tmp_path):
+    """2026-04-01 begins in Berlin at 22:00Z the evening before: before a 23:00Z snapshot."""
+    board = make_board(tmp_path)
+    move = {"key": "ABC-1", "to": "in_progress", "ts": "2026-04-01"}
+    jsonl(tmp_path / "board-transitions.jsonl", [move])
+    doc = snapshot("2026-03-31T23:00:00Z", {"ABC-1": "Done"})
+    (tmp_path / "board-tickets.json").write_text(json.dumps(doc))
+    until = datetime(2026, 3, 31, 23, 10, tzinfo=UTC)
+    out = open_ends.build(board, None, CREW, until, zone=ZoneInfo("Europe/Berlin"))
+    assert stories_of(out) == []
+
+
+def test_done_and_long_gone_stories_are_left_out_and_counted(tmp_path):
+    moves = {"ABC-1": 60, "ABC-2": 60, "ABC-3": 30 * DAY + 1, "ABC-4": 60}
+    doc = story_board(
+        tmp_path,
+        moves,
+        stories={"ABC-1": "Done"},
+        parked={"ABC-2": "Closed", "ABC-4": "On Hold"},
+    )
+    assert stories_of(doc) == ["ABC-4"]
+    assert left_out(doc) == ["stories left out, done in the ticket system: 3"]
+
+
+# --- an answered merge question ---------------------------------------------------------------
+
+USER_MERGE = "user merge: secrets"
+
+
+def merge_question(qid, minutes, number):
+    url = f"https://github.com/acme/app/pull/{number}"
+    return question(qid, minutes, cause="merge-go", pr_url=url)
+
+
+def merge_holders(tmp_path, asked, answers, queue=(), numbers=(40,)):
+    """Holder per PR after `asked` was posted to the log and `answers` were given."""
+    board = make_board(tmp_path, owner_queue=list(queue))
+    jsonl(tmp_path / "board-questions.jsonl", [{**q, "outcome": "posted"} for q in asked])
+    jsonl(tmp_path / "board-answers.jsonl", [{"ts": at(1), **a} for a in answers])
+    prs = [pr(n, [ctx("test")], body=USER_MERGE) for n in numbers]
+    rows = build(board, repos=[repo_doc(prs)])["rows"]
+    return {r["item"].split("#")[-1]: r["holder"] for r in rows if r["kind"] == "pr"}
+
+
+def test_a_merge_question_asked_again_is_not_answered_by_the_old_one(tmp_path):
+    old, new = merge_question("Q1", 60, 40), merge_question("Q2", 20, 40)
+    said = [{"id": "Q1", "answer": "deny"}]
+    # open again: the question stands for itself, the PR row stays beside it, held by the leader
+    assert merge_holders(tmp_path, [old, new], said, queue=[new]) == {"40": "no holder"}
+    # asked again and withdrawn unanswered: the old answer says nothing about the new ask
+    assert merge_holders(tmp_path, [old, new], said) == {"40": "owner"}
+
+
+def test_only_a_yes_or_no_on_a_merge_question_moves_the_pr(tmp_path):
+    asked = [merge_question("Q1", 60, 40), question("Q2", 60)]
+    for answers in ([], [{"id": "Q1", "answer": "followup"}], [{"id": "Q2", "answer": "accept"}]):
+        assert merge_holders(tmp_path, asked, answers) == {"40": "owner"}, answers
+
+
+def test_an_answered_merge_question_leaves_the_pr_with_its_leader(tmp_path):
+    asked = [merge_question("Q1", 60, 40), merge_question("Q2", 60, 41)]
+    answers = [{"id": "Q1", "answer": "accept"}, {"id": "Q2", "answer": "deny"}]
+    # ABC-12-fix holds no line for these numbers; one is still on the board, one pruned
+    held = merge_holders(tmp_path, asked, answers, queue=[asked[0]], numbers=(40, 41, 42))
+    assert held == {"40": "no holder", "41": "no holder", "42": "owner"}
