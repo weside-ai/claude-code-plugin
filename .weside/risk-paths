@@ -52,3 +52,9 @@ path we/scripts/command_center/crew_commands.py
 path we/scripts/we-crew-collector
 # A value from outside steers the machine through it: how much the crew may start.
 path we/scripts/command_center/load_target.py
+# Decides whether a wish from outside moves a ticket; the file comes with a later PR.
+path we/scripts/command_center/crew_wishes.py
+# Writes to the ticketing system; the file comes with a later PR.
+path we/scripts/ticket_rest.py
+# What a person's answer in the terminal sends out, and what text from outside the terminal shows.
+path we/scripts/command_center/crew_terminal_answers.py
