@@ -9,6 +9,7 @@ Usage:
   board.py [--board FILE] set [--for NAME | --session NAME] <field>=<value> …   fields: waiting_on, state, now, topic, keys, epic, wake, memory
   board.py [--board FILE] state-text [--text-file <path or ->]
   board.py command-reply <entry id> <ready|nothing|number>
+  board.py message <entry id>
   board.py [--board FILE] ask [--session NAME] --key KEY --key-title T (--ask Q | --text-file <path or ->)
            --recommendation R
            --cause <merge-go|plan|prod|cut-fence|access-click|window-go|info> [--urgent]
@@ -98,6 +99,8 @@ command-reply answers a command of the owner's fixed list that asks for a word (
          brought it names the entry id): `ready` for a prepared restart, the number of findings
          or `nothing` for a retro. It counts for the calling session alone, the last one wins;
          anything else is refused (command_center/crew_commands.py `reply`).
+message  prints a message that came in through the owner's weside account, for the coordinator's
+         session its line names and until it lapses (command_center/crew_commands.py `fetch`).
 ask      posts a question for the owner after a cold reader (`cold_reader.py`) understood it
          without context (`--key` is the crew's `naming.key` or, before the ticket exists, a
          lower-case plan slug like `onboarding-v2`; `proj-12`, a key in lower case, is refused); otherwise the reader's reason goes back as a `note` on the asking
@@ -1229,6 +1232,20 @@ def cmd_command_reply(_state, args, crew, now):
     except crew_commands.ReplyError as exc:
         raise BoardError(f"board.py command-reply: refused: {exc}") from None
     print(json.dumps({"entry": args.entry, "reply": args.word}))
+    return 0
+
+
+def cmd_message(_state, args, crew, now):
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "command_center"))
+    import crew_commands  # noqa: PLC0415
+
+    folder = crew_circle.folder(crew_mod.state_dir(crew_mod.find(Path.cwd()), crew))
+    session_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    try:
+        text = crew_commands.fetch(folder, args.entry, session_id, now.timestamp())
+    except crew_commands.MessageError as exc:
+        raise BoardError(f"board.py message: refused: {exc}") from None
+    print(text)
     return 0
 
 
@@ -5138,6 +5155,9 @@ def _add_state_text_verb(verbs):
     c.add_argument("entry", help="the entry id its line names")
     c.add_argument("word", help="ready, nothing or a number")
     c.set_defaults(run=cmd_command_reply)
+    m = verbs.add_parser("message", help="print the owner's message to the coordinator")
+    m.add_argument("entry", help="the entry id its line names")
+    m.set_defaults(run=cmd_message)
 
 
 def _add_cleanup_verbs(verbs):
@@ -5259,9 +5279,9 @@ def parser():
 # Verbs that load no crew: they work where the crew file is missing or broken.
 CREWLESS_VERBS = ("answer", "show", "path", "load")
 # The crew guard (`crew_guard`): verbs that only read pass it.
-# `load` and `command-reply` write no board: a file of the machine's own.
+# `load`, `command-reply` and `message` write no board: a file of the machine's own.
 READ_VERBS = (
-    *("path", "show", "check", "load", "command-reply"),
+    *("path", "show", "check", "load", "command-reply", "message"),
     *("escalation list", "escalation count"),
 )
 

@@ -611,6 +611,7 @@ def test_only_the_contracts_fields_leave(world):
         "without_circle",
         "load",
         "commands",
+        "message_to",
         "command_reach",
     ]
     assert docs[5]["members"] == [
@@ -1413,12 +1414,13 @@ def test_without_a_circle_nothing_is_written(world, capsys):
 
 def test_the_commands_of_a_circle_and_how_far_they_got(world, monkeypatch):
     """An offer goes to the crew's own circle and is no news; a run that moved is."""
-    world.write()
+    docs_before = world.write()
     events = {"events": {"routes": {}}, "weside": {"circle_id": 5}}
     (world.app / ".weside" / "config.json").write_text(json.dumps(events))
     first = world.write(1)
     assert set(first) == {5} and first[5]["commands"][0]["name"] == "state"
     assert first[5]["command_reach"] == {}
+    assert (docs_before[5]["message_to"], first[5]["message_to"]) == (None, {"name": "Ada"})
     world.session("Ada", world.app)
     second = world.write(2)
     (world.folder / "5.runs").mkdir()
@@ -1436,6 +1438,7 @@ def test_the_commands_of_a_circle_and_how_far_they_got(world, monkeypatch):
     broken = world.write(4)
     assert broken[5]["command_reach"] == third[5]["command_reach"]
     assert "commands" not in broken[5]  # weside keeps the last offer
+    assert "message_to" not in broken[5]
 
 
 def test_the_machines_id_is_made_once(world):

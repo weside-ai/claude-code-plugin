@@ -1677,7 +1677,7 @@ def build(cwd: Path, until: datetime, prior: dict, log, *, agents=None, cache=No
             doc["settings"] = prior[circle]["settings"]
             doc["without_circle"] = prior[circle]["without_circle"]
             doc["load"] = prior[circle].get("load")  # null would say that there is no command
-            # no `commands`: weside keeps the last offer, as the carrier leaves out what is not there
+            # no `commands`, no `message_to`: weside keeps the last offer, as the carrier leaves out what is not there
     else:
         run.read()
         docs = {c: run.assemble(c) for c in sorted(run.circles())}
@@ -1687,6 +1687,7 @@ def build(cwd: Path, until: datetime, prior: dict, log, *, agents=None, cache=No
             doc["commands"] = (
                 crew_commands.offer(place, doc["items"], circle == home) if ours else []
             )
+            doc["message_to"] = crew_commands.message_to(place) if circle == home else None
     return docs
 
 
@@ -1746,7 +1747,7 @@ def _content(doc: dict) -> dict:
     the machine offers, whose counts move with every session that begins to work."""
     own = {n: s for n, s in doc["sources"].items() if n not in LOAD_SOURCES}
     sources = {n: {**s, "collected_at": None} for n, s in own.items()}
-    same = ("items", "members", "settings", "without_circle", "command_reach")
+    same = ("items", "members", "settings", "without_circle", "command_reach", "message_to")
     return {"sources": sources, **{k: doc.get(k) for k in same}}
 
 

@@ -35,6 +35,9 @@ Orders (a crew with a circle only: ``orders/<object>.json`` below the events fol
     after a clock that was set back behind the order's file, nothing goes out. A command is in no
     pending list, delta, push or news.
     Two runs: the poller's lock · Human: the command's page names who was not reached.
+    A message to the coordinator is an order too, ``{kind: "crew_message", circle, sessions}`` with one
+    session: its row has that kind, a parked session gets it as well, and its two times may lie
+    ten minutes apart, since the text itself is given out only until then (``crew_commands.fetch``).
 
 Per round (the loop ticks at the smallest interval: ``events.poll_interval_s``, default 300 s,
 and ``events.sources.sessions.interval_s``, default 60 s; each source group runs when its own
@@ -117,6 +120,7 @@ from event_sources import (  # noqa: E402
     _SESSION_ID,
     COMMAND,
     KEEP_S,
+    MESSAGE,
     Round,
     epoch,
     event_id,
@@ -136,6 +140,7 @@ HAND_OVER_LOOKS = 300  # of 0.2 s each
 HAND_OVER_AGAIN_S = 3600
 ORDERS_S = 30
 ORDER_LATE_S = 300
+MESSAGE_LATE_S = 600
 CLOCK_SLACK_S = 5
 _ORDER = re.compile(rf"({routes_mod.COMMAND_OBJECT.pattern})(\.taken)?\.json")
 _CIRCLE_DOCUMENT = re.compile(r"[1-9]\d*\.json")
@@ -369,19 +374,21 @@ def repeat_receivers(row: dict, block: dict, crew: dict, live: list[dict]) -> li
     ]
 
 
-def read_order(obj: str, text: bytes) -> tuple[dict, list[tuple[str, float, float]]]:
-    """(the command's fields, ``(session id, earliest, latest)`` per session) of an order file; an
-    error for one that is none. A session without an id or its two times is left out."""
+def read_order(obj: str, text: bytes) -> tuple[str, dict, list[tuple[str, float, float]]]:
+    """(the kind, the row's fields, ``(session id, earliest, latest)`` per session) of an order file;
+    an error for one that is none. A session without an id or its two times is left out."""
     doc = json.loads(text)
-    fields = {k: v for k, v in doc.items() if k != "sessions"}
-    if routes_mod.command_line({"object": obj, "fields": fields}) is None:
+    kind = MESSAGE if doc.get("kind") == MESSAGE else COMMAND
+    fields = {k: v for k, v in doc.items() if k not in ("sessions", "kind")}
+    if routes_mod.order_line({"kind": kind, "object": obj, "fields": fields}) is None:
         raise ValueError("no known command")
+    late = MESSAGE_LATE_S if kind == MESSAGE else ORDER_LATE_S
     sessions = []
     for s in doc["sessions"]:
         sid, first, last = s.get("session_id"), epoch(s.get("earliest")), epoch(s.get("latest"))
         if isinstance(sid, str) and _SESSION_ID.match(sid) and first and last:
-            sessions.append((sid, first, min(last, first + ORDER_LATE_S)))
-    return fields, sessions
+            sessions.append((sid, first, min(last, first + late)))
+    return kind, fields, sessions
 
 
 class Poller:
@@ -537,7 +544,7 @@ class Poller:
         now, written = self.clock(), taken.stat().st_mtime
         text = taken.read_bytes()
         try:
-            fields, sessions = read_order(obj, text)
+            kind, fields, sessions = read_order(obj, text)
         except (ValueError, TypeError, AttributeError, KeyError) as exc:
             self.log(f"order {obj} not readable {type(exc).__name__}")
             return False
@@ -547,7 +554,7 @@ class Poller:
         if not waiting:
             return False
         rows = read_rows(self.dir / "events.jsonl")
-        mine = [r for r in rows if r.get("kind") == COMMAND and r.get("object") == obj]
+        mine = [r for r in rows if r.get("kind") == kind and r.get("object") == obj]
         ledger = read_rows(self.dir / "ledger.jsonl") if mine else []
         gone = {(r.get("id"), r.get("to")) for r in ledger if r.get("reason") == "gone"}
         out = {
@@ -557,14 +564,15 @@ class Poller:
         }
         live, new = presences(self.dir, now), []
         for sid, first, last in waiting:
-            tail = self.tail_of(sid, live) if sid not in out and now >= first else None
+            due = sid not in out and now >= first
+            tail = self.tail_of(sid, live, parked=kind == MESSAGE) if due else None
             if tail is None:
                 continue
             out.add(sid)
             new.append(
                 {
-                    "id": event_id(f"{COMMAND}:{obj}:{sid}"),
-                    "kind": COMMAND,
+                    "id": event_id(f"{kind}:{obj}:{sid}"),
+                    "kind": kind,
                     "object": obj,
                     "source_at": iso(first),
                     "observed_at": iso(now),
@@ -577,8 +585,9 @@ class Poller:
             self.send(new, rows)
         return True
 
-    def tail_of(self, sid: str, live: list[dict]) -> str | None:
-        """The one tail that serves the session, None while none does or it is parked. After a crash
+    def tail_of(self, sid: str, live: list[dict], parked: bool = False) -> str | None:
+        """The one tail that serves the session, None while none does or it is parked (`parked`: that
+        one counts too). After a crash
         the dead window's tail may still beat beside the resumed one: the later start counts."""
         hits = [p for p in live if session_of(p) == sid]
         if not hits:
@@ -589,7 +598,7 @@ class Poller:
             return float((state if isinstance(state, dict) else {}).get("started") or 0)
 
         tail = max(hits, key=started)
-        return None if tail.get("parked") else tail["name"]
+        return None if tail.get("parked") and not parked else tail["name"]
 
     def send(self, new: list[dict], rows: list[dict]) -> None:
         """Append the orders' rows. Their numbers are written down first: a poller that dies in

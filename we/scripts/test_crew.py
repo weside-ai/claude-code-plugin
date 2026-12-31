@@ -1676,6 +1676,17 @@ def test_the_update_lines_of_a_crew(tmp_path, tools, message):
     assert crew.load(path, strict=True)["commands"] == {"update": [TOOL]}
 
 
+@pytest.mark.parametrize("line", ["", "a 'b", "scripts/start.sh", 7])
+def test_the_line_that_opens_the_coordinators_window(tmp_path, line):
+    core, _ = workspace(tmp_path, with_(launch__coordinator_window=line))
+    path = core / ".weside" / "crew.json"
+    with pytest.raises(crew.CrewError, match=r"launch\.coordinator_window must be a command line"):
+        crew.load(path)
+    for good in ("tmux new-window -d", None):
+        path.write_text(json.dumps(with_(launch__coordinator_window=good)))
+        assert crew.load(path, strict=True)["launch"]["coordinator_window"] == good
+
+
 def test_human_and_name_verbs(tmp_path):
     core, _ = workspace(tmp_path, with_(humans=HUMANS))
     env = {**os.environ, "WE_HUMAN": "bob"}
