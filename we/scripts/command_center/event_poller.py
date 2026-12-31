@@ -20,6 +20,10 @@ Lifecycle
     way ``ensure`` does, and the lock leaves one of them. A version whose files are not all there
     starts nothing or ends; then the running poller goes on and tries again in an hour.
 
+    A poller whose folder is no longer the crew's (``moved``: the repo got its address after the start)
+    starts one for the new folder and ends. That one knows no earlier event and may report an open one
+    once more; a running tail follows (``event_tail.py``).
+
 Orders (a crew with a circle only: ``orders/<object>.json`` below the events folder)
     The owner's command to chosen sessions. Whoever orders lays the file down whole (tmp file, then
     rename), the poller reads it: ``{command, …, sessions: [{session_id, earliest, latest}]}``, the times
@@ -113,6 +117,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 import crew as crew_mod  # noqa: E402
+import crew_lookup  # noqa: E402
 import epic_owner  # noqa: E402
 import event_routes as routes_mod  # noqa: E402
 import plugin_install  # noqa: E402
@@ -918,6 +923,19 @@ def hand_over(script: Path, root: Path, folder: Path, fd: int) -> int | None:
     return take_lock(folder)
 
 
+def moved(root: Path, folder: Path) -> bool:
+    """The crew's events folder is another one now: it is named after the crew's id, which becomes the
+    address once the repo has one. A crew that cannot be read has not moved."""
+    crew_path, _crew = load_crew(root)
+    if crew_path is None:
+        return False
+    try:
+        crew_lookup.origin(crew_path.parent)
+    except crew_lookup.LookupUnreadError:
+        return False
+    return events_dir(root) != folder
+
+
 def run_loop(root: Path, rounds: int | None = None) -> int:
     folder = events_dir(root)
     fd = take_lock(folder)
@@ -932,6 +950,11 @@ def run_loop(root: Path, rounds: int | None = None) -> int:
         if not poller.config.is_file():
             log("stop: the project's config is gone")
             os.close(fd)  # frees the lock for the next ensure
+            return 0
+        if moved(root, folder):
+            log("stop: the crew's events folder is another one now")
+            os.close(fd)
+            log(ensure(root))
             return 0
         newer = newer_poller(poller.root)
         if newer and (newer != failed or time.monotonic() >= retry):

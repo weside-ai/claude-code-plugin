@@ -37,6 +37,8 @@ import tempfile
 from pathlib import Path
 from typing import Any, NamedTuple
 
+import risk_runner
+
 TIER_LINE = re.compile(r"^T[0-3]( one-way (\S+))?$")
 UNKNOWN_PLAN = re.compile(r"(unknown|unrecognized) arguments?:? --plan\b")
 RUN_TIMEOUT = 60
@@ -95,7 +97,7 @@ def plan_tier(
     command = risk.get("command")
     if not command:
         return TierResult("none", None, [NO_COMMAND])
-    ref = str(risk.get("rules_from") or "origin/main")
+    ref = risk_runner.crew_ref(repo_root, crew)
     warnings = fetch_origin(repo_root, ref) if fetch else []
     try:
         return TierResult(_run(risk, repo_root, ref, key, plan_rel, str(command)), None, warnings)

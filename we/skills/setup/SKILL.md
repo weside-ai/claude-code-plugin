@@ -36,7 +36,26 @@ never commit yourself.
    carries `serves: <metric>`): its path, or a link or short text → `.weside/goals.md`. The Ready
    gate reads it only through the crew: step 4a.3 binds `files.goals` to this path. Without a crew,
    the goal check needs a crew binding and stays off; skip → no goal file, no goal check.
-2. **Ticketing** tool confirmed; for Jira, the project key.
+2. **Ticketing** tool confirmed; for Jira, the project key. With GitHub Issues say, before anything is
+   written:
+
+   > The board does not move GitHub Issues yet. You can use the board without a ticketing system.
+
+   German:
+
+   > Das Board bewegt GitHub Issues noch nicht. Du kannst das Board ohne Ticketsystem nutzen.
+
+   Without Jira, the prefix of the story
+   keys, which goes to `ticketing.project_key` too: a branch, a plan and a worker are found by it.
+   Propose one from the repo's name; it starts with a letter and holds capitals, digits and `_`. Ask:
+
+   > Your stories need a short prefix, for example {SHOP}. They are then called {SHOP}-1, {SHOP}-2. Plain numbers do not work. Which prefix do you want?
+
+   German:
+
+   > Deine Storys brauchen ein kurzes Kürzel, zum Beispiel {SHOP}. Sie heißen dann {SHOP}-1, {SHOP}-2. Reine Nummern gehen nicht. Welches Kürzel möchtest du?
+
+   How a story gets its number: `${CLAUDE_PLUGIN_ROOT}/references/ticketing.md` (Story keys).
 3. **Stack** confirmed or corrected.
 4. **Tests**: when does a worker write them? `tdd` (failing test first) · `tests-after` (default,
    same change) · `off`. It decides when tests are written, not what a good test is.
@@ -120,7 +139,7 @@ Written always, also when step 4 is declined. Only keys a verb reads:
 
 ```json
 {
-  "ticketing": { "tool": "jira|github-issues|none", "project_key": "<KEY or null>",
+  "ticketing": { "tool": "jira|github-issues|none", "project_key": "<Jira key or prefix>",
                  "plugin": "<plugin or MCP server serving the tool, or null>" },
   "stack": ["python", "node"],
   "tools": { "graphify": false },
@@ -180,8 +199,8 @@ prints as a warning: a worker started for that skill is refused.
 (`${CLAUDE_PLUGIN_ROOT}/references/worker-dispatch.md` § PR-carrying worker); it opens that worker's PR
 rights once on the default branch. Write it only when the user asks for it. The rights hang on the
 switch, not on the brief: every process worker on a branch carrying its key holds them, a refiner
-or a multi-chunk build too. A repo that sets `worker` carries a `.weside/risk-paths`: without it the
-one-way check before a worker's merge has no rules.
+or a multi-chunk build too. A repo that sets `worker` carries a `.weside/risk-paths`: without it every
+PR is one-way (`no-rules`), which no worker merges.
 
 `plans.secret_scan` stays `null` (gitleaks) unless the user names a scanner: a command with `{range}`
 and an optional `{report}`, or `"none"` (`${CLAUDE_PLUGIN_ROOT}/scripts/plan_push.py`).
@@ -236,8 +255,9 @@ the crew process L0 (`${CLAUDE_PLUGIN_ROOT}/process/L0.md`) and `${CLAUDE_PLUGIN
 3. Write `.weside/crew.json` v2 (tracked; no identity text, no companion ids): `"version": 2`,
    `roles` (role key → member slug), `members`, and only the keys whose value differs from
    `crew.py`'s `DEFAULTS`; `weside_account: true` only when the MCP was connected. A goal file from
-   question 1 → bind `files.goals` to its path, or the Ready gate's goal check stays off. The humans
-   (one `human`, or `humans` with their board signals, labels and `in_test`, and how each human
+   question 1 → bind `files.goals` to its path, or the Ready gate's goal check stays off. The
+   tickets: as below (§ Tickets of the crew). The humans
+   (one `human`, or `humans` with their board signals and labels, and how each human
    starts): follow `references/humans.md` beside this skill. Check it with
    `crew.py validate --strict` (it names every key it refuses, an unknown one too). Propose
    `launch.worker` with `{agent}`, so the worker's effort applies, `{lane}`, so a fix round
@@ -250,6 +270,26 @@ the crew process L0 (`${CLAUDE_PLUGIN_ROOT}/process/L0.md`) and `${CLAUDE_PLUGIN
    `permissions.defaultMode`). A workflow in `.github/workflows/` that turns on auto-merge for ready PRs →
    `merge.armer: workflow`, and the labels it skips → `merge.hold_labels` (detected, not asked).
    A re-run shows the diff and asks before replacing.
+
+   **Tickets of the crew.** With Jira write `board.ticketing: jira` and read the project's statuses
+   with the ticketing tool. Map each board state (`crew.py` `DEFAULTS`, `board.states`) onto one and
+   ask once, with the names you read; states may share a status, then a move between them changes
+   nothing in Jira:
+
+   > Your Jira project has these statuses: {To Do, In Progress, Done}. I would use them like this: on hold, backlog, selected: {To Do}. In progress, in review: {In Progress}. Done: {Done}. Is that right, or what should change?
+
+   German:
+
+   > Dein Jira-Projekt hat diese Status: {To Do, In Progress, Done}. Ich würde sie so nutzen: geparkt, Backlog, ausgewählt: {To Do}. In Arbeit, in Prüfung: {In Progress}. Fertig: {Done}. Stimmt das, oder was soll anders sein?
+
+   Write to `board.states` what differs from the defaults. `in_test` only when the project has such a
+   status, else it stays unset. Statuses you cannot read: ask for their names. Several humans need
+   one status of its own for each state, because the ticket is all their machines share: name the
+   statuses the project lacks and let the user add them in Jira before you write the mapping.
+
+   With GitHub Issues write `board.ticketing: none`; `ticketing.tool` in the config stays
+   `github-issues`, which the skills read (question 2 said why).
+   Without a ticketing system the default `none` holds: nothing to write.
 4. `crew.py stubs` lists members without a role skill in their workplace; on yes `--write`
    creates them from `templates/companion-skill/SKILL.md` (a member with a `.weside/roles/<slug>.md`
    addendum gets the pointer skill `pointer.md`), never overwriting.
@@ -259,8 +299,24 @@ the crew process L0 (`${CLAUDE_PLUGIN_ROOT}/process/L0.md`) and `${CLAUDE_PLUGIN
    its tools only). The SessionStart hook warns while it is missing.
 6. Copy `${CLAUDE_PLUGIN_ROOT}/templates/orchestrate.md` to `.weside/orchestrate.md` and
    `${CLAUDE_PLUGIN_ROOT}/templates/risk-paths` to `.weside/risk-paths`, each only when absent, and fill
-   the `TODO` lines you detected (bootstrap, ticket states); name the rest to the user. A crew
-   without risk rules on its default branch gets no class until one lands there.
+   the `TODO` lines you detected (bootstrap, ticket states); name the rest to the user. Without
+   risk rules on the default branch every PR is one-way (`no-rules`): you approve every merge until a
+   rules file is on the default branch, the PR that brings it included. Say so before you copy the file:
+
+   > This repo has no risk rules yet. Until they are on {main}, nothing merges without your yes. Shall I add a starter file?
+
+   German:
+
+   > Dieses Repo hat noch keine Risiko-Regeln. Bis sie auf {main} liegen, wird nichts ohne dein Ja gemergt. Soll ich eine Startdatei anlegen?
+
+   Where a workflow of the repo arms by itself (`merge.armer: workflow`), say this instead:
+
+   > A workflow in this repo merges pull requests by itself. You are not asked first.
+
+   German:
+
+   > Ein Workflow in diesem Repo mergt Pull Requests von allein. Du wirst vorher nicht gefragt.
+
    A team that wants no one-way class deletes the sections and keeps the file.
 
 ## 4b. The crew's service

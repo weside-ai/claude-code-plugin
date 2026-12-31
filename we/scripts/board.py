@@ -329,11 +329,13 @@ import board_staging  # noqa: E402
 import cold_reader  # noqa: E402
 import crew as crew_mod  # noqa: E402
 import crew_circle  # noqa: E402
+import crew_lookup  # noqa: E402
 import flow_log  # noqa: E402  (the one writer of the flow log)
 import lens_verdict  # noqa: E402
 import member_state  # noqa: E402
 import plan_tier  # noqa: E402
 import ready_gate  # noqa: E402
+import risk_runner  # noqa: E402
 import session_listing  # noqa: E402
 import ticket_adapter  # noqa: E402
 import worker_launch as wl  # noqa: E402  (the one reader of `claude agents --json`)
@@ -2323,7 +2325,8 @@ def _on_hold_refusal(state, args, crew):
     ticket = _reads(args, crew).ticket(args.key.strip())
     if ticket is None:
         return CARRY
-    found = state_of_status(crew, ticket.get("status"))
+    was = (state.last_rows().get(args.key.strip()) or {}).get("to")
+    found = crew_mod.state_of_status(crew, ticket.get("status"), was)
     if found is None:
         return (
             f"board.py ask: refused: {args.key} has the status {ticket.get('status')!r}, which no "
@@ -3219,7 +3222,8 @@ def cmd_prune(state, args, crew, now):
 
         def done(key):
             if key in tickets:
-                return state_of_status(crew, tickets[key]) == "done"
+                was = (last.get(key) or {}).get("to")
+                return crew_mod.state_of_status(crew, tickets[key], was) == "done"
             return last[key].get("to") == "done" if key in last else None
 
         asking = {q.get("session") for q in board.get("owner_queue") or [] if isinstance(q, dict)}
@@ -3875,10 +3879,10 @@ def rule_owner(m):
 
 
 def rule_plan_on_main(m):
-    """The plan file is on `risk.rules_from` (default `origin/main`), after the select's one
+    """The plan file is on `risk.rules_from` (default: the default branch), after the select's one
     `git fetch` (`plan_tier.fetch_origin`); its blob goes into the select comment."""
     rel = _rel(m.root, m.plan)
-    ref = str((m.crew.get("risk") or {}).get("rules_from") or "origin/main")
+    ref = risk_runner.crew_ref(m.root, m.crew)
     if rel is None:
         return [f"plan {m.plan} lies outside {m.root}"]
     # the one fetch of a select (bounded): the tier after it reads the same ref unfetched
@@ -4002,7 +4006,7 @@ def rule_refiner(m):
 def _epic_plans(m):
     """(ref, epic, hits) of the story: its `epic:` in the plan blob on main ("" without one) and the
     epic plans on `risk.rules_from` naming it (`_epics_on_ref`)."""
-    ref = str((m.crew.get("risk") or {}).get("rules_from") or "origin/main")
+    ref = risk_runner.crew_ref(m.root, m.crew)
     story = _show(m.root, str(m.selected.get("plan") or "")) or ""
     epic = ready_gate.frontmatter(story).get("epic", "").strip()
     if not epic or epic == "null":
@@ -4171,7 +4175,7 @@ def _gh_argv(ref):
 # crash seen after A-2` links nothing.
 _TICKET_LINE = re.compile(
     r"^[\s>*_#-]*(?:tickets?|refs?|closes|fixes|resolves|delivers)[*_]*"
-    r"(?:\s*:.*|\s+[*_`]*[A-Za-z][A-Za-z0-9]*-\d+.*)$",
+    r"(?:\s*:.*|\s+[*_`]*[A-Za-z][A-Za-z0-9_]*-\d+.*)$",
     re.IGNORECASE | re.MULTILINE,
 )
 
@@ -4179,7 +4183,7 @@ _TICKET_LINE = re.compile(
 def _linked(key, pr):
     """The key as a whole token in the head branch or title, or on a ticket line of the body (a
     story delivered by a bundle PR or another story's PR)."""
-    rx = re.compile(r"(?<![A-Z0-9-])" + re.escape(key) + r"(?![0-9])")
+    rx = re.compile(crew_mod.whole_key(key))
     if any(rx.search(str(pr.get(f) or "")) for f in ("headRefName", "title")):
         return True
     return any(rx.search(m.group(0)) for m in _TICKET_LINE.finditer(str(pr.get("body") or "")))
@@ -4681,18 +4685,6 @@ def _select_comment(m):
 CARRY = object()  # `_source_state`: the session has to read the ticket first
 
 
-def state_of_status(crew, status):
-    """The board state a ticket status name maps to (`board.states`, case-insensitive), else None."""
-    states = {
-        **crew_mod.DEFAULTS["board"]["states"],
-        **((crew.get("board") or {}).get("states") or {}),
-    }
-    want = str(status or "").strip().lower()
-    return next(
-        (st for st, name in states.items() if want and name and str(name).lower() == want), None
-    )
-
-
 def _status_bus(crew):
     """Several humans whose ticketing system carries the status (`board.ticketing` is not
     `none`): only then is the ticket's status the state every machine shares."""
@@ -4700,12 +4692,22 @@ def _status_bus(crew):
     return crew_mod.several_humans(crew) and ticketing != "none"
 
 
+def _move_ops(adapter, m, target, status, already):
+    """The transition of a written row: none when the ticket already stands there, none between two
+    states that share the ticket status."""
+    if already:
+        print(f"ticket already {m.source}: no transition")
+        return []
+    if crew_mod.same_status(m.crew, m.source, target):
+        print(f'{m.source} and {target} share the ticket status "{status}": no transition')
+        return []
+    return adapter.move(m.key, status)
+
+
 def _transition_ops(adapter, m, status, already):
     """The carry of a written row: the transition (none when the ticket already stands there),
     and for `selected` the select comment and the crew's `board.select_unlabel` labels."""
-    ops = [] if already else adapter.move(m.key, status)
-    if already:
-        print(f"ticket already {m.source}: no transition")
+    ops = _move_ops(adapter, m, m.target, status, already)
     if m.target == "selected":
         comment = _select_comment(m)
         if already and m.source != m.target:
@@ -4745,7 +4747,8 @@ def _source_state(state, adapter, crew, key, verb="move"):
                 f"board.py {verb} {key}: refused: the --input file names no status for {key}: "
                 f'read the ticket and add "tickets": {{"{key}": {{"status": "<its status>", …}}}}'
             )
-        found = state_of_status(crew, status)
+        was = (state.last_rows().get(key) or {}).get("to")
+        found = crew_mod.state_of_status(crew, status, was)
         if found is None:
             raise BoardError(
                 f"board.py {verb} {key}: refused: the ticket's status {status!r} maps to no board "
@@ -4896,9 +4899,7 @@ def move_done(
         "ticket": adapter.name,
     }
     state.record_transition(key, lambda _last: row)
-    ops = [] if already else adapter.move(key, status)
-    if already:
-        print(f"ticket already {source}: no transition")
+    ops = _move_ops(adapter, m, "done", status, already)
     ops += adapter.comment(key, m.comment)
     sample = _sample(state, crew, key, now) if row["via"] == "receipt" else None
     return row, ops, sample
@@ -4933,20 +4934,15 @@ def _jira_snapshot(path, verb="check"):
 
 def cmd_check(state, args, crew, now):
     snapshot = _jira_snapshot(args.jira)
-    states = {
-        **crew_mod.DEFAULTS["board"]["states"],
-        **((crew.get("board") or {}).get("states") or {}),
-    }
-    by_name = {name: st for st, name in states.items()}
     order = list(crew_mod.STATES)
     last = state.last_rows()
     found = []
     for key, status in snapshot.items():
-        st = by_name.get(status)
+        row = last.get(key)
+        st = crew_mod.state_of_status(crew, status, (row or {}).get("to"))
         if st is None:
             found.append((key, f'error: {key} jira "{status}" is no board state'))
             continue
-        row = last.get(key)
         if row is None:
             if order.index(st) > order.index("backlog"):
                 found.append((key, f'drift: {key} jira "{status}" board none'))
@@ -5432,8 +5428,8 @@ def crew_guard(args, env=None, cwd=None):
 
     Refused (two crews, AC11): a writing verb of a session without a crew on the default board
     (no `--board`), and a writing verb of a crew's session on a board whose stamp
-    (`crew.stamp_path`) names another crew. The session's own board, resolved from its crew, is
-    stamped by its first write. A session without a crew that names a board with `--board` passes
+    (`crew.stamp_path`) names another crew (`crew.same_crew`). The session's own board, resolved from
+    its crew, is stamped by its first write, and anew by the first one after its repo got an address. A session without a crew that names a board with `--board` passes
     and writes under the board's own stamp: the explicit file is the intent, and only a second
     crew's session can mistake another crew's board for its own."""
     verb = _verb_name(args)
@@ -5452,10 +5448,11 @@ def crew_guard(args, env=None, cwd=None):
             return None, None
         owner = f"crew {stamp}" if stamp else "the default board, no crew stamped yet"
         return _guard_text(verb, why, target, owner), None
-    if stamp is not None and not crew_mod.is_stamp_of(stamp, cid):
+    if stamp is not None and not crew_mod.same_crew(stamp, crew_path):
         return _guard_text(verb, why or f"crew {cid}", target, f"crew {stamp}", mine), None
     own = mine is not None and _same_file(mine, target)
-    return None, (target if own and stamp is None else None)
+    unstamped = stamp is None or stamp in crew_lookup.earlier_ids(crew_path)
+    return None, (target if own and unstamped else None)
 
 
 def _same_file(a, b):
@@ -5552,9 +5549,9 @@ def main(argv=None, now=None, adapter=None, writer=None):
         state = StateDir(args.board or default_board(), now=now, stamps_updated=coordinator)
         code = args.run(state, args, crew, now)
         if stamp_board is not None and code == 0 and Path(stamp_board).expanduser().exists():
-            cid, *_ = _session_crew(Path.cwd(), os.environ)
+            cid, crew_path, *_ = _session_crew(Path.cwd(), os.environ)
             if cid is not None:
-                crew_mod.write_stamp(stamp_board, cid)
+                crew_mod.write_stamp(stamp_board, cid, crew_lookup.earlier_ids(crew_path))
         return code
     except BoardError as exc:
         print(str(exc), file=sys.stderr)

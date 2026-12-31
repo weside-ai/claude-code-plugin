@@ -657,7 +657,14 @@ def test_checkpoint_pushes_the_tracked_changes_to_a_wip_branch(env, tmp_path, mo
 
 class TestCheckName:
     @pytest.mark.parametrize(
-        "name,key", [("AB-2856-hook", "AB-2856"), ("AB-2856", "AB-2856"), ("XY-1-p2-x", "XY-1")]
+        "name,key",
+        [
+            ("AB-2856-hook", "AB-2856"),
+            ("AB-2856", "AB-2856"),
+            ("XY-1-p2-x", "XY-1"),
+            ("AB2-7-hook", "AB2-7"),
+            ("MY_APP-3", "MY_APP-3"),
+        ],
     )
     def test_a_name_with_a_key_gives_the_key(self, name, key):
         assert wl.check_name(name) == key
@@ -668,7 +675,7 @@ class TestCheckName:
             wl.check_name(name, example="AB-2856")
         assert exc.value.code == 2
         assert str(exc.value) == (
-            f"worker name {name} carries no story key ([A-Z]+-\\d+), e.g. AB-2856-{name}"
+            f"worker name {name} carries no story key ([A-Z][A-Z0-9_]*-\\d+), e.g. AB-2856-{name}"
             " (close, the board and the supervisor find a story's workers by that key)"
         )
 

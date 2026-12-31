@@ -884,3 +884,21 @@ def test_old_runs_go(world):
         os.utime(path, (world.now, world.now))
     world.turn(31 * 86400)
     assert list(runs.iterdir()) == [] and world.orders() == []
+
+
+def test_the_merged_crew_is_read_on_a_default_branch_by_another_name(tmp_path):
+    root = tmp_path / "repo"
+    (root / ".weside").mkdir(parents=True)
+    (root / ".weside" / "crew.json").write_text(json.dumps(CREW))
+
+    def git(*args):
+        who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        subprocess.run(["git", "-C", str(root), *who, *args], check=True, capture_output=True)
+
+    git("init", "-q", "-b", "develop")
+    git("add", ".weside/crew.json")
+    git("commit", "-qm", "crew")
+    git("update-ref", "refs/remotes/origin/develop", "HEAD")
+    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+    crew = cc.merged_crew(root / ".weside" / "crew.json", fetch=False)
+    assert crew and crew["roles"] == CREW["roles"]

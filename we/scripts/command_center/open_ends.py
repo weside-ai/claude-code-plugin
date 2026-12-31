@@ -330,13 +330,10 @@ def story_rows(state, crew: dict, who: Crew, snapshot: dict, done: set, until) -
                 until,
             )
         )
-    states = {
-        **crew_mod.DEFAULTS["board"]["states"],
-        **((crew.get("board") or {}).get("states") or {}),
-    }
-    name = str(states.get("in_progress") or "In Progress").casefold()
+    rows = state.last_rows()
     for key, status in sorted(snapshot.items()):
-        if key in seen or status.casefold() != name:
+        was = (rows.get(key) or {}).get("to")
+        if key in seen or crew_mod.state_of_status(crew, status, was) != "in_progress":
             continue
         holder = who.leader(key)
         out.append(
@@ -357,18 +354,17 @@ def done_keys(state, crew: dict, path: Path, until: datetime, zone: tzinfo) -> s
     if not fresh or taken is None:
         return set()
     records = {**epics, **(ticket_snapshot.read_board(path) or {}), **stories}
-    states = {
-        **crew_mod.DEFAULTS["board"]["states"],
-        **((crew.get("board") or {}).get("states") or {}),
-    }
-    finished = {str(states.get("done") or "Done").casefold(), "closed"}  # unknown stays a row
     out = set()
     for key, last in state.last_rows().items():
         moved, _note = _since(last.get("ts"), zone)
         if last.get("to") != "in_progress" or moved is None or moved > taken:
             continue
         if key in records:
-            if records[key]["status"].casefold() in finished:
+            status = records[key]["status"]  # an unknown one stays a row
+            if (
+                status.casefold() == "closed"
+                or crew_mod.state_of_status(crew, status, "in_progress") == "done"
+            ):
                 out.add(key)
         elif until - moved > DONE_GONE_AFTER:
             out.add(key)

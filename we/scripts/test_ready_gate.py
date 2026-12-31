@@ -681,14 +681,15 @@ def test_a_ticket_key_in_a_metric_name_or_link_target_fails(tmp_path):
     goals = root / "goals.md"
     goals.write_text(
         goals.read_text()
-        + "- metric: PROJ-7 adoption — share of owners\n"
+        + "## Goals for Q3-2026\n"
+        + "- metric: MY_APP-3 adoption — share of owners\n"
         + "- metric: churn — see [the ticket](https://jira.example/browse/PROJ-8)\n"
     )
     out = gate(root, "epic", plan(root, "PROJ-1-epic"))
     assert out.returncode == 1
     assert out.stdout.splitlines() == [
-        f"{goals}:7: goal file names the ticket key PROJ-7",
-        f"{goals}:8: goal file names the ticket key PROJ-8",
+        f"{goals}:8: goal file names the ticket key MY_APP-3",
+        f"{goals}:9: goal file names the ticket key PROJ-8",
     ]
 
 

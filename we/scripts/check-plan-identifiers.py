@@ -6,7 +6,7 @@
 Reads the plan's inline code spans (fenced blocks skipped) that look like code: a path with a
 `/` and an extension or a trailing `/`, or a name with `_`, `.`, `::` or camelCase. A span
 followed by `(new)` (the plan builds it) or `(other repo)` is skipped. A path must exist in the tree of `--ref`
-(default `origin/HEAD`, else `origin/main`), also as the tail of a longer path; a name must occur
+(default: origin's default branch), also as the tail of a longer path; a name must occur
 in a file there (`git grep`). Misses print as `missing: <token> (line <n>)`, exit 1: strike
 the claim or mark it `(new)`. A span marked `(new)` or `(not on main)` that already exists on
 `--ref` outside `docs/plans/`, as a whole word (`send_email` is not `send_email_batch`), prints
@@ -22,6 +22,13 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import crew  # noqa: E402
+import risk_runner  # noqa: E402
 
 SPAN = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 NEW = re.compile(r"^\s*\((new|other repo|not on main)\)")
@@ -69,10 +76,7 @@ def claims(text: str, marked: bool = False) -> list[tuple[str, int]]:
 
 
 def _default_ref() -> str:
-    try:
-        return _git(["rev-parse", "--abbrev-ref", "origin/HEAD"]).strip()
-    except RuntimeError:
-        return "origin/main"
+    return risk_runner.default_ref(".", risk_runner.plain_git) or "origin/main"
 
 
 def missing(
@@ -122,7 +126,7 @@ def _absent_names(names: set[str], ref: str, spec: list[str], whole_word: bool) 
     return {n for n in names if not held(n)}
 
 
-KEY = re.compile(r"^([A-Z][A-Z0-9]*-\d+)-")
+KEY = re.compile(rf"^({crew.DEFAULTS['naming']['key']})-")
 
 
 def story_commits(ref: str, key: str | None) -> list[str]:
@@ -136,7 +140,7 @@ def story_commits(ref: str, key: str | None) -> list[str]:
         text=True,
         check=False,
     )
-    exact = re.compile(rf"(?<![A-Z0-9-]){re.escape(key)}(?!\d)")
+    exact = re.compile(crew.whole_key(key))
     commits = [c.partition("\n") for c in out.stdout.split("\0")]
     return [sha for sha, _, message in commits if exact.search(message)]
 

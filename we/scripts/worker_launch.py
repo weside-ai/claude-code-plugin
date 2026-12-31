@@ -19,7 +19,7 @@ one-line prompt `Read <git-dir>/we-brief-<name>.md and follow it.`: the brief ne
 shell. The command runs without a shell, cwd = the worker's worktree.
 
 The name (one owner, read by `launch`, by `check` and through `check` by `we-worker`): a worker
-name starts with a match of the crew's `naming.key` (default `[A-Z]+-\\d+`), alone or followed by
+name starts with a match of the crew's `naming.key` (default `[A-Z][A-Z0-9_]*-\\d+`), alone or followed by
 `-<chunk>` (`check_name`); a name without one refuses. The brief's shape is not checked (its four
 fields: `references/worker-dispatch.md`).
 
@@ -156,6 +156,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import risk_runner
 
 PLACEHOLDERS = ("name", "agent", "brief", "lane", "model")
 REQUIRED = ("name", "brief")
@@ -1132,7 +1134,8 @@ def _timing(event: str, **fields) -> None:
             fh.write(json.dumps({"ts": time.time(), "event": event, **fields}) + "\n")
 
 
-DEFAULT_KEY = "[A-Z]+-\\d+"
+# `naming.key` without a crew's own: `crew.DEFAULTS` takes it from here
+DEFAULT_KEY = "[A-Z][A-Z0-9_]*-\\d+"
 
 
 def key_pattern(repo: Path | None) -> str:
@@ -1198,9 +1201,8 @@ def main_checkout(cwd: Path) -> Path | None:
 
 
 def default_branch(top: Path) -> str:
-    """`origin/HEAD`'s branch, else `main`."""
-    ref = _git(top, "symbolic-ref", "--short", "refs/remotes/origin/HEAD") or ""
-    return ref.split("/", 1)[1] if "/" in ref else "main"
+    """`risk_runner.default_branch`, `main` where it is unknown."""
+    return risk_runner.default_branch(top, _git) or "main"
 
 
 def tree_path(top: Path, name: str) -> Path:

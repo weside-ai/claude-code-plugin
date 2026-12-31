@@ -10,7 +10,7 @@ Usage:
                                                  dispatch entry per Ready lens as JSON
                                                  refused (exit 1) by the Ready gate, and while
                                                  a ``depends_on`` key has no story plan on
-                                                 origin/main (the lenses would only say so); a
+                                                 the default branch (the lenses would only say so); a
                                                  key with a repo prefix (``repo/KEY``) lives in
                                                  another repo: one warning, no refusal; refused
                                                  too on the same subject while the panel has
@@ -32,7 +32,7 @@ Usage:
                                                  a stale Ready panel in any round: it rebinds that
                                                  one lens to today's plan (see Rebound lens)
   lens_verdict.py check ID                       one line per lens and the panel; exit 0 only green
-                                                 (a Ready plan neither here nor on origin/main
+                                                 (a Ready plan neither here nor on the default branch
                                                  is read on every branch and worktree holding
                                                  it; any differing state is stale, none is red:
                                                  ``binding_elsewhere``)
@@ -81,7 +81,7 @@ verdict and the status are computed here from the findings, never taken from the
 ``check`` recomputes them from the stored findings.
 
 Which plan (Ready): ``plan ready``, ``decide`` and ``check`` fetch once and read the plan on
-``origin/main``, as ``board.py select`` does, so holders in different checkouts judge one blob; only
+origin's default branch, as ``board.py select`` does, so holders in different checkouts judge one blob; only
 a plan main does not carry yet is read from this checkout (``current_binding``).
 
 Subject (Ready): a panel judges the plan without the sections ``## Updates Log``, ``## Documentation
@@ -292,7 +292,7 @@ class RefusedError(Exception):
 
 
 class PlanMissingError(RefusedError):
-    """A Ready plan neither in this checkout nor on ``PLAN_FALLBACK_REF``."""
+    """A Ready plan neither in this checkout nor on ``plan_ref``."""
 
 
 class UnusableError(Exception):
@@ -353,13 +353,16 @@ def plan_rel(root: Path, given: str) -> str:
         raise UnusableError(f"--plan {given}: not inside the repo {root}") from None
 
 
-PLAN_FALLBACK_REF = "origin/main"
+def plan_ref(root: Path) -> str:
+    """The merged state a Ready verb reads a plan on: origin's default branch, ``origin/main`` where
+    the clone cannot tell it."""
+    return risk_runner.default_ref(str(root), risk_runner.plain_git) or "origin/main"
 
 
 def _origin_blob(root: Path, rel: str) -> str | None:
-    """The blob of ``rel`` on ``PLAN_FALLBACK_REF``, or None."""
+    """The blob of ``rel`` on ``plan_ref``, or None."""
     out = subprocess.run(
-        ["git", "-C", str(root), "rev-parse", "--verify", "-q", f"{PLAN_FALLBACK_REF}:{rel}"],
+        ["git", "-C", str(root), "rev-parse", "--verify", "-q", f"{plan_ref(root)}:{rel}"],
         capture_output=True,
         text=True,
         check=False,
@@ -371,18 +374,19 @@ def _origin_blob(root: Path, rel: str) -> str | None:
 def fetch_main(root: Path) -> None:
     """Fetch the default branch before a Ready verb reads the plan there; a repo without a remote
     or a failed fetch keeps the ref it has."""
-    if not risk_runner.fetch_rules(str(root), PLAN_FALLBACK_REF, risk_runner.plain_git) and (
+    ref = plan_ref(root)
+    if not risk_runner.fetch_rules(str(root), ref, risk_runner.plain_git) and (
         _git_ok(root, "remote", "get-url", "origin")
     ):
         print(
-            f"lens_verdict: {PLAN_FALLBACK_REF} could not be fetched, read as it is here",
+            f"lens_verdict: {ref} could not be fetched, read as it is here",
             file=sys.stderr,
         )
 
 
 def plan_source(root: Path, subject: str, rel: str | None, blob: str) -> tuple[Path, str]:
     """(the file a lens reads, the ref it came from): the plan in this checkout when it is the
-    bound blob, else that blob written beside the verdict files (``<we-lens>/plans/<blob>.md``) from ``origin/main``."""
+    bound blob, else that blob written beside the verdict files (``<we-lens>/plans/<blob>.md``) from ``plan_ref``."""
     path = plan_path(root, subject, rel)
     if path.is_file() and _git(root, "hash-object", str(path)) == blob:
         return path, "worktree"
@@ -390,7 +394,7 @@ def plan_source(root: Path, subject: str, rel: str | None, blob: str) -> tuple[P
     if not copy.is_file():
         copy.parent.mkdir(parents=True, exist_ok=True)
         copy.write_text(_git(root, "cat-file", "blob", blob) + "\n", encoding="utf-8")
-    return copy, PLAN_FALLBACK_REF
+    return copy, plan_ref(root)
 
 
 def subject_text(text: str) -> str:
@@ -537,7 +541,7 @@ def same_subject(root: Path, kind: str, a: dict[str, str], b: dict[str, str]) ->
 def current_binding(
     root: Path, kind: str, subject: str, plan: str | None = None
 ) -> dict[str, str]:
-    """What a panel is bound to today. Ready: the plan on ``PLAN_FALLBACK_REF``, as ``board.py
+    """What a panel is bound to today. Ready: the plan on ``plan_ref``, as ``board.py
     select`` reads it, so two sessions on different checkouts name the same subject; a plan main
     does not carry yet is this checkout's. T2: the PR's head."""
     if kind == "ready":
@@ -553,7 +557,7 @@ def current_binding(
                 "plan_subject": subject_hash(text),
             }
         raise PlanMissingError(
-            f"plan {path.relative_to(root)}: missing (here and on {PLAN_FALLBACK_REF})"
+            f"plan {path.relative_to(root)}: missing (here and on {plan_ref(root)})"
         )
     gh = shutil.which("gh")
     out = (
@@ -643,7 +647,7 @@ def _plan_states(root: Path, rel: str) -> list[tuple[str, str, str]]:
 def binding_elsewhere(
     root: Path, vid: str, subject: str, plan: str | None, bound: dict[str, str]
 ) -> tuple[dict[str, str] | None, str]:
-    """A Ready check where the plan is neither in this checkout nor on ``origin/main`` (it lives
+    """A Ready check where the plan is neither in this checkout nor on ``plan_ref`` (it lives
     only on its plan branch or in its worktree): (the binding, the line that says where it came
     from). Every state ``_plan_states`` finds counts: when any one's subject differs from the
     bound one, that state is the binding and the panel is stale; a newer commit date never hides
@@ -653,7 +657,7 @@ def binding_elsewhere(
     states = _plan_states(root, rel)
     if not states:
         return None, (
-            f"plan {rel}: missing (here, on {PLAN_FALLBACK_REF}, on every branch and in every"
+            f"plan {rel}: missing (here, on {plan_ref(root)}, on every branch and in every"
             " worktree)"
         )
     want = bound_subject(root, bound)
@@ -665,7 +669,7 @@ def binding_elsewhere(
     more = f" (of {len(found)} states)" if len(found) > 1 else ""
     return (
         now,
-        f"panel {vid}: plan not in this checkout nor on {PLAN_FALLBACK_REF}, read on {where}{more}",
+        f"panel {vid}: plan not in this checkout nor on {plan_ref(root)}, read on {where}{more}",
     )
 
 
@@ -933,7 +937,7 @@ def plan(root: Path, kind: str, subject: str, plan_arg: str | None = None) -> di
         here = plan_path(root, subject, rel)
         if here.is_file() and subject_hash(here.read_text(encoding="utf-8")) != subject_hash(text):
             print(
-                f"lens_verdict: the panel judges the plan on {PLAN_FALLBACK_REF}; this checkout's "
+                f"lens_verdict: the panel judges the plan on {plan_ref(root)}; this checkout's "
                 "differs (behind main, or an edit that has to land first)",
                 file=sys.stderr,
             )
@@ -985,7 +989,7 @@ def t2_hit(root: Path, crew: dict[str, Any], text: str) -> tuple[str, str] | Non
     form's ``## Files``; another repo's paths left out) that lies on a ``path`` rule of
     ``.weside/risk-paths`` on ``risk.rules_from``, read like the Ready gate's short-form check;
     None when no file hits or the ref holds no rules file."""
-    ref = str((crew.get("risk") or {}).get("rules_from") or PLAN_FALLBACK_REF)
+    ref = risk_runner.crew_ref(root, crew)
     done = subprocess.run(
         ["git", "-C", str(root), "show", f"{ref}:{ready_gate.RISK_RULES}"],
         capture_output=True,
@@ -1063,7 +1067,7 @@ def _ready_gate_first(root: Path, subject: str, rel: str | None, blob: str) -> N
 
 
 def _depends_on_main(root: Path, subject: str, rel: str | None, blob: str) -> None:
-    """Each ``depends_on`` key's story plan on ``PLAN_FALLBACK_REF`` before any lens runs: a lens
+    """Each ``depends_on`` key's story plan on ``plan_ref`` before any lens runs: a lens
     reads the plan it builds on there, and a missing one is a BLOCKING it can only repeat. A key
     with a repo prefix (``repo/KEY``) names a story in another repo whose plan this repo never
     holds: it is warned on stderr, not checked."""
@@ -1088,7 +1092,7 @@ def _depends_on_main(root: Path, subject: str, rel: str | None, blob: str) -> No
         names = ", ".join(f"docs/plans/{k}-story.md" for k in missing)
         raise RefusedError(
             f"plan {plan_path(root, subject, rel).relative_to(root)}: depends_on {', '.join(missing)}"
-            f" has no plan on {PLAN_FALLBACK_REF} ({names}), no lens runs: merge that plan first"
+            f" has no plan on {plan_ref(root)} ({names}), no lens runs: merge that plan first"
             " (a key from another repo carries its repo: `repo/KEY`)"
         )
 
@@ -1346,7 +1350,7 @@ def decide_binding(root: Path, vid: str, subject: str, doc: dict[str, Any]) -> d
     except PlanMissingError:
         raise RefusedError(
             f"decide: panel {vid} is bound to blob {doc['bound_to']['plan_blob'][:8]}, no plan here "
-            f"nor on {PLAN_FALLBACK_REF}: decide from the checkout that holds it"
+            f"nor on {plan_ref(root)}: decide from the checkout that holds it"
         ) from None
 
 
@@ -1748,8 +1752,6 @@ def carry(  # noqa: PLR0911
     if found is None:
         return True, f"delta {old[:8]}..{new[:8]}: no risk rules here, T0"
     rules_from = found[2]
-    if rules_from != risk_runner.RULES_FROM and not risk_runner.fetch_rules(r, rules_from, git):
-        return False, f"{rules_from} could not be fetched"
     base = (git(r, "merge-base", rules_from, new) or "").strip()
     delta = git(r, "diff", "--name-only", "--no-renames", old, new)
     if not base or delta is None:

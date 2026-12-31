@@ -68,6 +68,12 @@ import time
 from pathlib import Path
 from typing import Any, Union
 
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import risk_runner  # noqa: E402
+
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 GIT_TIMEOUT_S = 10
 GH_TIMEOUT_S = 30
@@ -299,8 +305,8 @@ def origin_slug(cwd: Where) -> str | None:
 
 
 def default_branch(cwd: Where) -> str:
-    head = _git(cwd, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-    return head.split("/", 1)[1] if head and "/" in head else "main"
+    """`risk_runner.default_branch`, `main` where it is unknown."""
+    return risk_runner.default_branch(cwd, _git) or "main"
 
 
 def protected_branches(cwd: Where) -> set[str]:
@@ -1053,15 +1059,10 @@ def _merge_part(argv: list[str]) -> bool:
 # ---------------------------------------------------------------- the rights
 
 
-def _on_default(root: Where, rel: str, env: dict | None = None) -> dict | None:
+def _on_default(root: Where, rel: str) -> dict | None:
     """The JSON object at `rel` on the default branch of the repo at `root` (origin's), else None.
     `rel` is a path from the repo's top."""
-    text = _git(
-        root,
-        "show",
-        f"{_git(root, 'rev-parse', '--abbrev-ref', 'origin/HEAD', env=env) or 'origin/main'}:{rel}",
-        env=env,
-    )
+    text = _git(root, "show", f"origin/{default_branch(root)}:{rel}")
     try:
         data = json.loads(text) if text else None
     except ValueError:
@@ -1071,30 +1072,16 @@ def _on_default(root: Where, rel: str, env: dict | None = None) -> dict | None:
 
 def _crew_on_default(cwd: str | Path | None) -> dict | None:
     """The crew in force for `cwd` as the default branches hold it: the repo's own `.weside/crew.json`,
-    else that of the main repo whose `repos` lists the repo (the rule of `crew_lookup`), both read from
-    its origin/HEAD. A file in a working tree never counts: the worker could edit the rules that brake
-    it. None without a crew and where the main repo cannot be told: the built-in rights hold."""
+    else that of the main repo whose `repos` lists the repo (`risk_runner.listed_crew`). A file in a
+    working tree never counts: the worker could edit the rules that brake it. None without a crew and
+    where the main repo cannot be told: the built-in rights hold."""
     root = _git(cwd, "rev-parse", "--show-toplevel")
     if not root:
         return None
     own = _on_default(root, ".weside/crew.json")
     if own is not None:
         return own
-    import crew_lookup  # noqa: PLC0415
-
-    held: dict[Path, dict] = {}
-    # the caller's GIT_DIR names its own repo, never the main one
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-
-    def merged(file: Path) -> dict:
-        data = _on_default(file.parent.parent, crew_lookup.CREW_FILE.as_posix(), env)
-        if data is None:
-            raise crew_lookup.LookupUnreadError(f"{file}: not read on origin's default branch")
-        held[file] = data
-        return data
-
-    answer = crew_lookup.in_lists(root, merged)
-    return held.get(answer.path) if answer.path else None
+    return risk_runner.listed_crew(root)[1] or None
 
 
 def crew_rights(cwd: str | Path | None) -> dict:

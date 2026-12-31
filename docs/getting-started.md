@@ -51,7 +51,7 @@ The statusline can also feed claude-swap usage: [Statusline usage feed for claud
    repo without release candidates `/we:merged` sets Done itself.
 
 Which paths are risky is yours to say: `.weside/risk-paths`; `/we:setup` copies a template with the crew.
-Without that file on the default branch a PR gets no class, and nothing is armed.
+You approve every merge until a rules file is on the default branch.
 The whole loop with its reasons: [workflow.md](workflow.md).
 
 ## Plugin settings

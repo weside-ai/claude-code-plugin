@@ -5,9 +5,11 @@ Usage (run as a file, in the repository, on the branch or PR head):
 
   risk_paths.py <base>
 
-Rules come only from `origin/main:.weside/risk-paths` (`git show`), never from the working tree, so
-a PR that empties or rewrites the rules file is still classified by main's copy. Callers
-(`risk_runner.py`, a repo's CI) run `origin/main`'s blob of this script where the repo carries one,
+Rules come only from `.weside/risk-paths` on the rules ref (`git show`), never from the working tree,
+so a PR that empties or rewrites the rules file is still classified by the merged copy. The rules ref
+is `WE_RISK_RULES_REF` and the default branch `WE_DEFAULT_REF`, both `origin/main` unless the caller
+sets them (`risk_runner.py` does): this file also runs as a single copied one and resolves nothing.
+Callers (`risk_runner.py`, a repo's CI) run the rules ref's blob of this script where the repo carries one,
 so a PR that changes the classifier does not classify itself either.
 
 Grammar, a subset of the rules file the core classifier reads:
@@ -32,7 +34,7 @@ section (empty or comments only) is valid and classifies every diff `T0`: a crew
 says so in a file; a missing file is not that.
 
 Diff: `git diff --name-only --no-renames <base>...HEAD`; `<base>` must be an ancestor of
-`origin/main` (a base ahead of main would hide main's own changes), else exit 2.
+the default branch (a base ahead of it would hide its own changes), else exit 2.
 
 A branch that only adds lines to the rules file, none of them a section head, counts the file's
 one-way hit as `t2`: more rules only raise a class.
@@ -47,7 +49,7 @@ Exit 3 with line 1 `T? uncommitted changes under <path>: commit first` when a fi
 tree or the index (untracked included) differs from HEAD under a rule: the diff above reads
 committed history only, and before the commit it printed `T0` for a change that was one-way.
 
-Exit 2 on any failure (missing `origin/main`, missing or broken rules, a git error): a caller
+Exit 2 on any failure (a missing ref, missing or broken rules, a git error): a caller
 treats it as "class not computed" and fails closed. Pinned by `scripts/test_risk_paths.py`.
 """
 
@@ -60,7 +62,8 @@ import subprocess
 import sys
 from typing import Callable
 
-RULES_FROM = "origin/main"
+RULES_ENV, DEFAULT_ENV = "WE_RISK_RULES_REF", "WE_DEFAULT_REF"
+MAIN = "origin/main"
 RULES_FILE = ".weside/risk-paths"
 ONE_WAY = (
     "brake-change",
@@ -232,12 +235,14 @@ def run(argv: list[str]) -> list[str]:
     if len(argv) != 1 or argv[0].startswith("-"):
         raise RiskError("usage: risk_paths.py <base>")
     base = argv[0]
-    _git("rev-parse", "--verify", "-q", f"{RULES_FROM}^{{commit}}")
+    default = os.environ.get(DEFAULT_ENV) or MAIN
+    rules_from = os.environ.get(RULES_ENV) or MAIN
+    _git("rev-parse", "--verify", "-q", f"{default}^{{commit}}")
     try:
-        _git("merge-base", "--is-ancestor", base, RULES_FROM)
+        _git("merge-base", "--is-ancestor", base, default)
     except RiskError as exc:
-        raise RiskError(f"base {base} is not an ancestor of {RULES_FROM}") from exc
-    rules = parse_rules(_git("show", f"{RULES_FROM}:{RULES_FILE}"))
+        raise RiskError(f"base {base} is not an ancestor of {default}") from exc
+    rules = parse_rules(_git("show", f"{rules_from}:{RULES_FILE}"))
     # A tree without an index is the runner's no-checkout tree of a head: nothing uncommitted.
     if os.path.exists(_git("rev-parse", "--git-path", "index").strip()):
         dirty = _git("diff", "--name-only", "--no-renames", "HEAD").splitlines()

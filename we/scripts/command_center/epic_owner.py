@@ -5,7 +5,7 @@ Reads local files only (no API): the crew's board (``crew.resolve_board``), its 
 beside it (``ticket_snapshot.path_for``) and the project clone's story plans.
 
 Key
-    The crew's ``naming.key`` regex (default ``[A-Z]+-\\d+``) on the PR's head branch, else on its
+    The crew's ``naming.key`` regex (``crew.DEFAULTS``) on the PR's head branch, else on its
     title. The title only matches: it never enters a line or a field.
 Key → epic
     ``stories[KEY].epic`` of the ticket snapshot, else ``epic:`` in ``docs/plans/<KEY>-story.md``
@@ -40,7 +40,7 @@ import crew as crew_mod  # noqa: E402
 import ticket_snapshot  # noqa: E402
 
 TARGET = "epic_master"
-DEFAULT_KEY = r"[A-Z]+-\d+"
+DEFAULT_KEY = crew_mod.DEFAULTS["naming"]["key"]
 PARKED_KINDS = ("main_red",)  # the one kind a parked master still receives
 _EPIC_LINE = re.compile(r"^epic:\s*['\"]?([A-Za-z0-9_-]+)['\"]?\s*$", re.MULTILINE)
 

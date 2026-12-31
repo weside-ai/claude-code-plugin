@@ -45,7 +45,12 @@ def pop(name):
 if args[:2] == ["repo", "view"]:
     if "--repo" in args or "-R" in args:  # real gh: `repo view` takes the repo as a positional
         sys.stderr.write("unknown flag: --repo\n"); sys.exit(1)
-    print("main" if "defaultBranchRef" in " ".join(args) else "o/r"); sys.exit(0)
+    named = os.environ.get("FAKE_DEFAULT", "main")
+    print(named if "defaultBranchRef" in " ".join(args) else "o/r"); sys.exit(0)
+if args[0] == "api" and "/contents/.github/workflows" in args[1]:
+    if os.environ.get("FAKE_WORKFLOWS"):
+        sys.stderr.write(os.environ["FAKE_WORKFLOWS"] + "\n"); sys.exit(1)
+    out([{"name": "ci.yml"}])
 if args[:2] == ["api", "graphql"]:
     query = next(a[6:] for a in args if a.startswith("query="))
     if query.lstrip().startswith("mutation"):
@@ -880,20 +885,173 @@ def test_the_arm_runs_the_crews_risk_command(tmp_path, extra, classifier, code, 
     assert arm_calls(calls) == []
 
 
-def test_a_base_without_any_risk_rules_is_not_classified(tmp_path):
-    """No `.weside/risk-paths` and no `risk.command` on the base: T0, as before the crew's command
-    was read (a repo whose default branch is not main has no origin/main either)."""
-    command_crew(tmp_path, "echo T0\n", crew_risk={})
-    _git(tmp_path, "rm", "-q", ".weside/risk-paths")
-    _git(tmp_path, "commit", "-q", "-m", "no rules")
-    _git(tmp_path, "update-ref", "refs/remotes/origin/main", "HEAD")
-    sha = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=tmp_path, capture_output=True, text=True, check=True
+def head_of(repo):
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True
     ).stdout.strip()
-    got, out, _calls = run(
-        tmp_path, [{"head": sha, "checks": PENDING}], ["ok"], extra=("--check",)
+
+
+def committed(repo, files, branch="main", ref=None):
+    """A repo at `repo` with one commit of `files` on `branch`, which is `origin/<branch>` too."""
+    repo.mkdir(parents=True, exist_ok=True)
+    _git(repo, "init", "-q", "-b", branch)
+    _git(repo, "config", "user.email", "t@example.invalid")
+    _git(repo, "config", "user.name", "t")
+    for rel, text in {"README": "x\n", **files}.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text)
+        _git(repo, "add", rel)
+    _git(repo, "commit", "-q", "-m", "base")
+    _git(repo, "update-ref", f"refs/remotes/{ref or 'origin/' + branch}", "HEAD")
+    return head_of(repo)
+
+
+def listed_repo(tmp_path, text, publish=True):
+    """`site`, a repo without a crew file whose origin is `acme/site`, and a main repo `core` in the
+    state folder's directory whose crew file on origin's default branch is `text`."""
+    state, core, site = tmp_path / "state", tmp_path / "core", tmp_path / "site"
+    committed(core, {".weside/crew.json": text} if publish else {})
+    if not publish:
+        (core / ".weside").mkdir()
+        (core / ".weside" / "crew.json").write_text(text)
+    _git(core, "remote", "add", "origin", "https://github.com/acme/core.git")
+    sha = committed(site, {})
+    _git(site, "remote", "add", "origin", "https://github.com/acme/site.git")
+    state.mkdir()
+    (state / "crews.json").write_text(json.dumps({"crews": [str(core)]}))
+    return site, sha, {"WE_STATE_DIR": str(state), "GIT_ALLOW_PROTOCOL": "none"}
+
+
+CREW = {"version": 2, "roles": {}, "members": {}}
+NO_RULES = "one-way no-rules: merges only after the human's yes on the board (L0)"
+WAY_OUT = (
+    "no-rules: this repo's crew has no risk rules on main; create .weside/risk-paths "
+    "(/we:setup brings a starter): you approve every merge until a rules file is on the default branch"
+)
+WORKER_NO = "refused: one-way no-rules — the session that asked the human arms it"
+
+
+def both_arms(repo, sha, env, before=(), **read):
+    """The (code, lines) of the asking session's arm and of a worker's, on the head `sha`."""
+    answers = []
+    for role in ({}, {"WE_ROLE": "worker"}):
+        got, out, calls = run(
+            repo, [{"head": sha, "checks": PENDING, **read}], ["ok"], env_extra={**env, **role}
+        )
+        answers.append((got, out, len(arm_calls(calls))))
+        for left in ("calls.log", "reads.n", "arms.n"):
+            (repo / left).unlink(missing_ok=True)
+    return answers
+
+
+def test_a_crew_without_risk_rules_merges_only_on_the_humans_yes(tmp_path):
+    """Red arm: the runner printed T0 for it, so a worker armed whatever the crew had not named."""
+    sha = committed(tmp_path / "r", {".weside/crew.json": json.dumps(CREW)})
+    master, worker = both_arms(tmp_path / "r", sha, {})
+    assert master == (
+        0,
+        [WAY_OUT, NO_RULES, f"armed: auto-merge on {sha} (merge)", "pending: Claude Review"],
+        1,
     )
-    assert (got, out) == (8, [f"pending: Claude Review on {sha} — not ready"])
+    assert worker == (6, [WAY_OUT, WORKER_NO], 0)
+
+
+def test_the_pr_that_brings_the_rules_waits_for_the_yes_too(tmp_path):
+    repo = tmp_path / "r"
+    committed(repo, {".weside/crew.json": json.dumps(CREW)})
+    (repo / ".weside" / "risk-paths").write_text("# none\n")
+    _git(repo, "add", ".weside/risk-paths")
+    _git(repo, "commit", "-q", "-m", "rules")
+    master, worker = both_arms(repo, head_of(repo), {})
+    assert (master[0], master[1][1], worker[:2]) == (0, NO_RULES, (6, [WAY_OUT, WORKER_NO]))
+
+
+def test_a_repo_a_crew_lists_has_that_crew(tmp_path):
+    site, sha, env = listed_repo(tmp_path, json.dumps({**CREW, "repos": ["acme/site"]}))
+    master, worker = both_arms(site, sha, env)
+    assert (master[0], master[1][1], worker[:2]) == (0, NO_RULES, (6, [WAY_OUT, WORKER_NO]))
+
+
+def test_a_crew_that_cannot_be_told_is_no_class(tmp_path):
+    site, sha, env = listed_repo(tmp_path, "{half")
+    for got, out, arms in both_arms(site, sha, env):
+        assert (got, arms) == (6, 0)
+        assert out[-1].startswith("refused: one-way not classified (cannot tell whether this repo")
+        assert "core/.weside/crew.json" in out[-1]
+        assert "clone or fetch" in out[-1] and "crews.json" in out[-1]
+
+
+@pytest.mark.parametrize(
+    ("text", "publish"),
+    [
+        (json.dumps({**CREW, "repos": ["acme/other"]}), True),
+        # a crew file that is only in the main repo's working tree lists nothing yet
+        (json.dumps({**CREW, "repos": ["acme/site"]}), False),
+    ],
+    ids=["not-listed", "not-merged"],
+)
+def test_a_repo_without_a_crew_stays_two_way(tmp_path, text, publish):
+    site, sha, env = listed_repo(tmp_path, text, publish)
+    for got, out, _arms in both_arms(site, sha, env):
+        assert (got, out[0]) == (0, f"armed: auto-merge on {sha} (merge)")
+
+
+def test_the_first_crew_file_of_a_repo_is_no_crew_until_it_is_merged(tmp_path):
+    """Setup enters the repo into the directory before its first PR: that PR is not refused."""
+    _site, _sha, env = listed_repo(tmp_path, json.dumps(CREW), publish=False)
+    core = tmp_path / "core"
+    for got, out, _arms in both_arms(core, head_of(core), env):
+        assert (got, out[0]) == (0, f"armed: auto-merge on {head_of(core)} (merge)")
+
+
+@pytest.mark.parametrize("rules", ["", "# nothing is one-way here\n"], ids=["empty", "comment"])
+def test_a_rules_file_without_sections_stays_two_way(tmp_path, rules):
+    files = {".weside/crew.json": json.dumps(CREW), ".weside/risk-paths": rules}
+    sha = committed(tmp_path / "r", files)
+    for got, out, _arms in both_arms(tmp_path / "r", sha, {}):
+        assert (got, out[0]) == (0, f"armed: auto-merge on {sha} (merge)")
+
+
+def test_githubs_default_branch_wins_over_the_clones(tmp_path):
+    """The clone still says `main`; the one-way rule stands on `develop`, GitHub's default."""
+    repo = tmp_path / "r"
+    committed(repo, {})
+    _git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    _git(repo, "checkout", "-q", "-b", "develop")
+    (repo / ".weside").mkdir()
+    (repo / ".weside" / "risk-paths").write_text("[money]\npath pay/**\n")
+    _git(repo, "add", ".weside/risk-paths")
+    _git(repo, "commit", "-q", "-m", "rules")
+    _git(repo, "update-ref", "refs/remotes/origin/develop", "HEAD")
+    (repo / "pay").mkdir()
+    (repo / "pay" / "a.py").write_text("x\n")
+    _git(repo, "add", "pay")
+    _git(repo, "commit", "-q", "-m", "pay")
+    env = {"FAKE_DEFAULT": "develop"}
+    master, worker = both_arms(repo, head_of(repo), env, base="develop")
+    assert master[1][0] == "one-way money: merges only after the human's yes on the board (L0)"
+    assert worker[:2] == (6, ["refused: one-way money — the session that asked the human arms it"])
+
+
+NO_CHECKS = (
+    "This repo has no checks yet. Until there is one, your crew cannot merge even after your yes. "
+    "You can do it on GitHub yourself."
+)
+
+
+@pytest.mark.parametrize(
+    ("answer", "says"),
+    [
+        ("gh: Not Found (HTTP 404)", NO_CHECKS),
+        ("gh: Server Error (HTTP 502)", "run again"),
+        ("", "run again"),
+    ],
+    ids=["no-workflow", "unreadable", "has-one"],
+)
+def test_a_repo_without_any_workflow_hears_that_no_check_will_come(tmp_path, answer, says):
+    env = {"FAKE_WORKFLOWS": answer}
+    code, out, _ = run(tmp_path, [{"head": NEW}], [CLEAN], required=[], env_extra=env)
+    assert (code, out[-1]) == (8, f"no checks on {NEW} after 2s — not armed, {says}")
 
 
 def test_a_missing_base_ref_is_no_class(tmp_path):

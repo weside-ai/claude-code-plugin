@@ -2,24 +2,34 @@
 """The one runner of a repo's risk classifier on a commit range, for the T2 panel's carry
 (`lens_verdict.py`, the delta between two heads).
 
-`rules(root, git)` picks the classifier from `RULES_FROM` (`origin/main`), fetched first: the
-crew's `risk.command` blob (from `risk.rules_from`), else the plugin's `risk_paths.py` (the repo's
-own blob of `we/scripts/risk_paths.py` when it carries one) over `.weside/risk-paths`, else no
-rules (class T0) — unless `RULES_FROM` carries a crew file: a crew without rules is a reason, never
-T0. `run(root, git, found, head, base, timeout)` writes the classifier to a temp file and runs it
+**The default branch** (`default_branch`, the one resolver of the plugin's gate scripts): what
+`origin/HEAD` names, else `main`, else `master` where origin has it, else unknown. `default_ref` puts
+GitHub's own answer first, which `arm_pr.sh` hands over in `WE_DEFAULT_REF`, then origin's, where the
+runner fetches anyway (`ask_origin`): git never renews `origin/HEAD` of an old clone. The runner never takes
+`<base>` for it, since the watcher passes any PR's base. The crew file is read there, and its
+`risk.rules_from` then says where the rules are.
+
+`rules(root, git)` picks the classifier, both refs fetched first: the crew's `risk.command` blob
+(from `risk.rules_from`), else the plugin's `risk_paths.py` (the repo's own blob of
+`we/scripts/risk_paths.py` when it carries one) over `.weside/risk-paths`, else no rules (class T0),
+unless the repo belongs to a crew (`crew_present`): then the missing rules are a reason, never T0.
+`run(root, git, found, head, base, timeout)` writes the classifier to a temp file and runs it
 with `base` in a no-checkout worktree of `head`; line 1 must match `CLASS_LINE`. The worktree and
-the temp dir go whatever happens.
+the temp dir go whatever happens. `risk_paths.py` gets the two refs in `WE_RISK_RULES_REF` and
+`WE_DEFAULT_REF`: an older copy of it in a repo ignores a variable and would break on an argument.
 
 `risk_runner.py here <base>` runs the same classifier in the current checkout (its uncommitted
 check included), for `arm_pr.sh`: stdout is the classifier's output and exit 0 when line 1 matches
 `CLASS_LINE`; otherwise one line `<classifier> exit <rc>: <why>` or `<classifier> line 1: <line>`
-(or the runner's reason) and exit 2. A base without `.weside/risk-paths` and without a crew
-`risk.command` prints `T0`. It fetches `RULES_FROM` (and a crew's `risk.rules_from`) best-effort
-and reads the rules from the ref it has.
+(or the runner's reason) and exit 2. A base without any rules prints `T2 one-way no-rules` when the
+base is the default branch of a repo that belongs to a crew, so that nothing its owner never sorted
+merges unseen, and `T0` in a repo without a crew and on an integration branch; where the crew cannot
+be told the reason is the answer (exit 2). The refs are fetched best-effort: offline, the ref at
+hand decides.
 
 `risk_runner.py head <sha> <base>` classifies the commit `sha` instead of the checkout: the same
 classifier on `base` in a no-checkout worktree of `sha` (`exec_in_tree`), with the output and exit
-codes of `here`. A base without rules is `T0` before the commit is looked at; otherwise a commit
+codes of `here`. A base without rules is answered before the commit is looked at; otherwise a commit
 missing from this clone is a reason (`head <sha> not here (fetch it)`), exit 2. `arm_pr.sh` runs it
 when its checkout is not the PR head, so the class never depends on where the arm runs.
 
@@ -36,18 +46,30 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
-RULES_FROM = "origin/main"
 CLASS_LINE = re.compile(r"^T[02]( one-way (\S+))?$")
+DEFAULT_ENV, RULES_ENV = "WE_DEFAULT_REF", "WE_RISK_RULES_REF"
+CREW_FILE, RULES_FILE = ".weside/crew.json", ".weside/risk-paths"
+NO_RULES = "T2 one-way no-rules\nreview: high"
+NO_DEFAULT = (
+    "cannot tell the default branch of origin (no origin/HEAD, origin/main or origin/master here): "
+    "run `git remote set-head origin -a`"
+)
 RISK_PATHS = Path(__file__).resolve().with_name("risk_paths.py")
 CLASSIFY_TIMEOUT = 60
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import crew_lookup  # noqa: E402
 
 Git = Callable[..., Optional[str]]
 Found = tuple  # (argv prefix with a {file} slot, blob spec or None, rules ref)
 
 
-def plain_git(root: str, *args: str, timeout: float = 20) -> str | None:
+def plain_git(root: str, *args: str, timeout: float = 20, env: dict | None = None) -> str | None:
     """stdout of `git <args>` in `root`, or None on any failure (no repo hooks)."""
     try:
         out = subprocess.run(
@@ -57,25 +79,166 @@ def plain_git(root: str, *args: str, timeout: float = 20) -> str | None:
             timeout=timeout,
             check=False,
             cwd=root,
+            env=env,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
     return out.stdout if out.returncode == 0 else None
 
 
-def crew_present(root: str, git: Git, ref: str = RULES_FROM) -> bool:
-    """`ref` carries a crew file of its own, parsing or not."""
-    return git(root, "cat-file", "-e", f"{ref}:.weside/crew.json") is not None
+# how git reaches a remote, whichever repo it is
+REACH_ENV = (
+    "GIT_ALLOW_PROTOCOL",
+    "GIT_ASKPASS",
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_TERMINAL_PROMPT",
+)
 
 
-def crew_on(root: str, git: Git, ref: str = RULES_FROM) -> dict:
+class CrewUnknownError(Exception):
+    """Whether the repo belongs to a crew cannot be told; the message says why. Never "no crew"."""
+
+
+def default_branch(root: Any, git: Git, remote: str = "origin") -> str | None:
+    """The default branch of `remote` as this clone knows it (module docstring), None when unknown.
+    A HEAD whose branch is gone here (renamed on the remote, then pruned) counts only when neither
+    `main` nor `master` is here."""
+    head = (git(root, "symbolic-ref", "--short", f"refs/remotes/{remote}/HEAD") or "").strip()
+    named = head[len(remote) + 1 :] if head.startswith(f"{remote}/") else ""
+    for name in filter(None, (named, "main", "master")):
+        if git(root, "rev-parse", "--verify", "-q", f"refs/remotes/{remote}/{name}") is not None:
+            return name
+    return named or None
+
+
+_ASKED: dict[str, str] = {}  # root -> the default branch origin last named (`ask_origin`)
+
+
+def ask_origin(root: str, git: Git) -> str | None:
+    """The default branch as origin itself names it now, None without an answer. `default_ref` uses it
+    from here on; without an answer it falls back to what the clone knows."""
+    told = git(root, "ls-remote", "--symref", "origin", "HEAD", timeout=20) or ""
+    found = re.match(r"ref: refs/heads/(\S+)\tHEAD$", told, re.MULTILINE)
+    if found is None:
+        _ASKED.pop(root, None)
+        return None
+    _ASKED[root] = found.group(1)
+    return found.group(1)
+
+
+def _told() -> str | None:
+    """GitHub's answer where the caller has it."""
+    told = os.environ.get(DEFAULT_ENV, "").strip()
+    return told if told.startswith("origin/") else None
+
+
+def default_ref(root: str, git: Git) -> str | None:
+    """`origin/<default branch>`: GitHub's answer, else origin's (`ask_origin`), else `default_branch`."""
+    told = _told()
+    if told:
+        return told
+    branch = _ASKED.get(root) or default_branch(root, git)
+    return f"origin/{branch}" if branch else None
+
+
+def on_ref(root: str, git: Git, ref: str, path: str) -> bool | None:
+    """Whether `ref` holds the file `path`; None when git cannot say."""
+    listed = git(root, "ls-tree", "--full-tree", "--name-only", ref, "--", path)
+    return None if listed is None else bool(listed.strip())
+
+
+def _merged_crew(file: Path, fetch: bool = False) -> dict:
+    """A main repo's crew file as origin's default branch holds it, a reader for `crew_lookup`. One
+    that is only in the working tree, or in a repo without an origin, is no crew yet. `fetch`: ask
+    origin first; without an answer the clone's own state holds. Raises `LookupUnreadError`."""
+    root = str(file.parent.parent)
+    # the caller's GIT_DIR names its own repo, never the main one
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k in REACH_ENV}
+    env.setdefault("GIT_TERMINAL_PROMPT", "0")  # nobody asked for this repo: no password question
+
+    def git(at: str, *args: str, timeout: float = 20) -> str | None:
+        return plain_git(at, *args, timeout=timeout, env=env)
+
+    branch = (ask_origin(root, git) if fetch else None) or default_branch(root, git)
+    if branch and fetch:
+        fetch_rules(root, f"origin/{branch}", git)
+    there = on_ref(root, git, f"origin/{branch}", CREW_FILE) if branch else None
+    if there is False or (not branch and file.is_file() and crew_lookup.origin(root) is None):
+        raise crew_lookup.NoCrewError(f"{file}: not on origin's default branch")
+    try:
+        data = (
+            json.loads(git(root, "show", f"origin/{branch}:{CREW_FILE}") or "") if there else None
+        )
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise crew_lookup.LookupUnreadError(f"{file}: not read on origin's default branch")
+    return data
+
+
+def listed_crew(root: str | Path, fetch: bool = False) -> tuple[crew_lookup.Answer, dict]:
+    """(the crew whose main repo lists the repo at `root`, that crew file's content; {} without one),
+    by the rule of `crew_lookup` over the main repos' default branches: a file in a working tree never
+    counts, the PR it brakes could edit it. `fetch`: with the lists as origin has them now."""
+    held: dict[Path, dict] = {}
+
+    def read(file: Path) -> dict:
+        held[file] = _merged_crew(file, fetch)
+        return held[file]
+
+    answer = crew_lookup.in_lists(root, read)
+    return answer, held.get(answer.path, {}) if answer.path else {}
+
+
+def crew_present(root: str, git: Git, ref: str, fetch: bool = False) -> bool:
+    """Whether the repo belongs to a crew: `ref` holds a crew file of its own, parsing or not, or a
+    main repo lists the repo (`listed_crew`). Raises `CrewUnknownError`."""
+    own = on_ref(root, git, ref, CREW_FILE)
+    if own is None:
+        raise CrewUnknownError(f"cannot read {ref} (fetch it)")
+    if own:
+        return True
+    answer, _crew = listed_crew(root, fetch)
+    if answer.kind == crew_lookup.UNKNOWN:
+        raise CrewUnknownError(
+            f"cannot tell whether this repo belongs to a crew: {answer.why}; clone or fetch that main "
+            f"repo there again, or take its entry out of {crew_lookup.DIRECTORY} in the state folder"
+        )
+    return answer.kind == crew_lookup.FOUND  # its own too: a crew file newer than `ref`
+
+
+def crew_on(root: str, git: Git, ref: str) -> dict:
     """`ref`'s `.weside/crew.json` as a dict; {} when it has none or it does not parse."""
-    raw = git(root, "show", f"{ref}:.weside/crew.json")
+    raw = git(root, "show", f"{ref}:{CREW_FILE}")
     try:
         doc = json.loads(raw or "")
     except ValueError:
         return {}
     return doc if isinstance(doc, dict) else {}
+
+
+def _risk(crew_doc: dict, default: str) -> tuple[str, str | None]:
+    """(`risk.rules_from`, else the default branch; `risk.command`, else None) of a crew file."""
+    risk = crew_doc.get("risk")
+    risk = risk if isinstance(risk, dict) else {}
+    ref, command = risk.get("rules_from"), risk.get("command")
+    return (
+        ref if isinstance(ref, str) and ref.strip() else default,
+        command if isinstance(command, str) and command.strip() else None,
+    )
+
+
+def rules_ref(crew_doc: dict, default: str) -> str:
+    """The ref a crew file (as written, without `crew.py`'s defaults) keeps its rules on."""
+    return _risk(crew_doc, default)[0]
+
+
+def crew_ref(root: Any, crew: dict) -> str:
+    """The ref a loaded crew reads its plans and rules on: `risk.rules_from`, else the default branch,
+    `origin/main` where that is unknown."""
+    named = (crew.get("risk") or {}).get("rules_from")
+    return str(named or default_ref(str(root), plain_git) or "origin/main")
 
 
 def fetch_rules(root: str, ref: str, git: Git) -> bool:
@@ -89,37 +252,57 @@ def fetch_rules(root: str, ref: str, git: Git) -> bool:
     return git(root, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}") is not None
 
 
-def rules(root: str, git: Git, fetch: bool = True) -> Found | None | str:
+def _default_fetched(root: str, git: Git) -> str | None:
+    """`default_ref`; a clone that holds none of the names (a single-branch one) asks origin for
+    `main`, then `master`."""
+    if not _told():
+        ask_origin(root, git)
+    named = default_ref(root, git)
+    if named is not None:
+        return named
+    return next((r for r in ("origin/main", "origin/master") if fetch_rules(root, r, git)), None)
+
+
+def rules(root: str, git: Git, fetch: bool = True) -> Found | None | str:  # noqa: PLR0911
     """(argv prefix with a {file} slot, blob spec to write there or None, rules ref);
     None when the repo uses no rules (class T0); a str is the reason it cannot be computed.
-    `fetch=False`: the caller fetched; `RULES_FROM` only has to exist."""
-    if fetch and not fetch_rules(root, RULES_FROM, git):
-        return (
-            f"`git fetch origin {RULES_FROM.split('/', 1)[1]}` failed; the rules must be current"
-        )
-    if not fetch and git(root, "rev-parse", "--verify", "-q", f"{RULES_FROM}^{{commit}}") is None:
-        return f"no {RULES_FROM} here (fetch it)"
-    crew_doc = crew_on(root, git)
-    risk = crew_doc.get("risk") or {}
-    rules_from = risk.get("rules_from") if isinstance(risk.get("rules_from"), str) else RULES_FROM
-    command = risk.get("command")
-    if isinstance(command, str) and command.strip():
+    `fetch=False`: the caller fetched; the default branch only has to exist here."""
+    default = _default_fetched(root, git) if fetch else default_ref(root, git)
+    if default is None:
+        return NO_DEFAULT
+    if fetch and not fetch_rules(root, default, git):
+        return f"`git fetch origin {default.split('/', 1)[1]}` failed; the rules must be current"
+    if not fetch and git(root, "rev-parse", "--verify", "-q", f"{default}^{{commit}}") is None:
+        return f"no {default} here (fetch it)"
+    rules_from, command = _risk(crew_on(root, git, default), default)
+    if fetch and rules_from != default and not fetch_rules(root, rules_from, git):
+        return f"{rules_from} could not be fetched"
+    if command:
         parts = command.split()
         return ["{file}", *parts[1:]], f"{rules_from}:{parts[0]}", rules_from
-    if git(root, "cat-file", "-e", f"{rules_from}:.weside/risk-paths") is None:
-        if crew_doc or crew_present(root, git, rules_from):
-            return (
-                f"this repo has a crew (`.weside/crew.json` on {rules_from}) but no risk rules: "
-                f"neither `risk.command` in the crew nor `.weside/risk-paths` on {rules_from}, "
-                "so the hook cannot tell a one-way PR from a two-way one. Land a "
-                "`.weside/risk-paths` (`/we:setup` writes a starter; without one-way sections it "
-                "brakes nothing, on purpose) or a `risk.command` first; the PR that lands it is "
-                "refused here too, so the owner merges that one by hand"
-            )
-        return None
+    there = on_ref(root, git, rules_from, RULES_FILE)
+    if there is None:
+        return f"no {rules_from} here (fetch it)"
+    if not there:
+        try:
+            present = crew_present(root, git, default, fetch)
+        except CrewUnknownError as exc:
+            return str(exc)
+        if not present:
+            return None
+        return (
+            f"this repo's crew has no risk rules on {rules_from}; until `{RULES_FILE}` (`/we:setup` "
+            "brings a starter) or a `risk.command` is there, every PR into the default branch is "
+            "one-way and waits for the human's yes"
+        )
     own = f"{rules_from}:we/scripts/risk_paths.py"
     blob = own if git(root, "cat-file", "-e", own) is not None else None
     return [sys.executable, "{file}"], blob, rules_from
+
+
+def _refs_env(root: str, git: Git, rules_from: str) -> dict[str, str]:
+    """The two refs `risk_paths.py` reads: the rules' and the default branch's."""
+    return {RULES_ENV: rules_from, DEFAULT_ENV: default_ref(root, git) or rules_from}
 
 
 def exec_in_tree(
@@ -129,10 +312,12 @@ def exec_in_tree(
     args: list[str],
     tree_ref: str,
     timeout: float,
+    refs: dict[str, str] | None = None,
 ) -> tuple[subprocess.CompletedProcess | None, str | None]:
     """(the finished run, None) or (None, why): the script `blob` (a `<ref>:<path>` spec, or None
     for the plugin's `risk_paths.py`) written to a temp file and run as `<file> <args>` in a
-    no-checkout worktree of `tree_ref`. Every argv entry `{file}` is the script. The temp dir goes
+    no-checkout worktree of `tree_ref`. Every argv entry `{file}` is the script; `refs` joins its
+    environment. The temp dir goes
     and `git worktree prune` drops the scratch tree's entry, always (never `remove --force`)."""
     tmp = tempfile.mkdtemp(prefix="we-merge-class.")
     tree = os.path.join(tmp, "head")
@@ -145,7 +330,7 @@ def exec_in_tree(
         )
         if added is None:
             return None, f"`git worktree add` of {tree_ref[:9]} failed"
-        return _exec(script, args, tree, timeout)
+        return _exec(script, args, tree, timeout, refs)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
         git(root, "worktree", "prune")
@@ -168,11 +353,11 @@ def _write_script(
 
 
 def _exec(
-    script: str, args: list[str], cwd: str, timeout: float
+    script: str, args: list[str], cwd: str, timeout: float, refs: dict[str, str] | None = None
 ) -> tuple[subprocess.CompletedProcess | None, str | None]:
     """The classifier run as `<args>` with every `{file}` its path, in `cwd`."""
     argv = [script if a == "{file}" else a for a in args]
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | (refs or {})
     try:
         out = subprocess.run(
             argv,
@@ -200,8 +385,9 @@ def run(
 ) -> tuple[list[str] | None, str | None]:
     """(output lines with the class as line 1, None) or (None, why): the classifier on `base` in
     a no-checkout worktree of `head` (`exec_in_tree`)."""
-    prefix, blob, _rules_from = found
-    out, why = exec_in_tree(root, git, blob, [*prefix, base], head, timeout)
+    prefix, blob, rules_from = found
+    refs = _refs_env(root, git, rules_from)
+    out, why = exec_in_tree(root, git, blob, [*prefix, base], head, timeout, refs)
     if out is None:
         return None, why
     lines = out.stdout.splitlines() or [""]
@@ -220,37 +406,69 @@ def classifier_name(found: Found) -> str:
     return blob.split(":", 1)[1]
 
 
-def _has_rules(root: str, git: Git, ref: str) -> bool:
-    """`ref` (the PR's base) carries `.weside/risk-paths` or a crew `risk.command`."""
-    if git(root, "cat-file", "-e", f"{ref}:.weside/risk-paths") is not None:
+def _has_rules(root: str, git: Git, ref: str) -> bool | None:
+    """`ref` carries `.weside/risk-paths` or a crew `risk.command`; None when git cannot say."""
+    if _risk(crew_on(root, git, ref), ref)[1]:
         return True
-    command = (crew_on(root, git, ref).get("risk") or {}).get("command")
-    return isinstance(command, str) and bool(command.strip())
+    return on_ref(root, git, ref, RULES_FILE)
 
 
-def _classifier(
+def _another_branch(root: str, git: Git, base: str, default: str) -> bool:
+    """`base` names a branch of origin that is not the default one. A commit or a local branch
+    counts as the default branch: the stricter answer."""
+    full = (git(root, "rev-parse", "--symbolic-full-name", base) or "").strip()
+    return full.startswith("refs/remotes/origin/") and full != f"refs/remotes/{default}"
+
+
+def _without_rules(root: str, base: str, git: Git) -> tuple[int, str] | None:  # noqa: PLR0911
+    """The answer for a `base` without rules (module docstring); None when the crew keeps its rules
+    on another ref, which then classify."""
+    default = default_ref(root, git)
+    if default is not None and _another_branch(root, git, base, default):
+        return 0, "T0"
+    try:
+        if not crew_present(root, git, base, fetch=True):
+            return 0, "T0"
+    except CrewUnknownError as exc:
+        return 2, str(exc)
+    if default is None:
+        return 2, NO_DEFAULT
+    rules_from, _command = _risk(crew_on(root, git, base), default)
+    if rules_from != default:
+        fetch_rules(root, rules_from, git)
+        there = _has_rules(root, git, rules_from)
+        if there is None:
+            return 2, f"no {rules_from} here (fetch it)"
+        if there:
+            return None
+    return 0, NO_RULES
+
+
+def _classifier(  # noqa: PLR0911
     root: str, base: str, git: Git, sha: str | None = None
 ) -> tuple[Found | None, tuple[int, str] | None]:
     """(the classifier `rules` found, None) or (None, the answer without one) for `here` and
-    `head`: `(0, "T0")` when the base or the rules set none, `(2, why)` when it cannot be told.
-    `sha`, when given, must be a commit in this clone. The rules are fetched best-effort: offline,
-    the ref at hand decides."""
+    `head`: `(0, <class>)` when there are no rules to run, `(2, why)` when it cannot be told.
+    `sha`, when given, must be a commit in this clone."""
     if git(root, "rev-parse", "--verify", "-q", f"{base}^{{commit}}") is None:
-        return None, (
-            2,
-            f"no {base} here (fetch it)",
-        )  # an absent base cannot say it sets no rules
-    if not _has_rules(root, git, base):
-        return None, (
-            0,
-            "T0",
-        )  # the PR's base sets no rules: nothing to classify, as without a crew
+        return None, (2, f"no {base} here (fetch it)")  # an absent base cannot say it has no rules
+    if not _told():
+        ask_origin(root, git)
+    there = _has_rules(root, git, base)
+    if there is None:
+        return None, (2, f"cannot read {base} (fetch it)")
+    if not there:
+        answer = _without_rules(root, base, git)
+        if answer is not None:
+            return None, answer
     if sha is not None and git(root, "cat-file", "-e", f"{sha}^{{commit}}") is None:
         return None, (2, f"head {sha[:12]} not here (fetch it)")
-    fetch_rules(root, RULES_FROM, git)
-    rules_from = (crew_on(root, git).get("risk") or {}).get("rules_from")
-    if isinstance(rules_from, str) and rules_from != RULES_FROM:
-        fetch_rules(root, rules_from, git)
+    default = default_ref(root, git)
+    if default is not None:
+        fetch_rules(root, default, git)
+        rules_from, _command = _risk(crew_on(root, git, default), default)
+        if rules_from != default:
+            fetch_rules(root, rules_from, git)
     found = rules(root, git, fetch=False)
     if found is None:
         return None, (0, "T0")
@@ -267,14 +485,16 @@ def here(
     found, answer = _classifier(root, base, git)
     if found is None:
         return answer
-    prefix, blob, _rules_from = found
+    prefix, blob, rules_from = found
     name = classifier_name(found)
     tmp = tempfile.mkdtemp(prefix="we-arm-class.")
     try:
         script, why = _write_script(root, git, blob, tmp)
         out = None
         if script is not None:
-            out, why = _exec(script, [*prefix, base], root, timeout)
+            out, why = _exec(
+                script, [*prefix, base], root, timeout, _refs_env(root, git, rules_from)
+            )
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     if out is None:
@@ -290,9 +510,10 @@ def head(
     found, answer = _classifier(root, base, git, sha)
     if found is None:
         return answer
-    prefix, blob, _rules_from = found
+    prefix, blob, rules_from = found
     name = classifier_name(found)
-    out, why = exec_in_tree(root, git, blob, [*prefix, base], sha, timeout)
+    refs = _refs_env(root, git, rules_from)
+    out, why = exec_in_tree(root, git, blob, [*prefix, base], sha, timeout, refs)
     if out is None:
         return 2, f"{name}: {why}"
     return _judge(name, out)

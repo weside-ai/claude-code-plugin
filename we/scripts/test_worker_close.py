@@ -538,3 +538,11 @@ def test_we_worker_close_reaches_the_script(world):
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout.startswith(f"close {KEY} --pr https://github.com/acme/app/pull/7")
+
+
+def test_a_key_picks_no_tree_of_a_longer_one():
+    """The branch decides which trees a close tears down: `APP-3` is not `MY_APP-3`, in any case."""
+    for branch in ("feat/APP-3-x", "feat/app-3", "APP-3"):
+        assert worker_close._token("APP-3", branch), branch
+    for branch in ("feat/MY_APP-3-x", "feat/my_app-3-x", "feat/XAPP-3", "feat/APP-31"):
+        assert not worker_close._token("APP-3", branch), branch

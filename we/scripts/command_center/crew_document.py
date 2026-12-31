@@ -865,11 +865,11 @@ class Run:
 
     def work_items(self, source: str, records: dict, epics: set) -> None:
         for key, rec in records.items():
-            state = boardlib.state_of_status(self.crew, rec["status"])
+            last = self.transitions.get(key) or {}
+            state = crew_mod.state_of_status(self.crew, rec["status"], last.get("to"))
             if state is None:
                 self.log(f"{key}: status {rec['status']!r} is no state of board.states; left out")
                 continue
-            last = self.transitions.get(key) or {}
             wakes = last.get("reopen") if last.get("to") == state == "on_hold" else None
             if self.board_gap and state == "on_hold":  # the board's log tells it, and was not read
                 kept = self.before(self.home, "work_item", key)

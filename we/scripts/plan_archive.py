@@ -79,7 +79,8 @@ def done_check(board_arg: str | None):
 
     def done(key: str) -> bool:
         if fresh and key in stories:
-            return board_mod.state_of_status(crew, stories[key]["status"]) == "done"
+            was = (last.get(key) or {}).get("to")
+            return board_mod.crew_mod.state_of_status(crew, stories[key]["status"], was) == "done"
         return (last.get(key) or {}).get("to") == "done"
 
     return done

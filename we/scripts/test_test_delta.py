@@ -75,7 +75,7 @@ def test_counts_added_and_removed_and_cancels_moves(tmp_path: Path) -> None:
     assert out.returncode == 0, out.stderr
     assert out.stdout.strip() == (
         "Tests: +4 / -1 functions, +4 / -1 cases, slow new: n/a · ratio n/a (no code lines)"
-        " · risk paths unknown (`git fetch origin main` failed)"
+        " · risk paths unknown (cannot tell the default branch of origin (no origin/HEAD, origin/main or origin/master here))"
     )
 
 

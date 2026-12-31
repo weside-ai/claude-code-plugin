@@ -866,6 +866,22 @@ class TestCrewGuard:
         assert stamp == board.crew_mod.crew_id(own / "work" / ".weside" / "crew.json")
         assert board.main(["set", "state=ci"], now=NOW) == 0
 
+    def test_the_board_goes_along_when_the_repo_gets_an_address(self, own, capsys):
+        """The first push used to lock a crew out of its own board. Only a write renews the stamp."""
+        assert board.main(["set", "state=build"], now=NOW) == 0
+        before = (own / "crew.id").read_text()
+        git(own / "work", "init", "-q")
+        git(own / "work", "remote", "add", "origin", "https://github.com/acme/app.git")
+        assert board.main(["path"], now=NOW) == 0
+        assert (own / "crew.id").read_text() == before
+        assert board.main(["set", "state=ci"], now=NOW) == 0
+        assert (own / "crew.id").read_text() == "acme/app\n"
+        assert not list(own.glob("crew.id.*"))
+        git(own / "work", "remote", "set-url", "origin", "https://github.com/acme/other.git")
+        assert board.main(["set", "state=build"], now=NOW) == 3
+        assert "crew acme/app" in capsys.readouterr().err
+        assert (own / "crew.id").read_text() == "acme/app\n"
+
     def test_a_board_stamped_for_another_crew_refuses_a_write(self, own, capsys):
         (own / "crew.id").write_text("acme/second-crew\n")
         before = (own / "board.json").read_bytes()
@@ -1774,10 +1790,10 @@ def escalating(crewed):
     return crewed
 
 
-def with_jira(state_dir):
+def with_jira(state_dir, states=None):
     path = state_dir / "work" / ".weside" / "crew.json"
     data = json.loads(path.read_text(encoding="utf-8"))
-    data["board"] = {"ticketing": "jira"}
+    data["board"] = {"ticketing": "jira", **({"states": states} if states else {})}
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
@@ -3114,6 +3130,7 @@ class TestMoveInReview:
         [
             (pr(headRefName="feat/export", title="feat: no key"), "PR acme/app#7 is not linked"),
             (pr(headRefName="feat/PROJ-123-x", title="PROJ-123"), "PR acme/app#7 is not linked"),
+            (pr(headRefName="feat/MY_PROJ-12", title="MY_PROJ-12"), "PR acme/app#7 is not linked"),
             (pr(state="OPEN"), "PR acme/app#7 is not merged"),
             ({"exit": 1}, "PR acme/app#7: gh pr view failed: gh broke"),
         ],
@@ -3202,6 +3219,16 @@ class TestJiraTransport:
         assert len(carried) == 2
         assert transitions(moving)[-1]["ticket"] == "pending"
 
+    def test_select_reads_the_plan_and_its_epic_on_a_default_branch_by_another_name(self, moving):
+        """The panel bound the plan on `develop` while select looked for it on `main`."""
+        root = _crew_with(moving, risk={}).parent.parent  # its fake classifier reads `main`
+        git(root, "update-ref", "refs/remotes/origin/develop", "refs/remotes/origin/main")
+        git(root, "update-ref", "-d", "refs/remotes/origin/main")
+        git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+        green_lenses(moving)
+        assert act(moving, "select", KEY, adapter=fake()) == 0
+        assert transitions(moving)[-1]["to"] == "selected"
+
     def test_select_removes_the_crews_select_labels(self, moving, capsys):
         """Red arm: every select needed the owner's release label removed by hand."""
         with_jira(moving)
@@ -3213,6 +3240,20 @@ class TestJiraTransport:
         assert act(moving, "select", KEY) == 0
         carried = carry_of(capsys.readouterr().out)
         assert carried[-1] == {"op": "unlabel", "key": KEY, "remove": "READY"}
+
+    def test_a_move_carries_the_projects_own_status_and_none_between_two_that_share_it(
+        self, moving, capsys
+    ):
+        with_jira(moving, SHARED)
+        with_row(moving, KEY, "selected")
+        assert act(moving, "move", KEY, "in_progress") == 0
+        (carried,) = carry_of(capsys.readouterr().out)
+        assert carried == {"op": "transition", "key": KEY, "status": "Doing"}
+        gh_answers(moving, {"7 -R acme/app": pr()})
+        assert act(moving, "move", KEY, "in_review", "--pr", "acme/app#7") == 0
+        assert "no transition" in (out := capsys.readouterr().out)
+        assert '"transition"' not in out
+        assert transitions(moving)[-1]["to"] == "in_review"
 
     def test_a_refused_move_carries_nothing(self, moving, capsys):
         with_jira(moving)
@@ -3233,7 +3274,23 @@ def snapshot(state_dir, data):
     return str(path)
 
 
+SHARED = {
+    **dict.fromkeys(("on_hold", "backlog", "selected"), "To Do"),
+    **dict.fromkeys(("in_progress", "in_review"), "Doing"),
+}
+
+
 class TestCheck:
+    def test_states_that_share_a_status_are_no_drift(self, moving, capsys):
+        with_jira(moving, SHARED)
+        rows = {"PROJ-2": "on_hold", "PROJ-3": "selected", "PROJ-4": "in_review"}
+        for key, to in rows.items():
+            with_row(moving, key, to)
+        jira = {"PROJ-2": "To Do", "PROJ-3": "To Do", "PROJ-4": "Doing", "PROJ-5": "To Do"}
+        assert act(moving, "check", "--jira", snapshot(moving, jira)) == 0
+        assert act(moving, "check", "--jira", snapshot(moving, {"PROJ-3": "Doing"})) == 1
+        assert 'PROJ-3 jira "Doing" board selected' in capsys.readouterr().out
+
     def test_a_transition_without_a_row_is_drift(self, moving, capsys):
         """The red arm of AC7: Jira moved on, the board's last row is still `selected`."""
         with_row(moving, KEY, "selected")

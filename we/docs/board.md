@@ -245,7 +245,9 @@ not the board's: a session without a crew (no crew file, an unreadable one, or a
 `WESIDE_COMPANION` that is no member of the cwd's crew) on the default board, or any session on a
 board stamped for another crew. `path`, `check`, `escalation list` and `escalation count` only read
 and pass. An explicit `--board` on an
-unstamped file passes. The role hook names a state directory another crew holds (one line, with the
+unstamped file passes. The crew's id is its repo's address once there is one, before that a path; the
+first write after the first push renews a stamp that holds the crew's own earlier path
+(`crew.py` `same_crew`), and another address stays another crew. The role hook names a state directory another crew holds (one line, with the
 fix) and a plugin older than the user install that a project-scope install keeps in place.
 
 **Logs per board.** Every JSONL file beside the board carries the board file's stem: `board.json`
@@ -824,13 +826,18 @@ or `pending` while the session still carries the `carry:` ops and the read-back)
 <KEY>, "status": <board.states.<state>>}]`, which the session executes with its ticketing tool and
 verifies by re-reading the status; stderr says so before that line (a caller reading `2>&1` still finds the JSON last) and names the fallback when no ticketing tool
 answers (tell the starter which keys stay unmoved, never report the move as done). A `done` move adds a `{"op": "comment", "key": <KEY>, "text":
-<the acceptance comment>}` after its transition. The row is written before the line, so an
+<the acceptance comment>}` after its transition. A move between two states that share a status
+(`board.states`) carries no transition and says so. `github-issues` has no transport: `crew.py validate
+--strict` refuses it, a crew on GitHub Issues sets `none`. The row is written before the line, so an
 unexecuted `carry:` shows in `check`.
 
 **Check.** `board.py check --tickets FILE` (alias `--jira`) compares a ticket export the session fetches with
 its ticketing tool in one query (JSON: a list of `{key, status}`, a search result's `issues`, or an object key → status name; the caller picks the scope, e.g. Selected, In Progress,
 In Review and Done of the running epics; without Done an uncarried `done` move shows no drift) with the log and the board. It reads no ticketing system. Lines,
 sorted by key:
+
+A status that several states share stands for the last row's state when that is one of them, else for
+the first of them after `on_hold` (`crew.py` `state_of_status`, for every reader of a ticket status).
 
 - `drift: <KEY> jira "<status>" board <state>`: the status is not the last row's `to`;
 - `drift: <KEY> jira "<status>" board none`: no row, and the status is beyond `backlog`;
@@ -854,9 +861,9 @@ a writer pins a byte copy of it.
 
 **Provenance.** `accept.py run --run-id <id>` takes a run id, never a file, and reads before any
 download, through one `gh` seam: the run's `path` is `.weside/config.json` `acceptance.receipts_workflow`
-(a trailing `@<ref>` ignored) and that file exists on `origin/main`; its `event` is `push` and its
+(a trailing `@<ref>` ignored) and that file exists on origin's default branch; its `event` is `push` and its
 `head_branch` matches `acceptance.rc_tag_glob`; its `head_sha` is the tag's peeled commit
-(`git ls-remote --tags origin`) and an ancestor of `origin/main`. Then the artifact must be listed
+(`git ls-remote --tags origin`) and an ancestor of that branch. Then the artifact must be listed
 and not `expired`, and the downloaded verdict must name that `rc` and `run_id`. A failure exits 1
 with `refused: run <id> <reason>` (`verdict expired, rerun receipts on the RC` for the artifact) and
 writes nothing. Without both config keys it exits 2.
@@ -1475,7 +1482,7 @@ has not gone out is withdrawn.
 { "commands": { "update": [ { "name": "app", "run": "app update", "version": "app --version" } ] } }
 ```
 
-- The lines are read from the merged state (`risk.rules_from`, default `origin/main`) after a fetch, never from
+- The lines are read from the merged state (`risk.rules_from`, default: origin's default branch) after a fetch, never from
   the working tree. No shell runs them; a program is absolute or on `PATH`, since one relative to the
   checkout would be whatever branch is there. Where a pipe is needed, `sh -c '…'` is the program.
 - They run in the home folder with `HOME`, `PATH` and `LANG` alone, one after the other, in a process

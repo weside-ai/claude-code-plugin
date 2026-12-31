@@ -264,7 +264,9 @@ def merged_crew(crew_file: Path, fetch: bool = True) -> dict | None:
     """The crew file as the merged state has it (`risk.rules_from` of the crew file, which is
     itself read there); None when it cannot be read. The checkout's own file is never asked."""
     root, git = str(crew_file.parent.parent), risk_runner.plain_git
-    ref = read = risk_runner.RULES_FROM
+    ref = read = risk_runner.default_ref(root, git)
+    if ref is None:
+        return None
     crew: dict = {}
     try:
         for _ in range(2):
@@ -274,7 +276,7 @@ def merged_crew(crew_file: Path, fetch: bool = True) -> dict | None:
             if found is None or found[0].startswith("..") or os.path.isabs(found[0]):
                 return None  # a file outside the repo is as somebody left it, not as merged
             crew = crew_mod.load_text(f"{ref}:{found[0]}", found[1])
-            read, ref = ref, crew["risk"]["rules_from"]
+            read, ref = ref, risk_runner.rules_ref(json.loads(found[1]), ref)
             if ref == read:
                 break
     except crew_mod.CrewError:

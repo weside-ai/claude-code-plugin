@@ -67,6 +67,7 @@ test('stages: a draft plan waits for approval, nothing built yet', async () => {
 test('keysIn finds each ticket key once, in order', async () => {
   expect(phaseModule.keysIn('feat/PROJ-12-discord and PROJ-10, PROJ-12')).toEqual(['PROJ-12', 'PROJ-10'])
   expect(phaseModule.keysIn('main, utf-8')).toEqual([])
+  expect(phaseModule.keysIn('feat/MY_APP-3-x, AB2-7')).toEqual(['MY_APP-3', 'AB2-7'])
   expect(phaseModule.keysIn('feat/proj-12-x', 'PROJ')).toEqual(['PROJ-12'])
 })
 
