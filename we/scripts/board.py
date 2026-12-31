@@ -203,7 +203,7 @@ escalation the decision story between two owners (docs/board.md § Escalations):
          stage `self`, waiting on both parties until `sla_due` (the crew's `sla`, daytime hours).
          `route` (the coordinator) moves a record past its `sla_due`: `self` → `escalation` while
          the `roles.escalation` holder's board line is there and not `parked`, else to
-         `crew.fallback.escalation` (`human_bundle` → stage `bundle`); `escalation` → `bundle`; a
+         the first held role along `crew.fallback` (none → stage `bundle`); `escalation` → `bundle`; a
          `--touches` record goes from `self` straight to `bundle` with `advice_from: escalation`.
          Entering `escalation` adds one `news` item `E<n>` of kind `escalation` with `for` the role
          waited on; entering `bundle` replaces it by one of kind `todo` (a `--touches` record adds
@@ -3551,8 +3551,8 @@ def _next_stage(rec, crew, board):
             return "bundle", "human", "escalation"
         if _holder_available(crew, board):
             return "escalation", "escalation", None
-        target = (crew.get("fallback") or {}).get("escalation") or "human_bundle"
-        if target != "human_bundle":
+        target = crew_mod.fallback_role(crew, "escalation")
+        if target:
             return "escalation", target, None
     return "bundle", "human", None
 

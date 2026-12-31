@@ -27,7 +27,9 @@ Usage:
 Templates: ``process/L0.md`` (every session but a worker) and ``process/L0-worker.md``. A token is
 ``{key}`` or ``{key|fallback}``. ``key`` is a role key of ``crew.ROLE_KEYS`` (the name this
 session's human gives the role, ``crew.display_name`` with ``crew.env_human``: ``WE_HUMAN``, which
-``wclaude --start`` sets; else the holder's name, else the fallback, else the role's title),
+``wclaude --start`` sets; else the holder's name; for a role nobody holds the holder of the role
+standing for it, ``crew.fallback_role``, else the human, so no text points at nobody),
+``own.<role>`` (the holder only: the line holding it is dropped when nobody holds the role),
 ``human`` (in a crew with ``humans`` the deciding human, ``crew.deciding_human``, else
 ``human.name``; T3, prod, the core merges, native builds and new epics), ``human.local`` (this
 session's human in a crew with ``humans``, the deciding human when unknown, else ``human.name``;
@@ -41,17 +43,39 @@ in ``process/humans.md``, which ``card_parts`` adds after the card of every sess
 a crew with ``humans``), ``specialists (``Name
 (field)`` of every member with ``specialist`` that holds no role key; the line holding it is
 dropped when there is none), a key of ``crew.OPTIONAL_ROLE_KEYS`` without a holder (the line holding
-its bare token is dropped, so an unbound crew renders as before),
+its bare token is dropped, so an unbound crew renders as before), the empty markers of ``MARKERS``
+(the line holding one is dropped where it does not apply: ``rc`` and ``no_rc``, the crew cuts release
+candidates or not, ``crew.has_train``; ``native``, an entry of the deciding human's ``decides`` names
+native builds; ``roles``, somebody holds a role; ``companions``, the same or a specialist),
+``challengers`` (the architecture and the security role with their verb, one name once),
 ``local_rules`` (one bullet each; the section holding it is dropped when there is none),
 ``crew_notice`` (``crew_error``, set by ``crew.fallback``, as ``<labels.crew_unreadable>: <reason>``,
 else the merged crew's ``unknown_keys`` as ``<labels.crew_unknown_keys>: <k1, k2>``; the line is
 its own paragraph: the token and the blank line after it are dropped when there is neither, so a
 clean crew renders as before; cut in the middle (``NOTICE_HEAD``, ``…``, the end) to ``NOTICE_CHARS``
 with its two newlines, the reserve every L0 measure counts, so the notice never pushes an L0 over ``BUDGET``),
-``t2_second_reviewer`` (that member's name), or a
+``t2_second_reviewer`` (that member's name, "the architecture role" where that role is unbound too:
+its card ships with the plugin), or a
 dotted key of the merged crew (``crew.load`` merges ``DEFAULTS``, so every key has a value). A list
 renders ``a-b`` (en dash) for two numbers, else joined by ``, ``. A null or empty value takes the fallback; a
 token with neither raises ``RenderError``, so a template change cannot ship a hole.
+
+``{key?text}`` is ``text`` (tokens and one more such part inside) where ``key`` has a value, else
+nothing. Its own keys: ``other.<role>`` and ``none.<role>`` (somebody but the human stands for the
+role, or nobody does: the places that would name the human twice), ``receipt``
+(``oracles.receipt_check`` is set, the key ``ready_gate.py`` decides on), ``rc_rhythm``
+(``cadences.rc_train`` is set). In the lists after "You wait on:" and "Others wait on you:"
+(``_join_waits``) one name stands once with its reasons joined when it stands in for a role.
+
+A crew ``crew.fallback`` made (``refused``) is no crew without roles: nobody could read who holds
+what. It renders every role as its literal or title, and every line about candidates, receipts and
+native builds stays.
+
+Long names (``fitted``): only where a session's text with the full names is over ``BUDGET``, L0 and
+card both call each person by the first word of the name; where two people share it, or the text is
+still over, the companions by their role key, the human "the human" (one of several by the slug) and
+the specialists by their field alone. ``l0_chars`` and the gates measure the full names, so a growing
+L0 turns a gate red instead of our names into role keys.
 
 Role cards (L1): ``roles/<role>.md`` per role of ``all_roles``, the five ``CARD_HEADINGS`` and
 nothing else, raw ≤ ``CARD_RAW_BUDGET``; rendered with the same tokens (``render_card``).
@@ -87,7 +111,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, Callable, NamedTuple
 
 _HERE = Path(__file__).resolve().parent
 for _p in (str(_HERE), str(_HERE.parent / "hooks")):
@@ -141,6 +165,9 @@ ROLE_TITLES = {
 INSTRUCTION_NAMES = ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md")
 EN_DASH = "\u2013"
 TOKEN = re.compile(r"\{([a-z_][a-z0-9_.]*)(?:\|([^{}\n]*))?\}")
+PART = re.compile(r"\{([a-z_][a-z0-9_.]*)\?((?:[^{}]|\{[^{}]*\})*)\}")  # {key?text}
+WAITS = re.compile(r"^(- (?:You wait on|Others wait on you): )(.*(?:\n  .*)*)", re.MULTILINE)
+WAIT_ENTRY = re.compile(r"(\{([a-z_.]+)(?:\|[^{}]*)?\}) \((.*)\)")
 
 
 class RenderError(Exception):
@@ -187,7 +214,12 @@ def specialist_members(crew: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]
 
 
 def _specialists(crew: dict[str, Any]) -> str | None:
-    found = [f"{entry['name']} ({entry['specialist']})" for _, entry in specialist_members(crew)]
+    found = [
+        str(entry["specialist"])
+        if crew.get("names") == BY_ROLE
+        else f"{_called(crew, entry['name'], '')} ({entry['specialist']})"
+        for _, entry in specialist_members(crew)
+    ]
     return ", ".join(found) or None
 
 
@@ -199,7 +231,12 @@ def _local_rules(crew: dict[str, Any]) -> str | None:
 def _second_reviewer(crew: dict[str, Any]) -> str | None:
     slug = (crew.get("sla") or {}).get("t2_second_reviewer")
     entry = crewlib.members(crew).get(slug) if slug else None
-    return str(entry["name"]) if entry else None
+    if entry:
+        held = next((r for r in crewlib.ROLE_KEYS if crew["roles"].get(r) == slug), None)
+        return _called(crew, entry["name"], held or entry.get("specialist") or slug)
+    if crew.get("refused") or crewlib.holder(crew, "architecture"):
+        return None
+    return "the architecture role"
 
 
 def crew_notice(crew: dict[str, Any]) -> str | None:
@@ -227,19 +264,32 @@ def _local_human(crew: dict[str, Any]) -> dict[str, Any] | None:
     return crewlib.humans(crew).get(slug) if slug else None
 
 
+BY_FIRST, BY_ROLE = "first", "role"  # ``names`` of a crew ``fitted`` shortened
+
+
+def _called(crew: dict[str, Any], name: Any, word: str) -> str:
+    """How the text calls ``name``: in full, by its first word, or as ``word`` (``fitted``)."""
+    if crew.get("names") == BY_ROLE:
+        return word
+    if crew.get("names") == BY_FIRST and name != crewlib.DEFAULTS["human"]["name"]:
+        return str(name).split()[0]
+    return str(name)
+
+
 def _human(crew: dict[str, Any]) -> str | None:
     """The deciding human (``crew.deciding_human``) in a crew with ``humans``, never the local
     one: T3, prod and the core merges stay with whoever ``decides`` names."""
     if crewlib.several_humans(crew):
-        return crewlib.deciding_human(crew)[1]["name"]
-    return _show((crew.get("human") or {}).get("name"))
+        slug, entry = crewlib.deciding_human(crew)
+        return _called(crew, entry["name"], slug)
+    name = _show((crew.get("human") or {}).get("name"))
+    return _called(crew, name, crewlib.DEFAULTS["human"]["name"]) if name else None
 
 
 def _human_local(crew: dict[str, Any]) -> str | None:
     """This machine's human in a crew with ``humans`` (the inbox and board lines: whose board,
     whose questions), the deciding human when the crew cannot tell; else ``human.name``."""
-    local = _local_human(crew)
-    return local["name"] if local else _human(crew)
+    return _me(crew) or _human(crew)
 
 
 def _decides(crew: dict[str, Any]) -> str | None:
@@ -257,7 +307,7 @@ def _me_decides(crew: dict[str, Any]) -> str | None:
 
 def _me(crew: dict[str, Any]) -> str | None:
     local = _local_human(crew)
-    return local["name"] if local else None
+    return _called(crew, local["name"], str(crewlib.env_human(crew))) if local else None
 
 
 def _humans(crew: dict[str, Any]) -> str | None:
@@ -266,7 +316,7 @@ def _humans(crew: dict[str, Any]) -> str | None:
     states = (crew.get("board") or {}).get("states") or {}
     rows = []
     for slug, e in crewlib.humans(crew).items():
-        head, parts = f"- **{e['name']}** (`{slug}`)", []
+        head, parts = f"- **{_called(crew, e['name'], slug)}** (`{slug}`)", []
         if e["owns_states"]:
             parts.append("owns " + ", ".join(states.get(x) or x for x in e["owns_states"]))
         if e["decides"]:
@@ -277,7 +327,67 @@ def _humans(crew: dict[str, Any]) -> str | None:
     return "\n".join(rows)
 
 
+def _holder(crew: dict[str, Any], role: str) -> str | None:
+    """The name of the member holding ``role`` for this session's human; None when nobody does."""
+    name = crewlib.display_name(crew, role, crewlib.env_human(crew))
+    return _called(crew, name, role) if name else None
+
+
+def _role(crew: dict[str, Any], role: str) -> str | None:
+    """Who stands for ``role`` (module docstring); None for a refused crew: the literal then."""
+    name = _holder(crew, role)
+    if name or crew.get("refused"):
+        return name
+    other = crewlib.fallback_role(crew, role)
+    return _holder(crew, other) if other else _human(crew)
+
+
+def _stands_in(crew: dict[str, Any], role: str) -> bool:
+    return role in crewlib.ROLE_KEYS and not _holder(crew, role) and not crew.get("refused")
+
+
+def _challengers(crew: dict[str, Any]) -> str | None:
+    if crew.get("refused"):
+        return None
+    one, two = _role(crew, "architecture"), _role(crew, "security")
+    if one == two and (_stands_in(crew, "architecture") or _stands_in(crew, "security")):
+        return f"{one} challenges"
+    return f"{one} and {two} challenge"
+
+
+def _holds_any(crew: dict[str, Any]) -> bool:
+    return any(_holder(crew, role) for role in crewlib.ROLE_KEYS)
+
+
+CONDITIONS: dict[str, Callable[[dict[str, Any]], bool]] = {
+    "roles": _holds_any,
+    "companions": lambda crew: _holds_any(crew) or bool(specialist_members(crew)),
+    "rc": crewlib.has_train,
+    "rc_rhythm": lambda crew: bool(crew["cadences"]["rc_train"]),
+    "receipt": lambda crew: bool(crew["oracles"]["receipt_check"]),
+    "native": lambda crew: "native build" in (_decides(crew) or "").lower(),
+}
+NOT = {"no_rc": "rc"}
+MARKERS = (*CONDITIONS, *NOT)
+
+
+def _applies(crew: dict[str, Any], key: str) -> bool:
+    """Whether the marker or condition ``key`` holds (module docstring); a refused crew keeps every
+    line."""
+    if key in NOT:
+        return not _applies(crew, NOT[key])
+    kind, _, role = key.partition(".")
+    if kind == "none":
+        return not _applies(crew, f"other.{role}")
+    if crew.get("refused"):
+        return True
+    if kind == "other":
+        return bool(_holder(crew, role) or crewlib.fallback_role(crew, role))
+    return CONDITIONS[key](crew)
+
+
 SPECIAL = {
+    "challengers": _challengers,
     "crew_notice": crew_notice,
     "human": _human,
     "human.decides": _decides,
@@ -296,14 +406,54 @@ SPECIAL = {
 
 def _resolve(crew: dict[str, Any], key: str) -> str | None:
     if key in crewlib.ROLE_KEYS:
-        return crewlib.display_name(crew, key, crewlib.env_human(crew))
+        return _role(crew, key)
+    if key.startswith("own."):
+        return _holder(crew, key[len("own.") :])
+    if key in MARKERS or key.startswith(("other.", "none.")):
+        return "" if _applies(crew, key) else None
     if key in SPECIAL:
         return SPECIAL[key](crew)
     return _show(_dotted(crew, key))
 
 
+def _join_waits(template: str, crew: dict[str, Any]) -> str:
+    """The wait lists of a card (``WAITS``) with each name once: an entry whose name another entry
+    already gives, one of the two standing in for a role, adds its reason there. An entry ending in
+    ``{rc}`` is left out without a train. A list nothing joins keeps its text and line breaks."""
+
+    def join(match: re.Match) -> str:
+        entries: list[list[Any]] = []  # [text before the reason, reasons, name, stands in]
+        joined = False
+        for text in re.split(r",\s+(?![^()]*\))", match.group(2).rstrip(".")):
+            entry = " ".join(text.split())
+            if entry.endswith("{rc}"):
+                if not _applies(crew, "rc"):
+                    joined = True
+                    continue
+                entry = entry[: -len("{rc}")]
+            found = WAIT_ENTRY.fullmatch(entry)
+            if not found:
+                entries.append([entry, [], None, False])
+                continue
+            token, key, reason = found.groups()
+            name, stands_in = _resolve(crew, key), _stands_in(crew, key)
+            same = next((e for e in entries if name and e[2] == name), None)
+            if same and (stands_in or same[3]):
+                same[1].append(reason)
+                joined = True
+            else:
+                entries.append([token, [reason], name, stands_in])
+        if not joined:
+            return match.group(0).replace("{rc}", "")
+        shown = [f"{head} ({'; '.join(why)})" if why else head for head, why, _, _ in entries]
+        return f"{match.group(1)}{', '.join(shown)}."
+
+    return WAITS.sub(join, template)
+
+
 def render(template: str, crew: dict[str, Any]) -> str:
     """``template`` with every token filled from ``crew``; see the module docstring."""
+    template = _join_waits(template, crew)
     drop_lines = {
         "specialists": _resolve(crew, "specialists") is None,
         "me": _resolve(crew, "me") is None,
@@ -312,9 +462,11 @@ def render(template: str, crew: dict[str, Any]) -> str:
         "in_test": _resolve(crew, "in_test") is None,
         "no_in_test": _resolve(crew, "no_in_test") is None,
         "limits.epic_wip": _resolve(crew, "limits.epic_wip") is None,  # null: no epic WIP limit
+        **{key: _resolve(crew, key) is None for key in MARKERS},
     }
     for key in crewlib.OPTIONAL_ROLE_KEYS:
-        drop_lines[key] = _resolve(crew, key) is None
+        drop_lines[key] = _holder(crew, key) is None
+    unbound = [f"{{own.{role}" for role in crewlib.ROLE_KEYS if _stands_in(crew, role)]
     if _resolve(crew, "crew_notice") is None:
         template = template.replace("{crew_notice}\n\n", "", 1)
     drop_section = _resolve(crew, "local_rules") is None
@@ -324,7 +476,13 @@ def render(template: str, crew: dict[str, Any]) -> str:
         line
         for line in template.split("\n")
         if not any(f"{{{k}}}" in line and dropped for k, dropped in drop_lines.items())
+        and not any(own in line for own in unbound)
     ]
+    text = "\n".join(lines)
+    while PART.search(text):
+        text = PART.sub(lambda m: "" if _resolve(crew, m[1]) is None else m[2], text)
+    if text != template:
+        text = re.sub(r"\n{3,}", "\n\n", text)  # a dropped paragraph takes its blank line along
 
     def fill(match: re.Match) -> str:
         key, fallback = match.group(1), match.group(2)
@@ -337,7 +495,7 @@ def render(template: str, crew: dict[str, Any]) -> str:
             return ROLE_TITLES[key]
         raise RenderError(f"token {{{key}}} has no value in the crew and no fallback")
 
-    return TOKEN.sub(fill, "\n".join(lines))
+    return TOKEN.sub(fill, text)
 
 
 def render_l0(crew: dict[str, Any], kind: str = "full", process: Path = PROCESS) -> str:
@@ -359,12 +517,50 @@ def unwrap(text: str) -> str:
 
 def role_text(crew: dict[str, Any], role: str, process: Path = PROCESS) -> str:
     """What ``process_on_start.py`` prints for a session of ``role``."""
-    return render_l0(crew, "worker" if role == "worker" else "full", process)
+    return render_l0(crew, session_form(role), process)
+
+
+def _names(crew: dict[str, Any]) -> set[str]:
+    """Every name the text may print: the role holders (as this session's human calls them), the
+    specialists, the T2 second reviewer and the humans."""
+    several = crewlib.several_humans(crew)
+    people = crewlib.humans(crew).values() if several else [crew.get("human") or {}]
+    found = [_holder({**crew, "names": None}, role) for role in crewlib.ROLE_KEYS]
+    found += [entry.get("name") for _, entry in specialist_members(crew)]
+    found += [p.get("name") for p in people]
+    reviewer = crewlib.members(crew).get((crew.get("sla") or {}).get("t2_second_reviewer") or "")
+    found += [reviewer["name"]] if reviewer else []
+    return {str(name) for name in found if name}
+
+
+def fitted(
+    crew: dict[str, Any],
+    kind: str = "full",
+    measure: Callable[[dict[str, Any]], int] | None = None,
+) -> dict[str, Any]:
+    """``crew`` as a session's texts name it (long names, module docstring): itself where the L0
+    form ``kind`` fits ``BUDGET``, else with ``names`` set. Both start hooks render from it, so L0
+    and card use one name; ``measure`` (default: the length of what the hook prints) is for
+    ``serves``."""
+    measure = measure or (lambda c: len(render_l0(c, kind)))
+    if measure(crew) <= BUDGET:
+        return crew
+    names = _names(crew)
+    if len({name.split()[0].casefold() for name in names}) == len(names):
+        short = {**crew, "names": BY_FIRST}
+        if measure(short) <= BUDGET:
+            return short
+    return {**crew, "names": BY_ROLE}
+
+
+def session_form(role: str) -> str:
+    """The L0 form a session of ``role`` reads."""
+    return "worker" if role == "worker" else "full"
 
 
 def l0_chars(crew: dict[str, Any], kind: str = "full") -> int:
     """The measure of an L0 form: its render without the notice plus the ``NOTICE_CHARS``
-    reserve."""
+    reserve, with the names ``crew`` has (the gates hand in the full ones, ``fitted``)."""
     return len(render_l0({**crew, "crew_error": None, "unknown_keys": []}, kind)) + NOTICE_CHARS
 
 
@@ -373,7 +569,11 @@ def serves(start: str | Path) -> bool:
         _, crew = crewlib.find_and_load(start)
         if crew is None:
             return False
-        return all(l0_chars(crew, kind) <= BUDGET for kind in ("full", "worker"))
+        for kind in ("full", "worker"):
+            shown = fitted(crew, kind, lambda c, kind=kind: l0_chars(c, kind))
+            if l0_chars(shown, kind) > BUDGET:
+                return False
+        return True
     except (crewlib.CrewError, RenderError, OSError):
         return False
 
@@ -964,6 +1164,7 @@ def _print_sizes(crew_path: Path, crew: dict[str, Any]) -> None:
 
 def _print_role(crew_path: Path, crew: dict[str, Any], role: str) -> None:
     slug = holder_slug(crew, role)
+    crew = fitted(crew, session_form(role))
     hook_input = {"source": "startup", "cwd": str(crew_path.parent.parent.resolve())}
     sys.stdout.write(role_text(crew, role))
     sys.stdout.write("\n\n" + session_text(crew_path, crew, role, slug, hook_input) + "\n")

@@ -81,7 +81,9 @@ lenses ``lens_verdict.py plan ready`` adds after ``ready_lenses`` when a file th
 ``path`` rule of ``.weside/risk-paths`` on ``risk.rules_from``, e.g. ``["security"]``), ``select`` (``refiner``: true, the
 default, lets a refiner select its own story where its epic plan allows; false makes the product
 role select every story of the crew, ``board.py select --refiner`` refuses), ``t2_panel``, ``risk``,
-``fallback`` (role key -> role key or ``human_bundle``), ``local_rules``, ``acceptance``,
+``fallback`` (role key -> role key or ``human_bundle``: who stands for a role nobody holds, followed to
+the first held role, else the human, ``fallback_role``; the process text and an escalation past its
+time read it), ``local_rules``, ``acceptance``,
 ``oracles``, ``board`` (``file``, ``ticketing`` (``none`` or ``jira``; ``validate --strict`` refuses any other), ``states``:
 state key -> ticket status name; two states may share one in a crew with one human (``state_of_status``),
 ``in_test`` default null: only a crew that maps it has an In Test step; ``signals``: a list of objects
@@ -117,7 +119,12 @@ split and read like ``commands.update``, from the merged state only, ``command_c
 ``session`` (the default: a session runs ``arm_pr.sh``) or ``workflow`` (the repo's own workflow arms
 every ready PR, so ``arm_pr.sh`` refuses and the session's step is ``gh pr ready``); ``hold_labels``:
 a list of label names, a PR carrying one is merged by a human only, ``arm_pr.sh`` refuses it and
-``conflict_gate.py`` names no re-arm for it), ``release``, ``cadences``, ``waves`` (milestones the ticketing system carries across code: ``source``
+``conflict_gate.py`` names no re-arm for it), ``release``, ``cadences`` (``rc_train``: how often this
+crew cuts a release candidate, printed as written ("2x daily", "by hand"); null, the default, is a
+crew without a release train, unless the ``.weside/config.json`` beside the crew file names
+``acceptance.receipts_workflow``, ``has_train``; without one the process text names no candidate. A
+crew that cuts candidates without that key, or names it only in another of its ``repos``, sets
+``rc_train``), ``waves`` (milestones the ticketing system carries across code: ``source``
 ``jira_fix_version`` or null, the default, no waves; ``prefix``, default ``Wave ``, the version names that count as one; ``file``, null or the repo path of the
 milestone document (guideline, goals, log) that ``epic_state.py waves`` names;
 ``epic_state.py waves`` shows each open story's wave),
@@ -174,7 +181,8 @@ their own sessions; ``humans.<slug>`` (the slug ``[a-z0-9][a-z0-9_-]*``) holds `
 (the human's ticketing account id, e.g. a Jira accountId, unique; with ``email`` the only accounts
 a ticket comment counts as that human's, ``board_humans.py``), ``decides``
 (list; the first human with ``decides`` is the crew's deciding human, ``{human}`` in the process
-text), ``owns_states`` (keys of ``STATES``; several humans may own one state, each of them moves a
+text; an entry naming a "native build", here or in ``human.decides``, puts the rule that native builds
+wait for that human into it), ``owns_states`` (keys of ``STATES``; several humans may own one state, each of them moves a
 story on from it), ``runs`` (what
 starts on that human's machine: role keys, member slugs of specialists, and ``masters`` for epic
 masters and their workers) and ``companions`` (role key or member slug -> the display name that
@@ -395,7 +403,7 @@ DEFAULTS: dict[str, Any] = {
         "staging_sla_hours": 12,
     },
     "cadences": {
-        "rc_train": "2x daily",
+        "rc_train": None,  # no release train (``has_train``)
         "replenishment": "weekly",
         "process_inbox": "weekly",
         "goal_file": "monthly",
@@ -681,14 +689,36 @@ def load(
             f"v7 transition keys present ({', '.join(found)}): remove them at the switchover "
             f"cleanup, {V7_TRANSITION_ENDS}"
         )
-    return {**_merge(data), "unknown_keys": unknown}
+    return {**_merge(data), "unknown_keys": unknown, "receipts_train": _receipts_train(path)}
+
+
+def _receipts_train(path: Path) -> bool:
+    """Whether the ``config.json`` beside the crew file ``path`` names
+    ``acceptance.receipts_workflow``, by which ``board.py`` lets Done wait for a candidate. Never the
+    working directory's: a session in a repo of ``repos`` reads the same process text. A file that
+    cannot be read counts as a train, so no line about candidates is lost to a typo."""
+    try:
+        data = json.loads((path.parent / "config.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+    section = data.get("acceptance") if isinstance(data, dict) else None
+    return bool(isinstance(section, dict) and section.get("receipts_workflow"))
+
+
+def has_train(crew: dict[str, Any]) -> bool:
+    """The crew cuts release candidates: ``cadences.rc_train`` or a receipts workflow (``load``)."""
+    return bool((crew.get("cadences") or {}).get("rc_train") or crew.get("receipts_train"))
 
 
 def fallback(path: Path | None, reason: str) -> dict[str, Any]:
     """The crew a hook renders from when ``load`` refused ``path``: ``DEFAULTS`` with no roles and
-    no members, ``crew_error`` = ``reason``, and the file's own ``labels.crew_unreadable`` /
+    no members, ``crew_error`` = ``reason``, ``refused`` (nobody knows who holds what: the process text
+    keeps the role titles and every line, ``render_process.py``), and the file's own ``labels.crew_unreadable`` /
     ``labels.crew_unknown_keys`` when its JSON parses and each is a valid label."""
     crew = {**_merge({"roles": {}, "members": {}}), "unknown_keys": [], "crew_error": reason}
+    crew["refused"] = True
     try:
         raw = json.loads(path.read_text(encoding="utf-8")) if path is not None else None
     except (OSError, ValueError):
@@ -1679,6 +1709,19 @@ def holder_name(crew: dict[str, Any], role: str) -> str | None:
     entry = holder(crew, role)
     name = str(entry.get("name", "")).strip() if entry else ""
     return name or None
+
+
+def fallback_role(crew: dict[str, Any], role: str) -> str | None:
+    """The role standing for ``role``: along ``fallback`` to the first one somebody holds; None (the
+    human) at ``human_bundle``, the end of the chain or a circle."""
+    seen = {role}
+    after = (crew.get("fallback") or {}).get(role)
+    while after in ROLE_KEYS and after not in seen:
+        if holder(crew, after):
+            return after
+        seen.add(after)
+        after = (crew.get("fallback") or {}).get(after)
+    return None
 
 
 def skill_name(name: str, crew: dict[str, Any] | None = None, strict: bool = False) -> str | None:

@@ -1983,6 +1983,30 @@ class TestEscalation:
         go(escalating, "escalation", "route", now=datetime(2026, 11, 4, 9, 0, tzinfo=timezone.utc))
         assert record(escalating)["stage"] == "bundle"
 
+    @pytest.mark.parametrize(
+        ("fallback", "waits"),
+        [
+            ({"escalation": "hr"}, ("bundle", "human")),  # nobody holds hr here
+            ({"escalation": "hr", "hr": "coordinator"}, ("escalation", "coordinator")),
+            ({"escalation": "hr", "hr": "escalation"}, ("bundle", "human")),
+        ],
+        ids=["unbound", "chain", "circle"],
+    )
+    def test_route_never_waits_on_a_role_nobody_holds(
+        self, escalating, monkeypatch, fallback, waits
+    ):
+        path = escalating / "work" / ".weside" / "crew.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["fallback"] = fallback
+        del data["roles"]["hr"]
+        path.write_text(json.dumps(data), encoding="utf-8")
+        holder_line(escalating, "parked")
+        opened(escalating, monkeypatch)
+        pin(monkeypatch, "otto")
+        assert go(escalating, "escalation", "route", now=LATER) == 0
+        rec = record(escalating)
+        assert (rec["stage"], rec["waiting_on"]) == waits
+
     def test_route_is_the_coordinators(self, escalating, monkeypatch, capsys):
         opened(escalating, monkeypatch)
         assert go(escalating, "escalation", "route", now=LATER) == 1

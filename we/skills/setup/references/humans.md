@@ -88,8 +88,8 @@ with `crew.py validate --strict` and requires it to show every `humans` field `c
   "version": 2,
   "skill_prefix": "acme",
   "human": {"name": "Alice", "decides": ["money", "prod"]},
-  "question_label": "FRAGE",
-  "labels": {"to": "an", "recommendation": "Empfehlung"},
+  "question_label": "ASK",
+  "labels": {"to": "for", "recommendation": "Advice"},
   "roles": {"product": "paula", "coordinator": "otto", "architecture": "otto",
             "acceptance": "tess"},
   "members": {

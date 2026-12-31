@@ -176,6 +176,7 @@ def disk_session(
     rows: list[Row] = []
     texts: list[tuple[str, str, bool]] = []
     kind = "worker" if role == "worker" else "full"
+    crew = render_process.fitted(crew, kind)  # the names the session reads
     texts.append(("L0", render_process.render_l0(crew, kind), True))
     if role != "worker":
         hook_input = {"source": "startup", "cwd": str(work_dir)}
