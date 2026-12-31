@@ -1080,7 +1080,9 @@ def _depends_on_main(root: Path, subject: str, rel: str | None, blob: str) -> No
     missing = [
         key
         for key in keys
-        if "/" not in key and _origin_blob(root, f"docs/plans/{key}-story.md") is None
+        if "/" not in key
+        and _origin_blob(root, f"docs/plans/{key}-story.md") is None
+        and _origin_blob(root, f"docs/plans/_archive/{key}-story.md") is None
     ]
     if missing:
         names = ", ".join(f"docs/plans/{k}-story.md" for k in missing)
