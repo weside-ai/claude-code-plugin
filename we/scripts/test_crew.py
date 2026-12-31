@@ -54,6 +54,13 @@ def join(state: Path, main: Path, *listed: Path) -> None:
     (state / "crews.json").write_text(json.dumps({"crews": [str(main)]}))
 
 
+def merged(main: Path) -> None:
+    """What `main` holds now is on its origin's default branch."""
+    git(main, "add", ".")
+    git(main, "commit", "-q", "--allow-empty", "-m", "merged")
+    git(main, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+
 def workspace(tmp_path: Path, crew_data: dict | None = None) -> tuple[Path, Path]:
     core, biz = tmp_path / "core", tmp_path / "biz"
     (core / ".weside").mkdir(parents=True)
@@ -1359,20 +1366,36 @@ def test_merge_takes_the_defaults_where_no_crew_that_can_be_read_lists_the_repo(
     assert "`merge` takes the defaults" in out.stderr and str(file) in out.stderr
 
 
-def test_a_listed_repo_without_a_crew_on_its_default_branch_starts_no_session_without_prompts(
-    joined, tmp_path
-):
-    """The workers' rights read the repo's default branch, where a listed repo has no crew: without
-    them no bypass. The crew's own repo and the other launch keys keep the crew's value."""
+def test_a_listed_repo_has_the_crews_start_mode_once_its_entry_is_merged(joined, own_state_dir):
+    """As the workers' rights, which come with it; the crew's own repo reads its file on disk, and the
+    other keys of `launch` need no merge."""
     core, biz = joined
     file = core / ".weside" / "crew.json"
-    launch = {"allow_bypass": True, "worker_mode": "bypass", "language": "de"}
-    launch = {k: v for k, v in launch.items() if k in crew.DEFAULTS["launch"]}
+    launch = {"allow_bypass": True, "worker_mode": "bypass", "worker_timer": "~/t.py"}
     file.write_text(json.dumps({**json.loads(file.read_text()), "launch": launch}))
-    own = {k: run(core, "launch", k).stdout.strip() for k in ("allow_bypass", "worker_mode")}
-    listed = {k: run(biz, "launch", k).stdout.strip() for k in ("allow_bypass", "worker_mode")}
-    assert own == {"allow_bypass": "true", "worker_mode": "bypass"}
-    assert listed == {"allow_bypass": "false", "worker_mode": "default"}
+    late, other = core.parent / "late", core.parent / "other"
+    for repo in (late, other):
+        repo.mkdir()
+        git(repo, "init", "-q")
+        git(repo, "remote", "add", "origin", f"https://github.com/acme/{repo.name}.git")
+
+    def modes(*repos):
+        keys = ("allow_bypass", "worker_mode", "worker_timer")
+        return {r.name: [run(r, "launch", k).stdout.strip() for k in keys] for r in repos}
+
+    crews, held = ["true", "bypass", "~/t.py"], ["false", "default", "~/t.py"]
+    assert modes(core, biz) == {"core": crews, "biz": held}
+    merged(core)
+    join(own_state_dir, core, biz, late)  # `late` in the working tree alone
+    none = ["false", "default", ""]
+    assert modes(core, biz, late, other) == {
+        "core": crews,
+        "biz": crews,
+        "late": held,
+        "other": none,
+    }
+    (own_state_dir / "crews.json").write_text("{half")
+    assert modes(core, biz) == {"core": crews, "biz": none}
 
 
 def test_merge_rev_reads_a_crew_with_file_paths_and_the_working_tree_still_checks_them(tmp_path):

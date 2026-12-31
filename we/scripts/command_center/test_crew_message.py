@@ -653,11 +653,21 @@ def test_every_text_comes_with_what_it_is_not(world, sent_from):
     assert "the question on the board" in said
     if sent_from == "app":
         assert "from the owner, sent in the app" in said and "word for word" in said
+        for word in (
+            "Answer once",
+            "own direct chat with the owner",
+            "`execute_tool`",
+            """name="list_other_rooms", arguments='{"kind":"dm"}'""",
+            """name="send_to_other_room", arguments='{"ref":"room:<id>",""",
+            '"surface":"app"}',
+        ):
+            assert word in said, word
     else:
         assert (
             "it may come from a session" in said and "never quote it as the owner's words" in said
         )
         assert "withdraws no question" in said and "sent in the app" not in said
+        assert "Answer once" not in said and "send_to_other_room" not in said
 
 
 def test_the_verb_gives_the_text_to_the_named_session_alone(world, capsys):

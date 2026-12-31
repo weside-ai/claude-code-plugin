@@ -1085,7 +1085,8 @@ def claude_env() -> dict:
 
 
 def sessions() -> list[dict]:
-    """`claude agents --json`: interactive and background sessions on this machine."""
+    """`claude agents --json`: interactive and background sessions on this machine. An answer of
+    another shape is not read: taken as empty it would say that nobody runs."""
     try:
         out = subprocess.run(
             ["claude", "agents", "--json"],
@@ -1105,7 +1106,10 @@ def sessions() -> list[dict]:
         rows = json.loads(out.stdout)
     except json.JSONDecodeError as exc:
         raise LaunchError("claude agents --json printed no JSON") from exc
-    return [r for r in rows if isinstance(r, dict)]
+    found = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+    if not found and rows != []:
+        raise LaunchError("claude agents --json printed no list of sessions")
+    return found
 
 
 def lead_address(rows: list[dict], session_id: str | None) -> str:

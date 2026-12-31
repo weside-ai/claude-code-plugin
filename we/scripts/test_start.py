@@ -10,7 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 import start
-from test_crew import join
+from test_crew import join, merged
 
 CREW = {
     "version": 2,
@@ -370,22 +370,34 @@ def test_launch_takes_the_model_in_both_spellings(tmp_path, monkeypatch):
     assert seen == ["opus", "opus"]
 
 
-def test_a_member_whose_workplace_is_a_listed_repo_starts_without_the_bypass_offer(
+def test_a_member_gets_the_bypass_offer_of_the_crew_its_workplace_belongs_to(
     tmp_path, monkeypatch, own_state_dir
 ):
-    """The workers' rights find no crew there; in the main repo the crew's `launch` counts."""
+    """In the main repo and in a listed one whose entry is merged; a workplace listed on disk alone, in no
+    list or with a crew of its own, readable or not, does not get this crew's."""
     monkeypatch.setenv("WE_WORKER_STATE_DIR", str(tmp_path / "state"))
     crew = {**CREW, "launch": {"allow_bypass": True}}
-    crew["members"] = {"lead": {"name": "Lea"}, "po": {"name": "Ada", "workplace": "../site"}}
-    root, site = repo(tmp_path, crew), tmp_path / "site"
-    site.mkdir()
-    join(own_state_dir, root, site)
+    places = {"Ada": "site", "Bob": "alone", "Cy": "own", "Di": "broken", "Ed": "late"}
+    crew["members"] = {
+        "lead": {"name": "Lea"},
+        **{n.lower(): {"name": n, "workplace": f"../{p}"} for n, p in places.items()},
+    }
+    crew["roles"] = {"coordinator": "lead"}
+    root = repo(tmp_path, crew)
+    for place in places.values():
+        (tmp_path / place).mkdir()
+    join(own_state_dir, root, tmp_path / "site")
+    merged(root)
+    join(own_state_dir, root, tmp_path / "site", tmp_path / "late")
+    for place, text in (("own", json.dumps({**CREW, "launch": {}})), ("broken", "{half")):
+        (tmp_path / place / ".weside").mkdir()
+        (tmp_path / place / ".weside" / "crew.json").write_text(text)
     flags = {}
-    for who, model in (("Ada", "opus"), ("Lea", "opus")):
+    for who in ("Lea", *places):
         ran = Ran()
-        start.launch(site, who, None, True, False, {}, no_agents, ran, model=model)
+        start.launch(root, who, None, True, False, {}, no_agents, ran, model="opus")
         flags[who] = "--allow-dangerously-skip-permissions" in ran.calls[0][0]
-    assert flags == {"Ada": False, "Lea": True}
+    assert flags == {"Lea": True, "Ada": True, "Bob": False, "Cy": False, "Di": False, "Ed": False}
 
 
 def test_a_crew_that_cannot_be_told_is_no_missing_crew(tmp_path, own_state_dir):

@@ -107,9 +107,9 @@ def without_crew(cwd: str, env: dict) -> str | None:
         return None
     if _old_pointer(cwd):
         return (
-            "crew: `.weside/config.json` names a crew file in `crew`, which no longer decides crew or circle: put "
+            "crew: `.weside/config.json` names a crew file in `crew`, which is not read any more: put "
             f"`{'/'.join(slug.split('/')[-2:]) if slug else 'owner/repo'}` into `repos` of that crew's `.weside/crew.json`, start a "
-            "session in its main repo once; leave the key here, the workers' rights still read it"
+            "session in its main repo once, then delete the key here"
         )
     if not (known or unread) or not (env.get("WE_STARTER") or _is_member(known, env)):
         return None

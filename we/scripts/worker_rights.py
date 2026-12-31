@@ -267,7 +267,9 @@ def _nested(argv: list[str], owner: str, depth: int) -> str | None:
 Where = Union[str, Path, tuple[str, ...], None]
 
 
-def _git(cwd: Where, *args: str, timeout: float = GIT_TIMEOUT_S) -> str | None:
+def _git(
+    cwd: Where, *args: str, timeout: float = GIT_TIMEOUT_S, env: dict | None = None
+) -> str | None:
     """`git` run in `cwd`: a directory, or the global path options of a command (`git_target`)."""
     where = list(cwd) if isinstance(cwd, tuple) else ["-C", str(cwd or ".")]
     try:
@@ -277,6 +279,7 @@ def _git(cwd: Where, *args: str, timeout: float = GIT_TIMEOUT_S) -> str | None:
             text=True,
             check=False,
             timeout=timeout,
+            env=env,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -1050,13 +1053,14 @@ def _merge_part(argv: list[str]) -> bool:
 # ---------------------------------------------------------------- the rights
 
 
-def _on_default(root: Where, rel: str) -> dict | None:
+def _on_default(root: Where, rel: str, env: dict | None = None) -> dict | None:
     """The JSON object at `rel` on the default branch of the repo at `root` (origin's), else None.
     `rel` is a path from the repo's top."""
     text = _git(
         root,
         "show",
-        f"{_git(root, 'rev-parse', '--abbrev-ref', 'origin/HEAD') or 'origin/main'}:{rel}",
+        f"{_git(root, 'rev-parse', '--abbrev-ref', 'origin/HEAD', env=env) or 'origin/main'}:{rel}",
+        env=env,
     )
     try:
         data = json.loads(text) if text else None
@@ -1066,23 +1070,31 @@ def _on_default(root: Where, rel: str) -> dict | None:
 
 
 def _crew_on_default(cwd: str | Path | None) -> dict | None:
-    """The crew in force for `cwd` as the default branch holds it: its `.weside/crew.json`, or the
-    crew file its `.weside/config.json` points at, each read from that repo's origin/HEAD. A file in
-    the worktree never counts: the worker could edit the rules that brake it."""
+    """The crew in force for `cwd` as the default branches hold it: the repo's own `.weside/crew.json`,
+    else that of the main repo whose `repos` lists the repo (the rule of `crew_lookup`), both read from
+    its origin/HEAD. A file in a working tree never counts: the worker could edit the rules that brake
+    it. None without a crew and where the main repo cannot be told: the built-in rights hold."""
     root = _git(cwd, "rev-parse", "--show-toplevel")
     if not root:
         return None
     own = _on_default(root, ".weside/crew.json")
     if own is not None:
         return own
-    pointer = (_on_default(root, ".weside/config.json") or {}).get("crew")
-    if not isinstance(pointer, str) or not pointer.strip():
-        return None
-    target = (Path(root) / pointer.strip()).resolve()
-    other = _git(target.parent, "rev-parse", "--show-toplevel")
-    if not other:
-        return None
-    return _on_default(other, str(target.relative_to(Path(other).resolve())))
+    import crew_lookup  # noqa: PLC0415
+
+    held: dict[Path, dict] = {}
+    # the caller's GIT_DIR names its own repo, never the main one
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+    def merged(file: Path) -> dict:
+        data = _on_default(file.parent.parent, crew_lookup.CREW_FILE.as_posix(), env)
+        if data is None:
+            raise crew_lookup.LookupUnreadError(f"{file}: not read on origin's default branch")
+        held[file] = data
+        return data
+
+    answer = crew_lookup.in_lists(root, merged)
+    return held.get(answer.path) if answer.path else None
 
 
 def crew_rights(cwd: str | Path | None) -> dict:

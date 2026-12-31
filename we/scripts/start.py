@@ -490,6 +490,16 @@ def _member_target(start: str | Path | None, who: str, env: Any) -> Target:
     return Target(path, crew, human, {}, "specialist", slug, entry, name)
 
 
+def _offers_bypass(place: Path) -> bool:
+    """``launch.allow_bypass`` of the crew ``place`` belongs to, which is where the session's rights come
+    from: a workplace in a repo of no crew, or of another one, does not get the member's. In a
+    listed repo it waits, as the rights do, until the entry in ``repos`` is merged (``crew.launch_block``)."""
+    try:
+        return bool(crewlib.launch_block(place)["allow_bypass"])
+    except crewlib.CrewError:
+        return False
+
+
 def launch_command(
     start: str | Path | None,
     who: str,
@@ -548,7 +558,7 @@ def launch_command(
     # the worker's settings path: worker_supervisor.py gc ages it out once the session is gone
     settings_file = worker_supervisor.state_dir() / f"{safe}.settings.json"
     argv = [*base, "--bg", "-n", t.name, "--settings", str(settings_file)]
-    if crewlib.launch_block(t.crew, place)["allow_bypass"]:
+    if _offers_bypass(place):
         argv.append("--allow-dangerously-skip-permissions")
     sid = "" if fresh else last_session(t.name, place, projects_dir(env))
     if sid:
