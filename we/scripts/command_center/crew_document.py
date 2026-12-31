@@ -878,7 +878,9 @@ class Run:
 
     def may_wish(self, slug: str, circle) -> dict:
         """The member's field, only where the machine carries wishes out."""
-        may = crew_wishes.may_wish(self.crew, slug) if self.writes and circle == self.home else {}
+        if not self.writes or circle != self.home:
+            return {}
+        may = crew_wishes.may_wish(self.crew, slug, crew_wishes.main_checkout(self.crew_path))
         return {"may_wish": {a: _clean(v, FACT_CHARS) for a, v in may.items()}} if may else {}
 
     def work_items(self, source: str, records: dict, epics: set) -> None:

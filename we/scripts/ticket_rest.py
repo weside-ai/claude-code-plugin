@@ -98,6 +98,7 @@ class Tickets:
         self._auth = tf.auth_header(account, token)
         self._secrets = tf.secrets_of(account, token)
         self._open, self._timeout = open_ or opener(), timeout
+        self.answered = False  # whether any call was answered with a success
 
     def _call(self, path: str, query: dict | None = None, body: dict | None = None):
         url = f"{self.base}{API}{path}"
@@ -109,6 +110,7 @@ class Tickets:
             )
         except tf.FetchError as exc:
             raise self._error(exc, writes=body is not None) from None
+        self.answered = True
         if body is not None:
             return None
         try:

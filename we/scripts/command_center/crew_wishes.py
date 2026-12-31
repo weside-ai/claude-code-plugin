@@ -31,6 +31,7 @@ mark and later holds the result; the trigger never stands in it.
 5. Read back, then note `moved_at` in the mark. From here on the wish is `done` wherever the ticket
    goes next: only the steps below still run, and it is never moved a second time.
 6. The comment, unless one with this entry id is there, or the ticket was deleted since.
+   Where the system does not take it, 7 and 8 still run, and the wish waits without a result.
 7. The row in the local transitions log, unless one with this entry id is there or a newer one of
    the same item: an old row behind it would pass for the last move. Looked up and written under the
    lock of `board.py move`.
@@ -141,11 +142,21 @@ def role_of(crew: dict, slug: str) -> str | None:
     return next((r for r in (*WISH_RIGHTS, *crew_mod.ROLE_KEYS) if roles.get(r) == slug), None)
 
 
-def may_wish(crew: dict, slug: str) -> dict:
+def _selects(crew: dict, role: str, root: Path) -> bool:
+    """Whether `board.rule_selector` lets this role select on this machine: with several humans
+    only product, where the machine's own human runs it."""
+    if not crew_mod.several_humans(crew):
+        return True
+    human = crew_mod.current_human(crew, env={}, cwd=root)
+    return role == "product" and bool(human) and "product" in crew_mod.runs(crew, human[0])
+
+
+def may_wish(crew: dict, slug: str, root: Path) -> dict:
     """act → `all`, or the components whose items; empty for a member that may wish nothing."""
-    every = WISH_RIGHTS.get(role_of(crew, slug) or "")
+    role = role_of(crew, slug) or ""
+    every = WISH_RIGHTS.get(role)
     if every:
-        return dict.fromkeys(every, "all")
+        return {a: "all" for a in every if a != "select" or _selects(crew, role, root)}
     entry = crew_mod.members(crew).get(slug) or {}
     own = [c for c in entry.get("components") or [] if isinstance(c, str)]
     return dict.fromkeys(OWN_COMPONENTS, own) if own else {}
@@ -363,17 +374,18 @@ class Wishes:
             return mark["result"], mark["detail"], mark["at"], mark["detail_state"]
         if self.commands.moved(circle) or (self.helper and self.helper.entry_id == file.stem):
             return None
+        now, begun = self.clock(), path.exists()
         try:
-            read_wish(entry, file.stem)
-            if int(circle) != home:  # no other circle was offered one
-                raise Refused("unknown_item")
+            if not begun:  # once it has begun only the helper knows what became of it
+                read_wish(entry, file.stem)
+                if int(circle) != home:  # no other circle was offered one
+                    raise Refused("unknown_item")
         except Refused as exc:
             self.log(f"wish {file.stem}: refused, {exc.name}")
             return "refused", exc.name, None, None
-        now = self.clock()
         if self.busy():
             return None
-        if not path.exists() and not _in_time(file, entry, now):
+        if not begun and not _in_time(file, entry, now):
             self.log(f"wish {file.stem}: expired")
             return "expired", None, None, None
         due = now >= max(self.not_before, self.later.get(file.stem, 0))
@@ -437,6 +449,8 @@ class Wishes:
             self.log(f"{what}: the helper ended with {code} ({found['fault']})")
         if found["gap"]:
             self.gap_stands()
+            if entry_id:  # it may be this one ticket: the other wishes go first
+                self.later[entry_id] = self.clock() + max(AGAIN_S, self.pause)
         else:
             self.pause, self.not_before = 0, 0.0
             if entry_id and code:
@@ -472,7 +486,10 @@ class Carrier:
 
     def probe(self) -> None:
         """Whether the access may read, move and comment in the crew's project."""
-        if not self.tickets.may(self.project(), ticket_rest.READ, *ticket_rest.WRITE):
+        project = self.project()
+        if not project:
+            raise ticket_rest.AccessError("refused", "the config names no project")
+        if not self.tickets.may(project, ticket_rest.READ, *ticket_rest.WRITE):
             raise ticket_rest.AccessError("refused", "a right is missing")
         _note(self.folder, self.clock(), None)
 
@@ -500,10 +517,15 @@ class Carrier:
                     return
             elif not isinstance(mark, dict) or "moved_at" not in mark:
                 # begun, and nobody can read how far: the state decides
-                mark = self.mark_of(wish, author_of(self.crew, entry)[1])
+                try:
+                    mark = self.mark_of(wish, author_of(self.crew, entry)[1])
+                except Refused:
+                    raise LaterError("begun, and the crew file has changed since") from None
             self.carry(file, entry, wish, mark, machine)
         except Refused as exc:
-            if state_of_access(self.folder)["gap"] != "refused":  # it could be read
+            if isinstance(mark, dict) and mark.get("moved_at"):
+                raise LaterError(f"moved, and then {exc.name}") from None
+            if self.tickets.answered and state_of_access(self.folder)["gap"] != "refused":
                 _note(self.folder, self.clock(), None)
             self.end(path, mark, "refused", exc.name, exc.state)
 
@@ -551,12 +573,15 @@ class Carrier:
     def begin(self, file: Path, entry: dict, wish: Wish, machine: str) -> dict | None:
         """Steps 1 to 3: the start mark on disk, `Refused`, or None where nothing may begin now."""
         project = self.project()
-        if boardlib._key_failure(self.crew, wish.key, "move") or (
-            project and wish.key.rsplit("-", 1)[0] != project
+        if not project:
+            raise LaterError("the config names no project")
+        if (
+            boardlib._key_failure(self.crew, wish.key, "move")
+            or wish.key.rsplit("-", 1)[0] != project
         ):
             raise Refused("unknown_item")
         slug, name = author_of(self.crew, entry)
-        reach = may_wish(self.crew, slug).get(wish.act)
+        reach = may_wish(self.crew, slug, self.root).get(wish.act)
         if not reach:
             raise Refused("role_may_not")
         issue, state, at = self.read(wish.key)
@@ -591,6 +616,7 @@ class Carrier:
             "from": wish.start,
             "to": wish.to,
             "by": name,
+            "names": [self.status_of(wish.start), self.status_of(wish.to)],
             "rows": rows,  # of this item in the transitions log: a later one is newer than the move
             "extra": {},
             "selected": None,
@@ -639,14 +665,19 @@ class Carrier:
                 raise self.elsewhere(issue, state, at)
             mark["moved_at"] = self.clock()
             cc._save(path, mark)
-        with contextlib.suppress(
-            ticket_rest.GoneError
-        ):  # deleted since: it was moved all the same
+        commented = True
+        try:
             if not self.tickets.commented(wish.key, file.stem):
                 self.tickets.comment(wish.key, self.comment(wish, mark, file.stem))
+        except ticket_rest.GoneError:
+            pass  # deleted since: it was moved all the same
+        except ticket_rest.TurnedDownError:
+            commented = False
         self.row(wish, mark, file.stem)
         with contextlib.suppress(Refused):
             self.snapshot(*self.read(wish.key))
+        if not commented:
+            raise LaterError("the ticketing system does not take the comment")
         _note(self.folder, self.clock(), None)
         self.end(path, mark, "done")
 
@@ -675,10 +706,10 @@ class Carrier:
         lines = [
             "A companion moved this on its person's wish from weside.",
             f"Companion: {mark['by']}. The crew's machine carried it out.",
-            f"From {self.status_of(wish.start)} to {self.status_of(wish.to)}.",
+            "From {} to {}.".format(*mark["names"]),
         ]
         if wish.act == "park" and wish.trigger:
-            lines.append(f"What wakes it: {wish.trigger}")
+            lines.append(f"What wakes it, in {mark['by']}'s words: {wish.trigger}")
         return [*lines, f"Wish {entry_id}", *([mark["selected"]] if mark["selected"] else [])]
 
     def rows(self, key: str) -> list:

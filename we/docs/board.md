@@ -1325,7 +1325,8 @@ command and:
 | `to_backlog` | every state but `backlog`, `on_hold` and `done` | `backlog` | as `wake` |
 
 The holders of `product` and `coordinator` may wish all four for every item, any other member `park` and `wake`
-for the items of its `components`, everyone else nothing (`WISH_RIGHTS`). Epic plan, story plan and Ready
+for the items of its `components`, everyone else nothing (`WISH_RIGHTS`). With several humans `select` is
+offered to `product` alone, on the machine of a human who runs it: the rule of `board.py select`. Epic plan, story plan and Ready
 gate are read from `risk.rules_from` after a fetch, never from the checkout.
 
 The result is `done` (moved, read back, commented), `expired` (never carried out in its seven days) or `refused`:
@@ -1372,7 +1373,7 @@ on `atlassian.net` and nothing else. The access needs to read, move and comment 
 Every five minutes, and with each wish, the access is tried. Once it has worked, the document has
 the source `work_item_writes` and each member's `may_wish`. A gap after that keeps both and makes wishes wait, with no result:
 `locked` (the command gave no token, e.g. a vault nobody opened since the restart), `refused` (the
-ticketing system turns the access down, or a right is missing), `unreachable` (no answer). Once it works again the
+ticketing system turns the access down, a right is missing, or the config names no project), `unreachable` (no answer). Once it works again the
 wishes go on by themselves. Without the file there is no offer.
 
 **The carrier's file** `<circle id>.weside.json`, which `weside_view.py` reads for the Zentrale:

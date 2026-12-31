@@ -308,7 +308,7 @@ def test_each_act_moves_the_ticket_and_leaves_its_traces(world, monkeypatch, act
     said = "\n".join(rest)
     for part in ("Ada", "machine", NAMES[start], NAMES[to], file.stem):
         assert part in said
-    assert ("after the review" in said) is (act == "park")
+    assert ("What wakes it, in Ada's words: after the review" in said) is (act == "park")
     assert ("selected by coordinator@" in said) is (act == "select")
     want = {"key": KEY, "from": start, "to": to, "by": "Ada", "entry_id": file.stem}
     assert {k: row[k] for k in want} == want
@@ -428,6 +428,66 @@ def test_a_start_mark_nobody_can_read_leaves_it_to_the_state(bare, monkeypatch):
     cw.wish_file(file).write_text("{")
     assert bare.run(file) == ("done", None, None)
     assert (bare.server.moves(), len(bare.rows())) == (1, 1)
+
+
+def test_a_moved_wish_is_done_after_the_crew_file_changed(bare, monkeypatch):
+    """Red arm: a state's name that is another state's now ends it as refused."""
+    file = begun(bare, monkeypatch, "commented")
+    bare.crew({**CREW, "members": {}, "roles": {}, "board": {"states": {"backlog": "On Hold"}}})
+    assert bare.run(file) == ("done", None, None)
+    assert "From Backlog to On Hold." in bare.server.comments()[0]
+
+
+def test_a_moved_wish_that_cannot_be_read_any_more_waits(bare, monkeypatch):
+    file = begun(bare, monkeypatch, "commented")
+    file.write_text(json.dumps({**json.loads(file.read_text()), "act": "finish"}))
+    with pytest.raises(cw.LaterError):
+        bare.run(file)
+    assert bare.result(file) is None
+
+
+def test_a_begun_wish_without_its_mark_or_its_author_waits(bare, monkeypatch):
+    file = begun(bare, monkeypatch, "commented")
+    cw.wish_file(file).write_text("{")
+    bare.crew({**CREW, "members": {}, "roles": {}})
+    with pytest.raises(cw.LaterError):
+        bare.run(file)
+    assert bare.result(file) is None
+
+
+@pytest.mark.parametrize("status", [400, 422])
+def test_a_comment_the_system_does_not_take_leaves_row_and_snapshot(bare, status):
+    bare.snapshot()
+    bare.server.change(fail=[[f"POST /rest/api/3/issue/{KEY}/comment", status]] * 2)
+    file = bare.lay()
+    for _ in range(2):
+        with pytest.raises(cw.LaterError):
+            bare.run(file)
+        assert bare.result(file) is None
+        assert len(bare.rows()) == 1 and bare.shown() == {"board": "On Hold"}
+    assert bare.run(file) == ("done", None, None)
+    assert (bare.server.moves(), len(bare.server.comments()), len(bare.rows())) == (1, 1, 1)
+
+
+def test_a_refusal_without_a_call_says_nothing_of_the_access(bare):
+    """Red arm: a wish of nobody ends the gap, and the offer looks as if it worked."""
+    cw._note(bare.folder, 1000.0, "unreachable")
+    before = bare.state_file()
+    assert bare.run(bare.lay(by="Zed")) == ("refused", "author_unknown", None)
+    assert bare.server.calls() == [] and bare.state_file() == before
+    bare.server.put("Done")
+    assert bare.run(bare.lay())[1] == "moved_meanwhile" and bare.state_file()["gap"] is None
+
+
+def test_without_a_project_key_wishes_wait_and_the_access_does_not_count(bare):
+    (bare.root / ".weside" / "config.json").write_text(json.dumps({"weside": {"circle_id": 5}}))
+    file = bare.lay()
+    with pytest.raises(cw.LaterError):
+        bare.run(file)
+    with pytest.raises(tr.AccessError) as caught:
+        bare.helper().probe()
+    assert caught.value.gap == "refused" and bare.server.calls() == []
+    assert bare.result(file) is None and not bare.state_file()["worked_at"]
 
 
 def test_a_mark_nobody_can_read_writes_no_second_row(bare, monkeypatch):
@@ -610,13 +670,13 @@ def edit(world, name, old, new, merge=True) -> None:
         world.merge()
 
 
-def several(world) -> None:
+def several(world, runs="coordinator") -> None:
     """A crew of two people: the machine's is Hal, In progress is Ida's."""
     humans = {
         "hal": {
             "name": "Hal",
             "email": "t@example.com",
-            "runs": ["coordinator"],
+            "runs": [runs],
             "decides": ["money"],
         },
         "ida": {"name": "Ida", "email": "ida@example.com", "owns_states": ["in_progress"]},
@@ -725,7 +785,24 @@ def test_a_component_owner_parks_and_wakes_its_own(world):
     ],
 )
 def test_who_may_wish_what(slug, may):
-    assert cw.may_wish(CREW, slug) == may
+    assert cw.may_wish(CREW, slug, HERE) == may
+
+
+@pytest.mark.parametrize("runs", ["product", "coordinator"])
+def test_with_several_humans_select_is_offered_only_where_its_rule_lets_it(
+    world, monkeypatch, runs
+):
+    """Red arm: an offer the machine then refuses every time."""
+    monkeypatch.chdir(world.root)
+    several(world, runs)
+    crew = json.loads((world.root / ".weside" / "crew.json").read_text())
+    offered = {s for s in CREW["members"] if "select" in cw.may_wish(crew, s, world.root)}
+    assert offered == ({"pat"} if runs == "product" else set())
+    assert set(cw.may_wish(crew, "ada", world.root)) == {"park", "wake", "to_backlog"}
+    assert world.run(world.lay("select"))[1] == "role_may_not"
+    if runs == "product":
+        assert world.run(world.lay("select", by="Pat")) == ("done", None, None)
+        assert "selected by product@hal" in world.server.comments()[0]
 
 
 def test_two_members_of_one_name_are_nobody(bare):
@@ -855,7 +932,7 @@ def test_an_access_that_fails_is_tried_again_ever_later(bare, status, gap):
         bare.turn()
         assert bare.state_file()["gap"] == gap
         pauses.append(bare.wishes.pause)
-        bare.ahead += bare.wishes.pause
+        bare.ahead += max(cw.AGAIN_S, bare.wishes.pause)
     assert pauses == [5, 10, 20]
     assert bare.ends(file) == ("done", None, None) and bare.state_file()["gap"] is None
 
@@ -880,6 +957,30 @@ def test_a_wish_that_fails_here_holds_up_no_other(bare):
     bare.server.put("On Hold")
     assert bare.ends(good) == ("done", None, None)
     assert bare.result(bad) is None and any("KeyError" in line for line in bare.log)
+
+
+def test_one_ticket_that_gets_no_answer_holds_up_no_other(bare):
+    """Red arm: the oldest wish is tried again first after each pause, and the next one never."""
+    bare.access()
+    bare.collector()
+    bare.turn()
+    bare.server.issue("PROJ-13")
+    bare.server.change(fail=[[f"/issue/{KEY}", 503]] * 99)
+    bad, good = bare.lay(), bare.lay(target={"kind": "work_item", "key": "PROJ-13"})
+    done = good.with_name(f"{good.stem}.result.json")
+    for _ in range(4):
+        bare.turn()
+        bare.ahead += bare.wishes.pause
+    assert json.loads(done.read_text())["result"] == "done"
+    assert bare.result(bad) is None and bare.server.moves() == 1
+
+
+def test_a_moved_wish_is_never_refused_when_the_crews_circle_changes(bare, monkeypatch):
+    bare.access()
+    file = begun(bare, monkeypatch, "commented")
+    bare.collector()
+    bare.applier.home = lambda: CIRCLE + 1
+    assert bare.ends(file) == ("done", None, None)
 
 
 def test_an_entry_that_lapsed_expires_while_the_access_is_locked(bare):
