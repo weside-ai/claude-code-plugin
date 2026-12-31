@@ -18,8 +18,8 @@ A story plan whose `epic:` names the epic (its `ticket:` or file stem) stays, wi
 - an open PR changes it, or the open PRs of a GitHub repo cannot be read;
 - `_archive/` already holds a file of that name.
 
-A plan that stays is no failure. Exit 0 also with nothing to move; 2 on an unreadable epic plan or
-a failed git command; else `plan_push.py`'s exit code.
+A plan that stays is no failure. Exit 0 landed or nothing to move; 2 on an unreadable epic plan or
+a failed git command; 3 committed and not landed (the PR way); else `plan_push.py`'s exit code.
 """
 
 from __future__ import annotations
@@ -44,6 +44,7 @@ import ticket_snapshot as snap  # noqa: E402
 
 PLANS = "docs/plans"
 ARCHIVE = f"{PLANS}/_archive"
+NOT_LANDED = 3
 
 
 class ArchiveError(Exception):
@@ -205,11 +206,16 @@ def land(top: Path, remote: str, branch: str, move: list[str], stem: str) -> int
     base = f"{remote}/{branch}"
     scratch = Path(tempfile.mkdtemp(prefix="plan-archive-")) / "tree"
     git(top, "worktree", "add", "--quiet", "--no-checkout", "--detach", str(scratch), base)
-    git(scratch, "reset", "--quiet", "--hard")
-    (scratch / ARCHIVE).mkdir(exist_ok=True)
-    for name in move:
-        git(scratch, "mv", f"{PLANS}/{name}", f"{ARCHIVE}/{name}")
-    git(scratch, "commit", "--quiet", "-m", f"docs(plans): archive the story plans of {stem}")
+    try:
+        git(scratch, "reset", "--quiet", "--hard")
+        (scratch / ARCHIVE).mkdir(exist_ok=True)
+        for name in move:
+            git(scratch, "mv", f"{PLANS}/{name}", f"{ARCHIVE}/{name}")
+        git(scratch, "commit", "--quiet", "-m", f"docs(plans): archive the story plans of {stem}")
+    except (ArchiveError, OSError):
+        # only renames of committed files are in this tree: nothing is lost
+        git(top, "worktree", "remove", "--force", str(scratch))
+        raise
     shown = git(top, "show", f"{base}:.weside/config.json", ok=(0, 128))
     try:
         way = (json.loads(shown or "{}").get("plans") or {}).get("land")
@@ -217,7 +223,7 @@ def land(top: Path, remote: str, branch: str, move: list[str], stem: str) -> int
         way = None
     if way != "push":
         print(f"committed, not landed (plans.land is not push); PR way from {scratch}")
-        return 0
+        return NOT_LANDED
     done = subprocess.run(
         [
             sys.executable,

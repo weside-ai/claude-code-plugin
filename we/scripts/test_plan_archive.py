@@ -128,3 +128,23 @@ def test_without_crew_and_board_nothing_moves_and_nothing_fails(repo, monkeypatc
     monkeypatch.setattr(pa.snap, "locate", lambda _board: (None, None))
     assert pa.main([str(work / "docs/plans/big-epic.md")]) == 0
     assert "ticket A-2 is not Done" in capsys.readouterr().out
+
+
+def test_without_push_landing_it_exits_3_and_keeps_the_tree(repo, monkeypatch, capsys):
+    work, commit = repo
+    commit({"docs/plans/A-2-story.md": story("A-2"), ".weside/config.json": "{}"})
+    monkeypatch.setattr(pa, "done_check", lambda _board: lambda _key: True)
+    assert pa.main([str(work / "docs/plans/big-epic.md")]) == pa.NOT_LANDED
+    assert "PR way from" in capsys.readouterr().out
+    assert git(work, "worktree", "list").count("\n") == 2
+
+
+def test_a_failed_commit_leaves_no_worktree(repo, monkeypatch):
+    work, commit = repo
+    commit({"docs/plans/A-2-story.md": story("A-2")})
+    monkeypatch.setattr(pa, "done_check", lambda _board: lambda _key: True)
+    hook = work / ".git/hooks/pre-commit"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    assert pa.main([str(work / "docs/plans/big-epic.md")]) == 2
+    assert git(work, "worktree", "list").count("\n") == 1
