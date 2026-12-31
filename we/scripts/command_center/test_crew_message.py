@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import signal
+import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -188,6 +191,71 @@ def test_a_parked_coordinator_gets_it_too_and_no_other_session_does(world):
     world.send()
     world.turn()
     assert world.lines() == [ada]
+
+
+def crashed(world) -> None:
+    """The coordinator's window died hard: its socket's file lies there and nobody takes a connection,
+    while its tail beats on."""
+    world.up()
+    tail = world.tails["ada"]
+    # a socket's path has a length limit the test's own folder may exceed
+    folder = Path(tempfile.mkdtemp(prefix="we-", dir="/tmp"))
+    tail.sock = str(folder / "s")
+    dead = socket.socket(socket.AF_UNIX)
+    dead.bind(tail.sock)
+    dead.close()
+    tail.send = tcc.et.deliver
+    world.sockets.append(folder)
+    world.listed = []
+
+
+@pytest.fixture
+def dead(world):
+    world.sockets = []
+    crashed(world)
+    # the tail's own loop, one look at a time: it ends itself as in its process
+    tail = world.tails["ada"]
+
+    def beat():
+        if world.tails and tail.run(cycles=1) == "gone":
+            world.tails.clear()
+
+    world.mp.setattr(world, "beat", beat)
+    yield world
+    for folder in world.sockets:
+        shutil.rmtree(folder)
+
+
+def test_a_crashed_coordinator_ends_it_at_once_and_the_next_one_starts_it(dead):
+    file = dead.send()
+    dead.turn()
+    dead.turn(2)
+    assert dead.started == [] and dead.heard == []
+    assert result(file) == ("expired", None) and dead.orders() == []
+    with pytest.raises(cc.MessageError, match="lapsed"):
+        dead.fetch(file, "sid-ada-0000")
+    assert list((dead.events / "presence").iterdir()) == []  # the tail left by itself
+    dead.send()
+    dead.turn(2)
+    assert dead.started == [(WINDOW, dead.root)]
+
+
+@pytest.mark.parametrize("meanwhile", ["fetched", "delivered to the resumed window"])
+def test_a_gone_line_ends_nothing_that_arrived(world, meanwhile):
+    ada = world.up()
+    file = world.send()
+    world.turn()
+    row = {"id": es.event_id(f"{es.MESSAGE}:{file.stem}:{ada}"), "delivered": False}
+    if meanwhile == "fetched":
+        (world.events / "ledger.jsonl").unlink()
+        world.fetch(file, ada)
+    ep.append_rows(world.events / "ledger.jsonl", [{**row, "reason": "gone"}])
+    world.turn(2)
+    world.turn(2)
+    if meanwhile == "fetched":
+        assert result(file) == ("delivered", None)
+    else:
+        assert result(file) is None and MARKER in world.fetch(file, ada)
 
 
 def test_it_reaches_the_id_a_clear_gave_the_window(world):

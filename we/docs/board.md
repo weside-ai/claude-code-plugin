@@ -1432,7 +1432,7 @@ coordinator's session gets one fixed line without a word of it and fetches the t
 | `result` | `detail` | When |
 |---|---|---|
 | `delivered` | null | the session fetched the text in time |
-| `expired` | null | it did not, or nobody can tell the time left. Nobody gets the text any more |
+| `expired` | null | it did not, or nobody can tell the time left, or the session's window had crashed and its socket takes no connection: that ends the message at once, and the next one starts the coordinator. Nobody gets the text any more |
 | `refused` | `unreadable` | a name or value outside the above |
 | `refused` | null | the machine takes no message in this circle |
 | `unknown` | null | the board moved, or the run's file cannot be read |
@@ -1443,8 +1443,9 @@ coordinator's session gets one fixed line without a word of it and fetches the t
   deletion, money, secrets or a native build. A message sent with the CLI login may come from a session, is never
   quoted as the owner's words and withdraws no question.
 - **It has to run without a permission prompt**, or a message to a session nobody sits at lapses. The
-  plugin adds no rule: a crew whose coordinator starts with prompts allows
-  `Bash(python3 *board.py message *)` in its own settings. A session that waits at another prompt fetches nothing.
+  plugin adds no rule: a crew whose coordinator starts with prompts allows this script alone in its own
+  settings, with the plugin's path written out up to `we/` as the session types it:
+  `Bash(python3 /home/user/.claude/plugins/cache/<marketplace>/we/*/scripts/board.py message *)`. A session that waits at another prompt fetches nothing.
 - **A coordinator that does not run** is started once per message with `launch.coordinator_window` of the crew
   file, read from the merged state like `commands.update`; without the key nothing is started. "Does not run" needs
   the session listing of every profile; one unread listing means no start. While a window opens (five minutes) no

@@ -41,7 +41,8 @@ reached, who is silent, and `unknown`.
   or the collector) reads it first under the lock `LOCK`. `fetch` keeps a copy before the result, so a
   session that lost the text has it again until the deadline; then the copy goes.
 - **One line at most.** The run names the session before the order is laid, and never another one. The
-  order may be laid again after a stop: the poller and the tail know it by its id.
+  order may be laid again after a stop: the poller and the tail know it by its id. Where the tail
+  found nobody at the session's socket (`gone`), the message lapses at once; it goes to no other session.
 - **One start at most**, and only of a coordinator that surely does not run: `launch.coordinator_window`
   of the merged state, with nothing of the message. The run says so before the window opens, and
   while one opens (`START_S`) no other message starts another. The line goes out once the session's tail is there.
@@ -1002,12 +1003,31 @@ class Messages:
                 circle = int(file.parent.name.split(".")[0])
                 times = [(sid, self.clock(), run["ends_at"])]
                 _lay_order(events, path.stem, {"kind": ep.MESSAGE, "circle": circle}, times)
+            elif self.gone(events, path.stem, sid):
+                self.log(f"message {path.stem}: nobody is at the coordinator's socket")
+                self.end(path, events, "expired")
         elif run["window_at"] is None:
             if self.opening():
                 if run["state"] is None:
                     self.change(path, state="starting")
             else:
                 self.start(path, run, file)
+
+    def gone(self, events: Path, entry_id: str, sid: str) -> bool:
+        """Whether the session's tail found nobody at its socket, so the line surely reached no one.
+        That tail has ended by itself, so the next message starts the coordinator."""
+        rows = self.commands.ledger(events).get(event_id(f"{ep.MESSAGE}:{entry_id}:{sid}"), [])
+        return any(r.get("reason") == "gone" for r in rows) and not any(
+            r.get("delivered") for r in rows
+        )
+
+    def end(self, path: Path, events: Path, result: str) -> None:
+        """Give an open message its result, unless `fetch` was faster, and take its order back."""
+        _withdraw(events, path.stem)
+        with _locked(self.folder):
+            run = _json(path)
+            if _is_message(run) and not run["result"]:
+                _over(path, run, result, self.clock())
 
     def coordinator(self, events: Path) -> str | None:
         """The coordinator's session as its tail names it, the latest started of several."""
@@ -1065,11 +1085,7 @@ class Messages:
         if not _is_message(run) or run["result"]:
             return False
         if not self.commands.ours(path, machine):
-            _withdraw(Path(run["events"]), path.stem)
-            with _locked(self.folder):
-                run = _json(path)
-                if _is_message(run) and not run["result"]:
-                    _over(path, run, "unknown", self.clock())
+            self.end(path, Path(run["events"]), "unknown")
         return True
 
     def tidy(self) -> None:
