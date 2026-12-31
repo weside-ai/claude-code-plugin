@@ -144,7 +144,7 @@ with one line: what of the chain serves users in production today, and the next 
 merged artifact its plan names, not the whole story) and every story without a plan, and dispatch until the worker
 limit (L0 §Sessions) is reached. Two stories whose plans share at most two files both start from `origin/<default>` in
 parallel; the second brief names the shared files and says "keep edits local; on a conflict after the first merges,
-merge `origin/<default>` and re-run the affected suites" (hr, 11.12.2026). Sharing more files, the second is dispatched on the
+merge `origin/<default>` and re-run the change's own tests" (hr, 11.12.2026). Sharing more files, the second is dispatched on the
 first one's branch head as soon as that one reports (it merges `origin/<default>` after the first merged; its PR waits
 for that merge). Wait for the merge only while the first plan's design is still open (owner, 09.11.2026).
 
@@ -181,7 +181,7 @@ Contract: ${CLAUDE_PLUGIN_ROOT}/references/worker-dispatch.md § Dev-only worker
 [Needs: ticketing]   (only when the ticket has comments newer than the plan's approval: without it the worker starts without the ticketing tools)
 Traps: ${CLAUDE_PLUGIN_ROOT}/references/session-traps.md (stash, HEAD after commit, watcher exit 0, gate lock).
 Tests: <test_discipline from .weside/config.json, spelled out; absent → tests after the code, same change>.
-Gates: the changed and affected test files: <the repo's test selector command, where its rules name one; else each file by path>, no -n/xdist; never a directory sweep; [critical chunk: run <integration suite> against <database>].
+Gates: the change's own test files, each by path; <the repo's test selector command and when its rules run it, where they name one>, no -n/xdist; never a directory sweep; [critical chunk: run <integration suite> against <database>].
 [Code graph: graphify affected "<symbol>" …]   (only when tools.graphify is true and the chunk changes a symbol called from outside its file)
 Repo constraints: <generated artifacts to regenerate and commit; baselines you leave alone>.
 Tools: read with the Read tool, search with `rg <pattern> <abs path>` through Bash (a `we-worker` session has no Grep or Glob tool); never `cd <dir> && …` or `cat`.
