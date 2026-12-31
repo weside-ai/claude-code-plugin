@@ -769,6 +769,19 @@ def test_a_command_line_is_fixed_text_and_never_an_approval(obj, fields, says):
     assert "never an approval" in line and "no merge and no release" in line
 
 
-def test_a_command_is_no_route():
-    with pytest.raises(event_routes.EventsError, match="unknown event 'crew_command'"):
-        event_routes.validate({"routes": {es.COMMAND: {"to": ["machinery"]}}}, CREW)
+@pytest.mark.parametrize(
+    "obj, fields", [(f"{ENTRY}-end", {"circle": 7}), ("a line", {"circle": 7}), (ENTRY, {})]
+)
+def test_a_messages_line_is_of_a_message_only(obj, fields):
+    row = {"kind": es.MESSAGE, "object": obj, "fields": fields}
+    assert event_routes.order_line(row) is None
+    good = event_routes.order_line(
+        {**row, "object": ENTRY, "fields": {"circle": 7, "text": "x y"}}
+    )
+    assert f"`board.py message {ENTRY}`" in good and "x y" not in good
+
+
+@pytest.mark.parametrize("kind", [es.COMMAND, es.MESSAGE])
+def test_a_command_is_no_route(kind):
+    with pytest.raises(event_routes.EventsError, match=f"unknown event '{kind}'"):
+        event_routes.validate({"routes": {kind: {"to": ["machinery"]}}}, CREW)

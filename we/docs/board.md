@@ -1128,8 +1128,9 @@ never sees half of one.
 | `<circle id>.entries/<entry id>.json` | the carrier | one entry from weside as it came, with `document_id` and the board's `moved_at` as the carrier knew them; `target` and `text` are there also when null |
 | `<circle id>.entries/<entry id>.result.json` | the collector (`crew_answers.py`) | `result`, `at`, `detail`; the carrier sends it and deletes both files once weside confirmed it |
 | `target.json`, `target.lock` | `load_target.py`, for an entry of weside or `board.py load --set` | the load target of the machine (§ Limits); it lies in the machine's state directory, also where the crew names its own |
-| `<circle id>.runs/<entry id>.json` | the collector (`crew_commands.py`) | one run of a command: its start mark, then how far it got. Beside it `.replies` (`board.py command-reply`) and, of an update, `.lock`, `.log` (what the tools printed) and `.update` (the outcome). All stay on the machine and go after 30 days |
-| `<circle id>.entries/stopped/` | the carrier | entries a move of the board ended; nobody applies them |
+| `<circle id>.runs/<entry id>.json` | the collector (`crew_commands.py`) | one run of a command: its start mark, then how far it got. Beside it `.replies` (`board.py command-reply`) and, of an update, `.lock`, `.log` (what the tools printed) and `.update` (the outcome). All stay on the machine and go after 30 days. The run of a message lies there too, without its text; beside it `.message`, the text once the session fetched it, which goes at the message's deadline |
+| `messages.lock` | the collector and `board.py message` | held (`flock`) for the moment in which one of them writes a message's result, so that it lapses or is fetched, never both |
+| `<circle id>.entries/stopped/` | the carrier | entries a move of the board ended; nobody applies them. Of a message only the id stays |
 | `profiles.last` | the collector | the sessions each claude-swap profile listed last; it stays on the machine |
 | `measured.json`, `measured.lock` | `hooks/board/limits.py`, for the collector or an open `/board` | the last measurement of the load (§ Limits), and the lock of the one that measures; older versions still write `load.json` beside it, which nothing here reads |
 | `sessions/<session id>.json` | each session's start (`hooks/events_on_start.py`) in a repo with a circle | `role`, `companion`: what it was started as, for a system without `/proc`, where no other process can read it. It stays on the machine, and the collector drops it once the session is gone |
@@ -1173,7 +1174,7 @@ A crew whose other repos still name it in their config moves over in three steps
 reads the workers' rights through `repos` too (`scripts/worker_rights.py`). `repos` also names the repos whose pull requests the command centre reads.
 
 **The document.** `schema_version` (1), `document_id`, `revision`, `sources`, `items`, `members`,
-`settings`, `without_circle`, `load`, `commands`, `command_reach`.
+`settings`, `without_circle`, `load`, `commands`, `message_to`, `command_reach`.
 
 - `document_id`: this machine's id, one line in `~/.weside/crew/document_id` (8 to 64 characters
   `A-Z a-z 0-9 _ -`), made once and read anew for every document, so the CLI may replace that file
@@ -1218,7 +1219,11 @@ reads the workers' rights through `repos` too (`scripts/worker_rights.py`). `rep
   sessions it would reach now), `answered_by` (`line`, `reply`, `versions`, null). Empty in a circle that no
   repo of the crew names; missing when the crew file could not be read.
 - `command_reach`: entry id → `sessions` (`id`, `name`, `workers`, `arrived_at`, `missed`, `reply`) and
-  `versions` (`name`, `before`, `after`, `failed`), of every run that is open or ended within the hour.
+  `versions` (`name`, `before`, `after`, `failed`), of every run that is open or ended within the hour. A
+  message stands there too, both lists empty, with `state` `starting` while the coordinator's window opens.
+- `message_to`: `name` of the coordinator, who gets the owner's messages, null where nobody does: another
+  circle than the crew's own, no `events:` block, no such role, or a human of this machine who does not run
+  it. Missing, like `commands`, when the crew file could not be read.
 
 | Part of `load` | Fields, each null where not known |
 |---|---|
@@ -1256,8 +1261,8 @@ A file that cannot be read is the gap `missing` or `failed` with no line of it i
 `scripts/command_center/crew_brief.py` prints what is wrong or old: a line older than seven days, or
 one whose source, a file of the repo, was committed after it.
 
-Three kinds of entry from outside take effect here, `answer`, `load_target` and `command`; any other is
-`refused`.
+Four kinds of entry from outside take effect here, `answer`, `load_target`, `command` and `message`; any
+other is `refused`.
 
 **The owner's answer from weside** is an entry of kind `answer`. The collector's loop looks every two seconds and applies it as a click on the board (§ Where
 an answer takes effect); the document with the outcome follows within seconds. An entry holds these
@@ -1412,6 +1417,47 @@ has not gone out is withdrawn.
   other output stays on the machine and no version is shown.
 
 Once a minute the collector also starts the crew's event poller when none runs.
+
+**A message from weside** is an entry of kind `message`: the owner's free text to the coordinator. The
+coordinator's session gets one fixed line without a word of it and fetches the text with `board.py message
+<entry id>`; only that is `delivered`.
+
+| Name | Value |
+|---|---|
+| `entry_id`, `kind`, `created_at`, `expires_at` | the file's name, `message`, when it was sent, ten minutes later, by weside's clock |
+| `text` | the message, 1 to 4,000 characters |
+| `sent_from`, `client_message_id` | `app` or `cli`; a UUID |
+| `expires_in_s`, `target`, `author`, `document_id`, `moved_at` | as for a command |
+
+| `result` | `detail` | When |
+|---|---|---|
+| `delivered` | null | the session fetched the text in time |
+| `expired` | null | it did not, or nobody can tell the time left, or the session's window had crashed and its socket takes no connection: that ends the message at once, and the next one starts the coordinator. Nobody gets the text any more |
+| `refused` | `unreadable` | a name or value outside the above |
+| `refused` | null | the machine takes no message in this circle: the document's `message_to` is null. While it is missing the message waits |
+| `unknown` | null | the board moved, or the run's file cannot be read |
+
+- **The verb** gives the text only to the session the line went to (after `/clear` its new id) and only until the
+  deadline; until then it gives it again. It prints where the message came from, the text as one JSON
+  string of ASCII characters, and what the text is not: a go for a merge, a production release, a
+  deletion, money, secrets or a native build. A message sent with the CLI login may come from a session, is never
+  quoted as the owner's words and withdraws no question.
+- **It has to run without a permission prompt**, or a message to a session nobody sits at lapses. The
+  plugin adds no rule: a crew whose coordinator starts with prompts allows this script alone in its own
+  settings, with the plugin's path written out up to `we/` as the session types it:
+  `Bash(python3 /home/user/.claude/plugins/cache/<marketplace>/we/*/scripts/board.py message *)`. A session that waits at another prompt fetches nothing.
+- **A coordinator that does not run** is started once per message with `launch.coordinator_window` of the crew
+  file, read from the merged state like `commands.update`; without the key nothing is started. "Does not run" needs
+  the session listing of every profile; one unread listing means no start. While a window opens (five minutes) no
+  second message opens another. The line goes out once the new session's event tail names the role
+  `coordinator`; a start that comes to nothing lapses with the message, without a second try.
+
+The command opens a window and returns. It runs in the coordinator's workplace with `HOME`, `PATH` and `LANG`
+alone, so a login shell in the window brings the rest; no part of a message is in it:
+
+```json
+{ "launch": { "coordinator_window": "sh -c 'tmux has-session -t crew 2>/dev/null || tmux new-session -d -s crew; tmux new-window -d -t crew: \"bash -lic \\\"wclaude --start --role coordinator\\\"\"'" } }
+```
 
 ## Requirements
 

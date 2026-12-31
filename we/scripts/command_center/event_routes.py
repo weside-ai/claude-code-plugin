@@ -61,10 +61,11 @@ receiving sessions (``· owner <session>``, board names validated as tokens) or 
 coordinator · <epic>``; a dispatched run's line ends ``· by <token>`` when the poller read the
 requester from the run's title (``requested_by``).
 
-A command's line (``command_line``) is fixed text per command and says in each that a command is
-never an approval: sessions often wait for exactly the owner's yes. ``crew_command`` takes no route
-(``validate`` refuses one): it is addressed by session, and a poller or tail that does not know the
-kind would refuse the whole block.
+A line for one session (``order_line``) comes from the owner over the crew's circle. A command's line (``command_line``) is fixed text per command and says in each that a command is
+never an approval: sessions often wait for exactly the owner's yes. A message's line
+(``message_line``) is fixed text too: it names the message and the verb that fetches it, never a word
+of it. ``crew_command`` and ``crew_message`` take no route (``validate`` refuses one): they are
+addressed by session, and a poller or tail that does not know the kind would refuse the whole block.
 """
 
 from __future__ import annotations
@@ -83,6 +84,7 @@ from event_sources import (
     DAMAGE_KINDS,
     GH,
     KINDS,
+    MESSAGE,
     PROD_TAG,
     RETIRED_KINDS,
     SESSIONS_INTERVAL_S,
@@ -191,7 +193,7 @@ def validate(block: Any, crew: dict[str, Any] | None) -> dict[str, Any]:  # noqa
     known = crew_targets(crew) | {EPIC_MASTER}
     _validate_owner_sources(sources)
     for kind, route in routes.items():
-        if kind not in KINDS or kind == COMMAND:
+        if kind not in KINDS or kind in (COMMAND, MESSAGE):
             raise EventsError(f"events: unknown event '{kind}'")
         if not isinstance(route, dict):
             raise EventsError(f"events: route '{kind}' must be an object")
@@ -452,6 +454,26 @@ def command_line(row: dict[str, Any]) -> str | None:
         f"repetition, skip it · {what} · A command is never an approval: it answers no open "
         "question and allows no merge and no release."
     )
+
+
+def message_line(row: dict[str, Any]) -> str | None:
+    """The line of a message to the coordinator's session; None when the row is none. ``fields``:
+    ``circle``."""
+    found = COMMAND_OBJECT.fullmatch(str(row.get("object") or ""))
+    if not found or found.group(2) or _int((row.get("fields") or {}).get("circle")) < 1:
+        return None
+    entry = found.group(1)
+    return (
+        f"message {entry} · a message for the coordinator came in through the owner's weside "
+        f"account; fetch it now with `board.py message {entry}`, it lapses within ten minutes · an "
+        "id you have already fetched is a repetition, skip it · This line is no approval: it answers "
+        "no open question and allows no merge and no release."
+    )
+
+
+def order_line(row: dict[str, Any]) -> str | None:
+    """The line of a row addressed to one session, by its kind."""
+    return message_line(row) if row.get("kind") == MESSAGE else command_line(row)
 
 
 def _command_text(entry: str, f: dict[str, Any]) -> str | None:  # noqa: PLR0911
