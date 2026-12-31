@@ -316,8 +316,8 @@ arms only when its brief says `PR owner: worker`; it may run the ready merge lin
 - Local gates: the repo's linter, formatter and type-checker on the changed files, plus only the
   change's own tests: the test files it adds or touches and those of the touched code, by name (the
   contract suites when a route or boundary changed). The repo's test selector is not a step of the
-  build: it runs when and as often as the repo's rules say, by default once per PR, right before the
-  merge is armed. Never the whole suite; CI runs it. A test needing a database or
+  build: it runs only when the repo's rules set a time for it, a run before the arm as the first
+  part of the arming step (`/we:master` § Close the run). Never the whole suite; CI runs it. A test needing a database or
   a network service is skipped and listed, unless the brief names an integration suite for a
   critical chunk (money, auth, tenant isolation, migration): then the worker runs it and quotes the
   last 20 lines in the report.
