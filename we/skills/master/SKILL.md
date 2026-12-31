@@ -290,7 +290,7 @@ A worker briefed `PR owner: worker` runs steps 2–3 and its fix rounds; you act
     the PR link, the class and both verdicts:
     `board.py ask --cause merge-go --pr <url> --one-way <class>`. On the yes it passes back with the
     question number, arm with `arm_pr.sh <PR>` and watch `--until-merged`. No approve on GitHub is the
-    yes; without the yes you do not arm it. A yes holds for the head it was asked on: a later push
+    yes; without the yes you do not arm it. Ask once the required reviews are through on the head. A yes holds for the head it was asked on: a later push
     touching a file of the one-way class asks again with `--supersede`, which replaces the open
     question, so the PR keeps one. A Codex finding you skip rides on the same question
     (`--codex-finding <link> --codex-reason <why>`): the yes posts the skip on the PR
@@ -322,7 +322,7 @@ A worker briefed `PR owner: worker` runs steps 2–3 and its fix rounds; you act
   `${CLAUDE_PLUGIN_ROOT}/references/companion-session.md` § Writeback.
 - An epic run: `/we:merged` writes the epic's Updates Log line (`we-worker close`); the next story
   does not wait on any further upkeep. Pull only keys on the epic's `line:`; work a worker finds beyond it becomes an `## Extensions` entry,
-  never a story or a phase. On `finish line reached`: L0 § Units. An epic without `line:`: draw it first (a proposal through
+  never a story or a phase. On `finish line reached`: `${CLAUDE_PLUGIN_ROOT}/references/epic-plan.md` § Finish line. An epic without `line:`: draw it first (a proposal through
   the coordinator, approved like a new epic). After a compact, rebuild state
   from the epic, git, the PRs and the tickets, never from the summary. The epic on the default
   branch is the backup; no extra documentation pass (owner 01.10.2026).

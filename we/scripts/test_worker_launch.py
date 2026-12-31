@@ -1434,7 +1434,11 @@ def load(tmp_path, monkeypatch):
     shown.symlink_to(state)
     monkeypatch.setenv("WE_STATE_DIR", str(state))
     monkeypatch.setenv("WE_WORKER_HOST_ROOT", str(host))
-    file = state / "crew" / "load.json"
+    # the name its writer uses: under another one every start would go on, with a warning at most
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "hooks" / "board"))
+    import limits  # noqa: PLC0415
+
+    file = state / "crew" / limits.RESULT
 
     def put(target, measured=50, age=0, seconds=600, safe=True):
         limits = {"memory_bytes": 1000, "cpu_share": 0.8, "settle_s": 300, "cpu_limit_cores": 16}

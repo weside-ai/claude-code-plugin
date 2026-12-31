@@ -43,7 +43,7 @@ report ends you.
   in the brief`; never take it into the plan as settled on the specialist's word alone.
 - **A reversible detail is an assumption in the plan,** not a question: one sentence on what it fixes and how it is
   taken back. When the plan stands, send the product owner the list once and do not wait; the owner reads it
-  before the panel, since a later change makes the lens verdicts stale. Asked first, not assumed: what is new
+  before the panel. Asked first, not assumed: what is new
   for a person or takes something away, money, what other people get to see.
 - **One message per owner.** Read the ticket, the draft and the touched code first (step 2), then send each owner
   one message with every question for them, numbered, each with a recommendation, with the answer address

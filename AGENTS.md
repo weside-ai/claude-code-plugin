@@ -39,7 +39,8 @@ we/                               plugin root
     SessionStart                  materialize_on_start, checkout_pull_on_start (ff-pull of the clean default-branch checkout),
                                   process_on_start (L0), role_on_start (role card),
                                   optimization_reminder, compact_on_start (matcher compact),
-                                  events_on_start (the crew's event poller and this session's tail)
+                                  events_on_start (the crew's event poller and this session's tail; what the
+                                  session was started as, for the crew document)
     UserPromptSubmit              news_on_prompt (wake counter), sampler_on_prompt (dead sampler, blocked worker)
     PreToolUse                    worker_rights_gate (a process worker's rights and never-list), verification_gate (hint: PR body without a receipt),
                                   draft_reason_gate (hint: draft reason, ready on a conflict)
@@ -50,8 +51,10 @@ we/                               plugin root
     timing and telemetry          subagent_timing (SubagentStart/Stop, Stop, InstructionsLoaded, UserPromptExpansion, Skill)
     attention                     tmux_attention (window title white while the session waits, grey at rest)
   scripts/
-    crew                          crew.py (the one reader of .weside/crew.json), crew_circle.py (which weside circle a
-                                  directory belongs to), member_state.py (a member's state text and when it is stale),
+    crew                          crew.py (the one reader of .weside/crew.json), crew_lookup.py (which crew a folder
+                                  belongs to, the directory of main repos), crew_circle.py (that crew's weside circle,
+                                  and its registration with the weside CLI's service),
+                                  member_state.py (a member's state text and when it is stale),
                                   render_process.py, start.py,
                                   state_move.py, council_lens.py
     board                         board.py, board_humans.py, board_staging.py, cold_reader.py,
@@ -63,7 +66,8 @@ we/                               plugin root
                                   session_listing.py (the sessions of every claude-swap profile in one listing),
                                   session_refresh.py (roll-call of the live sessions' plugin versions, refresh plan),
                                   plugin_install.py (loaded and installed version, the compact handover)
-    launch                        wclaude, we-worker, install_launcher.py, worker_launch.py, worker_rights.py,
+    launch                        wclaude, we-worker, we-crew-collector (what the weside CLI's crew service starts:
+                                  the installed plugin's crew_document.py loop), install_launcher.py, worker_launch.py, worker_rights.py,
                                   worker_supervisor.py (a worker's end and gc), worker_close.py (the one closing step after a
                                   merge), brake_replay.py (the gate's logged denials judged anew, offline), pin.sh, identity_cache.py,
                                   wake_poller.py, gh_anchor.sh

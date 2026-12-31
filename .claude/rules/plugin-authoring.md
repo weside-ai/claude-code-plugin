@@ -30,6 +30,7 @@ existing owners first:
 | the crew process every session loads | `process/L0.md` (rendered by `scripts/render_process.py`) |
 | what one role does | `roles/<role>.md` |
 | crew file schema and keys | `scripts/crew.py` |
+| which crew a folder belongs to | `scripts/crew_lookup.py` |
 | who merges what (merge table) | `skills/master/SKILL.md` § Close the run |
 | worker contract, launch backend, card worker, report | `references/worker-dispatch.md` |
 | measured traps of shared trees and CI | `references/session-traps.md` |

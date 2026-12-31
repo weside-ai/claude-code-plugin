@@ -876,6 +876,19 @@ def test_carried_warnings_are_cleared_when_the_panel_is_red_elsewhere(repo):
     assert lv.check_panel(repo, vid)[0::2] == (False, [])
 
 
+def test_a_warning_only_lens_is_kept_when_the_plan_moves_with_the_same_acs(repo):
+    set_rounds(repo, 2)
+    plan = repo / "docs" / "plans" / f"{KEY}-story.md"
+    plan.write_text("# Plan\n\n## Acceptance Criteria\n\n1. it works\n")
+    vid = panel_in_round(repo, 2, "WARNING")
+    new_plan_version(repo)
+    code, out, _ = run("check", vid)
+    assert code == 0, out
+    assert "lens product: green (kept: no BLOCKING, same ACs)" in out
+    assert out.splitlines()[-1] == f"panel {vid}: green"
+    assert lv.check_panel(repo, vid)[2] == []
+
+
 def test_a_t2_panel_never_carries_a_warning(repo):
     set_rounds(repo, 1)
     vid = "t2-pr7"
@@ -1385,7 +1398,7 @@ def test_an_updates_log_line_keeps_the_panel_green_and_an_ac_makes_it_stale(repo
     assert code == 0, out
     assert any("subject unchanged" in line for line in out.splitlines())
     assert run("write", vid, "product", stdin=GREEN)[0] == 0  # a late answer still records
-    write_plan(repo, PLAN.replace("**Then** c", "**Then** d"))
+    write_plan(repo, PLAN.replace("[ci: test_x]", SECOND_AC))
     code, out, _ = run("check", vid)
     assert code == 1 and f"panel {vid}: stale (bound to" in out
 
@@ -1441,7 +1454,7 @@ def test_a_schema_one_panel_with_a_changed_ac_is_stale(repo):
     write_plan(repo, PLAN)
     vid = green_panel(repo)
     schema_one(repo, vid)
-    write_plan(repo, PLAN.replace("**Then** c", "**Then** d"))
+    write_plan(repo, PLAN.replace("[ci: test_x]", SECOND_AC))
     code, out, _ = run("check", vid)
     assert code == 1 and f"panel {vid}: stale" in out
 
@@ -1579,7 +1592,7 @@ def test_a_change_after_an_all_green_round_needs_one_confirmation(repo):
     green_panel(repo)
     write_plan(repo, PLAN.replace("**Then** c", "**Then** c v2"))
     vid = green_panel(repo)
-    write_plan(repo, PLAN.replace("**Then** c", "**Then** c v3"))
+    write_plan(repo, PLAN.replace("[ci: test_x]", SECOND_AC))
     code, _, err = run("plan", "ready", KEY)
     assert code == 1 and lv.CONFIRM_LINE in err
     code, out, _ = run("check", vid)
@@ -1613,7 +1626,7 @@ def test_a_holder_rebinds_one_lens_of_a_stale_panel_within_the_cap(repo):
     write_plan(repo, PLAN)
     vid = green_panel(repo)
     was = json.loads(verdict_file(repo, vid).read_text())["bound_to"]
-    moved = PLAN.replace("**Then** c", "**Then** d").replace(
+    moved = PLAN.replace("[ci: test_x]", SECOND_AC).replace(
         "## Out of scope", "## Fence\n\n- x\n\n## Out of scope"
     )
     write_plan(repo, moved)
@@ -1641,7 +1654,12 @@ def test_a_holder_rebinds_one_lens_of_a_stale_panel_within_the_cap(repo):
     code, out, _ = run("check", vid)
     assert code == 0 and out.splitlines()[-1] == f"panel {vid}: green (decided)", out
     assert "stale" not in out
-    write_plan(repo, moved.replace("**Then** d", "**Then** e"))  # no decision outlives its subject
+    write_plan(
+        repo,
+        moved.replace(
+            "[ci: test_y]", "[ci: test_y]\n3. **Given** h **When** i **Then** j [ci: test_z]"
+        ),
+    )  # no decision outlives its subject
     code, out, _ = run("check", vid)
     assert code == 1 and f"panel {vid}: stale" in out
 
@@ -1780,7 +1798,7 @@ def test_check_outside_the_plan_checkout_reads_the_plan_on_its_branch(repo, monk
     code, out, _ = run("check", vid)
     assert code == 0, out
     assert f"panel {vid}: plan not in this checkout nor on origin/main, read on " in out
-    write_plan(repo, PLAN.replace("**Then** c", "**Then** d"))
+    write_plan(repo, PLAN.replace("[ci: test_x]", SECOND_AC))
     commit_plan(repo)
     code, out, _ = run("check", vid)
     assert code == 1 and f"panel {vid}: stale (bound to" in out
@@ -1834,7 +1852,7 @@ def test_check_sees_an_ac_edit_behind_a_newer_old_copy(repo, monkeypatch):
             env={**os.environ, **future},
         )
     _git(repo, "checkout", "-q", plan_branch.removeprefix("refs/heads/"))
-    write_plan(repo, PLAN.replace("**Then** c", "**Then** d"))
+    write_plan(repo, PLAN.replace("[ci: test_x]", SECOND_AC))
     commit_plan(repo)
     _git(repo, "checkout", "-q", "decoy")  # the plan worktree shows the bound text
     _main_tree(repo, monkeypatch, _root_commit(repo))
@@ -1851,7 +1869,7 @@ def test_check_sees_an_uncommitted_ac_edit_in_the_plan_worktree(repo, monkeypatc
     commit_plan(repo)
     vid = green_panel(repo)
     _main_tree(repo, monkeypatch)
-    write_plan(repo, PLAN.replace("**Then** c", "**Then** d"))
+    write_plan(repo, PLAN.replace("[ci: test_x]", SECOND_AC))
     code, out, _ = run("check", vid)
     assert code == 1, out
     assert f"panel {vid}: stale (bound to" in out
@@ -1866,3 +1884,37 @@ def test_check_without_plan_file_or_stored_blob_stays_red(repo, monkeypatch):
     code, out, _ = run("check", vid)
     assert code == 1
     assert "missing (here, on origin/main, on every branch and in every worktree)" in out
+
+
+# --- the kept lens ------------------------------------------------------------------------------
+
+SECOND_AC = "[ci: test_x]\n2. **Given** e **When** f **Then** g [ci: test_y]"
+
+
+@pytest.mark.parametrize(
+    ("severity", "old", "new", "green"),
+    [
+        ("WARNING", "**Then** c", "**Then** d", True),
+        ("WARNING", "[ci: test_x]", SECOND_AC, False),
+        ("BLOCKING", "**Then** c", "**Then** d", False),
+    ],
+)
+def test_a_lens_without_blocking_stays_green_on_a_changed_plan(repo, severity, old, new, green):
+    write_plan(repo, PLAN)
+    vid = f"ready-{KEY}"
+    assert run("plan", "ready", KEY)[0] == 0
+    found = answer({**blocking(), "severity": severity})
+    assert run("write", vid, "product", stdin=found)[0] == 0
+    for lens in ("architecture", "acceptance"):
+        assert run("write", vid, lens, stdin=GREEN)[0] == 0
+    write_plan(repo, PLAN.replace(old, new))
+    code, out, _ = run("check", vid)
+    assert (code == 0) is green, out
+    commit_plan(repo)
+    blob = subprocess.run(
+        ["git", "rev-parse", f"HEAD:docs/plans/{KEY}-story.md"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    assert lv.check_panel(repo, vid, {"plan_blob": blob})[0] is green  # what `select` reads

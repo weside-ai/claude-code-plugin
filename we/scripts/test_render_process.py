@@ -15,6 +15,7 @@ import crew as crewlib
 import plugin_install
 import pytest
 import render_process as rp
+from test_crew import join
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "render_process.py"
@@ -147,10 +148,10 @@ def test_every_question_for_the_human_is_a_board_item():
     talk = rp.render_l0(generic()).split("## Talking and the board", 1)[1].split("\n## ", 1)[0]
     for phrase in (
         "Every question that needs Hal's answer is one the moment it is asked, also out of a "
-        "conversation, a document, a No or a Follow-up; no board item, no wait.",
+        "document, a No or a Follow-up; no board item, no wait. Only "
+        "a live talk with Hal asks in the chat; what stays unanswered becomes a board item.",
         "Gather peers' answers first, post one version, change it with `--replace <Q>`.",
-        "The chat names the Q number and does not repeat the question to be answered there; in a "
-        "live talk with Hal ask in both.",
+        "The chat names its Q number, not the question.",
     ):
         assert phrase in talk, phrase
 
@@ -420,12 +421,12 @@ def _member_ws(tmp_path: Path) -> tuple[Path, dict]:
     return repo, crewlib.load(repo / ".weside" / "crew.json")
 
 
-def test_total_rows_carry_card_addendum_extras_and_the_role_skill(tmp_path):
+def test_total_rows_carry_card_addendum_extras_and_the_role_skill(tmp_path, own_state_dir):
     repo, crew = _member_ws(tmp_path)
     infra = repo.parent / "infra"
     addendum = _write(infra / ".weside" / "roles" / "kit.md", "Kit's local notes.\n")
-    # the session starts in infra; its crew pointer gives the skill prefix (``crew.skill_path``)
-    _write(infra / ".weside" / "config.json", json.dumps({"crew": "../repo/.weside/crew.json"}))
+    # the session starts in infra; the crew that lists it gives the skill prefix (``crew.skill_path``)
+    join(own_state_dir, repo, infra)
     skill = _write(
         infra / ".claude" / "skills" / "acme-kit" / "SKILL.md", "---\nname: x\n---\nbody\n"
     )

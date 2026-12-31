@@ -2569,7 +2569,11 @@ class TestSelectLenses:
                     lens_verdict.write(root, vid, entry["lens"], answer=GREEN_LENS)
         if verdict == "stale":
             plan = root / "docs" / "plans" / f"{KEY}-story.md"
-            revise(plan, "<!-- edited -->")
+            text = plan.read_text()
+            extra = "9. **Given** a **When** b **Then** c [`ci`: `tests/test_export.py`]"
+            head = "## Acceptance Criteria\n"
+            assert head in text
+            plan.write_text(text.replace(head, f"{head}\n{extra}\n", 1))
             land(root)
         before = (moving / "board.json").read_bytes()
         adapter = fake()
@@ -4065,8 +4069,10 @@ class TestUrgent:
         row = {"sessionId": "sid-12", "name": "lead-12", "cwd": str(repo / "src")}
         (crewless / "agents.json").write_text(json.dumps([row]), encoding="utf-8")
         answer_with(crewless, CLEAR)
-        listed, listing = [], board.wl.sessions
-        monkeypatch.setattr(board.wl, "sessions", lambda: listed.append(1) or listing())
+        listed, listing = [], board.session_listing.default_rows
+        monkeypatch.setattr(
+            board.session_listing, "default_rows", lambda: listed.append(1) or listing()
+        )
         assert go(crewless, *ask_argv()) == 0
         assert len(listed) == 1
         first = jsonl(crewless / "board-questions.jsonl")[-1]
@@ -4899,6 +4905,7 @@ def test_a_line_takes_no_text_into_another_circle(crewed, tmp_path, verb, circle
     for n, circle in enumerate(circles):
         place = tmp_path / f"place-{n}"
         (place / ".weside").mkdir(parents=True)
+        (place / ".weside" / "crew.json").write_text("{}")
         block = {"circle_id": circle} if circle else {}
         (place / ".weside" / "config.json").write_text(json.dumps({"weside": block}))
         places.append(str(place))

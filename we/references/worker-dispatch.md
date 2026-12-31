@@ -300,8 +300,9 @@ arms only when its brief says `PR owner: worker`; it may run the ready merge lin
   sub-agents: one worktree has one git index, and a second committer races `.git/index.lock`.
 - The worker commits per phase and stages by path, never `git add -A`. Every commit follows the
   repo's commit format and carries `Co-Authored-By: <Model> <noreply@anthropic.com>` for the model
-  actually running, unless the repo's instructions or hooks refuse attribution; the Lead never
-  re-signs a worker's commit.
+  actually running, unless the repo's instructions or hooks refuse attribution, or the harness
+  settings leave it empty (`attribution.commit` is an empty string; the `Worker:` line below stays);
+  the Lead never re-signs a worker's commit.
 - **Signature.** A process worker's commit message and PR body end with one line naming who made
   them, so the human sees from which worker a PR comes: `Worker: <name> · <session-id> · started-by
   <starter>`, from `$WE_WORKER_NAME`, `$CLAUDE_CODE_SESSION_ID` and `$WE_STARTER` (`we-worker` sets
@@ -423,11 +424,9 @@ headings of § Name and brief:
 - **The case:** the diff or the screen, the relevant ADRs, and precedent PRs with their verdicts.
 - **The exit:** a case without precedent is reported to the owner undecided; the worker never decides it.
 
-**Later heads.** The first card stays early. It names the state it read and holds for later heads while only tests,
-docs or a merge of main without a hand edit came on top. Anything else asks for a new one, which reads only the
-difference: app code, migrations, prompts and seeds, workflows, the risk paths, data that
-defines the architecture, import contracts, a conflict solved
-by hand in a covered file, a new caller of a covered function. Who asks names the last state read and the new head.
+**Later heads.** One reading per PR. A later commit asks for a new one only when it changes a file
+the risk rule names, other than a test, a doc or a clean merge of the base; the card then reads only
+the difference. Who asks names the last state read and the new head.
 
 The verdict goes on the PR or the board item, never into a ticket the worker files. A security card verdict is a PR
 comment for the human and the security owner: the marker `<!-- security-card-review -->`, the heading

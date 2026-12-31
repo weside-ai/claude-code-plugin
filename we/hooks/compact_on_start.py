@@ -24,7 +24,8 @@ session only, in this order:
    ``LOG_ENTRIES`` Updates Log entries by date, the open PRs (``scripts/epic_state.py``);
 5. for a pin: reload the identity (``/we:materialize``, when the crew's ``weside_account``) and the
    role skill (``crew.skill_path``);
-6. the hint to read its own memory file with open commitments.
+6. the hint to read its own memory file with open commitments; for a master the plan of each
+   epic and its board line come first.
 
 Budget ``render_process.BUDGET``: the board fields and the key block's texts are cut first (halved
 per round), then the key block's answers, oldest first, then the Updates Log entries; the
@@ -70,6 +71,13 @@ FLAG_DIR = "epic-age"
 MEMORY = (
     "Before your next step, read your own memory file with open commitments (the task list via "
     "TaskList, else the checklist in your memory directory) and pick up what is still open."
+)
+
+MASTER_MEMORY = (
+    "Before your next step, read the plan of each epic you hold (outcome, finish line, open entries, "
+    "newest Updates Log lines) and your board line, then your own memory file with open commitments "
+    "(the task list via TaskList, else the checklist in your memory directory) and pick up what is "
+    "still open. The file is a summary; where it says otherwise, the plan holds."
 )
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -340,7 +348,8 @@ def refused(crew: dict, hook_input: dict, env: Any, cwd: str) -> tuple[str | Non
     _, pin = crewlib.session_kind(env, None, hook_input)
     parts = ["Context restored after compaction:", render_process.crew_notice(crew) or ""]
     parts += [companion_block(crew, pin, cwd)] if pin else []
-    return "\n\n".join([*parts, MEMORY]), None
+    master = crewlib.role_of_session(crew, env, hook_input) == "master"
+    return "\n\n".join([*parts, MASTER_MEMORY if master else MEMORY]), None
 
 
 def render(
@@ -371,8 +380,8 @@ def render(
             "epic update (`/we:epic` update) before your next story.",
         )
     tail = [companion_block(crew, pin, cwd)] if pin else []
-    tail.append(MEMORY)
     master = crewlib.role_of_session(crew, env, hook_input) == "master"
+    tail.append(MASTER_MEMORY if master else MEMORY)
     data = epic_data(crew_path, line, Path(cwd), runner) if master else None
     keyed = key_data(board, line, path, now or datetime.now(timezone.utc))
     entries, cap, answers = LOG_ENTRIES, FIELD_CAP, len(keyed["answers"])

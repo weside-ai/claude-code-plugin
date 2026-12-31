@@ -73,7 +73,7 @@ Right after `walked`, write the outcome of each card line § 5 left waiting on t
 For each epic whose story moved to Done in this run and whose plan has `line:`, run
 `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/epic_state.py line <epic plan>`. On `finish line reached`, send
 `finish line reached · <EPIC> · <line_goal>` to the epic's master (no master: the coordinator); the
-master posts "good as is?" (`references/epic-plan.md` § Finish line).
+master closes it per `references/epic-plan.md` § Finish line (leftovers first, then "good as is?").
 
 For each key moved to Done, `rg -l "depends_on: .*<KEY>" docs/plans/` on the default branch names
 the stories that waited on it: send `<KEY> Done · <dependent KEY> may start` to the master whose

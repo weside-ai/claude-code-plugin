@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import pytest
+from test_crew import join
 
 sys.path.insert(0, str(Path(__file__).parent))
 import worker_launch as wl
@@ -195,6 +196,23 @@ def test_allow_bypass_of_the_crew_adds_the_flag(tmp_path):
     run(project, env, "AC-12-impl", "--bg", GO)
     (call,) = started(tmp_path)
     assert FLAG in call["argv"]
+
+
+@pytest.mark.parametrize("told", [True, False])
+def test_a_listed_repo_without_the_crews_rights_starts_no_bypass(tmp_path, told):
+    """The crew is the main repo's, but the workers' rights find none on the repo's default branch."""
+    project, env = setup(tmp_path, crew=None)
+    core = tmp_path / "core"
+    (core / ".weside").mkdir(parents=True)
+    launch = {"allow_bypass": True, "worker_mode": "bypass"}
+    (core / ".weside" / "crew.json").write_text(json.dumps({**CREW, "launch": launch}))
+    state = tmp_path / "home" / ".claude" / "we-state"
+    join(state, core, project)
+    if not told:
+        (core / ".weside" / "crew.json").write_text("{half")
+    out = run(project, env, "AC-12-impl", "--bg", GO)
+    (call,) = started(tmp_path)
+    assert FLAG not in call["argv"] and "--permission-mode" not in call["argv"], out.stderr
 
 
 def test_the_timer_registers_and_arms_a_session_start_hook(tmp_path):
@@ -544,7 +562,7 @@ def test_a_target_set_to_0_holds_a_start_from_a_repo_without_a_crew(tmp_path):
     safe = {"memory_bytes": 1000, "cpu_share": 0.8, "memory_window_s": 1800, "cpu_window_s": 1800}
     samples = [{"at": now - 600, "anon": 550}, {"at": now, "anon": 550}]
     doc = {"at": now, "printed": {}, "safe": {**safe, "settle_s": 300}, "samples": samples}
-    (machine / "load.json").write_text(json.dumps(doc))
+    (machine / "measured.json").write_text(json.dumps(doc))
     (machine / "target.json").write_text(json.dumps({"percent": 0}))
     proc = run(project, env, "AC-12-impl", "--bg", GO)
     assert proc.returncode == 0, proc.stderr

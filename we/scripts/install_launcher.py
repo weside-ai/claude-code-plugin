@@ -6,6 +6,11 @@ Single owner of the procedure: report the install state, copy the shipped
 differ, and revert on request. Skills only call this script and relay its output. The verdict
 follows ``wclaude``; ``we-worker`` gets its own state line and follows the same rules.
 
+``we-crew-collector``, which ``weside crew service`` starts, comes and goes only with ``--collector``
+(``crew_circle.py install`` sets it when a circle was picked), and that flag leaves the two launchers
+alone. A plain ``--apply`` refreshes it where it is and never adds it; a plain ``--revert`` leaves it,
+since a registered service still starts it.
+
 Why a copy instead of a link into the plugin: ``${CLAUDE_PLUGIN_ROOT}`` changes
 on every plugin update, so a link breaks at the next ``claude plugins update``.
 
@@ -19,6 +24,7 @@ Modes::
     --apply     install or refresh (refuses a foreign file without --force)
     --force     with --apply: replace a foreign file, backing it up
     --revert    remove ours, restore the backed-up file if there is one
+    --collector with --apply or --revert: the collector's script alone
 
 Exit codes: 0 = done / nothing to do, 1 = blocked (reason on stdout), 2 = usage.
 Python stdlib only.
@@ -41,6 +47,8 @@ SOURCE = Path(__file__).resolve().parent / "wclaude"
 MARKER = b"wclaude \xe2\x80\x94 start Claude Code as a weside Companion"
 WORKER_SOURCE = Path(__file__).resolve().parent / "we-worker"
 WORKER_MARKER = b"we-worker \xe2\x80\x94 start and steer a process worker"
+COLLECTOR_SOURCE = Path(__file__).resolve().parent / "we-crew-collector"
+COLLECTOR_MARKER = b"we-crew-collector \xe2\x80\x94 write a crew's board document"
 
 # The verdicts /we:setup § 5 Companion launcher branches on; scripts/validate-consistency.py
 # checks that the skill names each one.
@@ -72,6 +80,11 @@ def tools() -> list[tuple[Path, Path, bytes, Path]]:
         (TARGET, SOURCE, MARKER, BACKUP),
         (BIN_DIR / "we-worker", WORKER_SOURCE, WORKER_MARKER, BACKUP.parent / "we-worker-backup"),
     ]
+
+
+def collector_tool() -> tuple[Path, Path, bytes, Path]:
+    name = "we-crew-collector"
+    return BIN_DIR / name, COLLECTOR_SOURCE, COLLECTOR_MARKER, BACKUP.parent / f"{name}-backup"
 
 
 def state(tool: tuple[Path, Path, bytes, Path] | None = None) -> str:
@@ -115,6 +128,9 @@ def cmd_status() -> int:
     worker_state = state(worker)
     print(f"worker:    {worker_state} ({worker[0]})")
     shadow_note(worker[0])
+    collector = collector_tool()
+    if collector[0].exists():
+        print(f"collector: {state(collector)} ({collector[0]})")
     print(f"PATH:      {BIN_DIR} {'on PATH' if on_path() else 'NOT on PATH'}")
     if current == "missing":
         print(f"VERDICT: {VERDICT_OFFER}")
@@ -137,7 +153,9 @@ def _apply_one(tool: tuple[Path, Path, bytes, Path], force: bool) -> int:
     current = state(tool)
     if current == "foreign" and not force:
         print(f"BLOCKED: {target} exists and is not this plugin's {target.name}.")
-        print("Re-run with --force to replace it (the current file is backed up).")
+        only = " --collector" if target == collector_tool()[0] else ""
+        again = f"python3 {Path(__file__).resolve()} --apply{only} --force"
+        print(f"To replace it (the current file is backed up): {again}")
         return 1
     if current == "foreign":
         backup.parent.mkdir(parents=True, exist_ok=True)
@@ -151,8 +169,12 @@ def _apply_one(tool: tuple[Path, Path, bytes, Path], force: bool) -> int:
     return 0
 
 
-def cmd_apply(force: bool) -> int:
+def cmd_apply(force: bool, collector: bool = False) -> int:
+    if collector:
+        return _apply_one(collector_tool(), force)
     rc = max([_apply_one(tool, force) for tool in tools()])
+    if state(collector_tool()) == "stale":
+        _apply_one(collector_tool(), force=False)
     shadow_note(tools()[1][0])
     path_note()
     return rc
@@ -170,8 +192,8 @@ def _revert_one(tool: tuple[Path, Path, bytes, Path]) -> None:
         print(f"Restored the previous {target.name} from {backup}")
 
 
-def cmd_revert() -> int:
-    for tool in tools():
+def cmd_revert(collector: bool = False) -> int:
+    for tool in [collector_tool()] if collector else tools():
         _revert_one(tool)
     return 0
 
@@ -185,17 +207,22 @@ def main() -> int:
     parser.add_argument(
         "--force", action="store_true", help="with --apply: replace a foreign file"
     )
+    parser.add_argument(
+        "--collector",
+        action="store_true",
+        help="with --apply or --revert: we-crew-collector alone",
+    )
     args = parser.parse_args()
 
-    for source in (SOURCE, WORKER_SOURCE):
+    for source in (SOURCE, WORKER_SOURCE, COLLECTOR_SOURCE):
         if not source.exists():
             print(f"BLOCKED: shipped launcher missing at {source}")
             return 1
     if args.status:
         return cmd_status()
     if args.apply:
-        return cmd_apply(args.force)
-    return cmd_revert()
+        return cmd_apply(args.force, args.collector)
+    return cmd_revert(args.collector)
 
 
 if __name__ == "__main__":

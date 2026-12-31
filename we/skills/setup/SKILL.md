@@ -64,16 +64,26 @@ never commit yourself.
    `time.zone`; a date the human reads (a plan's log line, a question's day, a report's file name)
    is that day where the human lives, not in UTC.
 9. **Circle**, asked only when `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/crew_circle.py ask` prints
-   `"ask": true` (the collector runs on this machine and the `weside` CLI is logged in; its `why`
-   otherwise goes into the closing block, nothing is asked). Ask in the user's language, a German
-   sentence says „Zone“:
+   `"ask": true` (the `weside` CLI can run the crew's service, it is logged in and no other repo's
+   crew lists this one; its `why` otherwise goes into the closing block, nothing is asked). The default is
+   to skip. Ask in the user's language, a German sentence says „Zone“, and put the output's `address`
+   where the text says api.weside.ai. With `"registered": true` the service of this crew is installed
+   already; the last sentence is then "Skip: everything stays as it is." · „Überspringen: Es bleibt
+   alles, wie es ist.“
 
    English:
 
    > Do you want to see this repo's crew in the weside app? Then this machine sends weside what this
    > repo's sessions are doing: sessions, open questions, tickets and pull requests. Your files and
    > conversations never go along. It lands in one of your circles; only you and that circle's
-   > companions can see it. Choose a circle, or create a new one named "Crew"; it starts empty.
+   > companions can see it.
+   >
+   > To keep the board up to date, a small program runs in the background and, where your system allows
+   > it, starts with your computer. It keeps sending the state of the board to api.weside.ai and uses
+   > your full weside sign-in on this machine to do so. Stop it with `weside crew service stop`, remove
+   > it with `weside crew service uninstall`.
+   >
+   > Choose a circle, or create a new one named "Crew"; it starts empty.
    > Skip: nothing leaves this machine.
 
    German:
@@ -81,12 +91,19 @@ never commit yourself.
    > Möchtest du die Crew dieses Repos in der weside-App sehen? Dann überträgt dieser Rechner an
    > weside, was die Sessions dieses Repos tun: Sessions, offene Fragen, Tickets und Pull Requests.
    > Deine Dateien und Gespräche gehen nie mit. Es landet in einer deiner Zonen; sehen können es nur
-   > du und die Companions dieser Zone. Wähle eine Zone oder lege eine neue namens „Crew“ an, sie
+   > du und die Companions dieser Zone.
+   >
+   > Damit das Board aktuell bleibt, läuft im Hintergrund ein kleines Programm, das mit deinem Rechner
+   > startet, wo dein System das zulässt. Es sendet den Stand des Boards laufend an api.weside.ai und
+   > nutzt dafür deine volle weside-Anmeldung auf diesem Rechner. Anhalten: `weside crew service stop`,
+   > entfernen: `weside crew service uninstall`.
+   >
+   > Wähle eine Zone oder lege eine neue namens „Crew“ an, sie
    > startet leer. Überspringen: Nichts verlässt diesen Rechner.
 
    Offer the entries of `circles` by name; `current` is the set one. A new one:
    `weside circles create Crew --json`, its `id` is the number. Write `weside.circle_id`; a skip
-   writes nothing.
+   writes nothing and is not recorded. The program itself is installed in step 4b.
 
 Review gates are detected, not asked: a Claude or Codex review workflow in `.github/workflows/`, a
 CodeRabbit or Greptile app. The ids go to `review.available`; `/we:ci-review` collects threads from
@@ -136,8 +153,8 @@ receipt for the acceptance keeper; `lenses.acceptance.sample` stays the lens sam
 (`${CLAUDE_PLUGIN_ROOT}/docs/board.md` § Acceptance).
 
 `weside.circle_id` (a number, only from question 9; absent otherwise) names the circle the repo's
-crew is shown in. It is no secret and opens nothing: only the circle's creator can write there. It
-counts from the repo's main checkout, so it takes effect once it is on the branch checked out there
+crew is shown in, with the work of every repo in the crew's `repos`; in a listed repo the key is not read.
+It is no secret and opens nothing: only the circle's creator can write there. It counts from the repo's main checkout, so it takes effect once it is on the branch checked out there
 (`${CLAUDE_PLUGIN_ROOT}/scripts/crew_circle.py`).
 
 `checkout_pull` (default `true`): every session start fast-forwards a checkout without tracked changes on the default
@@ -206,8 +223,10 @@ Extend `config.json` (never re-emit its keys) with the roster `/we:council` read
 "Does a crew work in this repo (Product Owner, Orchestrator, HR, Tester, component owners)?" Rules:
 the crew process L0 (`${CLAUDE_PLUGIN_ROOT}/process/L0.md`) and `${CLAUDE_PLUGIN_ROOT}/references/companion-session.md` § Crew; schema: `${CLAUDE_PLUGIN_ROOT}/scripts/crew.py`. On yes:
 
-1. Another repo holds the crew → only `.weside/config.json` → `"crew": "<relative path>"`, checked
-   with `crew.py validate --strict --from <target>`; go to 4a.4 (its humans stay that repo's).
+1. Another repo holds the crew → add this repo's `owner/repo` (its `origin`) to `repos` in that main
+   repo's `.weside/crew.json`, checked with `crew.py validate --strict --from <main repo>`; nothing is written
+   here, and a `crew` key in this repo's config stays (`docs/board.md` § The crew in weside). After a session started in the main repo once, `crew.py path` here prints its crew file. Go to
+   4a.4 (its humans stay that repo's).
 2. Propose: with the weside MCP, `list_companions` plus the handbook's role notes
    (`references/companion-session.md` § Role owners) as one block the user corrects; without it, ask
    who holds each role key (`crew.py` `ROLE_KEYS`; skippable, `OPTIONAL_ROLE_KEYS` such as
@@ -244,6 +263,38 @@ the crew process L0 (`${CLAUDE_PLUGIN_ROOT}/process/L0.md`) and `${CLAUDE_PLUGIN
    without risk rules on its default branch gets no class until one lands there.
    A team that wants no one-way class deletes the sections and keeps the file.
 
+## 4b. The crew's service
+
+When the config names a circle, run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/crew_circle.py install`, with
+`--picked` only when the user chose the circle in this run (choosing the current one again counts).
+It asks nothing further: question 9 said what runs. Without `--picked` it only registers a crew again
+that is registered already. By `state` of its output, print into the closing block, in the user's language:
+
+- `none`: nothing.
+- `on`, with `address`, the circle's name and {start} by `start` ({command} is `step`). English:
+
+  > Your crew's board is on: circle "{name}", sent to {address}. {start} Stop it with `weside crew service stop`, remove it with `weside crew service uninstall`. Pull requests and tickets do not stay current by themselves on this machine yet.
+
+  German:
+
+  > Das Board deiner Crew läuft: Zone „{Name}“, gesendet an {Adresse}. {Start} Anhalten: `weside crew service stop`, entfernen: `weside crew service uninstall`. Pull Requests und Tickets bleiben auf diesem Rechner noch nicht von selbst aktuell.
+
+  | `start` | English | German |
+  |---|---|---|
+  | `machine` | It starts with this computer. | Es startet mit diesem Rechner. |
+  | `login` | It starts when you sign in to this computer. | Es startet, wenn du dich an diesem Rechner anmeldest. |
+  | `signed_in` | It runs only while you are signed in to this computer. To change that, run: {command} | Es läuft nur, solange du an diesem Rechner angemeldet bist. Ändern kannst du das mit: {Befehl} |
+  | `manual` | It does not start by itself here. Add this to what runs at startup: weside crew service start --at-boot | Hier startet es nicht von selbst. Trag das in den Start des Rechners ein: weside crew service start --at-boot |
+
+- `no_crew`: "The board needs a crew, so nothing runs and nothing is sent." · „Das Board braucht eine Crew.
+  Deshalb läuft nichts, und nichts wird gesendet.“
+- `main_checkout`: the crew or the circle stands in this worktree only; once it is in the main checkout,
+  `/we:setup` there installs the service.
+- `pick_again`: the service was left as it is, because the account or address it was installed for cannot
+  be confirmed; to register it anew, run `/we:setup` and choose the circle.
+- `stopped` and `failed`: `say`, the program's own words, unchanged, and no claim that the board is on.
+  `say` beside `on` is printed too.
+
 ## 5. Rule bridge and statusline
 
 - **Rule bridge**, when the repo has `.claude/rules/`: Claude Code loads the rules itself, every other
@@ -265,7 +316,9 @@ the crew process L0 (`${CLAUDE_PLUGIN_ROOT}/process/L0.md`) and `${CLAUDE_PLUGIN
   worker launcher `we-worker`: a `NOTE` naming it (missing, differing or someone else's) → ask once, on yes
   `--apply` (`--apply --force` for someone else's); declined while the crew's `launch.worker` starts with
   `we-worker` → rewrite it to `claude --bg -n {name} {model} --agent {agent} {brief}` (step 4a.3).
-- The statusline and the two launchers (`wclaude`, `we-worker`) are the only user-scope files setup touches.
+- The statusline, the two launchers (`wclaude`, `we-worker`) and, for a picked circle, what step 4b
+  installs (`~/.local/bin/we-crew-collector` and the service of the `weside` CLI) are all setup touches
+  outside the repo and the state directory.
 
 ## 6. Instruction loop (optional, ask once)
 

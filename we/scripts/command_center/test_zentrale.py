@@ -144,7 +144,7 @@ def test_cli_exits_zero_on_unread_sources(world, monkeypatch, capsys):
     assert any(g.startswith("PRs acme/app: not read") for g in doc["gaps"])
 
 
-# --- flow.repos ---------------------------------------------------------------------------------
+# --- repos ---------------------------------------------------------------------------------
 
 FAKE_GH_BY_REPO = r"""#!/usr/bin/env python3
 import json, os, sys
@@ -173,7 +173,7 @@ def crew_repos(world):
     git_repo(world["repo"], "https://github.com/acme/app.git")
     gh = world["gh"]
     (gh / "gh").write_text(FAKE_GH_BY_REPO)
-    seven = pr(7, [], body="Story: ABC-7\n\nuser merge: secrets\n")
+    seven = pr(7, [ctx("test")], body="Story: ABC-7\n\nuser merge: secrets\n")
     (gh / "infra.list.json").write_text(
         json.dumps({"data": {"repository": {"pullRequests": {"nodes": [{"number": 7}]}}}})
     )
@@ -181,12 +181,12 @@ def crew_repos(world):
     return world
 
 
-def write_crew(w, **flow) -> None:
+def write_crew(w, *repos) -> None:
     crew = {
         "version": 2,
         "roles": {"coordinator": "coord"},
         "members": {"coord": {"name": "Coord"}},
-        **({"flow": flow} if flow else {}),
+        "repos": list(repos),
     }
     (w["repo"] / ".weside" / "crew.json").write_text(json.dumps(crew))
 
@@ -201,9 +201,9 @@ def zentrale_cli(w, monkeypatch, capsys, cache: str) -> dict:
     return json.loads(capsys.readouterr().out)
 
 
-def test_flow_repos_feed_the_owner_section(crew_repos, monkeypatch, capsys):
-    """AC 1: the real `repos_of` reads `flow.repos`; without the key acme/infra is never asked."""
-    write_crew(crew_repos, repos=["acme/infra"])
+def test_the_crews_repos_feed_the_owner_section(crew_repos, monkeypatch, capsys):
+    """AC 1: the real `repos_of` reads `repos`; unlisted, acme/infra is never asked."""
+    write_crew(crew_repos, "acme/infra")
     named = zentrale_cli(crew_repos, monkeypatch, capsys, "with")
     assert "acme/infra#7" in [r["item"] for r in named["sections"]["owner"]]
     assert "github acme/infra" in named["sources"]
@@ -215,18 +215,24 @@ def test_flow_repos_feed_the_owner_section(crew_repos, monkeypatch, capsys):
     assert (crew_repos["gh"] / "calls").read_text().split() == ["app"]
 
 
-def test_repos_of_orders_origin_then_flow_repos_then_extra_repos_each_once(world):
-    """`flow.repos` goes through `norm_slug`: a spelling of the origin's slug adds nothing."""
+def test_repos_of_orders_origin_then_the_crews_repos_then_extra_repos_each_once(world):
+    """`repos` goes through `norm_slug`: a spelling of the origin's slug adds nothing."""
     git_repo(world["repo"], "git@github.com:Acme/App.git")
     git_repo(world["repo"].parent / "zed", "https://github.com/acme/zed")
     crew_path = world["repo"] / ".weside" / "crew.json"
     crew = {
         "members": {"coord": {"name": "Coord", "workplace": ".", "extra_repos": ["../zed"]}},
-        "flow": {"repos": ["ACME/app.git", "acme/infra", "acme/zed", "acme/infra"]},
+        "repos": ["ACME/app.git", "acme/infra", "acme/zed", "acme/infra"],
     }
     assert gh_source.repos_of(crew_path, crew) == ["acme/app", "acme/infra", "acme/zed"]
-    del crew["flow"]
+    del crew["repos"]
     assert gh_source.repos_of(crew_path, crew) == ["acme/app", "acme/zed"]
+
+
+def test_the_repos_of_a_crew_on_another_host_are_not_asked_of_github(world):
+    git_repo(world["repo"], "git@gitlab.example.com:acme/app.git")
+    crew = {"members": {}, "repos": ["acme/infra"]}
+    assert gh_source.repos_of(world["repo"] / ".weside" / "crew.json", crew) == []
 
 
 # --- warning 2: the first draw waits on no slow source --------------------------------------
@@ -482,6 +488,11 @@ APART = f"not in sync with weside · {HERE_LINE}"
             "your account uses a second factor · the weside CLI doesn't support it yet",
         ),
         (
+            cut("other_account"),
+            f"{APART} · {HEARD}",
+            "another weside account is signed in · see `weside crew service status`",
+        ),
+        (
             cut("no_circle"),
             f"{APART} · {HEARD}",
             "circle not found · check `weside.circle_id` in .weside/config.json",
@@ -522,7 +533,7 @@ APART = f"not in sync with weside · {HERE_LINE}"
         (
             {"read_at": at(3)},
             f"{APART} · last contact 3 min ago",
-            "sync isn't running · start it with `weside crew serve`",
+            "sync isn't running · `weside crew service status` says why",
         ),
         ({"schema_version": 2}, APART, "plugin is too old · update it"),
         ({"schema_version": 0}, APART, "weside CLI is too old · update it"),
@@ -545,7 +556,7 @@ def test_the_processes_that_are_missing(seen):
     """No file yet, no collector, and neither: a machine that takes no part sees what it saw."""
     waits = zbuild(seen)["weside"]
     assert waits["line"] == f"{APART} · no contact yet"
-    assert waits["detail"] == "sync isn't running · start it with `weside crew serve`"
+    assert waits["detail"] == "sync isn't running · `weside crew service status` says why"
     fcntl.flock(seen["lock"], fcntl.LOCK_UN)
     assert zbuild(seen)["weside"] is None
     dead = seen["put"]([end("owner", "question", "Q9")])

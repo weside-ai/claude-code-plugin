@@ -7,7 +7,7 @@
     }
    }
   },
-  "repos/acme/app/actions/jobs/4011/logs": "2026-11-20T10:31:00Z {\"lane\": \"full\", \"target\": \"rc\", \"sha\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}\n",
+  "repos/acme/app/actions/jobs/4011/logs": "2026-11-20T10:31:00Z {\"lane\": \"rc\", \"target\": \"rc\", \"sha\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}\n",
   "repos/acme/app/actions/runs/103/jobs?filter=latest&per_page=100": {
    "jobs": [
     {

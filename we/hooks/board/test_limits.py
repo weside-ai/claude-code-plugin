@@ -330,6 +330,22 @@ def test_a_crew_with_safe_limits_shows_its_target_and_one_without_does_not(tmp_p
     assert "target" not in limits.run(crew)["load"]
 
 
+def test_a_version_that_writes_load_json_ends_no_series(tmp_path, monkeypatch):
+    """A session on an older plugin writes its result, which has no `samples`, beside ours."""
+    now = _clock(monkeypatch, 1_000_000.0)
+    safe = dict.fromkeys(("memory_window_s", "cpu_window_s"), 1800)
+    safe.update(memory_bytes=16, cpu_share=0.5, settle_s=0)
+    pod = {**PRINTED["pod"], "safe": safe, "anon_bytes": 8}
+    crew, _ = _counting(tmp_path, {**PRINTED, "pod": pod})
+    first = limits.measure(crew)
+    assert first["samples"]
+    old = {k: v for k, v in first.items() if k not in ("safe", "samples")}
+    (tmp_path / "state" / "crew" / "load.json").write_text(json.dumps({**old, "at": now[0] + 60}))
+    now[0] += 61
+    assert limits.measure(crew)["samples"][: len(first["samples"])] == first["samples"]
+    assert len(limits.last(crew)["samples"]) > len(first["samples"])
+
+
 def test_board_load_prints_one_line_and_sets_the_target(tmp_path):
     board = Path(limits.__file__).resolve().parents[2] / "scripts" / "board.py"
 

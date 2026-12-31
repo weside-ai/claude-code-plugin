@@ -685,9 +685,17 @@ def test_dispatch_by(tmp_path):
     run = "https://github.com/acme/app/actions/runs/5"
     green = {
         "kind": "rc_verdict_green",
-        "fields": {"repo": "acme/app", "tag": "v1.2.3-rc.1", "run_id": 5, "by": "Smoketest"},
+        "fields": {
+            "repo": "acme/app",
+            "tag": "v1.2.3-rc.1",
+            "run_id": 5,
+            "lane": "rc",
+            "by": "Smoketest",
+        },
     }
-    assert event_routes.render(green) == f"RC v1.2.3-rc.1 green · run {run} · by Smoketest"
+    assert (
+        event_routes.render(green) == f"RC v1.2.3-rc.1 green · RC suite · run {run} · by Smoketest"
+    )
     queued = {
         "kind": "run_queued_long",
         "fields": {

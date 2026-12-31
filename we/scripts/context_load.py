@@ -32,8 +32,8 @@ Duplicate sentences: sentences of ``MIN_SENTENCE`` characters or more that stand
 loaded files, with both places; never from a memory file. The quote is at most ``QUOTE`` characters
 and only when both files lie in the repo or the plugin; otherwise the line names the places alone.
 
-The repo is the one that declares the crew (``crew.declaring_root``): a repo whose
-``.weside/config.json`` points at another repo's crew file measures itself, its master and worker
+The repo is the one that declares the crew (``crew.declaring_root``): a repo the
+main repo lists in ``repos`` measures itself, its master and worker
 with its own instruction chain, rules, auto-memory and transcripts; a named member working
 elsewhere is one line ``<label>: works in <repo>, measured there``.
 

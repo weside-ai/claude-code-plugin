@@ -409,9 +409,10 @@ LANE_ENV = "WE_WORKER_LANE"
 WHY_ENV = "WE_WORKER_WHY"
 NAME_ENV = "WE_WORKER_NAME"
 QUEUE_TURN_ENV = "WE_WORKER_QUEUE_TURN"
-# a start past the lane cap and the room rule on the owner's word (`we-worker start-now`); its value
-# is that word; the brakes log keeps it (`worker_supervisor.start_now`), and the start's line in
-# launched.jsonl says `over_limit`, by which /board names the worker under its starter
+# a start past the lane cap, the room rule and the load target (`we-worker start-now`); its value is
+# the reason: the owner's word or an approved standing exception by question number, kept in the
+# brakes log (`worker_supervisor.start_now`); the start's line in launched.jsonl says `over_limit`,
+# by which /board names the worker under its starter
 OVER_LIMIT_ENV = "WE_WORKER_OVER_LIMIT"
 CSWAP_TIMEOUT_S = 20
 
@@ -803,7 +804,7 @@ def _last_measurement(lt, now: float) -> tuple[dict | None, str | None]:
     """`(the stored result, None)`, `(None, why)` for one that cannot be used, `(None, None)`
     without one."""
     try:
-        text = _host(str(lt.path().parent / "load.json")).read_text(encoding="utf-8")
+        text = _host(str(lt.path().parent / "measured.json")).read_text(encoding="utf-8")
         found = json.loads(text)
         # a time ahead of the clock never grows old: it would hold every start for good
         if not found["at"] <= now + lt.STALE_S:
@@ -964,8 +965,8 @@ def capacity(
     the queue, instead of the refusal "queued start(s) ahead". A load that could not be measured is
     one stderr warning.
 
-    `quota_only` (`we-worker start-now`, the owner's word past the limit): only the accounts'
-    check runs; the queue, the lane cap and the room rule are passed."""
+    `quota_only` (`we-worker start-now`, a start past the limit): only the accounts'
+    check runs; the queue, the lane cap and the room rule with its load target are passed."""
     machine = pool_limits()
     sources: dict[str, str] = {}
     limits = cap_limits(repo, sources=sources)
@@ -1037,7 +1038,7 @@ def capacity(
         )
     if quota_only and full:
         raise LaunchError(
-            f"refused, no worker started: the owner's word passes the {lane} lane's cap and the"
+            f"refused, no worker started: start-now passes the {lane} lane's cap and the"
             f" room rule, not the accounts' quota: {_quota_text(room, pct, max_pct)},"
             f" {sources[PCT_KEY]}); try again later",
             3,

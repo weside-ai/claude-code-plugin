@@ -26,13 +26,20 @@ Sources and holders:
   `<board stem>-tickets.json` (or `--tickets`; `ticket_snapshot.py` writes and reads it) adds keys
   only the ticket system has in progress (`source: tickets`, since `unknown`); one older than
   `flow.tickets_stale_min` adds none and the gap says `tickets: stale since <@taken>`, without a file
-  `tickets: not read (no snapshot)`.
+  `tickets: not read (no snapshot)`. A key the log has in progress is no row when a fresh snapshot
+  taken after that move has it as `board.states.done` or `Closed` (any case), or in no
+  section at all and the move is more than `DONE_GONE_AFTER` old; the header counts them
+  (`stories left out, done in the ticket system: N`).
 - `pr`: per repo the open PRs (`flow_report.OPEN_PRS_QUERY`, then `open_pr_states`) with the
   required names of each PR's base (`required_checks.sh`), classed by `arm_pr.sh`'s rule
   (`flow_report.pr_verdict`): draft; red (a failing required check); user merge (a body line
-  `user merge:`; holder `owner`); green, not armed; waiting on CI (a required check pending longer
-  than `CI_WAIT_LIMIT`). An armed PR under the limit, or armed and green, is no row. A PR an open
-  `merge-go` question names stands as that question, not twice.
+  `user merge:`); green, not armed; waiting on CI (a required check pending longer than
+  `CI_WAIT_LIMIT`). An armed PR under the limit, or armed and green, is no row. A `user merge` PR
+  is held by `owner` only when it can be merged now: no draft, its checks neither red nor pending,
+  and no open `merge-go` question names it (that question stands for it), and the newest
+  `merge-go` question naming it has no `accept` or `deny`; else by its leader, as every other PR
+  is. A head with no check at all on a base that requires none has nothing to wait
+  for and counts as not pending.
 
 Project: rows whose session does not belong to the board's project (`flow_intervals.Attribution`)
 are dropped and named in `attribution` (`not attributed to <project>: …`).
@@ -62,6 +69,7 @@ import ticket_snapshot  # noqa: E402
 
 SCHEMA_VERSION = 1
 CI_WAIT_LIMIT = timedelta(minutes=60)  # longer than a normal required run: stuck or never started
+DONE_GONE_AFTER = timedelta(days=30)  # as long as a ticket system view keeps a finished story
 OWNER = "owner"
 NO_HOLDER = "no holder"
 ROW_FIELDS = (
@@ -217,6 +225,21 @@ def question_rows(state, board: dict, who: Crew, until) -> tuple:
     return out, len(obsolete), merge_go
 
 
+def answered_merge_refs(state, board: dict) -> set:
+    """PR refs whose newest `merge-go` question got an `accept` or `deny`: the next step is the
+    leader's. The log keeps a question the board has pruned."""
+    posted = [q for q in state.questions() if q.get("outcome") == "posted"]
+    newest: dict = {}
+    for q in posted + list(board.get("owner_queue") or []):
+        if not isinstance(q, dict) or q.get("cause") != "merge-go" or not q.get("pr_url"):
+            continue
+        ref, asked = _pr_ref(q["pr_url"]), fi.parse_ts(q.get("ts"))
+        if ref and (ref not in newest or (asked and asked >= newest[ref][0])):
+            newest[ref] = (asked or datetime.min.replace(tzinfo=timezone.utc), q.get("id"))
+    said = {a.get("id") for a in state.answers() if a.get("answer") in ("accept", "deny")}
+    return {ref for ref, (_asked, qid) in newest.items() if qid in said}
+
+
 def _pr_ref(url: str) -> str | None:
     found = re.search(r"([\w.-]+)/([\w.-]+)/pull/(\d+)", str(url)) or re.search(
         r"^([\w.-]+)/([\w.-]+)#(\d+)$", str(url)
@@ -273,12 +296,14 @@ def escalation_rows(state, who: Crew, until) -> list:
     return out
 
 
-def story_rows(state, crew: dict, who: Crew, snapshot: dict, until) -> list:
+def story_rows(state, crew: dict, who: Crew, snapshot: dict, done: set, until) -> list:
     out, seen = [], set()
     for key, last in state.last_rows().items():
         if last.get("to") != "in_progress":
             continue
         seen.add(key)
+        if key in done:
+            continue
         since, note = _since(last.get("ts"), who.zone)
         holder = who.leader(key)
         out.append(
@@ -310,11 +335,41 @@ def story_rows(state, crew: dict, who: Crew, snapshot: dict, until) -> list:
     return out
 
 
+def done_keys(state, crew: dict, path: Path, until: datetime, zone: tzinfo) -> set:
+    """The keys the log still has in progress although a fresh snapshot, taken after that move,
+    says they are done (module docstring § `story`)."""
+    try:  # read before the records: a write in between only makes `taken` look older
+        taken = fi.parse_ts(json.loads(path.read_text(encoding="utf-8")).get("@taken"))
+    except (OSError, ValueError, AttributeError):
+        return set()
+    stale_min = {**crew_mod.DEFAULTS["flow"], **(crew.get("flow") or {})}["tickets_stale_min"]
+    stories, epics, _line, fresh = ticket_snapshot.read_records(path, until, float(stale_min))
+    if not fresh or taken is None:
+        return set()
+    records = {**epics, **(ticket_snapshot.read_board(path) or {}), **stories}
+    states = {
+        **crew_mod.DEFAULTS["board"]["states"],
+        **((crew.get("board") or {}).get("states") or {}),
+    }
+    finished = {str(states.get("done") or "Done").casefold(), "closed"}  # unknown stays a row
+    out = set()
+    for key, last in state.last_rows().items():
+        moved, _note = _since(last.get("ts"), zone)
+        if last.get("to") != "in_progress" or moved is None or moved > taken:
+            continue
+        if key in records:
+            if records[key]["status"].casefold() in finished:
+                out.add(key)
+        elif until - moved > DONE_GONE_AFTER:
+            out.add(key)
+    return out
+
+
 # --- GitHub ---------------------------------------------------------------------------------
 
 
 def classify(pr: dict, required: list, merge_go: bool, until: datetime) -> tuple:
-    """(classes, since, note, red) of one open PR (module docstring § `pr`)."""
+    """(classes, since, note, red, the owner's to merge) of one open PR (module docstring § `pr`)."""
     checks = fr.head_contexts(pr)
     verdict, fails = fr.pr_verdict(checks, required)
     created = fi.parse_ts(pr.get("createdAt"))
@@ -358,25 +413,27 @@ def classify(pr: dict, required: list, merge_go: bool, until: datetime) -> tuple
                 classes.append("waiting on CI")
                 times.append((min(waiting), ""))
     if not classes:
-        return [], None, "", False
+        return [], None, "", False, False
     since, note = min(times, key=lambda t: t[0] or until)
-    return classes, since, note, red
+    settled = verdict == "pass" or not (checks or required)  # no check and none required
+    owners = user_merge and not pr.get("isDraft") and settled and not merge_go
+    return classes, since, note, red, owners
 
 
-def pr_rows(repo_doc: dict, who: Crew, merge_go: set, until: datetime) -> list:
+def pr_rows(repo_doc: dict, who: Crew, merge_go: set, answered: set, until: datetime) -> list:
     out = []
     repo = repo_doc["repo"]
     for number, pr in sorted(repo_doc["prs"].items()):
         ref = f"{repo}#{number}".lower()
         required = repo_doc["required"].get(pr.get("baseRefName") or "", [])
-        classes, since, note, red = classify(pr, required, ref in merge_go, until)
+        classes, since, note, red, owners = classify(pr, required, ref in merge_go, until)
         if not classes:
             continue
         key = fr.story_key(
             {"title": pr.get("title") or "", "branch": pr.get("headRefName") or ""}, fr.DEFAULT_KEY
         )
         leader = who.leader(key, number)
-        holder = OWNER if "user merge" in classes else leader
+        holder = OWNER if owners and ref not in answered else leader
         out.append(
             row(
                 "pr",
@@ -397,6 +454,25 @@ def pr_rows(repo_doc: dict, who: Crew, merge_go: set, until: datetime) -> list:
 
 
 # --- the document ---------------------------------------------------------------------------
+
+
+def board_rows(state, doc_board: dict, crew: dict, who: Crew, snap_path: Path, until) -> tuple:
+    """(rows, header lines, gap lines, merge-go PR refs) of the board and the ticket snapshot."""
+    q_rows, obsolete, merge_go = question_rows(state, doc_board, who, until)
+    header, gaps = [f"obsolete questions: {obsolete}"], []
+    rows = q_rows + wait_rows(who, until) + escalation_rows(state, who, until)
+    snapshot, line, fresh = ticket_snapshot.read(
+        snap_path,
+        until,
+        float({**crew_mod.DEFAULTS["flow"], **(crew.get("flow") or {})}["tickets_stale_min"]),
+    )
+    snapshot = snapshot if fresh else {}  # a stale snapshot names no story as current
+    (gaps if "not read" in line or "stale" in line else header).append(line)
+    done = done_keys(state, crew, snap_path, until, who.zone)
+    if done:
+        header.append(f"stories left out, done in the ticket system: {len(done)}")
+    rows += story_rows(state, crew, who, snapshot, done, until)
+    return rows, header, gaps, merge_go
 
 
 def attribution_for(board: Path | None, state, crew: dict, lines: list):
@@ -455,25 +531,19 @@ def build(
     attribution = attribution_for(board, state, crew, lines)
     zone = zone or crew_mod.time_zone(crew_path.parent.parent if crew_path else None)
     who = Crew(lines, crew, attribution, zone)
-    merge_go: set = set()
+    merge_go, answered = set(), set()
     if doc_board:
-        q_rows, obsolete, merge_go = question_rows(state, doc_board, who, until)
-        header.append(f"obsolete questions: {obsolete}")
-        rows += q_rows + wait_rows(who, until) + escalation_rows(state, who, until)
         snap_path = ticket_file or ticket_snapshot.path_for(board)
-        snapshot, line, fresh = ticket_snapshot.read(
-            snap_path,
-            until,
-            float({**crew_mod.DEFAULTS["flow"], **(crew.get("flow") or {})}["tickets_stale_min"]),
+        b_rows, b_header, b_gaps, merge_go = board_rows(
+            state, doc_board, crew, who, snap_path, until
         )
-        snapshot = snapshot if fresh else {}  # a stale snapshot names no story as current
-        (gaps if "not read" in line or "stale" in line else header).append(line)
-        rows += story_rows(state, crew, who, snapshot, until)
+        rows, header, gaps = rows + b_rows, header + b_header, gaps + b_gaps
+        answered = answered_merge_refs(state, doc_board)
     for repo in repos or []:
         if repo.get("gap"):
             gaps.append(f"PRs {repo['repo']}: not read ({repo['gap']})")
             continue
-        prs = pr_rows(repo, who, merge_go, until)
+        prs = pr_rows(repo, who, merge_go, answered, until)
         header.append(f"open PRs {repo['repo']}: {len(repo['prs'])}, waiting: {len(prs)}")
         if repo.get("more"):
             gaps.append(f"PRs {repo['repo']}: only the oldest {len(repo['prs'])} open PRs read")

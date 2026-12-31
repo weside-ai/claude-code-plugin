@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -16,10 +17,12 @@ SCRIPTS = HOOKS.parent / "scripts"
 sys.path.insert(0, str(HOOKS))
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(SCRIPTS / "command_center"))
+import crew_circle  # noqa: E402
 import event_poller  # noqa: E402
 import event_tail  # noqa: E402
 import events_on_start  # noqa: E402
 import test_event_routes as ter  # noqa: E402  (its crew and project builder)
+from test_crew import join  # noqa: E402
 
 TOKEN = "tok-" + "q" * 24
 
@@ -115,18 +118,25 @@ def test_a_master_without_a_companion_gets_a_tail_a_worker_none(tmp_path, spawne
     assert spawned.calls == []
 
 
-def pointing_repo(tmp: Path, crew: str, events: dict | None = None) -> Path:
-    """A repo whose `config.json` points at another repo's crew file (no crew file of its own)."""
-    repo = tmp / "infra"
-    (repo / ".weside").mkdir(parents=True)
-    config = {"crew": crew, **({"events": events} if events is not None else {})}
-    (repo / ".weside" / "config.json").write_text(json.dumps(config))
-    return repo
+@pytest.fixture
+def listed_repo(tmp_path, monkeypatch):
+    """`make(events=None)`: a repo without a crew file, listed by the crew of `ter.project`."""
+    monkeypatch.setenv("WE_STATE_DIR", str(tmp_path / "state"))
+
+    def make(core: Path, events: dict | None = None) -> Path:
+        repo = tmp_path / "infra"
+        (repo / ".weside").mkdir(parents=True)
+        config = {"events": events} if events is not None else {}
+        (repo / ".weside" / "config.json").write_text(json.dumps(config))
+        join(tmp_path / "state", core, repo)
+        return repo
+
+    return make
 
 
-def test_a_crew_pointer_leads_to_the_events_of_the_crew_repo(tmp_path, spawned):
+def test_a_listed_repo_leads_to_the_events_of_the_crew_repo(tmp_path, spawned, listed_repo):
     core = ter.project(tmp_path)
-    infra = pointing_repo(tmp_path, "../repo/.weside/crew.json")
+    infra = listed_repo(core)
     said = events_on_start.start(
         {"cwd": str(infra), "session_id": "sid-k"}, environ(tmp_path, WESIDE_COMPANION="Kiska")
     )
@@ -136,17 +146,16 @@ def test_a_crew_pointer_leads_to_the_events_of_the_crew_repo(tmp_path, spawned):
     assert tail["argv"][-2:] == ["--root", str(core.resolve())]
 
 
-def test_the_own_events_block_wins_over_the_crew_pointer(tmp_path, spawned):
-    ter.project(tmp_path)
-    infra = pointing_repo(tmp_path, "../repo/.weside/crew.json", events={"routes": ter.ROUTES})
+def test_the_own_events_block_wins_over_the_main_repos(tmp_path, spawned, listed_repo):
+    infra = listed_repo(ter.project(tmp_path), events={"routes": ter.ROUTES})
     events_on_start.start({"cwd": str(infra)}, environ(tmp_path, WESIDE_COMPANION="Kiska"))
     assert [c["argv"][-1] for c in spawned.calls] == [str(infra.resolve())] * 2
 
 
-def test_a_pointer_to_a_repo_without_events_starts_nothing(tmp_path, spawned):
+def test_a_listed_repo_of_a_crew_without_events_starts_nothing(tmp_path, spawned, listed_repo):
     core = ter.project(tmp_path)
     (core / ".weside" / "config.json").write_text(json.dumps({"stack": []}))
-    infra = pointing_repo(tmp_path, "../repo/.weside/crew.json")
+    infra = listed_repo(core)
     env = environ(tmp_path, WESIDE_COMPANION="Kiska")
     assert events_on_start.start({"cwd": str(infra)}, env) == []
     assert spawned.calls == []
@@ -165,3 +174,51 @@ def test_a_clear_hands_the_new_id_to_the_running_tail(tmp_path, spawned):
     assert left.read_text() == "sid-2"
     events_on_start.start({"cwd": str(root), "session_id": "sid-3", "source": "compact"}, env)
     assert left.read_text() == "sid-2"
+
+
+@pytest.fixture
+def noted(tmp_path, monkeypatch):
+    """`start(circle, **env)` in the crew's repo → what lies in the folder of the sessions' notes."""
+    root = ter.project(tmp_path)
+    monkeypatch.setenv("WE_STATE_DIR", str(tmp_path / "state"))
+    folder = tmp_path / "state" / "crew" / "sessions"
+
+    def start(circle, sid="sid-1", **env):
+        config = {"weside": {"circle_id": circle}} if circle else {}
+        (root / ".weside" / "config.json").write_text(json.dumps(config))
+        given = {"cwd": str(root), "session_id": sid, "source": "startup"}
+        assert events_on_start.start(given, environ(tmp_path, **env)) == []
+        return {f.name: json.loads(f.read_text()) for f in folder.glob("*.json")}
+
+    start.folder = folder
+    return start
+
+
+def test_a_session_of_a_crew_with_a_circle_notes_what_it_was_started_as(noted, spawned):
+    """Without `events:` and for a worker too, which end the hook early; nothing else of the
+    environment is in it."""
+    pinned = {"WESIDE_COMPANION": "Kiska", "WE_ROLE": "master", "WE_ROLE_ID": "machinery"}
+    assert noted(None, **pinned) == {} and not noted.folder.parent.exists()
+    assert noted(5, **pinned) == {"sid-1.json": {"role": "machinery", "companion": "Kiska"}}
+    noted(5, "sid-2", WE_ROLE="worker")
+    assert noted(5, "sid-3")["sid-3.json"] == {"role": None, "companion": None}
+    assert json.loads((noted.folder / "sid-2.json").read_text())["role"] == "worker"
+    assert [noted.folder.parent.stat().st_mode & 0o777, noted.folder.stat().st_mode & 0o777] == [
+        0o700
+    ] * 2
+    assert {f.stat().st_mode & 0o777 for f in noted.folder.glob("*.json")} == {0o600}
+    assert set(noted(5, "../../out")) == {"sid-1.json", "sid-2.json", "sid-3.json"}
+    os.utime(noted.folder / "sid-1.json", (1, 1))  # no collector runs here to drop it
+    (noted.folder / ".pruned").unlink()
+    assert "sid-1.json" not in noted(5, "sid-4")
+    assert spawned.calls == []
+
+
+def test_a_note_that_fails_takes_no_poller_with_it(tmp_path, spawned, monkeypatch, capsys):
+    def boom(*_a):
+        raise OSError("disk")
+
+    monkeypatch.setattr(crew_circle, "note_session", boom)
+    events_on_start.start({"cwd": str(ter.project(tmp_path))}, environ(tmp_path, WE_ROLE="master"))
+    assert len(spawned.calls) == 2
+    assert "OSError: disk" in capsys.readouterr().err

@@ -57,7 +57,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 import crew as crew_mod  # noqa: E402
-import crew_circle  # noqa: E402
+import crew_lookup  # noqa: E402
 import event_poller as ep  # noqa: E402
 import flow_intervals as fi  # noqa: E402
 import risk_runner  # noqa: E402
@@ -408,7 +408,7 @@ class Commands:
         self.docs: dict = {}  # a circle's document → its state, its content
 
     def place(self) -> Place:
-        path = crew_mod.find(crew_circle.checkout_of(self.cwd))
+        path = crew_mod.find(crew_lookup.checkout_of(self.cwd))
         if path is None:
             raise crew_mod.CrewError("no crew file")
         return place_of(path, crew_mod.load(path))

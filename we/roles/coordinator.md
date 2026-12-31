@@ -27,7 +27,7 @@ the tickets and git telling the same story. You route; you do not build.
 - Reconcile board, tickets and git on every sweep (`board.py staging`; `board.py check --tickets
   <export>`, fetched in one query); fix a mismatch at its source. Check that every open epic has a working master or worker,
   and run `epic_state.py line` on each with `line:`: a reached line without an open "good as is?"
-  question gets one on the board (`references/epic-plan.md` § Finish line). Run
+  question goes to its master (none: to you), per `references/epic-plan.md` § Finish line. Run
   `we-worker close --sweep --apply`: it closes each merged PR whose worker marker still lies.
 - Read a session's `WE_ROLE` and pin before you route to it; its name is not its role.
 - An open-prompt event line (`permission prompt · session …`) is news for {human.local}, never

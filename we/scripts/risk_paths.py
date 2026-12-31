@@ -34,6 +34,9 @@ says so in a file; a missing file is not that.
 Diff: `git diff --name-only --no-renames <base>...HEAD`; `<base>` must be an ancestor of
 `origin/main` (a base ahead of main would hide main's own changes), else exit 2.
 
+A branch that only adds lines to the rules file, none of them a section head, counts the file's
+one-way hit as `t2`: more rules only raise a class.
+
 Output (exit 0):
 
   line 1   `T0`, `T2` or `T2 one-way <class>` (the first class in the fixed order that matched)
@@ -163,6 +166,7 @@ def classify(
     changed: list[str],
     rules: dict[str, list[tuple[str, re.Pattern[str]]]],
     value_changed: Callable[[str, str], bool] = lambda *_: True,
+    rules_only_grew: bool = False,
 ) -> list[str]:
     """The output lines for `changed` under `rules`; `value_changed(file, key)` judges a `json` rule."""
     hits: list[tuple[str, str, str]] = []
@@ -174,7 +178,8 @@ def classify(
                     continue
                 if not glob.startswith("json ") or value_changed(*glob.split()[1:]):
                     seen.add(glob)
-                    hits.append((path, section, glob))
+                    grew = rules_only_grew and path == RULES_FILE and section in ONE_WAY
+                    hits.append((path, "t2" if grew else section, glob))
     found = {section for _, section, _ in hits}
     one_way = next((c for c in ONE_WAY if c in found), None)
     if one_way:
@@ -216,6 +221,13 @@ def _json_value_changed(base: str) -> Callable[[str, str], bool]:
     return changed
 
 
+def _rules_only_grew(base: str) -> bool:
+    """Whether the branch only adds lines to the rules file, none of them a `[section]` head."""
+    diff = _git("diff", "-U0", f"{base}...HEAD", "--", RULES_FILE)
+    body = diff.partition("\n@@")[2].splitlines()
+    return all(not x.startswith("-") and not x[1:].lstrip().startswith("[") for x in body)
+
+
 def run(argv: list[str]) -> list[str]:
     if len(argv) != 1 or argv[0].startswith("-"):
         raise RiskError("usage: risk_paths.py <base>")
@@ -233,9 +245,8 @@ def run(argv: list[str]) -> list[str]:
         for line in classify(sorted({d for d in dirty if d.strip()}), rules)[2:]:
             raise UncommittedError(line.split("\t", 1)[0])
     diff = _git("diff", "--name-only", "--no-renames", f"{base}...HEAD")
-    return classify(
-        [line for line in diff.splitlines() if line.strip()], rules, _json_value_changed(base)
-    )
+    changed = [line for line in diff.splitlines() if line.strip()]
+    return classify(changed, rules, _json_value_changed(base), _rules_only_grew(base))
 
 
 def main(argv: list[str] | None = None) -> int:

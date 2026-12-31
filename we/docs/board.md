@@ -204,7 +204,8 @@ ran; an ongoing one is judged from the crew document and the carrier's `read_at`
 `heard_at` in the file, which is as old as its last new log row. It renders
 `scripts/command_center/zentrale.py --json`; that script's docstring owns
 what each section holds, its sources, thresholds and `schema_version`, and `open_ends.py` owns the
-row contract. **Swimlanes** draws `scripts/flow_intervals.py --json` as one lane per session (keys
+row contract, including when a `user merge` change is with the owner: only when nothing is left to
+wait for (a head without any check on a base that requires none counts). **Swimlanes** draws `scripts/flow_intervals.py --json` as one lane per session (keys
 `1` and `2`: 8 h and 24 h); **Sections** returns. Below the title the pane names the web view: the
 link from the crew's `zentrale.web_url` (none while it is unset) and whether `we-crewd` answers on
 this host (`scripts/command_center/crewd.py probe`). `we-crewd` serves the same document and the
@@ -616,9 +617,7 @@ nothing is written.
 A crew member's session keeps one short text for the same companion in weside: `board.py state-text`
 stores it or prints its form, and the session hears when it has gone stale. The parts, the limits,
 who may write, what makes it stale and the files: `scripts/member_state.py`. It leaves the machine
-only through the collector (§ The crew in weside), to the circle of the repo it was written in; a repo
-of the crew without `weside.circle_id` uses the circle of the repo that holds the crew file, for the
-state text alone (`scripts/crew_circle.py` `text_circle`). A second crew on one machine needs a `state_dir` of
+only through the collector (§ The crew in weside), to the circle of the crew. A second crew on one machine needs a `state_dir` of
 its own, else a member of the same name can be told the other crew's question number.
 
 ### Pruning
@@ -775,7 +774,7 @@ adds. Every rule runs before any write; a refusal writes no row, calls no adapte
 
 | Verb | Rule as the script checks it | Refusal |
 |---|---|---|
-| `select <KEY> [--plan PATH] [--refiner]` | `ENTRY_RULES["selected"]`, in order: the plan on `risk.rules_from` after one fetch (default path `docs/plans/<KEY>-story.md` under `git rev-parse --show-toplevel`); with `--refiner` (a refiner selecting its own story) the story's epic plan on that ref, which must be approved (`status:` starting `approved`, the backlog rule's reading), hold the key on its `line:` and carry no `select: owner`, and the crew must not set `select.refiner: false`, else the product role selects (group `refiner`); without `--refiner` an epic plan that is not approved only prints `warning: epic <EPIC> is not approved (<file> status: <status>); selecting anyway`; the Ready gate's story checks on that blob, the plan-only tier, and, unless that tier is `T0` (no panel; the row and comment say `panel none (T0)`), a green `ready-<KEY>` lens verdict whose subject hash is that blob's (an edit of the excluded parts, such as the updates log or `status:`, keeps it, `lens_verdict.py` § Subject; green with carried warnings counts, § Carried warnings; above the round cap green through a holder's decision, § Round cap; a panel whose plan moved is green in any round once every lens's holder decided on today's plan, § Rebound lens); the checkout's copy of the plan is never read, so a stale or missing one selects what main carries | `board.py select <KEY>: refused (plan on main\|refiner\|ready gate\|tier\|lenses)`, then the group's lines; a later group does not run |
+| `select <KEY> [--plan PATH] [--refiner]` | `ENTRY_RULES["selected"]`, in order: the plan on `risk.rules_from` after one fetch (default path `docs/plans/<KEY>-story.md` under `git rev-parse --show-toplevel`); with `--refiner` (a refiner selecting its own story) the story's epic plan on that ref, which must be approved (`status:` starting `approved`, the backlog rule's reading), hold the key on its `line:` and carry no `select: owner`, and the crew must not set `select.refiner: false`, else the product role selects (group `refiner`); without `--refiner` an epic plan that is not approved only prints `warning: epic <EPIC> is not approved (<file> status: <status>); selecting anyway`; the Ready gate's story checks on that blob, the plan-only tier, and, unless that tier is `T0` (no panel; the row and comment say `panel none (T0)`), a green `ready-<KEY>` lens verdict whose subject hash is that blob's (an edit of the excluded parts, such as the updates log or `status:`, keeps it, `lens_verdict.py` § Subject; green with carried warnings counts, § Carried warnings; above the round cap green through a holder's decision, § Round cap; a panel whose plan moved is green in any round once every lens is kept (same AC numbers, no BLOCKING, § Kept lens) or its holder decided on today's plan, § Rebound lens); the checkout's copy of the plan is never read, so a stale or missing one selects what main carries | `board.py select <KEY>: refused (plan on main\|refiner\|ready gate\|tier\|lenses)`, then the group's lines; a later group does not run |
 | `move <KEY> on_hold --reopen T` | a non-blank reopen trigger, kept in the row as `reopen` | `board.py move <KEY> <state>: refused: <reason>`, one line per failure |
 | `move <KEY> backlog --epic EPIC` | exactly one `*-epic.md` under `docs/plans/` names `EPIC` (`ticket:`, `epic:` or `linked_epics:`), and its `status:` starts `approved` | as above |
 | `move <KEY> selected` | always refused: `use board.py select` | as above |
@@ -878,7 +877,7 @@ a rerun writes nothing twice. A `done` entry is carried as a `hold` with the rea
 row (other repos' PRs do not count, a key without such a row is not checked); the next candidate closes it. Every op of the run goes into one `carry:` last line.
 
 **Queue.** `accept.py queue` prints one `<KEY> AC<n> <persona> · <screen> (rc <rc>)` per open walk
-(a walk line not yet closed), else `queue: empty`. A walk stays open until `accept.py walked <KEY> --comment-file F` closes it (a new line `{outcome: walked}`); a walk line without `after_done` (a `walk` verdict) closes only on Done, `walked` refuses it; one with it closes only on `walked`. A finding is a fix ticket (L0 § Lifecycle).
+(a walk line not yet closed, of an RC above the newest prod tag `v*` without `-rc`; the log keeps the others), else `queue: empty`. A walk stays open until `accept.py walked <KEY> --comment-file F` closes it (a new line `{outcome: walked}`); a walk line without `after_done` (a `walk` verdict) closes only on Done, `walked` refuses it; one with it closes only on `walked`. A finding is a fix ticket (L0 § Lifecycle).
 
 **Sample.** After a `via: receipt` row, every `acceptance.done_sample`-th such row in the log (the
 crew's `acceptance` block, default 5) adds one `log` entry `{id: S<n>, kind: sample, title: "Sample
@@ -899,8 +898,8 @@ schema). Each member's session runs a tail
 (`event_tail.py`, whose docstring owns folding, digests and the line text) that writes the lines
 routed to its roles into its own inbox; a line carries a title only for an issue of an author in
 `rc.trusted_authors`. A session in a repo without
-the block whose `config.json` points at that crew's file (`"crew": "../<repo>/.weside/crew.json"`)
-gets the tail of the crew file's repo, never a poller of its own. A running session starts its
+the block that the crew's main repo lists in `repos`
+gets the tail of the main repo, never a poller of its own. A running session starts its
 tail without a restart: `hooks/events_on_start.py`, run in the project with `{"session_id": "<its id>"}` on stdin.
 
 What finds no running session waits in the coordinator's delta, `delta.jsonl` in the folder
@@ -922,8 +921,8 @@ source reads one GraphQL query per repo and round and gives one line per transit
 issue marker (`event_sources.py`) and ends `· owner <session>`; without a running master of its
 epic it lands in the delta as `owner delta: coordinator · <epic>`, and a parked master still gets
 it (damage to its own epic). One red run is one message per receiver: whoever got
-`rc_verdict_red` gets no `main_red` for it, and the other way round. A marker's line names its suite
-(RC or night). `issue_new` stays quiet for a marker's issue and for `issues.skip_labels`; with a
+`rc_verdict_red` gets no `main_red` for it, and the other way round. A marker's line and every RC verdict line name their suite
+(RC or night; a verdict line names any other lane, and says `suite unreadable` where the plan log names none). `issue_new` stays quiet for a marker's issue and for `issues.skip_labels`; with a
 `red[].repair_branch_prefix` a red run waits for the automatic repair from such a branch
 (`event_sources.py`). `event_poller.py owners --since 24h` lists every red event of the
 window with its owner: the receiving session and its delivery time, the delta row, or `owner none`.
@@ -987,13 +986,7 @@ samples over `memory_window_s` against `memory_bytes`, and the CPU counter's ris
 against `cpu_share` of `cpu_limit_cores`. There is none before `settle_s` has passed, nor when the last
 sample is over 5 minutes old; a counter that fell drops the samples before it.
 
-| State | When, first match | New work may start |
-|---|---|---|
-| `off` | target 0 | no |
-| none | no measurement | unknown: the caller decides |
-| `above` | measured over target + 5 | no |
-| `reached` | measured at the target or over, or at 100 | no |
-| `below` | else | yes |
+The states and when new work may start are the table in `load_target.py`'s docstring.
 
 `board.py load` prints one JSON line: `target`, `measured`, `tightest`, `state`, `may_start`, `gap`
 (`warming_up`, `stale`, `not_measured`), `age_s`, and `memory_now`, the memory of the last sample alone.
@@ -1009,7 +1002,7 @@ rule with one warning, so a broken reading never stops the crew; a target of 0 h
 `target.json` and measures nothing itself: a crew with a `state_dir` of its own keeps its result
 elsewhere, and of two crews that share the folder the last result counts. A `launch.worker` template
 that starts `claude` without `we-worker` is not held. `we-worker start-now` passes it on the owner's
-word: the starter's frame then carries `⚠ started past the limit: <workers>` until they end (the live
+word or an approved standing exception: the starter's frame then carries `⚠ started past the limit: <workers>` until they end (the live
 column). Companions and masters are not held.
 
 A command that prints no `pod.safe` means the crew has no target: the line shows the larger of two
@@ -1038,10 +1031,10 @@ process runs and the header stays as it is. The command prints one JSON object w
 
 A value the command could not read is left out, never 0.
 
-**One measurement for every caller.** The result, a failure too, lies in `<state dir>/crew/load.json`
+**One measurement for every caller.** The result, a failure too, lies in `<state dir>/crew/measured.json`
 (mode 600) and is given back while it is younger than a minute, so however many boards are open, and
 with the collector beside them (§ The crew in weside), the command runs once a minute. While one caller
-measures (`load.lock`), another one gets the last result with its age and does not wait; before the
+measures (`measured.lock`), another one gets the last result with its age and does not wait; before the
 first result ever that is `Load ? (limits unread)`. Beside the command `limits.py` reads the accounts
 and their switch points from claude-swap's own store; no call of it renews a token.
 
@@ -1133,14 +1126,13 @@ account, the local claims always.
 
 ## The crew in weside
 
-Optional, and off until a repo names a circle (`.weside/config.json` `weside.circle_id`, question 9 of
-`/we:setup`; `scripts/crew_circle.py` owns which circle a directory belongs to). Then two processes
+Optional, and off until the crew's main repo names a circle (`.weside/config.json` `weside.circle_id`,
+question 9 of `/we:setup`; `scripts/crew_circle.py`). Then two processes
 without a model keep the crew on the weside board of that circle: the plugin's **collector**
 (`scripts/command_center/crew_document.py loop`) writes one document per circle, and the
-**carrier** of the `weside` CLI sends it and brings weside's board and its entries back. The plugin
-starts neither: a launcher of the operator's own runs both, and again when one ended after an update;
-a launcher for everyone is still to come. While no collector runs, `/we:setup` asks for no circle and
-nothing leaves the machine. Neither calls the other's code: these files are the seam. All lie in
+**carrier** of the `weside` CLI sends it and brings weside's board and its entries back. One
+background program keeps both alive, `weside crew service` (below); while it does not run, nothing
+leaves the machine. Neither calls the other's code: these files are the seam. All lie in
 `<state dir>/crew/`, mode 600, each replaced whole through a temp file and a rename, so a reader
 never sees half of one.
 
@@ -1154,8 +1146,46 @@ never sees half of one.
 | `<circle id>.runs/<entry id>.json` | the collector (`crew_commands.py`) | one run of a command: its start mark, then how far it got. Beside it `.replies` (`board.py command-reply`) and, of an update, `.lock`, `.log` (what the tools printed) and `.update` (the outcome). All stay on the machine and go after 30 days |
 | `<circle id>.entries/stopped/` | the carrier | entries a move of the board ended; nobody applies them |
 | `profiles.last` | the collector | the sessions each claude-swap profile listed last; it stays on the machine |
-| `load.json`, `load.lock` | `hooks/board/limits.py`, for the collector or an open `/board` | the last measurement of the load (§ Limits), and the lock of the one that measures |
+| `measured.json`, `measured.lock` | `hooks/board/limits.py`, for the collector or an open `/board` | the last measurement of the load (§ Limits), and the lock of the one that measures; older versions still write `load.json` beside it, which nothing here reads |
+| `sessions/<session id>.json` | each session's start (`hooks/events_on_start.py`) in a repo with a circle | `role`, `companion`: what it was started as, for a system without `/proc`, where no other process can read it. It stays on the machine, and the collector drops it once the session is gone |
 | `collector.lock` | the collector | held (`flock`) while it runs, one per machine |
+
+**The service.** `/we:setup` installs it when a person picks a circle, and nothing else does: no hook,
+no session start, no circle that came with the repo (`scripts/crew_circle.py install`). It registers the
+main checkout, the state directory and one command, `~/.local/bin/we-crew-collector <main checkout>`,
+and starts with the machine where the system allows it. `weside crew service status` says whether it runs
+and weside takes what it sends, and for each fault what to do; `stop`, `start`, `uninstall` and `log` are beside it.
+
+- **Exit codes** of `we-crew-collector`, all the service knows of the plugin. 0: the installed plugin or
+  the state directory changed, start it again at once. 78: the plugin is missing or below the version the
+  script names; the service ends the carriers too, so nothing an outdated collector wrote is sent. Any
+  other: again after 10 to 240 s.
+- **A carrier** starts for a document written since the collector was started and ends when the
+  document is five minutes old: the file's modification time counts, never `revision`.
+- **Detached programs.** The service starts each program in a process group of its own and `stop` ends the
+  whole group. What has to outlive the collector therefore gets a session of its own
+  (`start_new_session`): a coordinator, an update run, a measurement of the load, the crew's event poller.
+  They go on after a `stop` and send nothing to weside. Everything else the collector starts must
+  not detach itself, or a stop would leave it behind.
+
+**Which repos.** The main repo is the one with `.weside/crew.json`; its `repos` lists the crew's others
+as `owner/repo`. The work of the main repo and of every listed one goes into the main repo's circle,
+from any checkout or worktree, found by its `origin`, which lies on the main repo's host: the same
+`owner/repo` on another host, or behind an ssh alias, is no repo of the crew. A session in a folder inside
+a listed repo counts to that repo, also when git ignores the folder. A repo in no list sends nothing, whatever its own
+config names. `<state dir>/crews.json` holds the paths of the main checkouts of this machine. A
+session's start in a main repo and the collector enter them, and that start drops the folders
+that are gone and the repos whose crew file is neither in the working tree nor on origin's default
+branch: those have no crew any more. While a listed main repo there cannot be read, or two list the same repo, nobody can tell whose the work is:
+nothing new of a listed repo is sent and what was sent stays (`scripts/crew_lookup.py`). A question
+already there still closes, also when the folder it was asked in is gone: that it is answered or
+withdrawn, the verdict and the time are sent, the words of the answer are not.
+
+A crew whose other repos still name it in their config moves over in three steps: put each repo's
+`owner/repo` into the main repo's `repos`, start a session in the main repo once, delete
+`weside.circle_id` from the other repos' `.weside/config.json`. It is not read there any more, and
+`flow.repos` nowhere. The key `crew` no longer decides crew or circle but stays there until a later release
+reads the workers' rights through `repos` too (`scripts/worker_rights.py`). `repos` also names the repos whose pull requests the command centre reads.
 
 **The document.** `schema_version` (1), `document_id`, `revision`, `sources`, `items`, `members`,
 `settings`, `without_circle`, `load`, `commands`, `command_reach`.
@@ -1174,7 +1204,9 @@ never sees half of one.
   green either. A source with `read: true` and no items has none any more.
 - `items`: `kind`, `key`, `source`, `written_at` (when the value last changed), `facts`, `text`. The
   kinds are `session`, `member_state`, `work_item`, `change_request`, `open_end`, `question`, `brief`; their
-  fields are `FACTS` and `TEXT` in `crew_document.py`, every one there, null where not known.
+  fields are `FACTS` and `TEXT` in `crew_document.py`, every one there, null where not known. One
+  exception: a `work_item` carries `facts.due` (`YYYY-MM-DD`) only where its ticket has a due date, and is
+  without the field otherwise; the carrier leaves it out for a weside that does not take it yet.
 - A question's `key` is the `uid` of its `posted` line in `board-questions.jsonl`; for a question from
   before the log had one, a hash of its number and time (`crew_document.py` `question_key`). Who
   applies an answer finds the question by computing the same key over the log's lines. No crew id
@@ -1185,12 +1217,15 @@ never sees half of one.
   where `board.py close-merged` closed it and nobody answered), the
   owner's words as `answer_text`, and the session that has it: `delivered_to` (null where that session's
   name stays on the machine), `delivered_as` (`asker`, `starter`, `route`), `delivered_at`.
-- `members`: `key` and `name` of each member of the crew file; missing when that file could not be
-  read, which is not the same as empty.
+- `members`: `key`, `name` and `running` of each member of the crew file; missing when that file could
+  not be read, which is not the same as empty. `running` is true when the member's session stands in
+  the document, false only when the sessions of every profile were read and none that lives is that
+  member's, else null: a listing was not read or not whole, a second session is called `<name> (2)`, or a session of the member lives where the document may
+  not name it. The carrier leaves the field out for a weside that does not take it yet.
 - `settings`: `work_item_url` and `change_word` from the crew's `board` block.
 - A session under a claude-swap profile stands there like every other, once. While its profile cannot be
   read it stays as last read. A parked session waits for nobody but through an open question of its own.
-- `without_circle`: how many live sessions of the machine name no circle. They stand nowhere else.
+- `without_circle`: how many live sessions of the machine belong to no crew with a circle. They stand nowhere else.
 - `load`: how full the machine and the accounts are, as last measured; the fields below. It stands in the
   document of the circle the crew's own repo names and is null in every other one, and null without a
   limits command. The collector starts the measurement beside the writing and never waits for it.
@@ -1281,6 +1316,8 @@ effect at the first try.
 
 - `read_at`: when weside last confirmed what stands here (an answer or a heartbeat with this cursor),
   UTC. The carrier writes the file with every heartbeat, so an old `read_at` means that it is gone.
+- `sent_at`: when weside last confirmed a batch or a heartbeat, null: never, and absent from an older
+  CLI. It stays young while weside refuses the content, so it is read beside `reason`.
 - `reachable`: whether the last contact worked; true also with the reasons `refused` and `version`,
   since weside answers then and only takes nothing. `false` keeps `read_at`, `state` and `changes` of the
   last good one.
@@ -1297,6 +1334,7 @@ effect at the first try.
   | `login` | the login is revoked or missing | |
   | `second_factor` | the account's second factor stands in the way | |
   | `no_circle` | the circle is gone, not this person's, or the default one, which takes no board | |
+  | `other_account` | another account is signed in than when the service was installed; the carrier sends nothing for it | |
   | `other_machine` | the board belongs to another machine | `moved_at`: when it moved, UTC, or null |
   | `no_document` | there is no crew document of this circle: never written, or deleted. The carrier sends nothing, closes its stream and takes no entry until there is one | |
   | `refused` | weside refused a batch for its content | |
@@ -1329,8 +1367,8 @@ effect at the first try.
 | `refused` | null | the entry is for another circle than the crew's own (or the crew's repo names none), or the crew takes no target (no limits command, or it prints no `pod.safe`); the file is not written |
 
 No result yet, tried again after a minute: the crew's circle cannot be read, or nobody can tell whether
-it takes a target (not measured yet, or the command fails and never told). It waits also until the
-document carries the target.
+it takes a target (not measured yet, or the command fails and never told). While the document does not
+carry the target yet, there is no result either; that is looked at again on every turn.
 
 **A command from weside** is an entry of kind `command`: a name and at most one choice of the table in
 `scripts/command_center/crew_commands.py`, nothing else. The lines the sessions read are fixed text
