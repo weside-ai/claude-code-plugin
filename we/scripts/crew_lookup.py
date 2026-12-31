@@ -221,6 +221,19 @@ def crew_id(crew_path: Path) -> str:
     return str(file)
 
 
+def earlier_ids(crew_path: Path) -> frozenset:
+    """What `crew_id` was for this crew before its repo got an address: the repo's git common dir, and
+    before it was a repo the path of the crew file (of the main checkout, for a worktree). Without its
+    current id."""
+    file = Path(crew_path).resolve()
+    ids = {str(file)}
+    with contextlib.suppress(LookupUnreadError, OSError, UnicodeDecodeError, ValueError):
+        root, _linked, gitdir = repo_of(file.parent)
+        if gitdir:
+            ids = {str(_common_dir(gitdir)), str(checkout_of(root) / file.relative_to(root))}
+    return frozenset(ids - {crew_id(file)})
+
+
 # --- the directory ------------------------------------------------------------------------------
 
 

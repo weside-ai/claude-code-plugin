@@ -881,6 +881,19 @@ def test_crew_of_session_bridges_the_stamp_to_the_repo(tmp_path, tree):
     assert standup.crew_of_session("sid-none", boards) == (None, None)
 
 
+def test_crew_of_session_knows_a_stamp_from_before_the_address(tmp_path, tree):
+    boards, (repo,) = _bridge(tmp_path, tree, stamp=str(tree / "repo" / ".git"))
+    assert standup.crew_of_session("sid-9001", boards) == (boards / "board.json", repo)
+
+
+def test_a_shared_status_is_the_stage_the_board_has():
+    names = {**dict.fromkeys(("on_hold", "backlog", "selected"), "To Do"), "done": "Done"}
+    tickets = dict.fromkeys(("A-1", "A-2", "A-3"), "To Do") | {"A-4": "Blocked"}
+    last = {"A-2": {"to": "selected"}, "A-3": {"to": "on_hold"}}
+    stages = standup._ticket_stages(tickets, {"board": {"states": names}}, last)
+    assert stages == {"A-1": "backlog", "A-2": "selected", "A-3": "on_hold"}
+
+
 @pytest.mark.parametrize("stamp, crews", [(None, 1), ("acme/other", 1), ("acme/app", 2)])
 def test_crew_of_session_without_one_repo_keeps_the_board(tmp_path, tree, stamp, crews):
     boards, _ = _bridge(tmp_path, tree, stamp=stamp, crews=crews)

@@ -32,7 +32,7 @@ export const workOf = (raw: unknown): WorkNode[] | undefined => {
   return raw.flatMap(node)
 }
 
-export const storyKey = (file: PlanFile) => file.story ?? /[A-Z][A-Z0-9]+-\d+/.exec(file.path)?.[0]
+export const storyKey = (file: PlanFile) => file.story ?? /[A-Z][A-Z0-9_]*-\d+/.exec(file.path)?.[0]
 
 // The story keys whose PRs the tree needs: every story of an epic it shows, and each key's own story.
 export const storiesInScope = (keys: readonly string[], files: readonly PlanFile[]): string[] => {

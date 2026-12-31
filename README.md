@@ -17,7 +17,8 @@ sessions plan the work, build it and check it, and they ask you only what needs 
   Prod ships on your word.
 
 It works alone in one session, with a crew of sessions that each guard one area, and with several people on
-their own machines. It works with Jira, GitHub Issues or no tracker, and needs no account.
+their own machines. It works with Jira, GitHub Issues or no tracker, and needs no account;
+the board moves Jira tickets, not GitHub Issues.
 
 ## Install
 

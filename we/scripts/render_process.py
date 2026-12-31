@@ -570,7 +570,7 @@ def collision_note(crew_path: Path, crew: dict[str, Any], env: Any = None) -> st
             return None
     except (OSError, crewlib.CrewError):
         return None
-    if crewlib.is_stamp_of(holder, cid):
+    if crewlib.same_crew(holder, crew_path):
         return None
     return (
         f"state dir {folder} is held by crew {holder} ({crewlib.CREW_ID_NAME}); this crew {cid} "

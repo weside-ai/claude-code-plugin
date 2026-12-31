@@ -964,7 +964,9 @@ class Gate:
         except OSError as exc:
             self.failures.append(f"crew: files.goals {bound!r} unreadable ({type(exc).__name__})")
             return
-        key_re = re.compile(rf"\b(?:{self.crew['naming'].get('key') or '[A-Z]+-[0-9]+'})\b")
+        key_re = re.compile(
+            rf"\b(?:{self.crew['naming'].get('key') or crew.DEFAULTS['naming']['key']})\b"
+        )
         metrics = []
         for number, line in enumerate(goal_text.split("\n"), 1):
             place = f"{goal_path}:{number}"

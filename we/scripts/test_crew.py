@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1148,14 +1149,71 @@ def test_crew_id_is_the_origin_slug_shared_by_a_listed_repo(joined):
     assert crew.crew_id(crew.find(biz)) == "acme/core"
 
 
-def test_a_stamp_from_before_the_id_named_the_host_is_still_the_crews():
-    """Else a crew on another host could not write its own board any more."""
+def test_a_stored_id_names_the_same_crew_after_its_repo_got_an_address(tmp_path):
+    """Else a crew that starts without GitHub could not write its own board after the first push. An
+    id from before the host was in it counts as before; another address is another crew."""
+    root = tmp_path / "app"
+    file = root / ".weside" / "crew.json"
+    file.parent.mkdir(parents=True)
+    file.write_text("{}")
+    path_id = crew.crew_id(file)
+    git(root, "init", "-q")
+    git_id = crew.crew_id(file)
+    assert path_id == str(file) and git_id == str(root / ".git")
+    assert crew.same_crew(path_id, file) and crew.same_crew(git_id, file)
+    assert not crew.same_crew("app/.git", file)
+
+    git(root, "remote", "add", "origin", "https://gitlab.example.com/acme/app.git")
     there = "gitlab.example.com/acme/app"
-    assert crew.is_stamp_of(there, there) and crew.is_stamp_of("acme/app", there)
-    assert crew.is_stamp_of("acme/app", "acme/app")
-    assert not crew.is_stamp_of(there, "acme/app")
-    assert not crew.is_stamp_of("acme/other", there)
-    assert not crew.is_stamp_of("app/.git", "/srv/app/.git")
+    for stored in (there, "acme/app", path_id, git_id):
+        assert crew.same_crew(stored, file), stored
+    for stored in ("acme/other", str(tmp_path / "other" / ".git"), str(root), ""):
+        assert not crew.same_crew(stored, file), stored
+
+    git(root, "remote", "set-url", "origin", "https://github.com/acme/moved.git")
+    assert crew.same_crew(git_id, file)
+    assert not crew.same_crew(there, file) and not crew.same_crew("acme/app", file)
+
+
+SHARED = {"on_hold": "To Do", "backlog": "To Do", "selected": "To Do", "in_review": "In Progress"}
+
+
+def test_a_status_two_states_share_reads_as_the_boards_own_state_else_the_first():
+    """A Jira project with three statuses: a ticket in To Do nobody moved is not parked."""
+    doc = {"board": {"states": SHARED}}
+    assert crew.state_of_status(doc, "to do") == "backlog"
+    assert crew.state_of_status(doc, "To Do", "selected") == "selected"
+    assert crew.state_of_status(doc, "To Do", "on_hold") == "on_hold"
+    assert crew.state_of_status(doc, "In Progress", "in_review") == "in_review"
+    assert crew.state_of_status(doc, "In Progress", "done") == "in_progress"
+    assert crew.state_of_status(doc, "Blocked", "selected") is None
+    assert crew.state_of_status({}, "On Hold") == "on_hold"
+    assert crew.state_of_status({}, None) is None
+
+
+@pytest.mark.parametrize("key", ["PROJ-12", "AB2-7", "MY_APP-3"])
+def test_the_default_key_takes_every_jira_project_key(key):
+    default = crew.DEFAULTS["naming"]["key"]
+    assert re.fullmatch(default, key)
+    assert not re.fullmatch(default, key.split("-")[1])
+    assert re.search(crew.whole_key(key), f"feat/{key}-x")
+    assert not re.search(crew.whole_key("APP-3"), "feat/MY_APP-3")
+
+
+def test_only_the_strict_check_refuses_a_ticketing_that_cannot_move(tmp_path, capsys):
+    """Else setup writes `github-issues` and every later board verb fails."""
+    file = tmp_path / ".weside" / "crew.json"
+    file.parent.mkdir()
+    doc = {"version": crew.VERSION, "roles": {}, "members": {}}
+    file.write_text(json.dumps({**doc, "board": {"ticketing": "github-issues"}}))
+    assert crew.load(file)["board"]["ticketing"] == "github-issues"
+    assert crew.main(["validate", "--from", str(tmp_path)]) == 0
+    capsys.readouterr()
+    assert crew.main(["validate", "--strict", "--from", str(tmp_path)]) == 1
+    err = capsys.readouterr().err
+    assert "github-issues" in err and '"none"' in err
+    file.write_text(json.dumps({**doc, "board": {"ticketing": "none"}}))
+    assert crew.main(["validate", "--strict", "--from", str(tmp_path)]) == 0
 
 
 def test_stamp_is_named_after_the_board_stem_and_written_once(tmp_path):

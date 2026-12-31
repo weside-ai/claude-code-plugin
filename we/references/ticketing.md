@@ -9,6 +9,8 @@ description: Reading a ticket with its comments and moving it safely. Shared by 
   else plan-only (no ticket, say so once). `.weside/config.json` `ticketing` names the project the
   skills read; the crew file's `board.ticketing` (`none` or `jira`) decides whether `board.py`
   prints `carry:`. Two keys, two readers: the skills read `ticketing`, `board.py` reads `board.ticketing`.
+  With GitHub Issues the first says `github-issues` and the second `none`: the board keeps the story's
+  state itself and moves no issue.
   A skill that reads or moves a ticket declares `needs: [ticketing]` in its frontmatter;
   `worker_launch.py` resolves it to `ticketing.plugin`, else to its default for `ticketing.tool`,
   refuses a worker whose context turns that plugin off, and starts one whose skills declare no
@@ -24,12 +26,18 @@ description: Reading a ticket with its comments and moving it safely. Shared by 
   - `jira_*`: a ticket is read with `jira_get_issue` and `comment_limit` > 0; bodies are Wiki Markup.
   - Other paths (weside MCP, `gh issue`): the body format their tool schema states; GitHub reads
     comments with `gh issue view <n> --comments`.
+- **Story keys** are a prefix and a number (`naming.key` in `crew.py`): `PROJ-12`, `AB2-7`, `MY_APP-3`; a
+  bare number is none. In Jira the key is the ticket's. Else the prefix is `ticketing.project_key` in
+  `.weside/config.json`: with GitHub Issues the story of issue #12 is `SHOP-12`, and `gh issue` gets
+  the number alone (`gh issue view 12`); without a tracker the stories count from 1, the next one
+  above the highest number under `docs/plans/`.
 - A ticket is read with its comments. When a comment contradicts the description or the plan,
   the newest statement wins and the conflict is named, never picked silently.
 - A transition is verified by re-reading the status; retry once with another transition name, then
   warn and continue. Transition first, comment second, in two calls: a comment inside the
   transition (Rovo `update`, `jira_*` `comment`) is lost or fails the whole transition.
-- Status names: the crew file's `board.states` where the repo has one (`board.py` reads them); else
+- Status names: the crew file's `board.states` where the repo has one (`board.py` reads them; two
+  states may share a status, and a move between them prints no transition); else
   the repo's `.weside/orchestrate.md` § Ticket states.
 - Every move follows the entry rule of its state (L0 §Lifecycle). With a crew file that sets
   `board.ticketing`, a move goes through `board.py select` or `board.py move` (`docs/board.md`

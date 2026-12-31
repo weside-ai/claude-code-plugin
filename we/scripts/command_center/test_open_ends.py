@@ -465,6 +465,17 @@ def test_an_open_or_lately_missing_story_stays(tmp_path):
     assert stories_of(doc) == sorted(moves) and not left_out(doc)
 
 
+def test_a_reviewed_story_is_not_in_progress_where_both_share_a_status(tmp_path):
+    """And a story the board has none of counts as in progress."""
+    shared = {"states": {"in_progress": "Doing", "in_review": "Doing"}}
+    board = make_board(tmp_path)
+    moves = [{"key": "ABC-1", "from": "in_progress", "to": "in_review", "ts": at(9)}]
+    jsonl(tmp_path / "board-transitions.jsonl", moves)
+    doc = snapshot(at(5), {"ABC-1": "Doing", "ABC-2": "Doing"})
+    (tmp_path / "board-tickets.json").write_text(json.dumps(doc))
+    assert stories_of(open_ends.build(board, None, {**CREW, "board": shared}, UNTIL)) == ["ABC-2"]
+
+
 def test_a_renamed_done_and_closed_are_done_in_any_case(tmp_path):
     moves = {"ABC-1": 60, "ABC-2": 60}
     statuses = {"ABC-1": "shipped", "ABC-2": "CLOSED"}

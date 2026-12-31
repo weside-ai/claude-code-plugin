@@ -19,7 +19,7 @@ one-line prompt `Read <git-dir>/we-brief-<name>.md and follow it.`: the brief ne
 shell. The command runs without a shell, cwd = the worker's worktree.
 
 The name (one owner, read by `launch`, by `check` and through `check` by `we-worker`): a worker
-name starts with a match of the crew's `naming.key` (default `[A-Z]+-\\d+`), alone or followed by
+name starts with a match of the crew's `naming.key` (default `[A-Z][A-Z0-9_]*-\\d+`), alone or followed by
 `-<chunk>` (`check_name`); a name without one refuses. The brief's shape is not checked (its four
 fields: `references/worker-dispatch.md`).
 
@@ -1134,7 +1134,8 @@ def _timing(event: str, **fields) -> None:
             fh.write(json.dumps({"ts": time.time(), "event": event, **fields}) + "\n")
 
 
-DEFAULT_KEY = "[A-Z]+-\\d+"
+# `naming.key` without a crew's own: `crew.DEFAULTS` takes it from here
+DEFAULT_KEY = "[A-Z][A-Z0-9_]*-\\d+"
 
 
 def key_pattern(repo: Path | None) -> str:

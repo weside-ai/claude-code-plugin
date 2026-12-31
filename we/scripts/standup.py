@@ -452,13 +452,13 @@ def scope(key, branch_name, conversation_keys, pattern) -> tuple:
     return None, "portfolio"
 
 
-def _ticket_stages(snapshot: dict, crew: dict) -> dict:
-    names = {
-        **crew_mod.DEFAULTS["board"]["states"],
-        **((crew.get("board") or {}).get("states") or {}),
+def _ticket_stages(snapshot: dict, crew: dict, last: dict) -> dict:
+    """`{key: board state}` of the tickets whose status names one; `last`: the board's last rows."""
+    stages = {
+        k: crew_mod.state_of_status(crew, v, (last.get(k) or {}).get("to"))
+        for k, v in snapshot.items()
     }
-    back = {str(v).casefold(): k for k, v in names.items() if v}
-    return {k: back[v.casefold()] for k, v in snapshot.items() if v.casefold() in back}
+    return {k: st for k, st in stages.items() if st}
 
 
 def build(  # noqa: PLR0912, PLR0915  one call per source, in order
@@ -593,7 +593,7 @@ def build(  # noqa: PLR0912, PLR0915  one call per source, in order
         )
         if not fresh:
             raise ValueError(re.sub(r"^tickets: (not read \((.*)\)|(.*))$", r"\2\3", line))
-        return _ticket_stages(mapping, crew)
+        return _ticket_stages(mapping, crew, bd.get("last") or {})
 
     ticket_stage = g.read("tickets", _tickets) or {}
 
@@ -813,7 +813,7 @@ def crew_of_session(session: str, boards_dir: Path | None = None, names=()) -> t
     live `names`, as `crew_view` matches; a resumed session has a new id), and the repo holding
     that board's crew file. The line carries no path, so the bridge is the board's stamp
     (`crew.read_stamp`): the crew files (`crew.find`) of the board's other lines' `cwd` whose
-    `crew.crew_id` is the stamp. `(None, None)` when no board or more than one holds the session;
+    crew the stamp names (`crew.same_crew`). `(None, None)` when no board or more than one holds the session;
     `(board, None)` when no crew file or more than one matches the stamp."""
     where = Path(boards_dir) if boards_dir else crew_mod.state_dir(None, None)
     hits = []
@@ -839,9 +839,7 @@ def crew_of_session(session: str, boards_dir: Path | None = None, names=()) -> t
         if crew_path is not None and crew_path.resolve() not in found:
             here = crew_path.resolve().parent
             found[crew_path.resolve()] = here.parent if here.name == ".weside" else Path(cwd)
-    repos = [
-        repo for cp, repo in found.items() if crew_mod.is_stamp_of(stamp, crew_mod.crew_id(cp))
-    ]
+    repos = [repo for cp, repo in found.items() if crew_mod.same_crew(stamp, cp)]
     return path, (repos[0] if len(repos) == 1 else None)
 
 

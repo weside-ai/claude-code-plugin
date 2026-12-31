@@ -153,6 +153,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(1, str(Path(__file__).resolve().parents[1]))
+import crew as crew_mod
 from transcript import pending_tool_use
 
 KINDS = (
@@ -224,7 +226,7 @@ _NODE_ID = re.compile(r"^[A-Za-z0-9_./:\[\]-]{1,200}$")
 _KEY = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 _MARKER = re.compile(r"<!--\s*we-event\s+(\{.*?\})\s*-->", re.DOTALL)
 MARKER_IDS = 10
-DEFAULT_KEY_RX = r"[A-Z]+-\d+"
+DEFAULT_KEY_RX = crew_mod.DEFAULTS["naming"]["key"]
 PULLS_QUERY = """query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     open: pullRequests(states: OPEN, first: 50, orderBy: {field: UPDATED_AT, direction: DESC}) {

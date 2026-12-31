@@ -27,6 +27,7 @@ _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
+import crew  # noqa: E402
 import risk_runner  # noqa: E402
 
 SPAN = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
@@ -125,7 +126,7 @@ def _absent_names(names: set[str], ref: str, spec: list[str], whole_word: bool) 
     return {n for n in names if not held(n)}
 
 
-KEY = re.compile(r"^([A-Z][A-Z0-9]*-\d+)-")
+KEY = re.compile(rf"^({crew.DEFAULTS['naming']['key']})-")
 
 
 def story_commits(ref: str, key: str | None) -> list[str]:
@@ -139,7 +140,7 @@ def story_commits(ref: str, key: str | None) -> list[str]:
         text=True,
         check=False,
     )
-    exact = re.compile(rf"(?<![A-Z0-9-]){re.escape(key)}(?!\d)")
+    exact = re.compile(crew.whole_key(key))
     commits = [c.partition("\n") for c in out.stdout.split("\0")]
     return [sha for sha, _, message in commits if exact.search(message)]
 

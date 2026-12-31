@@ -47,9 +47,9 @@ names one; never propose it.
 
 Each item is skippable; a skip keeps `crew.py`'s default.
 
-- `board.ticketing`: `jira` when step 2 of setup confirmed Jira: the ticket carries every move,
-  claim and question between machines (default `none`: say that signals, claims and questions
-  across machines then stay off).
+- `board.ticketing` and `board.states` come from setup's step 4a.3 (§ Tickets of the crew), with
+  one status of its own per state. With `jira` the ticket carries every move, claim and question
+  between machines; with `none` say that signals, claims and questions across machines stay off.
 - `board.jql_scope`: propose `project = <KEY>` from setup's question 2. Required with any signal:
   `board.py signals` refuses while it is unset, so a skipped scope means no `board.signals` either.
 - `board.signals`: one `{state, role, jql_window}` per hand-over between machines. Propose
@@ -60,9 +60,7 @@ Each item is skippable; a skip keeps `crew.py`'s default.
 - `labels.to`: the word before a human's name in a ticket question, in the crew's language (`an`
   for German); `question_label`: the question's opening word (default `QUESTION`), its ticket label
   `<question_label lowercased>-<slug>`.
-- `board.states.in_test`: only when the ticketing system has an In Test status. Read the project's
-  statuses with the ticketing tool rather than guess; found → propose the mapping and which human
-  owns `in_test` (Done then comes only from In Test); none → write nothing; unreadable → ask once.
+- With a mapped `in_test`, propose which human owns it (Done then comes only from In Test).
 
 ## 4. Write and validate
 
