@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 import pytest
-from test_crew import join
+from test_crew import join, merged
 
 sys.path.insert(0, str(Path(__file__).parent))
 import worker_launch as wl
@@ -198,8 +198,8 @@ def test_allow_bypass_of_the_crew_adds_the_flag(tmp_path):
     assert FLAG in call["argv"]
 
 
-@pytest.mark.parametrize("told", [True, False])
-def test_a_listed_repo_starts_in_the_crews_mode(tmp_path, told):
+@pytest.mark.parametrize("state_of", ["merged", "on disk alone", "not told"])
+def test_a_listed_repo_starts_in_the_crews_mode_once_its_entry_is_merged(tmp_path, state_of):
     """The crew is the main repo's; one that cannot be told gives no mode."""
     project, env = setup(tmp_path, crew=None)
     core = tmp_path / "core"
@@ -208,12 +208,14 @@ def test_a_listed_repo_starts_in_the_crews_mode(tmp_path, told):
     (core / ".weside" / "crew.json").write_text(json.dumps({**CREW, "launch": launch}))
     state = tmp_path / "home" / ".claude" / "we-state"
     join(state, core, project)
-    if not told:
+    if state_of != "on disk alone":
+        merged(core)
+    if state_of == "not told":
         (core / ".weside" / "crew.json").write_text("{half")
     out = run(project, env, "AC-12-impl", "--bg", GO)
     (call,) = started(tmp_path)
     given = (FLAG in call["argv"], "--permission-mode" in call["argv"])
-    assert given == (told, told), out.stderr
+    assert given == ((state_of == "merged",) * 2), out.stderr
 
 
 def test_the_timer_registers_and_arms_a_session_start_hook(tmp_path):

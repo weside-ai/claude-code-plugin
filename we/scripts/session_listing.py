@@ -57,7 +57,8 @@ def profile_rows(folder: Path) -> list | str:
 
 def default_rows() -> list:
     """The default listing as it came, a row of another shape included (`whole`). Not
-    `worker_launch.sessions`, which drops such a row. Raises `LaunchError`."""
+    `worker_launch.sessions`, which drops such a row and takes an answer without any usable row as not
+    read. Raises `LaunchError`."""
     rows = _asked(wl.claude_env(), stderr=True)
     if isinstance(rows, str):
         raise wl.LaunchError(f"claude agents --json {rows}")

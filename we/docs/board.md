@@ -1188,7 +1188,8 @@ withdrawn, the verdict and the time are sent, the words of the answer are not.
 A crew whose other repos still name it in their config moves over in three steps: put each repo's
 `owner/repo` into the main repo's `repos` on its default branch, start a session in the main repo once, delete
 `crew` and `weside.circle_id` from the other repos' `.weside/config.json`. Neither is read there any more, and
-`flow.repos` nowhere. `repos` also names the repos whose pull requests the command centre reads.
+`flow.repos` nowhere. The workers' rights and the start mode (`launch.allow_bypass`, `launch.worker_mode`)
+of a listed repo hold once its entry is on the main repo's default branch; until then the defaults do. `repos` also names the repos whose pull requests the command centre reads.
 
 **The document.** `schema_version` (1), `document_id`, `revision`, `sources`, `items`, `members`,
 `settings`, `without_circle`, `load`, `commands`, `message_to`, `command_reach`.

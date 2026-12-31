@@ -10,7 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 import start
-from test_crew import join
+from test_crew import join, merged
 
 CREW = {
     "version": 2,
@@ -373,11 +373,11 @@ def test_launch_takes_the_model_in_both_spellings(tmp_path, monkeypatch):
 def test_a_member_gets_the_bypass_offer_of_the_crew_its_workplace_belongs_to(
     tmp_path, monkeypatch, own_state_dir
 ):
-    """In the main repo and in a listed one; a workplace in no list or with a crew of its own, readable
-    or not, does not get this crew's."""
+    """In the main repo and in a listed one whose entry is merged; a workplace listed on disk alone, in no
+    list or with a crew of its own, readable or not, does not get this crew's."""
     monkeypatch.setenv("WE_WORKER_STATE_DIR", str(tmp_path / "state"))
     crew = {**CREW, "launch": {"allow_bypass": True}}
-    places = {"Ada": "site", "Bob": "alone", "Cy": "own", "Di": "broken"}
+    places = {"Ada": "site", "Bob": "alone", "Cy": "own", "Di": "broken", "Ed": "late"}
     crew["members"] = {
         "lead": {"name": "Lea"},
         **{n.lower(): {"name": n, "workplace": f"../{p}"} for n, p in places.items()},
@@ -387,6 +387,8 @@ def test_a_member_gets_the_bypass_offer_of_the_crew_its_workplace_belongs_to(
     for place in places.values():
         (tmp_path / place).mkdir()
     join(own_state_dir, root, tmp_path / "site")
+    merged(root)
+    join(own_state_dir, root, tmp_path / "site", tmp_path / "late")
     for place, text in (("own", json.dumps({**CREW, "launch": {}})), ("broken", "{half")):
         (tmp_path / place / ".weside").mkdir()
         (tmp_path / place / ".weside" / "crew.json").write_text(text)
@@ -395,7 +397,7 @@ def test_a_member_gets_the_bypass_offer_of_the_crew_its_workplace_belongs_to(
         ran = Ran()
         start.launch(root, who, None, True, False, {}, no_agents, ran, model="opus")
         flags[who] = "--allow-dangerously-skip-permissions" in ran.calls[0][0]
-    assert flags == {"Lea": True, "Ada": True, "Bob": False, "Cy": False, "Di": False}
+    assert flags == {"Lea": True, "Ada": True, "Bob": False, "Cy": False, "Di": False, "Ed": False}
 
 
 def test_a_crew_that_cannot_be_told_is_no_missing_crew(tmp_path, own_state_dir):

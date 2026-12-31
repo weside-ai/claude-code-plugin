@@ -1426,6 +1426,22 @@ def told_and_load(start: str | Path | None = None) -> tuple[Path | None, dict[st
     return (answer.path, load(answer.path)) if answer.path else (None, None)
 
 
+def launch_block(folder: str | Path | None = None) -> dict[str, Any]:
+    """``launch`` of the crew ``folder`` (default the cwd) belongs to, the defaults without one. A listed
+    repo gets ``allow_bypass`` and ``worker_mode`` only where the workers' rights find its crew too
+    (``worker_rights._crew_on_default``: the entry in ``repos`` is on the main repo's default branch):
+    a start without prompts comes with the crew's ``deny_commands``."""
+    _path, crew = find_and_load(folder)
+    block = (crew or DEFAULTS)["launch"]
+    if not crew_lookup.lookup(folder).listed:
+        return block
+    import worker_rights  # noqa: PLC0415  (it reads this module)
+
+    if worker_rights._crew_on_default(folder or Path.cwd()) is not None:
+        return block
+    return {**block, **{k: DEFAULTS["launch"][k] for k in ("allow_bypass", "worker_mode")}}
+
+
 def members(crew: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {k: v for k, v in crew.get("members", {}).items() if isinstance(v, dict)}
 
@@ -1948,13 +1964,11 @@ def _launch_cli(argv: list[str]) -> int:
     if field not in DEFAULTS["launch"]:
         print(f"crew: launch takes one of {', '.join(DEFAULTS['launch'])}", file=sys.stderr)
         return 2
-    start = _opt(argv, "--from")
     try:
-        _path, crew = find_and_load(start)
+        value = launch_block(_opt(argv, "--from"))[field]
     except CrewError as exc:
         print(f"crew: {exc}", file=sys.stderr)
         return 1
-    value = (crew or DEFAULTS)["launch"][field]
     print(("true" if value else "false") if isinstance(value, bool) else (value or ""))
     return 0
 

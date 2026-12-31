@@ -492,14 +492,12 @@ def _member_target(start: str | Path | None, who: str, env: Any) -> Target:
 
 def _offers_bypass(place: Path) -> bool:
     """``launch.allow_bypass`` of the crew ``place`` belongs to, which is where the session's rights come
-    from: a workplace in a repo of no crew, or of another one, does not get the member's. Read on disk
-    in a listed repo as in the crew's own, like every other ``launch`` key; the rights alone wait for the
-    default branch, so a new entry of ``repos`` brings them once it is merged."""
+    from: a workplace in a repo of no crew, or of another one, does not get the member's. In a
+    listed repo it waits, as the rights do, until the entry in ``repos`` is merged (``crew.launch_block``)."""
     try:
-        _path, crew = crewlib.find_and_load(place)
+        return bool(crewlib.launch_block(place)["allow_bypass"])
     except crewlib.CrewError:
         return False
-    return bool(crew and crew["launch"]["allow_bypass"])
 
 
 def launch_command(
