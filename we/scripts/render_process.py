@@ -46,7 +46,8 @@ dropped when there is none), a key of ``crew.OPTIONAL_ROLE_KEYS`` without a hold
 its bare token is dropped, so an unbound crew renders as before), the empty markers of ``MARKERS``
 (the line holding one is dropped where it does not apply: ``rc`` and ``no_rc``, the crew cuts release
 candidates or not, ``crew.has_train``; ``native``, an entry in any human's ``decides`` names
-native builds; ``roles``, somebody holds a role; ``companions``, the same or a specialist),
+native builds; ``roles``, somebody holds a role other than ``security``; ``companions``, a role or a
+specialist),
 ``challengers`` (the architecture and the security role with their verb, one name once),
 ``local_rules`` (one bullet each; the section holding it is dropped when there is none),
 ``crew_notice`` (``crew_error``, set by ``crew.fallback``, as ``<labels.crew_unreadable>: <reason>``,
@@ -356,12 +357,16 @@ def _challengers(crew: dict[str, Any]) -> str | None:
 
 
 def _holds_any(crew: dict[str, Any]) -> bool:
-    return any(_holder(crew, role) for role in crewlib.ROLE_KEYS)
+    """Whether a role with a sentence of its own in § Sessions is held (``security`` has a line)."""
+    own = [role for role in crewlib.ROLE_KEYS if role not in crewlib.OPTIONAL_ROLE_KEYS]
+    return any(_holder(crew, role) for role in own)
 
 
 CONDITIONS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "roles": _holds_any,
-    "companions": lambda crew: _holds_any(crew) or bool(specialist_members(crew)),
+    "companions": lambda crew: (
+        any(_holder(crew, role) for role in crewlib.ROLE_KEYS) or bool(specialist_members(crew))
+    ),
     "rc": crewlib.has_train,
     "rc_rhythm": lambda crew: bool(crew["cadences"]["rc_train"]),
     "receipt": lambda crew: bool(crew["oracles"]["receipt_check"]),

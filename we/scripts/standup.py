@@ -160,8 +160,8 @@ SIGNALS = {
     ),
 }
 ISO = "%Y-%m-%dT%H:%M:%SZ"
-# seconds a source may take before it becomes a gap line; the sources run side by side
 SHOWN = {"zentrale": "command centre"}  # a source whose key is not the word a reader sees
+# seconds a source may take before it becomes a gap line; the sources run side by side
 SOURCE_BUDGET_S = {"sampler": 30.0, "github": 50.0, "sessions": 20.0, "zentrale": 30.0}
 GH_POOL = 8  # gh calls at once over every repo (GitHub limits concurrent requests)
 GH_LIVE_TTL_S = 300  # today's merges and the open PRs

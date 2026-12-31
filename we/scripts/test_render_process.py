@@ -1101,6 +1101,11 @@ def test_a_crew_without_any_role_names_the_human_and_no_companion():
     assert "## Sessions\n\n- **Masters work:**" in l0 and "\n\n\n" not in l0.rstrip()
 
 
+def test_a_crew_with_only_a_security_owner_shows_their_line_without_an_empty_bullet():
+    l0 = rp.render_l0(crew_of(roles={"security": "ada"}))
+    assert "says.\n  - Ada owns its label" in l0
+
+
 def test_an_unbound_role_goes_along_its_fallback_to_who_holds_one():
     chain = {"architecture": "hr", "hr": "coordinator"}
     crew = crew_of(fallback=chain)
