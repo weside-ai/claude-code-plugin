@@ -4,7 +4,8 @@
 
 **The default branch** (`default_branch`, the one resolver of the plugin's gate scripts): what
 `origin/HEAD` names, else `main`, else `master` where origin has it, else unknown. `default_ref` puts
-GitHub's own answer first, which `arm_pr.sh` hands over in `WE_DEFAULT_REF`; the runner never takes
+GitHub's own answer first, which `arm_pr.sh` hands over in `WE_DEFAULT_REF`, then origin's, where the
+runner fetches anyway (`ask_origin`): git never renews `origin/HEAD` of an old clone. The runner never takes
 `<base>` for it, since the watcher passes any PR's base. The crew file is read there, and its
 `risk.rules_from` then says where the rules are.
 
@@ -111,12 +112,33 @@ def default_branch(root: Any, git: Git, remote: str = "origin") -> str | None:
     return named or None
 
 
-def default_ref(root: str, git: Git) -> str | None:
-    """`origin/<default branch>`: GitHub's answer where the caller has it, else `default_branch`."""
+_ASKED: dict[str, str] = {}  # root -> the default branch origin last named (`ask_origin`)
+
+
+def ask_origin(root: str, git: Git) -> str | None:
+    """The default branch as origin itself names it now, None without an answer. `default_ref` uses it
+    from here on; without an answer it falls back to what the clone knows."""
+    told = git(root, "ls-remote", "--symref", "origin", "HEAD", timeout=20) or ""
+    found = re.match(r"ref: refs/heads/(\S+)\tHEAD$", told, re.MULTILINE)
+    if found is None:
+        _ASKED.pop(root, None)
+        return None
+    _ASKED[root] = found.group(1)
+    return found.group(1)
+
+
+def _told() -> str | None:
+    """GitHub's answer where the caller has it."""
     told = os.environ.get(DEFAULT_ENV, "").strip()
-    if told.startswith("origin/"):
+    return told if told.startswith("origin/") else None
+
+
+def default_ref(root: str, git: Git) -> str | None:
+    """`origin/<default branch>`: GitHub's answer, else origin's (`ask_origin`), else `default_branch`."""
+    told = _told()
+    if told:
         return told
-    branch = default_branch(root, git)
+    branch = _ASKED.get(root) or default_branch(root, git)
     return f"origin/{branch}" if branch else None
 
 
@@ -133,11 +155,12 @@ def _merged_crew(file: Path, fetch: bool = False) -> dict:
     root = str(file.parent.parent)
     # the caller's GIT_DIR names its own repo, never the main one
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k in REACH_ENV}
+    env.setdefault("GIT_TERMINAL_PROMPT", "0")  # nobody asked for this repo: no password question
 
     def git(at: str, *args: str, timeout: float = 20) -> str | None:
         return plain_git(at, *args, timeout=timeout, env=env)
 
-    branch = default_branch(root, git)
+    branch = (ask_origin(root, git) if fetch else None) or default_branch(root, git)
     if branch and fetch:
         fetch_rules(root, f"origin/{branch}", git)
     there = on_ref(root, git, f"origin/{branch}", CREW_FILE) if branch else None
@@ -178,7 +201,10 @@ def crew_present(root: str, git: Git, ref: str, fetch: bool = False) -> bool:
         return True
     answer, _crew = listed_crew(root, fetch)
     if answer.kind == crew_lookup.UNKNOWN:
-        raise CrewUnknownError(f"cannot tell whether this repo belongs to a crew: {answer.why}")
+        raise CrewUnknownError(
+            f"cannot tell whether this repo belongs to a crew: {answer.why}; clone or fetch that main "
+            f"repo there again, or take its entry out of {crew_lookup.DIRECTORY} in the state folder"
+        )
     return answer.listed
 
 
@@ -222,6 +248,8 @@ def fetch_rules(root: str, ref: str, git: Git) -> bool:
 def _default_fetched(root: str, git: Git) -> str | None:
     """`default_ref`; a clone that holds none of the names (a single-branch one) asks origin for
     `main`, then `master`."""
+    if not _told():
+        ask_origin(root, git)
     named = default_ref(root, git)
     if named is not None:
         return named
@@ -417,6 +445,8 @@ def _classifier(  # noqa: PLR0911
     `sha`, when given, must be a commit in this clone."""
     if git(root, "rev-parse", "--verify", "-q", f"{base}^{{commit}}") is None:
         return None, (2, f"no {base} here (fetch it)")  # an absent base cannot say it has no rules
+    if not _told():
+        ask_origin(root, git)
     there = _has_rules(root, git, base)
     if there is None:
         return None, (2, f"cannot read {base} (fetch it)")

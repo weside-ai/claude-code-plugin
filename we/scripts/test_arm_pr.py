@@ -978,6 +978,7 @@ def test_a_crew_that_cannot_be_told_is_no_class(tmp_path):
         assert (got, arms) == (6, 0)
         assert out[-1].startswith("refused: one-way not classified (cannot tell whether this repo")
         assert "core/.weside/crew.json" in out[-1]
+        assert "clone or fetch" in out[-1] and "crews.json" in out[-1]
 
 
 @pytest.mark.parametrize(

@@ -386,7 +386,12 @@ def run_here(repo: Path, base: str, **env: str) -> tuple[int, str]:
         capture_output=True,
         text=True,
         check=False,
-        env={**os.environ, "WE_STATE_DIR": str(repo / "none"), **env},
+        env={
+            **os.environ,
+            "GIT_ALLOW_PROTOCOL": "file",  # no test asks the real host
+            "WE_STATE_DIR": str(repo / "none"),
+            **env,
+        },
     )
     return found.returncode, (found.stdout.splitlines() or [""])[0]
 
@@ -469,6 +474,25 @@ def test_a_head_that_names_a_pruned_branch_does_not_hide_main(tmp_path: Path) ->
     repo = on_branch(tmp_path, "main", {".weside/risk-paths": MONEY})
     points_at(repo, "master")
     assert run_here(repo, "origin/main") == (0, "T2 one-way money")
+
+
+def test_origin_itself_names_the_default_branch_where_the_clone_is_behind(tmp_path: Path) -> None:
+    """The default went from `master` to `main` and both are still there: git never renews
+    `origin/HEAD` of an old clone, which read its rules on `master` and said T0."""
+    repo = on_branch(tmp_path / "r", "main", {".weside/risk-paths": MONEY})
+    git(repo, "checkout", "-q", "--orphan", "master")
+    git(repo, "rm", "-rqf", ".weside", "pay")
+    git(repo, "update-ref", "refs/remotes/origin/master", commit(repo, "before the rules"))
+    git(repo, "checkout", "-q", "feat")
+    points_at(repo, "master")
+    there = tmp_path / "there.git"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(there))
+    refs = "refs/remotes/origin/{0}:refs/heads/{0}"
+    git(repo, "push", "-q", str(there), refs.format("main"), refs.format("master"))
+    git(repo, "remote", "add", "origin", str(there))
+    assert run_here(repo, "origin/main") == (0, "T2 one-way money")
+    git(repo, "remote", "set-url", "origin", str(tmp_path / "nowhere"))
+    assert run_here(repo, "origin/main") == (0, "T0")  # offline the clone's own state holds
 
 
 @pytest.fixture
