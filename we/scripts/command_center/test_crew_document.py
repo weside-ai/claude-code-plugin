@@ -1119,6 +1119,76 @@ def test_the_crew_file_says_whose_backlog_a_member_may_order(world):
     assert members == {"ada": "all", "pat": "all", "bo": ["Architecture", "Infra"], "cy": []}
 
 
+def state_of_access(world, **state) -> None:
+    folder = cd.crew_circle.folder(world.state)
+    folder.mkdir(exist_ok=True)
+    (folder / cd.crew_wishes.STATE).write_text(json.dumps(state))
+
+
+def access_file(world) -> Path:
+    path = world.home / ".weside" / "crew" / "ticket-access.json"
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    own = {"folder": os.path.realpath(world.app), "address": "https://acme.atlassian.net"}
+    own.update(account="bot@example.com", command=["vault", "--"], variable="TICKET_TOKEN")
+    path.write_text(json.dumps([own]))
+    path.chmod(0o600)
+    return path
+
+
+def test_a_wish_is_offered_once_the_access_has_worked(world):
+    """Red arms: an offer without the access file, or before it ever worked; one that goes with a
+    lock; a source whose time moves on while the access is locked."""
+    crew = json.loads((world.app / ".weside" / "crew.json").read_text())
+    crew["members"]["bo"]["components"] = ["Shop"]
+    crew["members"]["cy"] = {"name": "Cy"}
+    (world.app / ".weside" / "crew.json").write_text(json.dumps(crew))
+    name = cd.crew_wishes.SOURCE
+
+    def offer(minutes):
+        doc = world.write(minutes)[5]
+        may = {m["key"]: m["may_wish"] for m in doc["members"] if "may_wish" in m}
+        return may, doc["sources"].get(name)
+
+    worked = {"checked_at": at(1), "worked_at": at(1), "gap": None}
+    state_of_access(world, **worked)
+    assert offer(0) == ({}, None)  # no access file
+    path = access_file(world)
+    state_of_access(world, checked_at=at(1), worked_at=None, gap="locked")
+    assert offer(1) == ({}, None)
+    state_of_access(world, **worked)
+    every = dict.fromkeys(("park", "wake", "select", "to_backlog"), "all")
+    may = {"ada": every, "bo": {"park": ["Shop"], "wake": ["Shop"]}}
+    source = {"collected_at": at(1), "every_s": 300, "read": True, "gap": None}
+    assert offer(2) == (may, source)
+    for gap in ("locked", "refused", "unreachable"):
+        state_of_access(world, checked_at=at(0), worked_at=at(1), gap=gap)
+        assert offer(3) == (may, {**source, "read": False, "gap": gap})
+    path.unlink()
+    may, source = offer(4)
+    assert may == {} and source["read"] is True  # the farewell of any source that is gone
+
+
+def test_a_wish_is_offered_in_the_crews_own_circle_alone(world):
+    name(world.site, 6)
+    world.session("site-build", world.site)
+    access_file(world)
+    state_of_access(world, checked_at=at(1), worked_at=at(1), gap=None)
+    docs = world.write()
+    assert all(cd.crew_wishes.SOURCE not in d["sources"] for c, d in docs.items() if c != 5)
+    assert any("may_wish" in m for m in docs[5]["members"])
+
+
+def test_a_change_of_the_tickets_or_of_the_access_writes_at_once(world):
+    world.lay()
+    folder = cd.crew_circle.folder(world.state)
+    watch = (world.state / "board.json", world.state / "member-state", folder)
+    seen = cd._marks(*watch)
+    os.utime(world.state / "board-tickets.json", (1, 1))
+    after = cd._marks(*watch)
+    state_of_access(world, gap="locked")
+    assert seen != after != cd._marks(*watch)
+
+
 def running(doc) -> dict:
     return {m["key"]: m["running"] for m in doc["members"]}
 

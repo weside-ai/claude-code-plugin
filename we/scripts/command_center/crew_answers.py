@@ -8,8 +8,8 @@ The carrier of the `weside` CLI lays each entry of a circle down as a file and t
 machine applies. This file decides whether an entry may be read as an answer and which question it
 means. Whether the answer takes effect is `hooks/board/answer.py` `apply`'s, as for a click.
 A `load_target` entry is read here as strictly; order and file are `load_target.py`'s. A `command` is
-`crew_commands.py`'s from its fields to its result, and so is a `message`; here they are only found
-and their results laid down.
+`crew_commands.py`'s from its fields to its result, and so is a `message`; a `wish` is `crew_wishes.py`'s.
+Here they are only found and their results laid down.
 
 - **Read strictly.** Every name in the file is known and every value is one of the contract's, or the
   entry ends as `refused` with a `detail` and changes nothing. An unknown name could carry a condition this
@@ -57,6 +57,7 @@ import answer as answerlib  # noqa: E402
 import board as boardlib  # noqa: E402
 import crew_commands  # noqa: E402
 import crew_document as cd  # noqa: E402
+import crew_wishes  # noqa: E402
 import load_target  # noqa: E402
 
 FOLDER = re.compile(r"[1-9]\d*\.entries")
@@ -206,6 +207,7 @@ class Applier:
         home=lambda: None,
         takes=lambda: None,
         commands: crew_commands.Commands | None = None,
+        wishes: crew_wishes.Wishes | None = None,
     ):
         self.folder, self.log, self.run, self.clock = folder, log, run, clock
         self.home = (
@@ -213,6 +215,7 @@ class Applier:
         )
         self.takes = takes  # `crew_document.takes_target`: True, False, None for not told
         self.commands = commands  # None: a command is a kind nobody here knows
+        self.wishes = wishes  # None: so is a wish
         self.later: dict = {}  # entry id → not before
         self.go_tries: dict = {}  # entry id → how often its go comment failed
         self.asked_gh = False
@@ -246,6 +249,11 @@ class Applier:
             return
         if self.commands:
             self.commands.watch(machine)
+        if self.wishes:
+            try:
+                self.wishes.watch(board)
+            except Exception as exc:  # a broken crew file, a disk: looked at again
+                self.log(f"wishes: {type(exc).__name__}")
         read = [(f, self.read(f)) for f in due]
         mine = [(f, e) for f, e in read if e is not None and e["document_id"] == machine]
         self.asked_gh = False
@@ -318,13 +326,23 @@ class Applier:
         elif carried(file.parent.with_name(f"{circle}.json")) == load_target.target():
             self.lay(file, "applied", None)
 
+    def taker(self, kind, state):
+        """Who carries an entry of this kind out and says its result, None for an answer."""
+        if kind == crew_commands.KIND and self.commands:
+            return self.commands.take
+        if kind == crew_commands.MESSAGE and self.commands:
+            return self.commands.messages.take
+        if kind == crew_wishes.KIND and self.wishes:
+            return lambda file, entry: self.wishes.take(file, entry, state.board_path, self.home())
+        return None
+
     def one(self, state, file: Path, entry: dict) -> None:
         if entry.get("kind") == load_target.KIND:
             self.target(file, entry)
             return
-        if entry.get("kind") in (crew_commands.KIND, crew_commands.MESSAGE) and self.commands:
-            message = entry["kind"] == crew_commands.MESSAGE
-            got = (self.commands.messages if message else self.commands).take(file, entry)
+        take = self.taker(entry.get("kind"), state)
+        if take:
+            got = take(file, entry)
             if got:
                 self.lay(file, *got)
             return
@@ -376,7 +394,14 @@ class Applier:
     def wait(self, entry_id: str, seconds: int) -> None:
         self.later[entry_id] = self.clock() + seconds
 
-    def lay(self, file: Path, result: str, detail: str | None, at: str | None = None) -> None:
+    def lay(
+        self,
+        file: Path,
+        result: str,
+        detail: str | None,
+        at: str | None = None,
+        state: str | None = None,
+    ) -> None:
         """The result beside its entry, whole and mode 600; none for an entry a move took away."""
         if not file.exists():
             return
@@ -384,7 +409,8 @@ class Applier:
         fd, tmp = tempfile.mkstemp(prefix=f".{file.stem}.", suffix=".tmp", dir=str(file.parent))
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump({"result": result, "at": at, "detail": detail}, fh)
+                said = {"result": result, "at": at, "detail": detail}
+                json.dump({**said, "detail_state": state} if state else said, fh)
             os.replace(tmp, file.with_name(f"{file.stem}.result.json"))
         except BaseException:
             Path(tmp).unlink(missing_ok=True)

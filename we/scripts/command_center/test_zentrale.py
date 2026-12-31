@@ -19,7 +19,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 import accounts  # noqa: E402
+import board as boardlib  # noqa: E402
 import ci_state  # noqa: E402
+import crew_terminal_answers  # noqa: E402
 import gh_source  # noqa: E402
 import open_ends  # noqa: E402
 import weside_view  # noqa: E402
@@ -352,7 +354,8 @@ def test_no_reader_has_a_writing_verb():
     )
     # the event poller and tail are writers by design: their own files under the crew's events
     # folder, the board only through `board.py news worker` (test_event_routes covers it)
-    writers = ("event_poller.py", "event_tail.py")
+    # `crew_wishes.py` moves a ticket on a companion's wish and logs it as `board.py move` does
+    writers = ("event_poller.py", "event_tail.py", "crew_wishes.py")
     for path in HERE.glob("*.py"):
         if path.name.startswith("test_") or path.name in writers:
             continue
@@ -782,6 +785,67 @@ def test_a_refusal_hours_after_the_press_stands_on_the_board(seen, state):
         sentence = sentence.replace("W12: your", "Your")
     after = shown[shown.index(sentence) + 1]
     assert (after == "The new words?") is (state == "open")
+
+
+def wished(detail=None, result="refused", **more):
+    """A work item as weside's board gives it, with the last wish for it."""
+    wish = {"entry_id": "e", "act": "select", "from_state": "backlog", "delivery": "received"}
+    wish.update(author={"through": "Ada"}, result=result, detail=detail, detail_state=None)
+    wish.update(created_at=at(60), expires_at=at(-60), result_at=at(300), seen_at=None)
+    row = {"kind": "work_item", "key": "ABC-7", "origin": "machine", "written_at": at(5)}
+    facts = {"state": "backlog", "title_withheld": more.pop("withheld", False)}
+    return {**row, "facts": facts, "text": {"title": "A hinge"}, "wish": {**wish, **more}}
+
+
+def test_a_refused_wish_nobody_has_seen_lies_with_the_owner_after_the_questions(seen):
+    """Red arm: a wish that came to nothing shows in the app alone."""
+    odd = {"through": "Ada\x1b[2J\nQ9: denied"}
+    doc = seen["put"]([wished("plan_missing", author=odd), asked("Which door?")])
+    shown = zentrale.text(doc).splitlines()
+    lines = shown[shown.index("With the owner:") + 1 :]
+    at_wish = next(n for n, line in enumerate(lines) if line.startswith("  ABC-7 · Ada"))
+    assert lines[0].startswith("  W12 · ") and at_wish > 2
+    assert "'s wish: Backlog → Ready · " in lines[at_wish] and "A hinge" in lines[at_wish]
+    assert lines[at_wish + 1] == "    Declined: the plan is still missing."
+    assert "\x1b" not in json.dumps(doc, ensure_ascii=False)
+
+
+@pytest.mark.parametrize(
+    ("item", "sentence"),
+    [
+        (
+            wished("moved_meanwhile", detail_state="in_progress"),
+            'Declined: it is now "In progress".',
+        ),
+        (wished("a_later_reason"), "Declined."),
+        (
+            wished(result="expired"),
+            "Expired: the computer couldn't carry out the request for 7 days.",
+        ),
+        (wished(result="done"), None),
+        (wished(result="unknown"), None),
+        (wished(result=None), None),
+        (wished("plan_missing", seen_at=at(1)), None),
+    ],
+)
+def test_which_wishes_lie_with_the_owner(seen, item, sentence):
+    owner = [line["text"] for line in seen["put"]([item])["companions"]["owner"]]
+    assert owner[1:] == ([sentence] if sentence else [])
+
+
+def test_a_withheld_title_stays_withheld_at_a_wish(seen):
+    doc = seen["put"]([wished("plan_missing", withheld=True)])
+    assert "A hinge" not in json.dumps(doc["companions"])
+
+
+def test_every_reason_of_a_refusal_has_its_sentence():
+    """board.md's table is what weside takes from the machine."""
+    contract = (HERE.parents[1] / "docs" / "board.md").read_text(encoding="utf-8")
+    table = contract.split("| `detail` of a refused wish |")[1].split("\n\n")[0]
+    listed = set(re.findall(r"^\| `(\w+)` \|", table, re.M))
+    assert listed == {*crew_terminal_answers.DECLINED, "moved_meanwhile"}
+    from_rules = set(boardlib.REFUSALS.values())
+    assert from_rules < listed
 
 
 def test_the_companions_entries_come_with_the_fast_read_and_only_for_the_own_board(seen):

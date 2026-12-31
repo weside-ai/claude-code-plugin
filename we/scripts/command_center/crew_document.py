@@ -120,6 +120,7 @@ import crew_circle  # noqa: E402
 import crew_commands  # noqa: E402
 import crew_lookup  # noqa: E402
 import crew_view  # noqa: E402
+import crew_wishes  # noqa: E402
 import flow_intervals as fi  # noqa: E402
 import flow_report as fr  # noqa: E402
 import gh_source  # noqa: E402
@@ -683,6 +684,7 @@ class Run:
         self.session_gap = None
         self.load = None
         self.brief_gap = None
+        self.writes: dict | None = None  # the access a wish is carried out with, None: no offer
         self.repo_circle: dict = {}
         self.doubted: set = set()  # the circles of repos that cannot be placed right now
         # session id or name → every circle a session of it is in (None: none, UNKNOWN: not told)
@@ -769,6 +771,7 @@ class Run:
         self.read_load()
         self.board_gap = board_gap = self.read_board()
         self.read_tickets()
+        self.read_writes()
         self.read_github()
         self.session_gap = session_gap = self.read_sessions()
         self.session_read = session_gap is None
@@ -862,6 +865,21 @@ class Run:
             if not second:
                 rest = {k: v for k, v in parked.items() if k not in stories and k not in epics}
                 self.work_items("tickets board", rest, {k for k in rest if rest[k].get("is_epic")})
+
+    def read_writes(self) -> None:
+        """Whether a wish to move a work item can be carried out: said only where the machine once
+        did reach the ticketing system. The time stays that of the last success."""
+        root = crew_wishes.main_checkout(self.crew_path)
+        folder = crew_circle.folder(crew_mod.state_dir(self.crew_path, self.crew))
+        self.writes = crew_wishes.offered(folder, root)
+        if self.writes:
+            at, gap = stamp(self.writes["worked_at"]), self.writes["gap"]
+            self.source(self.home, crew_wishes.SOURCE, at, gap, crew_wishes.PROBE_S)
+
+    def may_wish(self, slug: str, circle) -> dict:
+        """The member's field, only where the machine carries wishes out."""
+        may = crew_wishes.may_wish(self.crew, slug) if self.writes and circle == self.home else {}
+        return {"may_wish": {a: _clean(v, FACT_CHARS) for a, v in may.items()}} if may else {}
 
     def work_items(self, source: str, records: dict, epics: set) -> None:
         for key, rec in records.items():
@@ -1644,6 +1662,7 @@ class Run:
                     "order_reach": "all"
                     if slug in every
                     else _clean(entry.get("components") or [], FACT_CHARS),
+                    **self.may_wish(slug, circle),
                 }
                 for slug, entry in crew_mod.members(self.crew).items()
             ]
@@ -1847,7 +1866,8 @@ def _folder(cwd: Path) -> Path:
 
 def _watch(cwd: Path) -> tuple:
     """(the board file, the folder of the state texts, the documents' folder): a change there, in the
-    answers and their deliveries beside the board, or in a command's run does not wait a minute."""
+    answers and their deliveries beside the board, in the ticket snapshot, in the access of a wish
+    or in a command's run does not wait a minute."""
     path, crew = _crew(cwd)
     state = crew_mod.state_dir(path, crew)
     return crew_mod.board_file(path, crew), state / "member-state", crew_circle.folder(state)
@@ -1862,6 +1882,8 @@ def _marks(board: Path, texts: Path, folder: Path) -> tuple:
         load_target.path(),
         *logs,
         *crew_commands.marks(folder),
+        ticket_snapshot.path_for(board),
+        folder / crew_wishes.STATE,
         *(sorted(texts.glob("*.json")) if texts.is_dir() else []),
     ]:
         with contextlib.suppress(OSError):
@@ -1948,6 +1970,7 @@ def loop(cwd: Path) -> int:
         home=lambda: home_circle(cwd),
         takes=lambda: takes_target(cwd),
         commands=commands,
+        wishes=crew_wishes.Wishes(commands),
     )
     looked = -math.inf  # at the poller
     watch = _watch(cwd)

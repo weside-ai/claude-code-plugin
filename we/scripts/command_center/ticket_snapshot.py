@@ -15,7 +15,13 @@ them, `summary`, `epic` (the parent's key), `components`, `owners` (the `owner-*
 (missing where the answer has none: not known; `crew_document.py` decides what a label means). A crew with `flow.board_jql` has a third section `board`, `{KEY: record}` with `is_epic`
 beside the others: parked and lately finished stories. Only `command_center/crew_document.py` reads
 it (`read_board`), so no other reader shows a story it did not show before. There is no other write path: `ticket_fetch.py` (the scheduled
-fetch from the ticket system's REST search) calls `write` as a function.
+fetch from the ticket system's REST search) calls `write` as a function, `crew_wishes.py` calls `write_one`.
+
+One ticket alone (`write_one`): a ticket just read back replaces its record, in the section its
+state belongs to, and the record keeps when that was (`read_at`). `@taken` stays: it is how old all the others are.
+A whole snapshot whose fetch began before that moment (`begun`), or whose answer holds an older
+`updated` of the ticket, was read before the change and keeps the record. Both take one lock,
+`<board stem>-tickets.lock`, so neither loses the other's write.
 
 Input shapes (`records`): an object `{KEY: status name}`; a list of issues `[{key, fields: {status:
 {name}, summary, parent: {key}, components: [{name}], labels, priority: {name}, duedate, updated, fixVersions: [{name}],
@@ -34,6 +40,8 @@ are not shown as current.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -52,6 +60,8 @@ SCHEMA_VERSION = 2
 ISO = "%Y-%m-%dT%H:%M:%SZ"
 RESERVED = ("schema_version", "@taken")
 EPIC = "epic"  # issuetype name, case-insensitive
+SECTIONS = ("stories", "epics", "board")
+ASIDE = timedelta(minutes=10)  # how old an answer may be that a session hands over
 
 
 def path_for(board: Path) -> Path:
@@ -132,24 +142,20 @@ def records(data) -> tuple:
     raise ValueError("no object and no list of issues")
 
 
-def write(
-    board: Path,
-    stories: dict,
-    now: datetime,
-    epics: dict | None = None,
-    parked: dict | None = None,
-) -> Path:
-    """The one write: a temp file beside the target, then `os.replace`. `parked` is the section
-    `board`, left out when None (not fetched)."""
-    target = path_for(board)
-    doc = {
-        "schema_version": SCHEMA_VERSION,
-        "@taken": now.strftime(ISO),
-        "stories": stories,
-        "epics": epics or {},
-    }
-    if parked is not None:
-        doc["board"] = parked
+@contextlib.contextmanager
+def _locked(board: Path):
+    """The one lock of both writers, held for a read and a write of the file."""
+    lock = path_for(board).with_suffix(".lock")
+    fd = os.open(str(lock), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _put(target: Path, doc: dict) -> Path:
+    """The one write: a temp file beside the target, then `os.replace`."""
     fd, tmp = tempfile.mkstemp(prefix=f".{target.name}.", dir=str(target.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -159,6 +165,71 @@ def write(
         Path(tmp).unlink(missing_ok=True)
         raise
     return target
+
+
+def write(
+    board: Path,
+    stories: dict,
+    now: datetime,
+    epics: dict | None = None,
+    parked: dict | None = None,
+    begun: datetime | None = None,
+) -> Path:
+    """The whole snapshot. `parked` is the section `board`, left out when None (not fetched);
+    `begun`: when the first ticket of it was read, `ASIDE` ago where the caller cannot say."""
+    target = path_for(board)
+    doc = {
+        "schema_version": SCHEMA_VERSION,
+        "@taken": now.strftime(ISO),
+        "stories": dict(stories),
+        "epics": dict(epics or {}),
+    }
+    if parked is not None:
+        doc["board"] = dict(parked)
+    with _locked(board):
+        _keep_read_back(doc, _load(target)[0] or {}, begun or now - ASIDE)
+        return _put(target, doc)
+
+
+def _keep_read_back(doc: dict, old: dict, begun: datetime) -> None:
+    """Put the records of `old` that were read alone, and later than `doc`, back into it."""
+    for section in SECTIONS:
+        for key, rec in _records_of(old.get(section)).items():
+            read_at = fi.parse_ts(rec.get("read_at"))
+            if read_at is None:
+                continue
+            fetched = [doc[s][key] for s in SECTIONS if key in doc.get(s, {})]
+            newest = max((r.get("updated") or "" for r in fetched), default="")
+            if begun <= read_at or (newest and newest < (rec.get("updated") or "")):
+                _place(doc, section, key, rec)
+
+
+def _place(doc: dict, section: str, key: str, rec: dict) -> None:
+    """`rec` in `section` alone; in `stories` where the file has no such section, since one that
+    holds a single ticket would say that the others are gone."""
+    for name in SECTIONS:
+        doc.get(name, {}).pop(key, None)
+    doc[section if section in doc else "stories"][key] = rec
+
+
+def write_one(board: Path, issue: dict, read_at: datetime, parked: bool) -> None:
+    """The record of one ticket as it was read at `read_at` (an issue as `records` takes it);
+    `parked`: its state is one of the section `board`. Without a snapshot there is nothing to do."""
+    stories, epics = records([issue])
+    [(key, rec)] = {**stories, **epics}.items()
+    at = read_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")
+    rec = {**rec, "read_at": f"{at[:-3]}Z"}
+    if parked and epics:
+        rec["is_epic"] = True
+    target = path_for(board)
+    with _locked(board):
+        doc = _load(target)[0]
+        if doc is None:
+            return
+        for name in SECTIONS[:2]:
+            doc.setdefault(name, {})
+        _place(doc, "board" if parked else "epics" if epics else "stories", key, rec)
+        _put(target, doc)
 
 
 def _records_of(value) -> dict:

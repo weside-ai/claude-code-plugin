@@ -817,7 +817,9 @@ the key's previous row's `to`, `by` the calling session's name (`we-worker close
 In Review, then with the session as `caller`; `scripts/worker_close.py`, the one closing step after
 a merge; a hand move stays possible and the flow report's `Transition writers: In Review` row
 counts it as a bypass), `ticket` the transport (`none`,
-or `pending` while the session still carries the `carry:` ops and the read-back).
+`pending` while the session still carries the `carry:` ops and the read-back, or `moved` on the row of
+a companion's wish: `by` is then the companion, `via` `weside`, `entry_id` the wish's entry, and the
+row is written after the ticket was read back (§ The crew in weside)).
 
 **Ticket.** `board.ticketing` picks the transport (`ticket_adapter.py`). `none`: nothing to carry.
 `jira`: the script holds no credential; its last stdout line is `carry: [{"op": "transition", "key":
@@ -1126,12 +1128,15 @@ never sees half of one.
 | `<circle id>.json` | the collector | the crew document, always the whole state |
 | `<circle id>.weside.json` | the carrier | weside's board as last read, and whether weside can be reached |
 | `<circle id>.entries/<entry id>.json` | the carrier | one entry from weside as it came, with `document_id` and the board's `moved_at` as the carrier knew them; `target` and `text` are there also when null |
-| `<circle id>.entries/<entry id>.result.json` | the collector (`crew_answers.py`) | `result`, `at`, `detail`; the carrier sends it and deletes both files once weside confirmed it |
+| `<circle id>.entries/<entry id>.result.json` | the collector (`crew_answers.py`) | `result`, `at`, `detail`, and of a wish refused as `moved_meanwhile` the state as `detail_state`; the carrier sends it and deletes both files once weside confirmed it |
 | `<circle id>.answers/<answer id>.json` | `crew_terminal_answers.py`, for a press in the board pane or `board.py answer W<n>` | the owner's answer to a companion's question; the carrier sends it and deletes it once weside took it |
 | `<circle id>.answers/<answer id>.outcome.json` | the carrier | why an answer did not count; it discards the answer beside it and deletes this file later itself |
 | `<circle id>.answers.lock` | `crew_terminal_answers.py` | held (`flock`) while an answer is laid down, so two presses are one answer |
 | `target.json`, `target.lock` | `load_target.py`, for an entry of weside or `board.py load --set` | the load target of the machine (§ Limits); it lies in the machine's state directory, also where the crew names its own |
 | `<circle id>.runs/<entry id>.json` | the collector (`crew_commands.py`) | one run of a command: its start mark, then how far it got. Beside it `.replies` (`board.py command-reply`) and, of an update, `.lock`, `.log` (what the tools printed) and `.update` (the outcome). All stay on the machine and go after 30 days. The run of a message lies there too, without its text; beside it `.message`, the text once the session fetched it, which goes at the message's deadline |
+| `<circle id>.wishes/<entry id>.json` | the helper of a wish (`crew_wishes.py`) | its start mark, how far it got and its result; never what wakes a parked item. It stays on the machine and goes after 30 days |
+| `wish-access.json` | that helper; the collector only while none runs | whether the machine can write to the ticketing system: `checked_at`, `worked_at`, `gap`, `since`, `started`, `fault` |
+| `wishes.lock` | the helper | held (`flock`) while one runs, so there is one at a time |
 | `messages.lock` | the collector and `board.py message` | held (`flock`) for the moment in which one of them writes a message's result, so that it lapses or is fetched, never both |
 | `<circle id>.entries/stopped/` | the carrier | entries a move of the board ended; nobody applies them. Of a message only the id stays |
 | `profiles.last` | the collector | the sessions each claude-swap profile listed last; it stays on the machine |
@@ -1187,7 +1192,7 @@ reads the workers' rights through `repos` too (`scripts/worker_rights.py`). `rep
   only in a source's `collected_at`, in the load and its two sources, or in `commands`, keeps it. It is not the number of a batch to weside, which the
   carrier counts itself. It starts again at 1 when the document was lost.
 - `sources`: name → `collected_at` (when it was last read, null: never), `every_s`, `read`, `gap`
-  (`failed`, `stale`, `missing` or null). The items of a source with `read: false` stand there as last
+  (`failed`, `stale`, `missing` or null; of `work_item_writes` `locked`, `refused`, `unreachable`). The items of a source with `read: false` stand there as last
   read. Two gaps stand beside `read: true`: `warming_up` on a part of the load (below) and
   `awaiting_verdict` on `main`, whose tests have no result yet; there is no red row then, and it is not
   green either. A source with `read: true` and no items has none any more.
@@ -1212,7 +1217,9 @@ reads the workers' rights through `repos` too (`scripts/worker_rights.py`). `rep
   member's, else null: a listing was not read or not whole, a second session is called `<name> (2)`, or a session of the member lives where the document may
   not name it. `order_reach` says whose backlog the member's companion may order in weside: `all` for
   the holders of the roles `product` and `coordinator`, else the member's `components`, an empty list for
-  none. The carrier leaves each of the two out for a weside that does not take it yet.
+  none. `may_wish`, only where this machine carries wishes out (below): act → `all` or the components whose
+  items the member's companion may wish it for; a member that may wish nothing is without it. The carrier
+  leaves each of the three out for a weside that does not take it yet.
 - `settings`: `work_item_url` and `change_word` from the crew's `board` block.
 - A session under a claude-swap profile stands there like every other, once. While its profile cannot be
   read it stays as last read. A parked session waits for nobody but through an open question of its own.
@@ -1266,7 +1273,7 @@ A file that cannot be read is the gap `missing` or `failed` with no line of it i
 `scripts/command_center/crew_brief.py` prints what is wrong or old: a line older than seven days, or
 one whose source, a file of the repo, was committed after it.
 
-Four kinds of entry from outside take effect here, `answer`, `load_target`, `command` and `message`; any
+Five kinds of entry from outside take effect here, `answer`, `load_target`, `command`, `message` and `wish`; any
 other is `refused`.
 
 **The owner's answer from weside** is an entry of kind `answer`. The collector's loop looks every two seconds and applies it as a click on the board (§ Where
@@ -1295,6 +1302,78 @@ No result yet: the board, its question log or the circle's document cannot be re
 change request cannot, or the go comment it owes is not posted. Each is tried again after a minute, the
 comment after ever longer waits; after about an hour the result goes out without it, since the answer took
 effect at the first try.
+
+**A companion's wish to move a work item** is an entry of kind `wish`. A person asks a companion in weside, the
+companion wishes it, and the machine moves the ticket by the rules `board.py move` and `select` hold a
+session to (`scripts/command_center/crew_wishes.py`; its docstring has the order of the steps and what a
+stop at each leaves). Nothing is sent to a session that works on the item. The entry has the envelope of a
+command and:
+
+| Name | Value |
+|---|---|
+| `target` | `{"kind": "work_item", "key": <the ticket's key>}` |
+| `act`, `from_state` | the act (below), and the state the item had on the board when it was wished |
+| `text` | what wakes a parked item, at most 200 characters; null for every other act |
+| `author` | `{"role": "creator", "through": <the companion's name>}`; the name has to be one member's |
+| `expires_at`, `expires_in_s` | seven days after it was wished |
+
+| `act` | From | To | Rules |
+|---|---|---|---|
+| `park` | every state but `on_hold` and `done` | `on_hold` | what wakes it |
+| `wake` | `on_hold` | `backlog` | the ticket's own epic is approved and has it on its line |
+| `select` | `backlog`, `on_hold` | `selected` | all of `board.py select` |
+| `to_backlog` | every state but `backlog`, `on_hold` and `done` | `backlog` | as `wake` |
+
+The holders of `product` and `coordinator` may wish all four for every item, any other member `park` and `wake`
+for the items of its `components`, everyone else nothing (`WISH_RIGHTS`). Epic plan, story plan and Ready
+gate are read from `risk.rules_from` after a fetch, never from the checkout.
+
+The result is `done` (moved, read back, commented), `expired` (never carried out in its seven days) or `refused`:
+
+| `detail` of a refused wish | When |
+|---|---|
+| `moved_meanwhile` | the ticket no longer stood where the wish began; `detail_state` says where it stands |
+| `role_may_not` | the member may not wish this act for this item, or its role may not select |
+| `author_unknown` | no member has the companion's name, or two have |
+| `unknown_item` | the ticketing system has no such ticket, or it is no key of this crew's project |
+| `trigger_missing` | a park without what wakes it |
+| `epic_missing` | the ticket has no epic |
+| `epic_not_approved` | no one approved epic plan names the ticket's epic |
+| `not_on_the_line` | the epic's `line:` does not hold the ticket |
+| `plan_missing` | the story plan is not merged |
+| `plan_not_ready` | the Ready gate fails |
+| `risk_unknown` | the plan's tier cannot be computed |
+| `review_missing` | the Ready panel's verdict is not green |
+| `other_owner` | another person owns the state the ticket leaves |
+| `not_possible_there` | the ticketing system has no such step from there |
+| `unreadable` | an unknown name or value |
+
+**The access for it.** The machine carries wishes out only where a person has laid down
+`~/.weside/crew/ticket-access.json`, mode 600, in a folder only that person writes. It is a list with
+one object a crew and holds no secret:
+
+```json
+[
+  {
+    "folder": "/home/user/app",
+    "address": "https://acme.atlassian.net",
+    "account": "bot@example.com",
+    "command": ["vault", "run", "--"],
+    "variable": "TICKET_TOKEN"
+  }
+]
+```
+
+`folder` is the crew's main checkout as a real path. `command` starts the helper that writes to the ticketing system and
+gives it the token in the environment as `variable`; the collector never has it. The address is https
+on `atlassian.net` and nothing else. The access needs to read, move and comment in the project
+(`ticketing.project_key` of `.weside/config.json`). `scripts/ticket_rest.py` has no other call: none that deletes a ticket or changes a field.
+
+Every five minutes, and with each wish, the access is tried. Once it has worked, the document has
+the source `work_item_writes` and each member's `may_wish`. A gap after that keeps both and makes wishes wait, with no result:
+`locked` (the command gave no token, e.g. a vault nobody opened since the restart), `refused` (the
+ticketing system turns the access down, or a right is missing), `unreachable` (no answer). Once it works again the
+wishes go on by themselves. Without the file there is no offer.
 
 **The carrier's file** `<circle id>.weside.json`, which `weside_view.py` reads for the Zentrale:
 

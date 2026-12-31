@@ -104,6 +104,30 @@ WAITING = (
 )
 
 
+# Why a companion's wish to move a work item came to nothing, by weside's closed list.
+DECLINED = {
+    "role_may_not": "{name} may not do this in this crew.",
+    "author_unknown": "the computer can't match {name} to a crew member.",
+    "unknown_item": "the ticketing system can't find this story.",
+    "trigger_missing": "it doesn't say what will wake the story again.",
+    "epic_missing": "the story belongs to no epic.",
+    "epic_not_approved": "the epic isn't approved yet.",
+    "not_on_the_line": "the story isn't in its epic's approved scope.",
+    "plan_missing": "the plan is still missing.",
+    "plan_not_ready": "the plan isn't ready yet.",
+    "risk_unknown": "the risk hasn't been rated yet.",
+    "review_missing": "a review of the plan is still missing.",
+    "other_owner": "someone else in the crew has to take this step.",
+    "not_possible_there": "the ticketing system doesn't offer this step here.",
+    "unreadable": "the computer couldn't read the request.",
+}
+ENDED = {
+    "expired": "Expired: the computer couldn't carry out the request for 7 days.",
+    "not_arrived": "Not delivered: the crew's computer was changed.",
+}
+WISHED = {"park": "on_hold", "wake": "backlog", "select": "selected", "to_backlog": "backlog"}
+
+
 class Place(NamedTuple):
     """Where plugin and carrier keep a circle's files."""
 
@@ -394,6 +418,43 @@ def _owner_lines(notices: list, shown: list) -> list:
     return out
 
 
+def _why(wish: dict, name: str) -> str | None:
+    """The sentence of a wish that came to nothing, None for any other."""
+    if wish.get("result") != "refused":
+        return ENDED.get(str(wish.get("result")))
+    if wish.get("detail") == "moved_meanwhile":
+        now = COLUMNS.get(str(wish.get("detail_state")))
+        return f'Declined: it is now "{now}".' if now else "Declined: it is somewhere else now."
+    why = DECLINED.get(str(wish.get("detail")))
+    return f"Declined: {why.format(name=name)}" if why else "Declined."
+
+
+def _wish_lines(items: list, now: datetime) -> list:
+    """The wishes that came to nothing and that nobody has opened in weside, the oldest first."""
+    first, found = datetime.min.replace(tzinfo=timezone.utc), []
+    for item in _of(items, "work_item"):
+        wish = item.get("wish")
+        if not isinstance(wish, dict) or wish.get("seen_at"):
+            continue
+        author = wish.get("author")
+        name = _name(author.get("through") if isinstance(author, dict) else None)
+        why = _why(wish, name)
+        if not why:
+            continue
+        way = [COLUMNS.get(str(s)) for s in (wish.get("from_state"), WISHED.get(wish.get("act")))]
+        title = "" if item["facts"].get("title_withheld") is True else item["text"].get("title")
+        when = _when(wish.get("result_at"), now)
+        head = _joined(
+            _line(item["key"]),
+            f"{name}'s wish" + (f": {way[0]} → {way[1]}" if all(way) else ""),
+            when,
+            _line(title),
+        )
+        lines = [*_text_lines(head, 0), *_text_lines(why, 2, "warning")]
+        found.append((_instant(wish.get("result_at")) or first, lines))
+    return [line for _, lines in sorted(found, key=lambda f: f[0]) for line in lines]
+
+
 def _entry_lines(items: list, now: datetime) -> list:
     """Notes, the companions' own states, the orders and the marks."""
     out = []
@@ -427,7 +488,8 @@ def _entry_lines(items: list, now: datetime) -> list:
 
 def view(place: Place, now: datetime) -> dict:
     """What the terminal shows: `questions` (the open ones, each with its `notices`), `notices` (the
-    sentences about questions that are not open any more), the same as text lines (`owner`), the other
+    sentences about questions that are not open any more), the same as text lines (`owner`; after them the
+    wishes to move a work item that came to nothing and that nobody has seen), the other
     `entries` as text lines, and `watch`, the paths whose change makes another read worthwhile."""
     lying, ends = _given(place)
     board = _board(place)
@@ -440,7 +502,7 @@ def view(place: Place, now: datetime) -> dict:
         "watch": [str(place.board), str(place.answers)],
         "notices": notices,
         "questions": shown,
-        "owner": _owner_lines(notices, shown),
+        "owner": [*_owner_lines(notices, shown), *_wish_lines(board.items, now)],
         "entries": _entry_lines(board.items, now),
     }
 

@@ -58,7 +58,8 @@ we/                               plugin root
                                   render_process.py, start.py,
                                   state_move.py, council_lens.py
     board                         board.py, board_humans.py, board_staging.py, cold_reader.py,
-                                  accept.py, ticket_adapter.py, epic_state.py
+                                  accept.py, ticket_adapter.py, epic_state.py,
+                                  ticket_rest.py (the ticketing system over REST: read, move, comment)
     gates                         ready_gate.py, plan_tier.py, risk_paths.py, risk_runner.py, lens_verdict.py,
                                   check-plan-identifiers.py, check-instruction-budget.py
     rules                         rule_loading.py, load-rules.py, probe-rule-loading.py, probe-hook-cap.py (fixtures/)
@@ -84,7 +85,7 @@ we/                               plugin root
                                   PR classes by arm_pr.sh's rule), ci_state.py (main verdict, workers, running
                                   checks, locks), accounts.py (cswap --store-only through an allowlist),
                                   gh_source.py (open PRs per repo through flow_report's gh cache),
-                                  ticket_snapshot.py (the ticket snapshot's one atomic writer and its reader)
+                                  ticket_snapshot.py (the ticket snapshot's one atomic writer, whole or one ticket, and its reader)
                                   ticket_fetch.py (the scheduled snapshot: the ticket system's REST search into that writer)
                                   command_center/event_poller.py (the crew's one poller: GitHub, cluster,
                                   open prompts and local checks into events, routed by the `events:` block),
@@ -100,6 +101,8 @@ we/                               plugin root
                                   one, and its result; hooks/board/answer.py applies an answer),
                                   crew_terminal_answers.py (what companions entered in weside as the terminal shows
                                   it, its one filter, the owner's answer to a companion's question and what became of it),
+                                  crew_wishes.py (a companion's wish to move a ticket: who may, the access file, the
+                                  helper of its own that moves once over any crash),
                                   crew_commands.py (the owner's commands and messages from weside: the fixed table, one start at
                                   most over any crash, whom each one reached, the update's own process),
                                   load_target.py (the machine's load target: its one file, the measurement
