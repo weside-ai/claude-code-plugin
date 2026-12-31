@@ -435,6 +435,21 @@ def test_a_hanging_claude_agents_times_out(monkeypatch):
     assert seen["timeout"] == wl.AGENTS_TIMEOUT_S
 
 
+@pytest.mark.parametrize("answer", ['{"sessions": []}', "null", '"none"', '["a", 1]'])
+def test_a_listing_of_another_shape_is_not_read_as_nobody_runs(monkeypatch, answer):
+    done = subprocess.CompletedProcess([], 0, stdout=answer, stderr="")
+    monkeypatch.setattr(wl.subprocess, "run", lambda *_a, **_kw: done)
+    with pytest.raises(wl.LaunchError, match="printed no list of sessions"):
+        wl.sessions()
+
+
+def test_an_empty_listing_is_nobody_and_a_row_of_another_shape_is_dropped(monkeypatch):
+    for answer, want in (("[]", []), ('[{"name": "a"}, 1]', [{"name": "a"}])):
+        done = subprocess.CompletedProcess([], 0, stdout=answer, stderr="")
+        monkeypatch.setattr(wl.subprocess, "run", lambda *_a, _d=done, **_kw: _d)
+        assert wl.sessions() == want
+
+
 # --- one owner of the worker template: the crew's launch.worker -------------------------------
 
 

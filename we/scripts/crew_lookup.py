@@ -24,6 +24,9 @@ and repos that gave their crew up, and repairs a broken file) and the collector.
 read counts, so a throwaway clone takes nothing over. A missing directory means no crew.
 A listed main repo whose crew file is gone from the merged state too has no crew any more (`_gave_up`).
 
+The rule reads the crew files on disk. `in_lists` takes another reader of them, so the workers' rights
+follow the same rule over origin's default branch (`worker_rights._crew_on_default`).
+
 An origin is read from the git config behind the `.git` mark, not asked of git: a lookup runs in every
 hook (`_gave_up` asks it, where a crew file is missing), and an inherited `GIT_DIR` would bend git's answer.
 """
@@ -38,7 +41,7 @@ import subprocess
 import tempfile
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, Callable, NamedTuple
 
 CREW_FILE = Path(".weside") / "crew.json"
 DEFAULT_STATE_DIR = "~/.claude/we-state"
@@ -267,13 +270,21 @@ def _gave_up(main: str) -> bool:
     return out.returncode == 0 and not out.stdout.strip()
 
 
-def _crew_in(main: str) -> Crew:
-    """The main repo at `main`. Raises `LookupUnreadError`."""
-    file = Path(main) / CREW_FILE
+def _on_disk(file: Path) -> Any:
+    """What a crew file holds in the working tree. Raises `LookupUnreadError`."""
     try:
-        data = json.loads(file.read_text(encoding="utf-8"))
+        return json.loads(file.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise LookupUnreadError(f"{file}: not read ({type(exc).__name__})") from None
+
+
+Reader = Callable[[Path], Any]  # a crew file's content; raises `LookupUnreadError`
+
+
+def _crew_in(main: str, read: Reader = _on_disk) -> Crew:
+    """The main repo at `main`. Raises `LookupUnreadError`."""
+    file = Path(main) / CREW_FILE
+    data = read(file)
     repos = data.get("repos", []) if isinstance(data, dict) else None
     if not isinstance(repos, list) or not all(
         isinstance(r, str) and _NAMED.fullmatch(r) for r in repos
@@ -284,7 +295,7 @@ def _crew_in(main: str) -> Crew:
     return Crew(crew_id(file), file, frozenset(named))
 
 
-def crews(env: Any = None) -> tuple:
+def crews(env: Any = None, read: Reader = _on_disk) -> tuple:
     """(the crews of the directory that can be read, one per main repo; why each other entry cannot).
     An entry whose repo gave its crew up (`_gave_up`) is neither.
     Raises `LookupUnreadError` for the directory itself."""
@@ -292,7 +303,7 @@ def crews(env: Any = None) -> tuple:
     unread = []
     for main in _entries(directory_file(env)) or []:
         try:
-            crew = _crew_in(main)
+            crew = _crew_in(main, read)
         except LookupUnreadError as exc:
             if not _gave_up(main):
                 unread.append(str(exc))
@@ -301,11 +312,11 @@ def crews(env: Any = None) -> tuple:
     return list(found.values()), unread
 
 
-def by_name(repo: str) -> Answer:
+def by_name(repo: str, read: Reader = _on_disk) -> Answer:
     """The crew of a repo by its `address`; no checkout of it is needed."""
     wanted = repo.lower()
     try:
-        known, unread = crews()
+        known, unread = crews(read=read)
     except LookupUnreadError as exc:
         return Answer(UNKNOWN, sure=False, why=str(exc), code=BROKEN)
     own = next((c for c in known if c.ident == wanted), None)
@@ -324,8 +335,9 @@ def by_name(repo: str) -> Answer:
     return Answer(NONE)
 
 
-def in_lists(root: str | Path) -> Answer:
-    """The crew that lists the repo at `root`, whatever crew file the repo itself holds."""
+def in_lists(root: str | Path, read: Reader = _on_disk) -> Answer:
+    """The crew that lists the repo at `root`, whatever crew file the repo itself holds. `read` gives
+    the content of each main repo's crew file."""
     with contextlib.suppress(LookupUnreadError):  # a broken directory: `by_name` says so
         if not _entries(directory_file()):
             return Answer(NONE)
@@ -333,7 +345,7 @@ def in_lists(root: str | Path) -> Answer:
         named = origin(root)
     except LookupUnreadError as exc:
         return Answer(UNKNOWN, sure=False, why=str(exc), code=ORIGIN)
-    return by_name(named) if named else Answer(NONE)
+    return by_name(named, read) if named else Answer(NONE)
 
 
 def lookup(start: str | Path | None = None) -> Answer:

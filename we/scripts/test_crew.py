@@ -1359,20 +1359,24 @@ def test_merge_takes_the_defaults_where_no_crew_that_can_be_read_lists_the_repo(
     assert "`merge` takes the defaults" in out.stderr and str(file) in out.stderr
 
 
-def test_a_listed_repo_without_a_crew_on_its_default_branch_starts_no_session_without_prompts(
-    joined, tmp_path
-):
-    """The workers' rights read the repo's default branch, where a listed repo has no crew: without
-    them no bypass. The crew's own repo and the other launch keys keep the crew's value."""
+def test_a_listed_repo_has_the_crews_start_mode_and_an_unlisted_one_has_none(joined, tmp_path):
     core, biz = joined
     file = core / ".weside" / "crew.json"
-    launch = {"allow_bypass": True, "worker_mode": "bypass", "language": "de"}
-    launch = {k: v for k, v in launch.items() if k in crew.DEFAULTS["launch"]}
+    launch = {"allow_bypass": True, "worker_mode": "bypass"}
     file.write_text(json.dumps({**json.loads(file.read_text()), "launch": launch}))
-    own = {k: run(core, "launch", k).stdout.strip() for k in ("allow_bypass", "worker_mode")}
-    listed = {k: run(biz, "launch", k).stdout.strip() for k in ("allow_bypass", "worker_mode")}
-    assert own == {"allow_bypass": "true", "worker_mode": "bypass"}
-    assert listed == {"allow_bypass": "false", "worker_mode": "default"}
+    other = tmp_path / "other"
+    other.mkdir()
+    git(other, "init", "-q")
+    git(other, "remote", "add", "origin", "https://github.com/acme/other.git")
+    modes = {
+        repo.name: [run(repo, "launch", k).stdout.strip() for k in ("allow_bypass", "worker_mode")]
+        for repo in (core, biz, other)
+    }
+    assert modes == {
+        "core": ["true", "bypass"],
+        "biz": ["true", "bypass"],
+        "other": ["false", "default"],
+    }
 
 
 def test_merge_rev_reads_a_crew_with_file_paths_and_the_working_tree_still_checks_them(tmp_path):

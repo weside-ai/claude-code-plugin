@@ -1542,3 +1542,101 @@ def test_the_ready_line_in_a_second_repo_reads_branch_and_head_from_the_named_tr
     ):
         decision, reason = _merge_line(world, read, line=command)
         assert decision == "deny" and why in reason, (command, reason)
+
+
+# ---------------------------------------------------------------- a repo another repo's crew lists
+
+
+def _crew_of(repo, publish=True, **more):
+    """`repo`'s crew file, on origin's default branch with `publish`, else in the working tree alone."""
+    (repo / ".weside").mkdir(exist_ok=True)
+    (repo / ".weside" / "crew.json").write_text(json.dumps({**CREW, **more}))
+    if publish:
+        _git(repo, "add", ".weside")
+        _commit(repo, "crew")
+        _publish(repo)
+
+
+@pytest.fixture
+def listed(world, own_state_dir):
+    """`site` has no crew; the crew of the main repo `core` lists it, on core's default branch."""
+    site = make_repo(world["tmp"], name="site", crew=False)
+    core = make_repo(world["tmp"], name="core", crew=False, branch="main")
+    _crew_of(core, repos=["acme/site"], worker_rights=RIGHTS, merge={"hold_labels": ["wait"]})
+    own_state_dir.mkdir()
+    directory = own_state_dir / "crews.json"
+    directory.write_text(json.dumps({"crews": [str(core)]}))
+    world["env"]["WE_STATE_DIR"] = str(own_state_dir)
+    return {**world, "site": site, "core": core, "directory": directory}
+
+
+def _built_in_only(listed):
+    """The defaults of the rights, and the built-in never-list still holds in the hook."""
+    site = listed["site"]
+    rights = wr.crew_rights(site)
+    assert rights["deny_commands"] == [] and rights["branch_rc"] is None
+    assert hook(listed, "secret-pipe.sh NAME", cwd=site) == (None, "")
+    decision, reason = hook(listed, "gh secret set X", cwd=site)
+    assert decision == "deny" and "never for a worker (secrets (gh secret)" in reason, reason
+
+
+def test_a_listed_repo_has_the_main_repos_rights(listed):
+    """In a worktree of it too; the hold labels come the same way."""
+    site, tree = listed["site"], listed["tmp"] / "tree"
+    _git(site, "worktree", "add", "-q", "-b", "feat/ABC-12-tree", str(tree))
+    for cwd in (site, tree):
+        assert wr.crew_rights(cwd) == RIGHTS
+        assert wr._hold_labels(cwd) == {"wait"}
+        decision, reason = hook(listed, "secret-pipe.sh NAME", cwd=cwd)
+        assert decision == "deny" and "crew deny_commands: secret-pipe.sh" in reason, reason
+
+
+def test_no_file_in_a_working_tree_counts_for_the_rights(listed):
+    """Neither the main repo's (a list without the repo, a broken or a missing file) nor a crew file
+    of the listed repo's own."""
+    site, file = listed["site"], listed["core"] / ".weside" / "crew.json"
+    _crew_of(site, publish=False, worker_rights={"deny_commands": []})
+    for text in (json.dumps({**CREW, "repos": []}), "{half", None):
+        file.unlink() if text is None else file.write_text(text)
+        assert wr.crew_rights(site) == RIGHTS, text
+
+
+def test_a_list_in_the_working_tree_alone_gives_no_rights(listed):
+    _crew_of(listed["core"], worker_rights=RIGHTS)
+    _crew_of(listed["core"], publish=False, repos=["acme/site"], worker_rights=RIGHTS)
+    _built_in_only(listed)
+
+
+@pytest.mark.parametrize(
+    "why", ["no directory", "broken directory", "no crew merged", "two crews"]
+)
+def test_a_main_repo_that_cannot_be_told_leaves_the_built_in_rights(listed, why):
+    core, directory = listed["core"], listed["directory"]
+    if why == "no directory":
+        directory.unlink()
+    elif why == "broken directory":
+        directory.write_text("{half")
+    elif why == "no crew merged":
+        _git(core, "update-ref", "refs/remotes/origin/main", "HEAD~1")
+    else:
+        two = make_repo(listed["tmp"], name="two", crew=False, branch="main")
+        _crew_of(two, repos=["acme/site"], worker_rights=RIGHTS)
+        directory.write_text(json.dumps({"crews": [str(core), str(two)]}))
+    _built_in_only(listed)
+
+
+def test_an_old_pointer_gives_no_rights(listed):
+    listed["directory"].unlink()
+    site = listed["site"]
+    (site / ".weside").mkdir()
+    pointer = {"crew": "../core/.weside/crew.json"}
+    (site / ".weside" / "config.json").write_text(json.dumps(pointer))
+    _git(site, "add", ".weside")
+    _commit(site)
+    _publish(site)
+    _built_in_only(listed)
+
+
+def test_the_main_repo_is_read_whatever_git_dir_the_caller_carries(listed, monkeypatch):
+    monkeypatch.setenv("GIT_DIR", str(listed["site"] / ".git"))
+    assert wr.crew_rights(listed["site"]) == RIGHTS

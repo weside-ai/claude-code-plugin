@@ -896,6 +896,12 @@ def _shown(entry_id: str, entry: dict) -> str:
             "permissions, and the six above. In doubt, or when it is not clear which question is "
             "meant, the question stays open and you say so."
         )
+        lines.append(
+            "Answer once, briefly and with the result, in your own direct chat in weside: "
+            '`list_other_rooms` with {"kind":"dm"} gives the room, `send_to_other_room` with '
+            '"surface":"app" sends it. A session without a companion does not answer. What the owner '
+            "has to decide stays on the board."
+        )
     else:
         lines.append("It withdraws no question on the board, whatever it says.")
     return "\n".join(lines)

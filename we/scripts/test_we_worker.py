@@ -199,8 +199,8 @@ def test_allow_bypass_of_the_crew_adds_the_flag(tmp_path):
 
 
 @pytest.mark.parametrize("told", [True, False])
-def test_a_listed_repo_without_the_crews_rights_starts_no_bypass(tmp_path, told):
-    """The crew is the main repo's, but the workers' rights find none on the repo's default branch."""
+def test_a_listed_repo_starts_in_the_crews_mode(tmp_path, told):
+    """The crew is the main repo's; one that cannot be told gives no mode."""
     project, env = setup(tmp_path, crew=None)
     core = tmp_path / "core"
     (core / ".weside").mkdir(parents=True)
@@ -212,7 +212,8 @@ def test_a_listed_repo_without_the_crews_rights_starts_no_bypass(tmp_path, told)
         (core / ".weside" / "crew.json").write_text("{half")
     out = run(project, env, "AC-12-impl", "--bg", GO)
     (call,) = started(tmp_path)
-    assert FLAG not in call["argv"] and "--permission-mode" not in call["argv"], out.stderr
+    given = (FLAG in call["argv"], "--permission-mode" in call["argv"])
+    assert given == (told, told), out.stderr
 
 
 def test_the_timer_registers_and_arms_a_session_start_hook(tmp_path):

@@ -204,8 +204,8 @@ ran; an ongoing one is judged from the crew document and the carrier's `read_at`
 `heard_at` in the file, which is as old as its last new log row. It renders
 `scripts/command_center/zentrale.py --json`; that script's docstring owns
 what each section holds, its sources, thresholds and `schema_version`, and `open_ends.py` owns the
-row contract, including when a `user merge` change is with the owner: only when nothing is left to
-wait for (a head without any check on a base that requires none counts). **Swimlanes** draws `scripts/flow_intervals.py --json` as one lane per session (keys
+row contract: a pull request is always with the session that leads it, never with the owner, whose
+part is the merge question. **Swimlanes** draws `scripts/flow_intervals.py --json` as one lane per session (keys
 `1` and `2`: 8 h and 24 h); **Sections** returns. Below the title the pane names the web view: the
 link from the crew's `zentrale.web_url` (none while it is unset) and whether `we-crewd` answers on
 this host (`scripts/command_center/crewd.py probe`). `we-crewd` serves the same document and the
@@ -1509,7 +1509,8 @@ coordinator's session gets one fixed line without a word of it and fetches the t
   deadline; until then it gives it again. It prints where the message came from, the text as one JSON
   string of ASCII characters, and what the text is not: a go for a merge, a production release, a
   deletion, money, secrets or a native build. A message sent with the CLI login may come from a session, is never
-  quoted as the owner's words and withdraws no question.
+  quoted as the owner's words and withdraws no question. To a message from the app the session answers once,
+  in its companion's own direct chat in weside.
 - **It has to run without a permission prompt**, or a message to a session nobody sits at lapses. The
   plugin adds no rule: a crew whose coordinator starts with prompts allows this script alone in its own
   settings, with the plugin's path written out up to `we/` as the session types it:

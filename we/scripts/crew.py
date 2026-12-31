@@ -1426,23 +1426,6 @@ def told_and_load(start: str | Path | None = None) -> tuple[Path | None, dict[st
     return (answer.path, load(answer.path)) if answer.path else (None, None)
 
 
-def launch_block(crew: dict[str, Any] | None, folder: str | Path | None = None) -> dict[str, Any]:
-    """The crew's ``launch`` for a session that starts in ``folder`` (default the cwd). Without a crew
-    file of its own the folder gets ``allow_bypass`` and ``worker_mode`` only where the workers' rights
-    find a crew too (``worker_rights._crew_on_default``): else a session would run without prompts and
-    without the crew's ``deny_commands``."""
-    block = (crew or DEFAULTS)["launch"]
-    answer = crew_lookup.lookup(folder)
-    if answer.kind == crew_lookup.FOUND and not answer.listed:
-        return block
-    import worker_rights  # noqa: PLC0415  (it reads this module)
-
-    if worker_rights._crew_on_default(folder or Path.cwd()) is not None:
-        return block
-    held = {k: DEFAULTS["launch"][k] for k in ("allow_bypass", "worker_mode")}
-    return {**block, **held}
-
-
 def members(crew: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {k: v for k, v in crew.get("members", {}).items() if isinstance(v, dict)}
 
@@ -1971,7 +1954,7 @@ def _launch_cli(argv: list[str]) -> int:
     except CrewError as exc:
         print(f"crew: {exc}", file=sys.stderr)
         return 1
-    value = launch_block(crew, start)[field]
+    value = (crew or DEFAULTS)["launch"][field]
     print(("true" if value else "false") if isinstance(value, bool) else (value or ""))
     return 0
 
