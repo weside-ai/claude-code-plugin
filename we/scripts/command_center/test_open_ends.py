@@ -428,8 +428,29 @@ def test_an_open_or_lately_missing_story_stays(tmp_path):
     open_as = {"ABC-1": "In Progress", "ABC-2": "reviewing", "ABC-3": "In Test"}
     open_as |= {"ABC-4": "On Hold", "ABC-5": "Backlog", "ABC-6": "Selected for Development"}
     moves = dict.fromkeys(open_as, 40 * DAY) | {"ABC-7": 30 * DAY, "ABC-8": 60, "ABC-9": None}
+    moves["ABC-10"] = 60
+    open_as["ABC-10"] = "Blocked"  # a status the crew has not mapped says nothing about "done"
     doc = story_board(tmp_path, moves, stories=open_as, board=states)
     assert stories_of(doc) == sorted(moves) and not left_out(doc)
+
+
+def test_a_renamed_done_and_closed_are_done_in_any_case(tmp_path):
+    moves = {"ABC-1": 60, "ABC-2": 60}
+    statuses = {"ABC-1": "shipped", "ABC-2": "CLOSED"}
+    doc = story_board(tmp_path, moves, stories=statuses, board={"states": {"done": "Shipped"}})
+    assert stories_of(doc) == []
+
+
+def test_a_day_stamp_starts_in_the_crews_zone(tmp_path):
+    """2026-04-01 begins in Berlin at 22:00Z the evening before: before a 23:00Z snapshot."""
+    board = make_board(tmp_path)
+    move = {"key": "ABC-1", "to": "in_progress", "ts": "2026-04-01"}
+    jsonl(tmp_path / "board-transitions.jsonl", [move])
+    doc = snapshot("2026-03-31T23:00:00Z", {"ABC-1": "Done"})
+    (tmp_path / "board-tickets.json").write_text(json.dumps(doc))
+    until = datetime(2026, 3, 31, 23, 10, tzinfo=UTC)
+    out = open_ends.build(board, None, CREW, until, zone=ZoneInfo("Europe/Berlin"))
+    assert stories_of(out) == []
 
 
 def test_done_and_long_gone_stories_are_left_out_and_counted(tmp_path):

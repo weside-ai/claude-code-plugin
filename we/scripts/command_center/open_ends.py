@@ -27,7 +27,7 @@ Sources and holders:
   only the ticket system has in progress (`source: tickets`, since `unknown`); one older than
   `flow.tickets_stale_min` adds none and the gap says `tickets: stale since <@taken>`, without a file
   `tickets: not read (no snapshot)`. A key the log has in progress is no row when a fresh snapshot
-  taken after that move has it in a status that is none of `board.states`' open ones, or in no
+  taken after that move has it as `board.states.done` or `Closed` (any case), or in no
   section at all and the move is more than `DONE_GONE_AFTER` old; the header counts them
   (`stories left out, done in the ticket system: N`).
 - `pr`: per repo the open PRs (`flow_report.OPEN_PRS_QUERY`, then `open_pr_states`) with the
@@ -335,7 +335,7 @@ def story_rows(state, crew: dict, who: Crew, snapshot: dict, done: set, until) -
     return out
 
 
-def done_keys(state, crew: dict, path: Path, until: datetime) -> set:
+def done_keys(state, crew: dict, path: Path, until: datetime, zone: tzinfo) -> set:
     """The keys the log still has in progress although a fresh snapshot, taken after that move,
     says they are done (module docstring § `story`)."""
     try:  # read before the records: a write in between only makes `taken` look older
@@ -351,14 +351,14 @@ def done_keys(state, crew: dict, path: Path, until: datetime) -> set:
         **crew_mod.DEFAULTS["board"]["states"],
         **((crew.get("board") or {}).get("states") or {}),
     }
-    still_open = {str(v).casefold() for k, v in states.items() if v and k != "done"}
+    finished = {str(states.get("done") or "Done").casefold(), "closed"}  # unknown stays a row
     out = set()
     for key, last in state.last_rows().items():
-        moved, _note = _since(last.get("ts"))
+        moved, _note = _since(last.get("ts"), zone)
         if last.get("to") != "in_progress" or moved is None or moved > taken:
             continue
         if key in records:
-            if records[key]["status"].casefold() not in still_open:
+            if records[key]["status"].casefold() in finished:
                 out.add(key)
         elif until - moved > DONE_GONE_AFTER:
             out.add(key)
@@ -468,7 +468,7 @@ def board_rows(state, doc_board: dict, crew: dict, who: Crew, snap_path: Path, u
     )
     snapshot = snapshot if fresh else {}  # a stale snapshot names no story as current
     (gaps if "not read" in line or "stale" in line else header).append(line)
-    done = done_keys(state, crew, snap_path, until)
+    done = done_keys(state, crew, snap_path, until, who.zone)
     if done:
         header.append(f"stories left out, done in the ticket system: {len(done)}")
     rows += story_rows(state, crew, who, snapshot, done, until)
