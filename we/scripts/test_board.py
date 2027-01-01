@@ -866,6 +866,22 @@ class TestCrewGuard:
         assert stamp == board.crew_mod.crew_id(own / "work" / ".weside" / "crew.json")
         assert board.main(["set", "state=ci"], now=NOW) == 0
 
+    def test_the_board_goes_along_when_the_repo_gets_an_address(self, own, capsys):
+        """The first push used to lock a crew out of its own board. Only a write renews the stamp."""
+        assert board.main(["set", "state=build"], now=NOW) == 0
+        before = (own / "crew.id").read_text()
+        git(own / "work", "init", "-q")
+        git(own / "work", "remote", "add", "origin", "https://github.com/acme/app.git")
+        assert board.main(["path"], now=NOW) == 0
+        assert (own / "crew.id").read_text() == before
+        assert board.main(["set", "state=ci"], now=NOW) == 0
+        assert (own / "crew.id").read_text() == "acme/app\n"
+        assert not list(own.glob("crew.id.*"))
+        git(own / "work", "remote", "set-url", "origin", "https://github.com/acme/other.git")
+        assert board.main(["set", "state=build"], now=NOW) == 3
+        assert "crew acme/app" in capsys.readouterr().err
+        assert (own / "crew.id").read_text() == "acme/app\n"
+
     def test_a_board_stamped_for_another_crew_refuses_a_write(self, own, capsys):
         (own / "crew.id").write_text("acme/second-crew\n")
         before = (own / "board.json").read_bytes()
@@ -1774,10 +1790,10 @@ def escalating(crewed):
     return crewed
 
 
-def with_jira(state_dir):
+def with_jira(state_dir, states=None):
     path = state_dir / "work" / ".weside" / "crew.json"
     data = json.loads(path.read_text(encoding="utf-8"))
-    data["board"] = {"ticketing": "jira"}
+    data["board"] = {"ticketing": "jira", **({"states": states} if states else {})}
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
@@ -1966,6 +1982,30 @@ class TestEscalation:
         assert record(escalating)["stage"] == "escalation"
         go(escalating, "escalation", "route", now=datetime(2026, 11, 4, 9, 0, tzinfo=timezone.utc))
         assert record(escalating)["stage"] == "bundle"
+
+    @pytest.mark.parametrize(
+        ("fallback", "waits"),
+        [
+            ({"escalation": "hr"}, ("bundle", "human")),  # nobody holds hr here
+            ({"escalation": "hr", "hr": "coordinator"}, ("escalation", "coordinator")),
+            ({"escalation": "hr", "hr": "escalation"}, ("bundle", "human")),
+        ],
+        ids=["unbound", "chain", "circle"],
+    )
+    def test_route_never_waits_on_a_role_nobody_holds(
+        self, escalating, monkeypatch, fallback, waits
+    ):
+        path = escalating / "work" / ".weside" / "crew.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["fallback"] = fallback
+        del data["roles"]["hr"]
+        path.write_text(json.dumps(data), encoding="utf-8")
+        holder_line(escalating, "parked")
+        opened(escalating, monkeypatch)
+        pin(monkeypatch, "otto")
+        assert go(escalating, "escalation", "route", now=LATER) == 0
+        rec = record(escalating)
+        assert (rec["stage"], rec["waiting_on"]) == waits
 
     def test_route_is_the_coordinators(self, escalating, monkeypatch, capsys):
         opened(escalating, monkeypatch)
@@ -3114,6 +3154,7 @@ class TestMoveInReview:
         [
             (pr(headRefName="feat/export", title="feat: no key"), "PR acme/app#7 is not linked"),
             (pr(headRefName="feat/PROJ-123-x", title="PROJ-123"), "PR acme/app#7 is not linked"),
+            (pr(headRefName="feat/MY_PROJ-12", title="MY_PROJ-12"), "PR acme/app#7 is not linked"),
             (pr(state="OPEN"), "PR acme/app#7 is not merged"),
             ({"exit": 1}, "PR acme/app#7: gh pr view failed: gh broke"),
         ],
@@ -3202,6 +3243,16 @@ class TestJiraTransport:
         assert len(carried) == 2
         assert transitions(moving)[-1]["ticket"] == "pending"
 
+    def test_select_reads_the_plan_and_its_epic_on_a_default_branch_by_another_name(self, moving):
+        """The panel bound the plan on `develop` while select looked for it on `main`."""
+        root = _crew_with(moving, risk={}).parent.parent  # its fake classifier reads `main`
+        git(root, "update-ref", "refs/remotes/origin/develop", "refs/remotes/origin/main")
+        git(root, "update-ref", "-d", "refs/remotes/origin/main")
+        git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+        green_lenses(moving)
+        assert act(moving, "select", KEY, adapter=fake()) == 0
+        assert transitions(moving)[-1]["to"] == "selected"
+
     def test_select_removes_the_crews_select_labels(self, moving, capsys):
         """Red arm: every select needed the owner's release label removed by hand."""
         with_jira(moving)
@@ -3213,6 +3264,20 @@ class TestJiraTransport:
         assert act(moving, "select", KEY) == 0
         carried = carry_of(capsys.readouterr().out)
         assert carried[-1] == {"op": "unlabel", "key": KEY, "remove": "READY"}
+
+    def test_a_move_carries_the_projects_own_status_and_none_between_two_that_share_it(
+        self, moving, capsys
+    ):
+        with_jira(moving, SHARED)
+        with_row(moving, KEY, "selected")
+        assert act(moving, "move", KEY, "in_progress") == 0
+        (carried,) = carry_of(capsys.readouterr().out)
+        assert carried == {"op": "transition", "key": KEY, "status": "Doing"}
+        gh_answers(moving, {"7 -R acme/app": pr()})
+        assert act(moving, "move", KEY, "in_review", "--pr", "acme/app#7") == 0
+        assert "no transition" in (out := capsys.readouterr().out)
+        assert '"transition"' not in out
+        assert transitions(moving)[-1]["to"] == "in_review"
 
     def test_a_refused_move_carries_nothing(self, moving, capsys):
         with_jira(moving)
@@ -3233,7 +3298,23 @@ def snapshot(state_dir, data):
     return str(path)
 
 
+SHARED = {
+    **dict.fromkeys(("on_hold", "backlog", "selected"), "To Do"),
+    **dict.fromkeys(("in_progress", "in_review"), "Doing"),
+}
+
+
 class TestCheck:
+    def test_states_that_share_a_status_are_no_drift(self, moving, capsys):
+        with_jira(moving, SHARED)
+        rows = {"PROJ-2": "on_hold", "PROJ-3": "selected", "PROJ-4": "in_review"}
+        for key, to in rows.items():
+            with_row(moving, key, to)
+        jira = {"PROJ-2": "To Do", "PROJ-3": "To Do", "PROJ-4": "Doing", "PROJ-5": "To Do"}
+        assert act(moving, "check", "--jira", snapshot(moving, jira)) == 0
+        assert act(moving, "check", "--jira", snapshot(moving, {"PROJ-3": "Doing"})) == 1
+        assert 'PROJ-3 jira "Doing" board selected' in capsys.readouterr().out
+
     def test_a_transition_without_a_row_is_drift(self, moving, capsys):
         """The red arm of AC7: Jira moved on, the board's last row is still `selected`."""
         with_row(moving, KEY, "selected")
@@ -3307,6 +3388,119 @@ class TestCheck:
             path.write_text(content, encoding="utf-8")
         assert act(moving, "check", "--jira", str(path)) == 2
         assert "board.py check: --tickets" in capsys.readouterr().err
+
+
+def ticket_file(state_dir, minutes_old=10, **sections):
+    """The scheduled snapshot beside the board, taken `minutes_old` before NOW."""
+    doc = {"schema_version": 2, "stories": {}, "epics": {}, **sections}
+    doc["@taken"] = (NOW - timedelta(minutes=minutes_old)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    (state_dir / "board-tickets.json").write_text(json.dumps(doc), encoding="utf-8")
+
+
+class TestCheckBesideTheBoard:
+    def test_the_snapshot_beside_the_board_is_compared_without_a_file(self, moving, capsys):
+        with_row(moving, KEY, "in_review")
+        with_row(moving, "PROJ-20", "in_progress")
+        ticket_file(
+            moving,
+            stories={KEY: {"status": "In Progress"}, "PROJ-9": {"status": "Backlog"}},
+            epics={"PROJ-1": {"status": "In Progress"}},
+            board={
+                "PROJ-20": {"status": "ON_HOLD"},
+                "PROJ-21": {"status": "Done"},
+                "PROJ-22": {"status": "Closed"},
+                "PROJ-2": {"status": "ON_HOLD", "is_epic": True},
+            },
+        )
+        crew_path = moving / "work" / ".weside" / "crew.json"
+        data = json.loads(crew_path.read_text(encoding="utf-8"))
+        data["board"] = {"states": {"on_hold": "ON_HOLD"}}
+        crew_path.write_text(json.dumps(data), encoding="utf-8")
+        assert act(moving, "check") == 1
+        lines = capsys.readouterr().out.splitlines()
+        assert lines[0].startswith("tickets: taken ") and "(10 min old)" in lines[0]
+        assert lines[1:] == [
+            f'drift: {KEY} jira "In Progress" board in_review',
+            'drift: PROJ-20 jira "ON_HOLD" board in_progress',
+        ]
+
+    @pytest.mark.parametrize("minutes, code", [(5, 0), (15, 1)])
+    def test_a_move_the_snapshot_cannot_know_is_no_drift(self, moving, capsys, minutes, code):
+        """The row is `minutes` old, the snapshot ten."""
+        ts = (NOW - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        board.StateDir(moving / "board.json").append_transition(
+            {"key": KEY, "to": "in_progress", "ts": ts}
+        )
+        ticket_file(moving, stories={KEY: {"status": "Backlog"}})
+        assert act(moving, "check") == code
+        assert ("no drift" in capsys.readouterr().out) is (code == 0)
+
+    @pytest.mark.parametrize("minutes, code", [(44, 0), (46, 2), (None, 2)])
+    def test_an_old_or_missing_snapshot_says_so_and_never_no_drift(
+        self, moving, capsys, minutes, code
+    ):
+        if minutes is not None:
+            ticket_file(moving, minutes, stories={"PROJ-9": {"status": "Backlog"}})
+        assert act(moving, "check") == code
+        out, err = capsys.readouterr()
+        assert ("no drift" in out) is (code == 0)
+        if code:
+            why = "stale since" if minutes else "not read (no snapshot)"
+            assert err.startswith(f"board.py check: nothing compared, tickets: {why}")
+
+    def test_the_crews_own_age_limit_counts(self, moving, capsys):
+        crew_path = moving / "work" / ".weside" / "crew.json"
+        data = json.loads(crew_path.read_text(encoding="utf-8"))
+        data["flow"] = {"tickets_stale_min": 5}
+        crew_path.write_text(json.dumps(data), encoding="utf-8")
+        ticket_file(moving, 10, stories={"PROJ-9": {"status": "Backlog"}})
+        assert act(moving, "check") == 2
+        assert "stale since" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("sections, said", [({}, True), ({"board": {}}, False)])
+    def test_parked_stories_nobody_fetched_are_named(self, moving, capsys, sections, said):
+        ticket_file(moving, stories={"PROJ-9": {"status": "Backlog"}}, **sections)
+        assert act(moving, "check") == 0
+        assert ("parked stories: not compared" in capsys.readouterr().out) is said
+
+
+class TestEpicFollowsItsStory:
+    def start(self, moving, capsys):
+        with_jira(moving)
+        with_row(moving, KEY, "selected")
+        assert act(moving, "move", KEY, "in_progress") == 0
+        return [(op["key"], op["status"]) for op in carry_of(capsys.readouterr().out)]
+
+    @pytest.mark.parametrize(
+        "section, status, follows",
+        [
+            ("epics", "Backlog", True),
+            ("board", "On Hold", True),
+            ("epics", "In Progress", False),
+            ("board", "Done", False),
+        ],
+    )
+    def test_a_started_story_carries_its_waiting_epic(
+        self, moving, capsys, section, status, follows
+    ):
+        ticket_file(
+            moving,
+            stories={KEY: {"status": "Selected for Development", "epic": "PROJ-1"}},
+            **{section: {"PROJ-1": {"status": status, "is_epic": True}}},
+        )
+        ops = [(KEY, "In Progress")] + [("PROJ-1", "In Progress")] * follows
+        assert self.start(moving, capsys) == ops
+
+    @pytest.mark.parametrize("minutes, epic", [(None, None), (46, "PROJ-1"), (10, None)])
+    def test_no_usable_snapshot_or_no_epic_carries_the_story_alone(
+        self, moving, capsys, minutes, epic
+    ):
+        if minutes is not None:
+            story = {"status": "Selected for Development", **({"epic": epic} if epic else {})}
+            ticket_file(
+                moving, minutes, stories={KEY: story}, epics={"PROJ-1": {"status": "Backlog"}}
+            )
+        assert self.start(moving, capsys) == [(KEY, "In Progress")]
 
 
 class TestTransitionsLog:
@@ -4252,6 +4446,25 @@ class TestPrune:
         delivered_row(crewless, "Q7", ts, "2026-11-03T09:59:09.000Z", role="route")
         go(crewless, "prune")
         assert board_of(crewless)["owner_queue"] == []
+
+    def test_an_asker_that_got_it_late_counts_too(self, crewless):
+        epoch_row(crewless)
+        ts = "2026-11-03T09:59:00.000Z"
+        answered(crewless, "Q7", "deny", ts)
+        delivered_row(crewless, "Q7", ts, "2026-11-03T09:59:04.000Z", role="asker", ok=False)
+        delivered_row(crewless, "Q7", ts, "2026-11-03T09:59:09.000Z", role="asker_late")
+        go(crewless, "prune")
+        assert board_of(crewless)["owner_queue"] == []
+
+    @pytest.mark.parametrize("role", ["asker", "asker_late"])
+    def test_an_answer_held_after_its_delivery_counts_as_not_carried(self, crewless, role):
+        epoch_row(crewless)
+        ts = "2026-11-03T09:59:00.000Z"
+        answered(crewless, "Q7", "deny", ts)
+        delivered_row(crewless, "Q7", ts, "2026-11-03T09:59:04.000Z", role=role)
+        delivered_row(crewless, "Q7", ts, "2026-11-03T09:59:09.000Z", role=role, ok=False)
+        go(crewless, "prune")
+        assert [q["id"] for q in board_of(crewless)["owner_queue"]] == ["Q7"]
 
     def test_an_undelivered_close_stays_however_old(self, crewless):
         """Red arm: prune never drops an answer its asker has not received; after

@@ -8,7 +8,7 @@ description: >
 
 # /we:setup
 
-Every question has a skip path and a default; setup never blocks. Ask one question at a time, each
+Every question has a skip path and a default; only an unknown default branch stops setup (§ 1). Ask one question at a time, each
 with one sentence on why the pipeline needs it. Idempotent: on a re-run, show the current value
 and ask before replacing it. Create `.weside/` only with the user's consent. Suggest a commit;
 never commit yourself.
@@ -24,6 +24,29 @@ never commit yourself.
   - weside MCP: `mcp__plugin_we_weside-mcp__get_companion_identity` is listed (materialize,
     Companion-backed council).
   A missing tool is reported with its install command and never blocks.
+- **The repo**: `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/setup_check.py repo`, which only reads.
+  `default_branch` is {main} in every text below. With `stop`, say this and end setup, nothing written:
+
+  > I cannot tell which branch is the default here: {reason}. Please run {command} and start setup again.
+
+  German:
+
+  > Ich kann nicht erkennen, welcher Branch hier der Standard ist: {Grund}. Führ bitte {Befehl} aus und starte Setup noch einmal.
+
+  Otherwise say one line per entry of `github`, only those, before question 1; `unread` never means
+  that the setting is fine:
+
+  | `id` | English | German |
+  |---|---|---|
+  | `auto_merge_off` | Auto-merge is off: {link}. Without it, a pull request does not merge by itself once its checks are green. | Auto-Merge ist aus: {Link}. Ohne das wird ein Pull Request nicht von allein gemergt, sobald seine Checks grün sind. |
+  | `no_required_check` | No check is required on {main}, so a merge waits for nothing: {link}. | Auf {main} ist kein Check Pflicht, ein Merge wartet also auf nichts: {Link}. |
+  | `no_checks` | This repo has no checks yet. Until there is one, your crew cannot merge even after your yes. You can do it on GitHub yourself. | Dieses Repo hat noch keine Checks. Bis es einen gibt, kann deine Crew auch nach deinem Ja nicht mergen. Du kannst es selbst auf GitHub tun. |
+  | `unread` | I could not read {setting}: {reason}. | {Einstellung} konnte ich nicht lesen: {Grund}. |
+  | `merge_commits_off` | Merge commits are off: {link}. So your crew merges with {squash} here. | Merge-Commits sind aus: {Link}. Deine Crew mergt hier deshalb mit {Squash}. |
+
+  A `merge_method` other than `merge` goes to `.weside/orchestrate.md` § Merge method, which
+  `/we:master` reads before it arms; write it in step 3, the file copied from
+  `${CLAUDE_PLUGIN_ROOT}/templates/orchestrate.md` when absent.
 - `.pre-commit-config.yaml` present → activate the hooks: `pre-commit` missing → offer
   `pip install pre-commit`; `git config core.hooksPath` set to a custom directory (Husky) → warn and
   skip; otherwise `pre-commit install --hook-type <stage>` once per stage the config declares
@@ -36,7 +59,26 @@ never commit yourself.
    carries `serves: <metric>`): its path, or a link or short text → `.weside/goals.md`. The Ready
    gate reads it only through the crew: step 4a.3 binds `files.goals` to this path. Without a crew,
    the goal check needs a crew binding and stays off; skip → no goal file, no goal check.
-2. **Ticketing** tool confirmed; for Jira, the project key.
+2. **Ticketing** tool confirmed; for Jira, the project key. With GitHub Issues say, before anything is
+   written:
+
+   > The board does not move GitHub Issues yet. You can use the board without a ticketing system.
+
+   German:
+
+   > Das Board bewegt GitHub Issues noch nicht. Du kannst das Board ohne Ticketsystem nutzen.
+
+   Without Jira, the prefix of the story
+   keys, which goes to `ticketing.project_key` too: a branch, a plan and a worker are found by it.
+   Propose one from the repo's name; it starts with a letter and holds capitals, digits and `_`. Ask:
+
+   > Your stories need a short prefix, for example {SHOP}. They are then called {SHOP}-1, {SHOP}-2. Plain numbers do not work. Which prefix do you want?
+
+   German:
+
+   > Deine Storys brauchen ein kurzes Kürzel, zum Beispiel {SHOP}. Sie heißen dann {SHOP}-1, {SHOP}-2. Reine Nummern gehen nicht. Welches Kürzel möchtest du?
+
+   How a story gets its number: `${CLAUDE_PLUGIN_ROOT}/references/ticketing.md` (Story keys).
 3. **Stack** confirmed or corrected.
 4. **Tests**: when does a worker write them? `tdd` (failing test first) · `tests-after` (default,
    same change) · `off`. It decides when tests are written, not what a good test is.
@@ -46,7 +88,8 @@ never commit yourself.
    says how the change was observed, or `not-observed — <reason>`. On `yes`, offer to scaffold
    `.weside/verify.md` from what step 1 found: the repo's CLI, its dev bring-up command, whether a
    browser driver exists.
-6. **Worker cap**: how many sessions may work at once on this machine, and above which share of
+6. **Worker cap**: how many sessions may work at once on this machine, and, asked only where `cswap` is
+   on PATH, above which share of
    the 5h window an account counts as full (no new worker starts while every account in rotation is)? Defaults `8` and `80` (skip keeps them). Process
    workers share one machine and one login; `we-worker` refuses a start over either
    (`${CLAUDE_PLUGIN_ROOT}/scripts/worker_launch.py` `capacity`). Both are the machine's, for
@@ -54,7 +97,7 @@ never commit yourself.
    that file exists, show its values as the defaults and keep them on a skip: another repo's
    setup set them for the whole machine.
 7. **Plan landing**, asked only when the default branch has a ruleset
-   (`gh api repos/{owner}/{repo}/rules/branches/<default>` returns a rule): do plans reach it by a
+   (`gh api repos/{owner}/{repo}/rules/branches/<default_branch>` returns a rule): do plans reach it by a
    docs PR or by direct push? `pr` (default) · `push` (only when this session's account may bypass the
    ruleset). `push` lands plan commits through `plan_push.py`
    (`${CLAUDE_PLUGIN_ROOT}/references/plan-commit.md` step 5), and only once `.weside/config.json`
@@ -107,7 +150,7 @@ never commit yourself.
 
 Review gates are detected, not asked: a Claude or Codex review workflow in `.github/workflows/`, a
 CodeRabbit or Greptile app. The ids go to `review.available`; `/we:ci-review` collects threads from
-exactly these. Default `["claude"]`. A Codex job named other than `Codex Review` goes to
+exactly these. Nothing detected → `[]`. A Codex job named other than `Codex Review` goes to
 `review.codex_check`; the merge waits for it only where the base branch requires that check.
 
 Offer once: additive repo checks on top of the plugin's → `.weside/dor.md`, seeded with the user's
@@ -120,14 +163,14 @@ Written always, also when step 4 is declined. Only keys a verb reads:
 
 ```json
 {
-  "ticketing": { "tool": "jira|github-issues|none", "project_key": "<KEY or null>",
+  "ticketing": { "tool": "jira|github-issues|none", "project_key": "<Jira key or prefix>",
                  "plugin": "<plugin or MCP server serving the tool, or null>" },
   "stack": ["python", "node"],
   "tools": { "graphify": false },
   "test_discipline": "tests-after",
   "verification": { "required": true,
                     "pre_merge_receipt": "<command with {KEY}: prints report:/skip:/not-run:, exit 0 green, 1 red>" },
-  "review": { "available": ["claude"] },
+  "review": { "available": ["<id detected in step 2>"] },
   "agents": { "worker_launch": "subagent",
               "accounts_command": "<command printing the chosen account as JSON, or null>" },
   "build": { "pr_owner": "master|worker" },
@@ -141,8 +184,8 @@ Written always, also when step 4 is declined. Only keys a verb reads:
   "plans": { "land": "pr", "push_paths": ["docs/plans/**"], "secret_scan": null },
   "checkout_pull": true,
   "time": { "zone": "<IANA zone, e.g. Europe/Berlin>" },
-  "acceptance": { "receipts_workflow": "<workflow path whose RC run uploads accept.json, or null>",
-                  "rc_tag_glob": "<RC tag glob, e.g. v*-rc.*>" },
+  "acceptance": { "receipts_workflow": null,
+                  "rc_tag_glob": null },
   "weside": { "circle_id": 1234 }
 }
 ```
@@ -151,6 +194,9 @@ The Done-row sample sits beside them but in the crew file's `acceptance` block (
 `board.py` reads: `acceptance.done_sample` (default 5, `null` = off) samples every n-th Done by
 receipt for the acceptance keeper; `lenses.acceptance.sample` stays the lens sampler's
 (`${CLAUDE_PLUGIN_ROOT}/docs/board.md` § Acceptance).
+
+`acceptance.receipts_workflow` is the path of the workflow whose run on a release candidate uploads
+`accept.json`; without one it stays `null` and so does `rc_tag_glob`.
 
 `weside.circle_id` (a number, only from question 9; absent otherwise) names the circle the repo's
 crew is shown in, with the work of every repo in the crew's `repos`; in a listed repo the key is not read.
@@ -180,8 +226,8 @@ prints as a warning: a worker started for that skill is refused.
 (`${CLAUDE_PLUGIN_ROOT}/references/worker-dispatch.md` § PR-carrying worker); it opens that worker's PR
 rights once on the default branch. Write it only when the user asks for it. The rights hang on the
 switch, not on the brief: every process worker on a branch carrying its key holds them, a refiner
-or a multi-chunk build too. A repo that sets `worker` carries a `.weside/risk-paths`: without it the
-one-way check before a worker's merge has no rules.
+or a multi-chunk build too. A repo that sets `worker` carries a `.weside/risk-paths`: without it every
+PR is one-way (`no-rules`), which no worker merges.
 
 `plans.secret_scan` stays `null` (gitleaks) unless the user names a scanner: a command with `{range}`
 and an optional `{report}`, or `"none"` (`${CLAUDE_PLUGIN_ROOT}/scripts/plan_push.py`).
@@ -225,7 +271,7 @@ the crew process L0 (`${CLAUDE_PLUGIN_ROOT}/process/L0.md`) and `${CLAUDE_PLUGIN
 
 1. Another repo holds the crew → add this repo's `owner/repo` (its `origin`) to `repos` in that main
    repo's `.weside/crew.json`, checked with `crew.py validate --strict --from <main repo>`; nothing is written
-   here, and a `crew` key in this repo's config stays (`docs/board.md` § The crew in weside). After a session started in the main repo once, `crew.py path` here prints its crew file. Go to
+   here, and a `crew` key in this repo's config is not read any more: delete it once the entry is merged (`docs/board.md` § The crew in weside). After a session started in the main repo once, `crew.py path` here prints its crew file. Go to
    4a.4 (its humans stay that repo's).
 2. Propose: with the weside MCP, `list_companions` plus the handbook's role notes
    (`references/companion-session.md` § Role owners) as one block the user corrects; without it, ask
@@ -236,8 +282,9 @@ the crew process L0 (`${CLAUDE_PLUGIN_ROOT}/process/L0.md`) and `${CLAUDE_PLUGIN
 3. Write `.weside/crew.json` v2 (tracked; no identity text, no companion ids): `"version": 2`,
    `roles` (role key → member slug), `members`, and only the keys whose value differs from
    `crew.py`'s `DEFAULTS`; `weside_account: true` only when the MCP was connected. A goal file from
-   question 1 → bind `files.goals` to its path, or the Ready gate's goal check stays off. The humans
-   (one `human`, or `humans` with their board signals, labels and `in_test`, and how each human
+   question 1 → bind `files.goals` to its path, or the Ready gate's goal check stays off. The
+   tickets: as below (§ Tickets of the crew). The humans
+   (one `human`, or `humans` with their board signals and labels, and how each human
    starts): follow `references/humans.md` beside this skill. Check it with
    `crew.py validate --strict` (it names every key it refuses, an unknown one too). Propose
    `launch.worker` with `{agent}`, so the worker's effort applies, `{lane}`, so a fix round
@@ -250,6 +297,26 @@ the crew process L0 (`${CLAUDE_PLUGIN_ROOT}/process/L0.md`) and `${CLAUDE_PLUGIN
    `permissions.defaultMode`). A workflow in `.github/workflows/` that turns on auto-merge for ready PRs →
    `merge.armer: workflow`, and the labels it skips → `merge.hold_labels` (detected, not asked).
    A re-run shows the diff and asks before replacing.
+
+   **Tickets of the crew.** With Jira write `board.ticketing: jira` and read the project's statuses
+   with the ticketing tool. Map each board state (`crew.py` `DEFAULTS`, `board.states`) onto one and
+   ask once, with the names you read; states may share a status, then a move between them changes
+   nothing in Jira:
+
+   > Your Jira project has these statuses: {To Do, In Progress, Done}. I would use them like this: on hold, backlog, selected: {To Do}. In progress, in review: {In Progress}. Done: {Done}. Is that right, or what should change?
+
+   German:
+
+   > Dein Jira-Projekt hat diese Status: {To Do, In Progress, Done}. Ich würde sie so nutzen: geparkt, Backlog, ausgewählt: {To Do}. In Arbeit, in Prüfung: {In Progress}. Fertig: {Done}. Stimmt das, oder was soll anders sein?
+
+   Write to `board.states` what differs from the defaults. `in_test` only when the project has such a
+   status, else it stays unset. Statuses you cannot read: ask for their names. Several humans need
+   one status of its own for each state, because the ticket is all their machines share: name the
+   statuses the project lacks and let the user add them in Jira before you write the mapping.
+
+   With GitHub Issues write `board.ticketing: none`; `ticketing.tool` in the config stays
+   `github-issues`, which the skills read (question 2 said why).
+   Without a ticketing system the default `none` holds: nothing to write.
 4. `crew.py stubs` lists members without a role skill in their workplace; on yes `--write`
    creates them from `templates/companion-skill/SKILL.md` (a member with a `.weside/roles/<slug>.md`
    addendum gets the pointer skill `pointer.md`), never overwriting.
@@ -259,8 +326,24 @@ the crew process L0 (`${CLAUDE_PLUGIN_ROOT}/process/L0.md`) and `${CLAUDE_PLUGIN
    its tools only). The SessionStart hook warns while it is missing.
 6. Copy `${CLAUDE_PLUGIN_ROOT}/templates/orchestrate.md` to `.weside/orchestrate.md` and
    `${CLAUDE_PLUGIN_ROOT}/templates/risk-paths` to `.weside/risk-paths`, each only when absent, and fill
-   the `TODO` lines you detected (bootstrap, ticket states); name the rest to the user. A crew
-   without risk rules on its default branch gets no class until one lands there.
+   the `TODO` lines you detected (bootstrap, ticket states); name the rest to the user. Without
+   risk rules on the default branch every PR is one-way (`no-rules`): you approve every merge until a
+   rules file is on the default branch, the PR that brings it included. Say so before you copy the file:
+
+   > This repo has no risk rules yet. Until they are on {main}, nothing merges without your yes. Shall I add a starter file?
+
+   German:
+
+   > Dieses Repo hat noch keine Risiko-Regeln. Bis sie auf {main} liegen, wird nichts ohne dein Ja gemergt. Soll ich eine Startdatei anlegen?
+
+   Where a workflow of the repo arms by itself (`merge.armer: workflow`), say this instead:
+
+   > A workflow in this repo merges pull requests by itself. You are not asked first.
+
+   German:
+
+   > Ein Workflow in diesem Repo mergt Pull Requests von allein. Du wirst vorher nicht gefragt.
+
    A team that wants no one-way class deletes the sections and keeps the file.
 
 ## 4b. The crew's service
@@ -348,7 +431,23 @@ that is registered already. By `state` of its output, print into the closing blo
    sibling git repos of this one, one per remote URL, each the main checkout
    (`git rev-parse --git-dir` equals `--git-common-dir`). Ask which siblings to include.
 
-## 7. Next
+## 7. What is not set up
+
+Last, `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/setup_check.py missing`. Print one line per entry of `missing`,
+in the user's language, and nothing about what is there; an entry with a `role` names the role, and its
+`holder`, that needs it. An empty list: print nothing. An entry of `unread` is a file you wrote and must repair.
+
+> Not set up here:
+>
+> {part}: without it, {what does not work}.
+
+German:
+
+> Hier nicht eingerichtet:
+>
+> {Teil}: Ohne das geht {was} nicht.
+
+## 8. Next
 
 `/we:epic` (one epic plan) → `/we:master <epic>` (refiner worker per story without a plan
 (`/we:plan-story`), one PR per repo and package; auto-merge unless the computed class is one-way) → `/we:merged`.

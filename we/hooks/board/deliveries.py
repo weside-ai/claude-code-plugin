@@ -7,7 +7,8 @@ Usage: deliveries.py append <file> <row-json> [<row-json> ...]
 
 A row is either the deliverer's start, {"epoch": "<ts>"}, or one recipient's outcome of one
 answer line: {"id", "answer_ts", "to", "role", "click_ts", "ts", "delivered"[, "reason"]}, with
-role coordinator, asker, owner (the key's owner gets a copy), starter (a gone asker's starter) or route. Every row is checked before any is written; then all go out in
+role coordinator, asker, owner (the key's owner gets a copy), starter (a gone asker's starter), route or
+asker_late (the asker, once it runs again). Every row is checked before any is written; then all go out in
 one write on a file opened O_APPEND, so two writers each add whole lines and nothing already in
 the file is rewritten. Never touches board.json or the answers file.
 
@@ -26,7 +27,7 @@ import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-ROLES = ("coordinator", "asker", "owner", "starter", "route")
+ROLES = ("coordinator", "asker", "owner", "starter", "route", "asker_late")
 MARK_S = 60  # lease.ts MARK_MS
 TEXT_FIELDS = ("id", "answer_ts", "to", "click_ts", "ts")
 

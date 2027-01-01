@@ -167,6 +167,7 @@ def repo_doc(prs, required=("test",)):
     return gh_source.read_repo(fake_runner(prs), "acme/app", lambda _r, _b: list(required))
 
 
+MISSING = "green, merge question missing"
 AC2_PRS = [
     pr(21, [ctx("test")], draft=True),
     pr(22, [ctx("test", conclusion="FAILURE", done=at(30))]),
@@ -203,7 +204,7 @@ def test_foxy_section(tmp_path):
     ]
     doc = build(board, repos=[repo_doc(prs)])
     owner, _red, _waiting = by_section(doc)
-    assert owner == ["acme/app#24", "Q4", "Q8"]  # oldest first: #24 opened 600 min ago
+    assert owner == ["Q4", "Q8"]  # questions alone, never a change
     q4 = next(r for r in doc["rows"] if r["item"] == "Q4")
     assert (q4["holder"], q4["for"], q4["master"], q4["since"]) == (
         "owner",
@@ -213,7 +214,7 @@ def test_foxy_section(tmp_path):
     )
     assert q4["age_s"] == 50 * 60
     p24 = next(r for r in doc["rows"] if r["item"] == "acme/app#24")
-    assert p24["classes"] == ["user merge"]
+    assert p24["classes"] == ["user merge", MISSING] and p24["holder"] == "no holder"
     assert "obsolete questions: 1" in doc["header"]
     assert not [r for r in doc["rows"] if r["item"] in ("Q5", "Q6", "acme/app#23")]
     # a question dated by day only: the day starts at midnight in the crew's time.zone
@@ -240,8 +241,9 @@ def test_pr_classes(tmp_path):
     assert "open PRs acme/app: 6, waiting: 4" in doc["header"]
 
 
-def test_a_change_is_the_owners_only_when_it_can_be_merged_now(tmp_path):
-    """Draft, a red or unfinished check, or an open merge question: the leader holds it."""
+def test_a_user_merge_change_is_its_leaders_and_says_when_its_question_is_missing(tmp_path):
+    """Missing only on a change that could be merged now: no draft, no red or unfinished check, no
+    open merge question."""
     body = "user merge: secrets"
     running = ctx("test", status="IN_PROGRESS", conclusion=None, started=at(5))
     prs = [
@@ -254,24 +256,53 @@ def test_a_change_is_the_owners_only_when_it_can_be_merged_now(tmp_path):
     ]
     ask = question("Q8", 20, cause="merge-go", pr_url="https://github.com/acme/app/pull/17")
     doc = build(make_board(tmp_path, owner_queue=[ask]), repos=[repo_doc(prs)])
+    assert by_section(doc)[0] == ["Q8"]
     rows = {r["item"].split("#")[-1]: r for r in doc["rows"] if r["kind"] == "pr"}
-    assert [n for n, r in rows.items() if r["holder"] == "owner"] == ["12"]
-    # ABC-12-fix holds the key ABC-12; no line holds the others
-    assert (rows["13"]["holder"], rows["15"]["holder"]) == ("no holder", "no holder")
-    assert rows["14"]["red"] and rows["14"]["holder"] == "no holder"
     assert set(rows) == {"12", "13", "14", "15", "16", "17"}
-    held = build(make_board(tmp_path), repos=[repo_doc([pr(12, [running], body=body)])])["rows"]
-    [row] = [r for r in held if r["kind"] == "pr"]
-    assert (row["holder"], row["for"], row["master"]) == ("ABC-12-fix", "", "alpha-7")
+    assert [n for n, r in rows.items() if MISSING in r["classes"]] == ["12"]
+    # ABC-12-fix holds the key ABC-12; no line holds the others
+    twelve = rows.pop("12")
+    assert (twelve["holder"], twelve["for"], twelve["master"]) == ("ABC-12-fix", "", "alpha-7")
+    assert {r["holder"] for r in rows.values()} == {"no holder"}
+    assert rows["14"]["red"]
 
 
-def test_a_change_with_nothing_to_wait_for_is_the_owners(tmp_path):
-    """No check on the head and none required by the base; a draft stays with its leader."""
+def test_a_change_with_nothing_to_wait_for_lacks_its_question(tmp_path):
+    """No check on the head and none required by the base."""
     body = "user merge: secrets"
     prs = [pr(12, [], body=body), pr(13, [], body=body, draft=True)]
-    for required, owners in ((), ["acme/app#12"]), (("test",), []):
+    for required, missing in ((), ["acme/app#12"]), (("test",), []):
         doc = build(make_board(tmp_path), repos=[repo_doc(prs, required=required)])
-        assert by_section(doc)[0] == owners, required
+        assert [r["item"] for r in doc["rows"] if MISSING in r["classes"]] == missing, required
+
+
+def test_an_unread_board_says_no_question_is_missing(tmp_path):
+    prs = [pr(12, [ctx("test")], body="user merge: secrets")]
+    doc = build(tmp_path / "none.json", repos=[repo_doc(prs)])
+    [row] = [r for r in doc["rows"] if r["kind"] == "pr"]
+    assert (row["classes"], row["holder"]) == (["user merge"], "no holder")
+
+
+def test_a_change_is_led_by_the_line_that_names_its_repo_too(tmp_path):
+    """Two repos have a PR 7: a line that names a repo leads that one alone, a bare number any."""
+    board = make_board(tmp_path)
+    red = [pr(7, [ctx("test", conclusion="FAILURE", done=at(30))])]
+    repos = [{**repo_doc(red), "repo": repo} for repo in ("acme/other", "acme/infra")]
+
+    def leaders(*values):
+        lines = [{"name": f"s{n}", "role": "master", "pr": v} for n, v in enumerate(values)]
+        board.write_text(json.dumps({"sessions": lines, "owner_queue": []}))
+        rows = build(board, repos=repos)["rows"]
+        return {r["item"]: r["holder"] for r in rows}
+
+    other, infra = "acme/other#7", "acme/infra#7"
+    url = "https://github.com/acme/{}/pull/7"
+    for named in ("acme/other#7", "Acme/Other#7", url.format("other")):
+        assert leaders(named) == {other: "s0", infra: "no holder"}, named
+        assert leaders(named, url.format("infra")) == {other: "s0", infra: "s1"}, named
+    assert leaders("acme/other#7, acme/infra#7") == {other: "s0", infra: "s0"}
+    for bare in (7, "7", "#7", "PR #7"):
+        assert leaders(bare) == {other: "s0", infra: "s0"}, bare
 
 
 def test_absent_required_check_is_waiting_not_green(tmp_path):
@@ -434,6 +465,17 @@ def test_an_open_or_lately_missing_story_stays(tmp_path):
     assert stories_of(doc) == sorted(moves) and not left_out(doc)
 
 
+def test_a_reviewed_story_is_not_in_progress_where_both_share_a_status(tmp_path):
+    """And a story the board has none of counts as in progress."""
+    shared = {"states": {"in_progress": "Doing", "in_review": "Doing"}}
+    board = make_board(tmp_path)
+    moves = [{"key": "ABC-1", "from": "in_progress", "to": "in_review", "ts": at(9)}]
+    jsonl(tmp_path / "board-transitions.jsonl", moves)
+    doc = snapshot(at(5), {"ABC-1": "Doing", "ABC-2": "Doing"})
+    (tmp_path / "board-tickets.json").write_text(json.dumps(doc))
+    assert stories_of(open_ends.build(board, None, {**CREW, "board": shared}, UNTIL)) == ["ABC-2"]
+
+
 def test_a_renamed_done_and_closed_are_done_in_any_case(tmp_path):
     moves = {"ABC-1": 60, "ABC-2": 60}
     statuses = {"ABC-1": "shipped", "ABC-2": "CLOSED"}
@@ -475,34 +517,34 @@ def merge_question(qid, minutes, number):
     return question(qid, minutes, cause="merge-go", pr_url=url)
 
 
-def merge_holders(tmp_path, asked, answers, queue=(), numbers=(40,)):
-    """Holder per PR after `asked` was posted to the log and `answers` were given."""
+def missing_question(tmp_path, asked, answers, queue=(), numbers=(40,)):
+    """The PRs without a merge question after `asked` was posted to the log and `answers` were given."""
     board = make_board(tmp_path, owner_queue=list(queue))
     jsonl(tmp_path / "board-questions.jsonl", [{**q, "outcome": "posted"} for q in asked])
     jsonl(tmp_path / "board-answers.jsonl", [{"ts": at(1), **a} for a in answers])
     prs = [pr(n, [ctx("test")], body=USER_MERGE) for n in numbers]
-    rows = build(board, repos=[repo_doc(prs)])["rows"]
-    return {r["item"].split("#")[-1]: r["holder"] for r in rows if r["kind"] == "pr"}
+    rows = [r for r in build(board, repos=[repo_doc(prs)])["rows"] if r["kind"] == "pr"]
+    assert [r["holder"] for r in rows] == ["no holder"] * len(numbers)
+    return [r["item"].split("#")[-1] for r in rows if MISSING in r["classes"]]
 
 
 def test_a_merge_question_asked_again_is_not_answered_by_the_old_one(tmp_path):
     old, new = merge_question("Q1", 60, 40), merge_question("Q2", 20, 40)
     said = [{"id": "Q1", "answer": "deny"}]
-    # open again: the question stands for itself, the PR row stays beside it, held by the leader
-    assert merge_holders(tmp_path, [old, new], said, queue=[new]) == {"40": "no holder"}
+    assert missing_question(tmp_path, [old, new], said, queue=[new]) == []
     # asked again and withdrawn unanswered: the old answer says nothing about the new ask
-    assert merge_holders(tmp_path, [old, new], said) == {"40": "owner"}
+    assert missing_question(tmp_path, [old, new], said) == ["40"]
 
 
-def test_only_a_yes_or_no_on_a_merge_question_moves_the_pr(tmp_path):
+def test_only_a_yes_or_no_answers_a_merge_question(tmp_path):
     asked = [merge_question("Q1", 60, 40), question("Q2", 60)]
     for answers in ([], [{"id": "Q1", "answer": "followup"}], [{"id": "Q2", "answer": "accept"}]):
-        assert merge_holders(tmp_path, asked, answers) == {"40": "owner"}, answers
+        assert missing_question(tmp_path, asked, answers) == ["40"], answers
 
 
-def test_an_answered_merge_question_leaves_the_pr_with_its_leader(tmp_path):
+def test_an_answered_merge_question_is_not_missing(tmp_path):
     asked = [merge_question("Q1", 60, 40), merge_question("Q2", 60, 41)]
     answers = [{"id": "Q1", "answer": "accept"}, {"id": "Q2", "answer": "deny"}]
-    # ABC-12-fix holds no line for these numbers; one is still on the board, one pruned
-    held = merge_holders(tmp_path, asked, answers, queue=[asked[0]], numbers=(40, 41, 42))
-    assert held == {"40": "no holder", "41": "no holder", "42": "owner"}
+    # one is still on the board, one pruned
+    numbers = (40, 41, 42)
+    assert missing_question(tmp_path, asked, answers, queue=[asked[0]], numbers=numbers) == ["42"]

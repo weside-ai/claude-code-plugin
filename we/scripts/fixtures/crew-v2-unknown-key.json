@@ -9,7 +9,8 @@
     "decides": [
       "vision",
       "money",
-      "prod"
+      "prod",
+      "native builds"
     ]
   },
   "question_label": "ASK",
@@ -94,6 +95,12 @@
       "on_call": true,
       "specialist": "legal"
     }
+  },
+  "oracles": {
+    "receipt_check": "python3 scripts/plan_receipts.py"
+  },
+  "cadences": {
+    "rc_train": "2x daily"
   },
   "risk": {
     "command": "scripts/risk-class.sh"

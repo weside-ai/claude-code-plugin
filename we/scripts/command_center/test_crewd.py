@@ -104,9 +104,12 @@ def account(name, **extra):
 
 def doc(**sections):
     base = {
-        "owner": [row("Q4"), row("acme/app#24", kind="pr", title=XSS, classes=["user merge"])],
+        "owner": [row("Q4")],
         "red": [row("acme/app#22", kind="pr", red=True, url="javascript:alert(1)")],
-        "waiting": [row("Q9", title=f"question for {EMAIL}: {XSS}")],
+        "waiting": [
+            row("acme/app#24", kind="pr", holder="lead", title=XSS, classes=["user merge"]),
+            row("Q9", title=f"question for {EMAIL}: {XSS}"),
+        ],
         "working": [session("lead", doing=XSS), session("w-1", role="worker", doing=BREAK)],
         "ci": {
             "repos": [{"repo": "acme/app", "default_head": "green", "checks": []}],
@@ -533,7 +536,14 @@ def test_only_allowlisted_fields_reach_a_page_and_every_secret_reads_redacted(
 def test_an_unknown_schema_version_renders_an_error_row():
     snap = crewd.snapshot_of({**doc(), "schema_version": 2})
     page = crewd.render_crew(snap, {}, [])
-    assert "schema_version 2" in page and "Q4" not in page
+    assert "command centre: schema_version 2" in page and "Q4" not in page
+
+
+def test_the_pages_carry_no_german_word():
+    page = crewd.render_crew(crewd.snapshot_of(doc()), {}, [])
+    assert "<h1>Command centre · acme</h1>" in page and "command centre built_at" in page
+    assert "← Command centre<" in crewd.render_flow(None, {})
+    assert "zentrale" not in (page + crewd.render_flow(None, {})).lower()
 
 
 # --- AC7: limits, the refresh off the request path ------------------------------------------
@@ -693,7 +703,7 @@ def test_the_page_reloads_every_30_s_and_names_its_state():
     assert "github acme/app fetched_at 2026-11-20T21:09:00Z" in page
 
 
-# --- review round: the refresh thread, the probe, pod-ip ------------------------------------
+# --- review round: the refresh thread, the probe, host-ip -----------------------------------
 
 
 def test_an_unforeseen_refresh_error_keeps_the_thread_and_shows(tmp_path):
@@ -715,15 +725,15 @@ def test_an_unforeseen_refresh_error_keeps_the_thread_and_shows(tmp_path):
     assert fresh.page("/crew/") is None
 
 
-def test_probe_goes_direct_on_its_port_and_pod_ip_refuses_loopback(serve, monkeypatch, capsys):
+def test_probe_goes_direct_on_its_port_and_host_ip_refuses_loopback(serve, monkeypatch, capsys):
     port = serve(state_with())
-    monkeypatch.setattr(crewd, "pod_ip", lambda: "127.0.0.1")
+    monkeypatch.setattr(crewd, "host_ip", lambda: "127.0.0.1")
     monkeypatch.setattr(crewd, "check_bind", lambda ip: ip)
     monkeypatch.setenv("http_proxy", "http://192.0.2.1:9")
     monkeypatch.setenv("HTTP_PROXY", "http://192.0.2.1:9")
     assert crewd.probe(port)["alive"] is True
     assert crewd.probe(port + 1 if port < 65535 else port - 1)["alive"] is False
     monkeypatch.undo()
-    monkeypatch.setattr(crewd, "pod_ip", lambda: "127.0.0.1")
-    assert crewd.main(["pod-ip"]) == 2
+    monkeypatch.setattr(crewd, "host_ip", lambda: "127.0.0.1")
+    assert crewd.main(["host-ip"]) == crewd.main(["pod-ip"]) == 2
     assert "refusing to bind 127.0.0.1" in capsys.readouterr().err

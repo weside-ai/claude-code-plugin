@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import sys
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -991,6 +992,27 @@ def test_one_project_per_page_and_table(tmp_path, monkeypatch, capsys):
     for name in ("other-1", "stray-9", "XYZ-1-build", "zed-old", "nosid-1", "ext-theirs"):
         assert f"efficiency: {name} " not in md, name
     assert "Master efficiency: alpha-7" in md and "Worker efficiency: ABC-1-build" in md
+
+
+def test_rows_from_before_the_address_stay_the_crews(tmp_path):
+    """The board's stamp, the crew's rows and `--project` may still carry the id of the time before."""
+    file = tmp_path / "app" / ".weside" / "crew.json"
+    file.parent.mkdir(parents=True)
+    file.write_text("{}")
+    root = tmp_path / "app"
+    subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+    board, before = tmp_path / "board.json", fi.crew_mod.crew_id(file)
+    fi.crew_mod.write_stamp(board, before)
+    assert fi.resolve_project(board, file) == before
+    url = "https://github.com/acme/app.git"
+    subprocess.run(["git", "-C", str(root), "remote", "add", "origin", url], check=True)
+    assert fi.resolve_project(board, file) == "acme/app"
+    names = fi.project_names("acme/app", file)
+    assert before in names and "acme/app" in names and "zeta/other" not in names
+    assert fi.project_names("zeta/other", file) == {"zeta/other"}
+    rows = [{"_file": "rows.jsonl", "project": p} for p in (before, "acme/app", "zeta/x")]
+    kept, dropped = fi._drop_foreign(rows, names, {})
+    assert [r["project"] for r in kept] == [before, "acme/app"] and dropped == {"rows.jsonl": 1}
 
 
 def test_project_name_arrives_as_text(tmp_path, monkeypatch, capsys):

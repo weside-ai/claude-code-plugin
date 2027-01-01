@@ -81,8 +81,11 @@ lenses ``lens_verdict.py plan ready`` adds after ``ready_lenses`` when a file th
 ``path`` rule of ``.weside/risk-paths`` on ``risk.rules_from``, e.g. ``["security"]``), ``select`` (``refiner``: true, the
 default, lets a refiner select its own story where its epic plan allows; false makes the product
 role select every story of the crew, ``board.py select --refiner`` refuses), ``t2_panel``, ``risk``,
-``fallback`` (role key -> role key or ``human_bundle``), ``local_rules``, ``acceptance``,
-``oracles``, ``board`` (``file``, ``ticketing``, ``states``: state key -> ticket status name,
+``fallback`` (role key -> role key or ``human_bundle``: who stands for a role nobody holds, followed to
+the first held role, else the human, ``fallback_role``; the process text and an escalation past its
+time read it), ``local_rules``, ``acceptance``,
+``oracles``, ``board`` (``file``, ``ticketing`` (``none`` or ``jira``; ``validate --strict`` refuses any other), ``states``:
+state key -> ticket status name; two states may share one in a crew with one human (``state_of_status``),
 ``in_test`` default null: only a crew that maps it has an In Test step; ``signals``: a list of objects
 ``{state, role, jql_window}``, the transitions ``board.py signals`` reads: ``state`` a key of
 ``STATES``, ``role`` a role key, ``jql_window`` a number with ``m``, ``h`` or ``d``; ``jql_scope``:
@@ -100,7 +103,8 @@ of a ticket with ``{key}`` in it once, and ``change_word``: null or the crew's w
 list of at most 20 ``{name, run, version}``, what the owner's command "update" runs on this machine:
 ``name`` the crew's word for a tool, ``run`` the command line that updates it, ``version`` one that
 prints its version and nothing else; split like a shell's, no shell runs them; read from the merged
-state only, ``command_center/crew_commands.py``), ``sla``, ``limits``, ``naming``, ``launch`` (``worker``: the command template that
+state only, ``command_center/crew_commands.py``), ``sla``, ``limits``, ``naming`` (``key``: the regex of a story key,
+default ``PROJ-12``, ``AB2-7`` and ``MY_APP-3``), ``launch`` (``worker``: the command template that
 starts a process worker, the one owner of it in a repo with a crew (``worker_launch.backend``);
 ``subagent_fallback``; ``allow_bypass``: true makes ``wclaude``, ``pin.sh`` and ``we-worker`` add
 ``--allow-dangerously-skip-permissions``, so bypass is one Shift+Tab away while the start mode stays
@@ -115,7 +119,12 @@ split and read like ``commands.update``, from the merged state only, ``command_c
 ``session`` (the default: a session runs ``arm_pr.sh``) or ``workflow`` (the repo's own workflow arms
 every ready PR, so ``arm_pr.sh`` refuses and the session's step is ``gh pr ready``); ``hold_labels``:
 a list of label names, a PR carrying one is merged by a human only, ``arm_pr.sh`` refuses it and
-``conflict_gate.py`` names no re-arm for it), ``release``, ``cadences``, ``waves`` (milestones the ticketing system carries across code: ``source``
+``conflict_gate.py`` names no re-arm for it), ``release``, ``cadences`` (``rc_train``: how often this
+crew cuts a release candidate, printed as written ("2x daily", "by hand"); null, the default, is a
+crew without a release train, unless the ``.weside/config.json`` beside the crew file names
+``acceptance.receipts_workflow``, ``has_train``; without one the process text names no candidate. A
+crew that cuts candidates without that key, or names it only in another of its ``repos``, sets
+``rc_train``), ``waves`` (milestones the ticketing system carries across code: ``source``
 ``jira_fix_version`` or null, the default, no waves; ``prefix``, default ``Wave ``, the version names that count as one; ``file``, null or the repo path of the
 milestone document (guideline, goals, log) that ``epic_state.py waves`` names;
 ``epic_state.py waves`` shows each open story's wave),
@@ -136,8 +145,8 @@ there is no result yet; the command centre's ``command_center/ci_state.py`` runs
 ``command_center/ticket_snapshot.py`` writes counts as stale); ``tickets_jql`` (null or the JQL
 ``command_center/ticket_fetch.py`` takes that snapshot's stories with); ``epics_jql`` (null or the JQL
 of the open epics it adds with their status; null fetches no epics); ``board_jql`` (null or the JQL of
-the parked stories and the lately finished ones; they fill a section of their own that only the crew
-document reads, ``command_center/crew_document.py``); ``flow_log.py`` owns the line format), ``worker_rights`` (what a
+the parked stories and the lately finished ones; they fill a section of their own that the crew
+document, ``command_center/crew_document.py``, and ``board.py check`` read); ``flow_log.py`` owns the line format), ``worker_rights`` (what a
 process worker runs without asking and what it never does: ``branch_rc``
 (a command prefix or null), ``deny_commands`` (command prefixes added to the never-list),
 ``deny_text`` (strings no worker command may contain); ``worker_rights.py`` owns the rules). ``repos`` (top level:
@@ -172,7 +181,8 @@ their own sessions; ``humans.<slug>`` (the slug ``[a-z0-9][a-z0-9_-]*``) holds `
 (the human's ticketing account id, e.g. a Jira accountId, unique; with ``email`` the only accounts
 a ticket comment counts as that human's, ``board_humans.py``), ``decides``
 (list; the first human with ``decides`` is the crew's deciding human, ``{human}`` in the process
-text), ``owns_states`` (keys of ``STATES``; several humans may own one state, each of them moves a
+text; an entry of any human naming a "native build", with one human one in ``human.decides``, puts the
+rule that native builds wait for the deciding human into it), ``owns_states`` (keys of ``STATES``; several humans may own one state, each of them moves a
 story on from it), ``runs`` (what
 starts on that human's machine: role keys, member slugs of specialists, and ``masters`` for epic
 masters and their workers) and ``companions`` (role key or member slug -> the display name that
@@ -219,7 +229,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import crew_lookup  # noqa: E402
-from worker_launch import main_checkout, read_markers  # noqa: E402
+from worker_launch import DEFAULT_KEY, main_checkout, read_markers  # noqa: E402
 
 ROLE_KEYS = (
     "product",
@@ -320,7 +330,7 @@ DEFAULTS: dict[str, Any] = {
             "terraform-secrets",
             "brake-change",
         ],
-        "rules_from": "origin/main",
+        "rules_from": None,  # the default branch (risk_runner.crew_ref)
     },
     "fallback": {},
     "local_rules": [],
@@ -368,7 +378,7 @@ DEFAULTS: dict[str, Any] = {
         "epic_stories": [3, 8],
         "story_days": 1,
     },
-    "naming": {"key": "[A-Z]+-\\d+", "master": "<word>", "worker": "<key>-<chunk>"},
+    "naming": {"key": DEFAULT_KEY, "master": "<word>", "worker": "<key>-<chunk>"},
     "merge": {
         # session: a session arms with arm_pr.sh; workflow: the repo's own workflow arms every ready
         # PR, so arm_pr.sh refuses and the session's step is `gh pr ready`
@@ -393,7 +403,7 @@ DEFAULTS: dict[str, Any] = {
         "staging_sla_hours": 12,
     },
     "cadences": {
-        "rc_train": "2x daily",
+        "rc_train": None,  # no release train (``has_train``)
         "replenishment": "weekly",
         "process_inbox": "weekly",
         "goal_file": "monthly",
@@ -679,14 +689,36 @@ def load(
             f"v7 transition keys present ({', '.join(found)}): remove them at the switchover "
             f"cleanup, {V7_TRANSITION_ENDS}"
         )
-    return {**_merge(data), "unknown_keys": unknown}
+    return {**_merge(data), "unknown_keys": unknown, "receipts_train": _receipts_train(path)}
+
+
+def _receipts_train(path: Path) -> bool:
+    """Whether the ``config.json`` beside the crew file ``path`` names
+    ``acceptance.receipts_workflow``, by which ``board.py`` lets Done wait for a candidate. Never the
+    working directory's: a session in a repo of ``repos`` reads the same process text. A file that
+    cannot be read counts as a train, so no line about candidates is lost to a typo."""
+    try:
+        data = json.loads((path.parent / "config.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+    section = data.get("acceptance") if isinstance(data, dict) else None
+    return bool(isinstance(section, dict) and section.get("receipts_workflow"))
+
+
+def has_train(crew: dict[str, Any]) -> bool:
+    """The crew cuts release candidates: ``cadences.rc_train`` or a receipts workflow (``load``)."""
+    return bool((crew.get("cadences") or {}).get("rc_train") or crew.get("receipts_train"))
 
 
 def fallback(path: Path | None, reason: str) -> dict[str, Any]:
     """The crew a hook renders from when ``load`` refused ``path``: ``DEFAULTS`` with no roles and
-    no members, ``crew_error`` = ``reason``, and the file's own ``labels.crew_unreadable`` /
+    no members, ``crew_error`` = ``reason``, ``refused`` (nobody knows who holds what: the process text
+    keeps the role titles and every line, ``render_process.py``), and the file's own ``labels.crew_unreadable`` /
     ``labels.crew_unknown_keys`` when its JSON parses and each is a valid label."""
     crew = {**_merge({"roles": {}, "members": {}}), "unknown_keys": [], "crew_error": reason}
+    crew["refused"] = True
     try:
         raw = json.loads(path.read_text(encoding="utf-8")) if path is not None else None
     except (OSError, ValueError):
@@ -1333,19 +1365,27 @@ def read_stamp(board: Path) -> str | None:
     return text.splitlines()[0].strip() if text else None
 
 
-def is_stamp_of(stamp: str, cid: str) -> bool:
-    """Whether ``stamp`` names the crew ``cid``. One written before the id carried the host has only
-    ``owner/repo`` of a crew that is not on github.com."""
-    if stamp == cid:
-        return True
+def same_crew(stored: str, crew_path: Path) -> bool:
+    """Whether the ``stored`` id names the crew of ``crew_path``: its ``crew_id``, one of the two that
+    crew had before its repo got an address (``crew_lookup.earlier_ids``), or one written before the
+    id carried the host, which has only ``owner/repo`` of a crew that is not on github.com. Another
+    address is another crew."""
+    cid = crew_id(crew_path)
     parts = cid.split("/")
-    return len(parts) > 2 and bool(parts[0]) and stamp == "/".join(parts[-2:])
+    hostless = "/".join(parts[-2:]) if len(parts) > 2 and parts[0] else cid
+    return stored in (cid, hostless) or stored in crew_lookup.earlier_ids(crew_path)
 
 
-def write_stamp(board: Path, cid: str) -> bool:
-    """Stamp ``board`` with crew ``cid`` unless a stamp exists; True when this call wrote it."""
+def write_stamp(board: Path, cid: str, earlier: frozenset = frozenset()) -> bool:
+    """Stamp ``board`` with crew ``cid`` unless a stamp exists; one of the crew's ``earlier`` ids is
+    replaced whole. True when this call wrote it."""
     path = stamp_path(board)
     try:
+        if read_stamp(board) in earlier:
+            tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+            tmp.write_text(cid + "\n", encoding="utf-8")
+            os.replace(tmp, path)
+            return True
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "x", encoding="utf-8") as fh:
             fh.write(cid + "\n")
@@ -1426,21 +1466,20 @@ def told_and_load(start: str | Path | None = None) -> tuple[Path | None, dict[st
     return (answer.path, load(answer.path)) if answer.path else (None, None)
 
 
-def launch_block(crew: dict[str, Any] | None, folder: str | Path | None = None) -> dict[str, Any]:
-    """The crew's ``launch`` for a session that starts in ``folder`` (default the cwd). Without a crew
-    file of its own the folder gets ``allow_bypass`` and ``worker_mode`` only where the workers' rights
-    find a crew too (``worker_rights._crew_on_default``): else a session would run without prompts and
-    without the crew's ``deny_commands``."""
+def launch_block(folder: str | Path | None = None) -> dict[str, Any]:
+    """``launch`` of the crew ``folder`` (default the cwd) belongs to, the defaults without one. A listed
+    repo gets ``allow_bypass`` and ``worker_mode`` only where the workers' rights find its crew too
+    (``worker_rights._crew_on_default``: the entry in ``repos`` is on the main repo's default branch):
+    a start without prompts comes with the crew's ``deny_commands``."""
+    _path, crew = find_and_load(folder)
     block = (crew or DEFAULTS)["launch"]
-    answer = crew_lookup.lookup(folder)
-    if answer.kind == crew_lookup.FOUND and not answer.listed:
+    if not crew_lookup.lookup(folder).listed:
         return block
     import worker_rights  # noqa: PLC0415  (it reads this module)
 
     if worker_rights._crew_on_default(folder or Path.cwd()) is not None:
         return block
-    held = {k: DEFAULTS["launch"][k] for k in ("allow_bypass", "worker_mode")}
-    return {**block, **held}
+    return {**block, **{k: DEFAULTS["launch"][k] for k in ("allow_bypass", "worker_mode")}}
 
 
 def members(crew: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -1596,6 +1635,31 @@ def state_owners(crew: dict[str, Any], state: str) -> list[str]:
     return [s for s, e in humans(crew).items() if state in e["owns_states"]]
 
 
+def state_of_status(crew: dict[str, Any], status: Any, last: str | None = None) -> str | None:
+    """The board state the ticket status name ``status`` stands for (``board.states``, any case), None
+    when no state has it. Of two states that share the name it is ``last``, the board's own last row,
+    when that is one of them, else the first after ``on_hold``: a ticket in To Do that the board never
+    moved is backlog, not parked."""
+    want = str(status or "").strip().lower()
+    names = {**DEFAULTS["board"]["states"], **((crew.get("board") or {}).get("states") or {})}
+    found = [st for st, name in names.items() if want and name and str(name).lower() == want]
+    if last in found:
+        return last
+    return next((st for st in found if st != "on_hold"), found[0] if found else None)
+
+
+def same_status(crew: dict[str, Any], one: str | None, other: str) -> bool:
+    """Two board states share one ticket status: a move between them needs no transition."""
+    names = {**DEFAULTS["board"]["states"], **((crew.get("board") or {}).get("states") or {})}
+    first, second = (str(names.get(st) or "").strip().lower() for st in (one, other))
+    return bool(first) and first == second
+
+
+def whole_key(key: str) -> str:
+    """The regex of ``key`` as a whole token: ``APP-3`` is not in ``MY_APP-3`` nor in ``APP-31``."""
+    return r"(?<![A-Z0-9-])(?<![A-Z0-9]_)" + re.escape(key) + r"(?![0-9])"
+
+
 def maps_state(crew: dict[str, Any], state: str) -> bool:
     """The crew's ``board.states`` names a ticket status for ``state``: ``in_test`` is optional,
     and a crew without it has no In Test step."""
@@ -1645,6 +1709,19 @@ def holder_name(crew: dict[str, Any], role: str) -> str | None:
     entry = holder(crew, role)
     name = str(entry.get("name", "")).strip() if entry else ""
     return name or None
+
+
+def fallback_role(crew: dict[str, Any], role: str) -> str | None:
+    """The role standing for ``role``: along ``fallback`` to the first one somebody holds; None (the
+    human) at ``human_bundle``, the end of the chain or a circle."""
+    seen = {role}
+    after = (crew.get("fallback") or {}).get(role)
+    while after in ROLE_KEYS and after not in seen:
+        if holder(crew, after):
+            return after
+        seen.add(after)
+        after = (crew.get("fallback") or {}).get(after)
+    return None
 
 
 def skill_name(name: str, crew: dict[str, Any] | None = None, strict: bool = False) -> str | None:
@@ -1965,13 +2042,11 @@ def _launch_cli(argv: list[str]) -> int:
     if field not in DEFAULTS["launch"]:
         print(f"crew: launch takes one of {', '.join(DEFAULTS['launch'])}", file=sys.stderr)
         return 2
-    start = _opt(argv, "--from")
     try:
-        _path, crew = find_and_load(start)
+        value = launch_block(_opt(argv, "--from"))[field]
     except CrewError as exc:
         print(f"crew: {exc}", file=sys.stderr)
         return 1
-    value = launch_block(crew, start)[field]
     print(("true" if value else "false") if isinstance(value, bool) else (value or ""))
     return 0
 
@@ -2084,8 +2159,25 @@ def _events_error(crew_path: Path, crew: dict[str, Any], start: str | None = Non
     return None
 
 
+def _ticketing_error(crew_path: Path, crew: dict[str, Any]) -> str | None:
+    """Why ``board.ticketing`` cannot carry a move, None when it can; only a crew that is written is
+    held to it, one that already names another tool still loads."""
+    tool = crew["board"].get("ticketing") or "none"
+    if tool in ("none", "jira"):
+        return None
+    return (
+        f"{crew_path}: board.ticketing {tool!r}: the board does not move these tickets yet; set "
+        '"none", the board works without a ticketing system (`ticketing.tool` in '
+        ".weside/config.json stays, the skills read that one)"
+    )
+
+
 def _validate_cli(argv: list[str], crew_path: Path, crew: dict[str, Any]) -> int:
     if "--strict" in argv:
+        refused = _ticketing_error(crew_path, crew)
+        if refused:
+            print(f"crew: {refused}", file=sys.stderr)
+            return 1
         refused = _events_error(crew_path, crew, _opt(argv, "--from"))
         if refused:
             print(f"crew: {refused}", file=sys.stderr)
@@ -2096,8 +2188,8 @@ def _validate_cli(argv: list[str], crew_path: Path, crew: dict[str, Any]) -> int
     if not has_command and not (crew_path.parent / "risk-paths").is_file():
         print(
             "warning: no risk rules: the crew sets no `risk.command` and "
-            f"{crew_path.parent / 'risk-paths'} is missing; the risk class reads the rules from "
-            "origin/main only and is not computed until a rules file lands there",
+            f"{crew_path.parent / 'risk-paths'} is missing; you approve every merge until "
+            "a rules file is on the default branch",
             file=sys.stderr,
         )
     print(f"ok {crew_path}")

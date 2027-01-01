@@ -57,9 +57,10 @@ we/                               plugin root
                                   member_state.py (a member's state text and when it is stale),
                                   render_process.py, start.py,
                                   state_move.py, council_lens.py
+    setup                         setup_check.py (what setup tells about the repo: default branch, GitHub settings,
+                                  what is missing; read-only)
     board                         board.py, board_humans.py, board_staging.py, cold_reader.py,
-                                  accept.py, ticket_adapter.py, epic_state.py,
-                                  ticket_rest.py (the ticketing system over REST: read, move, comment)
+                                  accept.py, ticket_adapter.py, epic_state.py, ticket_rest.py (the ticketing system over REST)
     gates                         ready_gate.py, plan_tier.py, risk_paths.py, risk_runner.py, lens_verdict.py,
                                   check-plan-identifiers.py, check-instruction-budget.py
     rules                         rule_loading.py, load-rules.py, probe-rule-loading.py, probe-hook-cap.py (fixtures/)
@@ -101,8 +102,7 @@ we/                               plugin root
                                   one, and its result; hooks/board/answer.py applies an answer),
                                   crew_terminal_answers.py (what companions entered in weside as the terminal shows
                                   it, its one filter, the owner's answer to a companion's question and what became of it),
-                                  crew_wishes.py (a companion's wish to move a ticket: who may, the access file, the
-                                  helper of its own that moves once over any crash),
+                                  crew_wishes.py (a companion's wish to move a ticket: who may, the helper that moves it once),
                                   crew_commands.py (the owner's commands and messages from weside: the fixed table, one start at
                                   most over any crash, whom each one reached, the update's own process),
                                   load_target.py (the machine's load target: its one file, the measurement
@@ -117,7 +117,7 @@ we/                               plugin root
                                   auto-merge, never merges), required_checks.sh (a branch's required checks,
                                   read by arm_pr.sh and flow_report.py), review_unread.sh (hint: a quota left
                                   the head unread by Claude Review; arm_pr.sh, the watcher), test-delta.py,
-                                  session_tokens.py, retro_claim.sh, retro_write.py, optimization_close.py,
+                                  session_tokens.py, plan_archive.py (a closed epic's story plans into `_archive/`), retro_claim.sh, retro_write.py, optimization_close.py,
                                   pr_ready.sh (draft to ready and back with its `**Draft:**` line)
     statusline                    statusline.js, install_statusline.py
     hook state                    state_prune.py (ages out per-session hook files), claude_home.py (Claude Code's config dir),

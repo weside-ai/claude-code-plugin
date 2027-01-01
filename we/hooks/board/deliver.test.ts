@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
-import { answerLines, askerName, askerText, brokenDelivery, BUSY_MAX_MS, deliveryLine, isFinal, keyOf, ledgerState, markerRows, noticeMatches, rebuildWaits, transcriptVerdict, versionAtLeast, writerNote } from './deliver'
+import { answerLines, askerName, askerText, askedQuestion, brokenDelivery, BUSY_MAX_MS, deliveryLine, isFinal, keyOf, lateAsker, ledgerState, markerRows, noticeMatches, rebuildWaits, transcriptVerdict, versionAtLeast, writerNote } from './deliver'
 import type { Awaiting } from './deliver'
 import { firstSeen, markOf, nextStep } from './lease'
 
@@ -35,12 +35,15 @@ type Opts = {
   self: { sessionId: string; name: string }
   // The mock clock's time, for the mark.
   now: () => number
-  live?: { name: string; sessionId: string; pid: number | null; status: string }[]
+  live?: { name: string; sessionId: string; pid: number | null; status: string; crew?: string }[]
   board?: string
   answers?: string
   ledger?: string
   version?: string
   // What $.session.send answers per recipient; absent means delivered.
+  // What lies in board-questions.jsonl, and whether a read of it fails.
+  questions?: string
+  logFails?: () => boolean | 'rejects'
   send?: (to: string, text: string) => { isDelivered: true } | { isDelivered: false; reason: string } | Error
   // Whether a submitted prompt is stored as a row (the engine's append); false is the Q189 case.
   stores?: (text: string, n: number) => boolean
@@ -71,6 +74,8 @@ function home($: T$, on: TOn, o: Opts) {
   const files = new Map<string, string>([[boardPath, o.board ?? boardOf()]])
   if (o.answers !== undefined) files.set(ANSWERS, o.answers)
   if (o.ledger !== undefined) files.set(LEDGER, o.ledger)
+  const QUESTIONS = boardPath.replace(/\.json$/, '-questions.jsonl')
+  if (o.questions !== undefined) files.set(QUESTIONS, o.questions)
   const mtimes = new Map<string, number>()
   const touch = (path: string) => mtimes.set(path, (mtimes.get(path) ?? 1) + 1)
   const submitted: string[] = []
@@ -92,6 +97,15 @@ function home($: T$, on: TOn, o: Opts) {
   on('session.id', () => ({ value: o.self.sessionId }))
   on('session.version', () => ({ value: { version: o.version ?? '2.1.317', base: o.version ?? '2.1.317' } }))
   on('process.run', (_$, e) => {
+    if (e.argv[0] === 'grep') {
+      const ids = e.argv.filter((_a, i) => e.argv[i - 1] === '-e')
+      expect(e.argv.at(-1)).toBe(QUESTIONS)
+      const fails = o.logFails?.()
+      if (fails === 'rejects') throw new Error('timed out')
+      if (fails) return RUN('', 2, 'grep: unreadable')
+      const hits = (files.get(QUESTIONS) ?? '').split('\n').filter(l => ids.some(id => l.includes(id)))
+      return RUN(hits.map(l => `${l}\n`).join(''), hits.length ? 0 : 1)
+    }
     const script = String(e.argv[2] ?? '')
     if (script.endsWith('/scripts/board.py')) return o.crew ? RUN(`${o.crew.board}\n`) : RUN('', 1)
     if (script.endsWith('/scripts/crew.py')) {
@@ -130,8 +144,8 @@ function home($: T$, on: TOn, o: Opts) {
       // the real deliveries.py refuses a role it does not know: keep the fake as strict
       for (const r of rows) {
         const role = (JSON.parse(r) as { role?: string }).role
-        if (role !== undefined && !['coordinator', 'asker', 'owner', 'starter', 'route'].includes(role)) {
-          return RUN('', 1, `deliveries.py: role must be one of coordinator, asker, owner, starter, route`)
+        if (role !== undefined && !['coordinator', 'asker', 'owner', 'starter', 'route', 'asker_late'].includes(role)) {
+          return RUN('', 1, `deliveries.py: role must be one of coordinator, asker, owner, starter, route, asker_late`)
         }
       }
       files.set(path!, `${files.get(path!) ?? ''}${rows.map(r => `${r}\n`).join('')}`)
@@ -200,7 +214,7 @@ function home($: T$, on: TOn, o: Opts) {
   // A row the engine stores while our session.append hook is skipped (another plugin's hook ran first).
   const aside = (role: string, text: string) => transcript.push({ role, text, toolUses: [] })
   const rows = (id: string, role?: string) => ledger().filter(r => r.id === id && (!role || r.role === role))
-  return { files, submitted, sent, toasts, logs, ledger, rows, click, store, aside, answersPath: ANSWERS, markPath: MARK }
+  return { files, submitted, sent, toasts, logs, ledger, rows, click, touch, store, aside, answersPath: ANSWERS, markPath: MARK }
 }
 
 const turn = async ($: T$, id: string) => {
@@ -1367,4 +1381,245 @@ test('a deputy that asked the question itself gets the answer as a prompt; a you
   await clock.advance(6_000)
   expect(h.submitted).toEqual(['Q7: proposal accepted (answered from the board pane in foxy)'])
   expect([h.sent, h.rows('Q7').map(r => [r.role, r.delivered])]).toEqual([[], [['asker', true]]])
+})
+
+// An asker that was away when its answer came (role asker_late).
+const HOUR = 3_600_000
+type Row = { id?: string; role: string; to: string; delivered: boolean; reason?: string }
+// Answers and ledger rows `hours` before T0, the deliverer running since long before.
+const past = (hours: number, rows: Row[], line: Record<string, unknown> = {}) => {
+  const ts = iso(T0 - hours * HOUR)
+  const id = String(line.id ?? 'Q1')
+  return {
+    answers: `${JSON.stringify({ id, answer: 'accept', ts, session: 'foxy', ...line })}\n`,
+    ledger: [{ epoch: iso(T0 - 1_000 * HOUR) }, ...rows.map(r => ({ id, answer_ts: ts, click_ts: ts, ts, ...r }))].map(r => `${JSON.stringify(r)}\n`).join(''),
+  }
+}
+const MISSED: Row = { role: 'asker', to: 'asker', delivered: false, reason: "No agent named 'asker' is reachable.\nUse ListAgents." }
+const TOOK: Row = { role: 'starter', to: 'lead', delivered: true }
+const COORD = { name: 'coord', sessionId: 's-coord', pid: 9, status: 'idle' }
+const back = (name: string, sessionId: string, pid: number | null = 5) => ({ name, sessionId, pid, status: 'idle' })
+const askedBoard = (q: Record<string, unknown> = {}) =>
+  boardOf({ owner_queue: [{ id: 'Q1', session: 'asker', asker_id: 'sid-1', key: 'PROJ-40', since: '2026-11-03', answer_to: 'asker', starter: 'lead', ...q }] })
+const late = (h: ReturnType<typeof home>, id = 'Q1') => h.rows(id, 'asker_late').map(r => [r.to, r.delivered, r.reason ?? null])
+const TAIL = 'Check before you act that the situation is still the same.'
+
+test('an asker that runs again gets its answer once, by its id, with who has had it since', async ($, on) => {
+  const live = [COORD]
+  const { clock, h } = await coordinator($, on, { live, board: askedBoard(), ledger: `${JSON.stringify({ epoch: iso(T0 - HOUR) })}\n`, send: to => (to === 'asker' ? unreachable('asker') : { isDelivered: true }) })
+  await h.click({ id: 'Q1', answer: 'accept', ts: iso(T0 + 1_000), session: 'foxy' })
+  await clock.advance(120_000)
+  expect(h.sent.map(s => s.to)).toEqual(['asker', 'lead'])
+  await clock.advance(300_000)
+  expect(h.sent).toHaveLength(2)
+  live.push(back('asker', 'sid-1'))
+  await clock.advance(70_000)
+  expect(h.sent.slice(2)).toEqual([
+    { to: 'sid-1', text: `Q1: proposal accepted (answered from the board pane in foxy)\nThis answer was given on 2026-11-03 16:00 UTC, while you were away; lead has had it since, ask there before you act. ${TAIL}` },
+  ])
+  await clock.advance(300_000)
+  expect(h.sent).toHaveLength(3)
+  expect(late(h)).toEqual([['asker', true, null]])
+  expect(h.rows('Q1', 'asker').map(r => r.delivered)).toEqual([false])
+  expect(h.submitted).toEqual([])
+})
+
+const TWO_DAYS_OLD = past(48, [MISSED, TOOK])
+const logLine = (extra: Record<string, unknown>) => `${JSON.stringify({ id: 'Q1', ts: iso(T0 - 20 * HOUR), ...extra })}\n`
+const GO = { one_way: 'money', pr_url: 'https://example.test/pull/7' }
+const RUNS = [COORD, back('asker', 'sid-1')]
+for (const [name, o] of [
+  ['the question was withdrawn since', { questions: logLine({ outcome: 'withdrawn' }) }],
+  ['the question was replaced since', { questions: logLine({ outcome: 'replaced', by: 'Q9' }) }],
+  ['the question was superseded since', { questions: logLine({ outcome: 'superseded', by: 'Q9' }) }],
+  ['its PR was merged or closed since', { questions: logLine({ outcome: 'closed', reason: 'PR MERGED' }) }],
+  ['a later question was asked about its one-way PR', { board: askedBoard(GO), questions: logLine({ outcome: 'posted', ...GO }) + logLine({ id: 'Q9', outcome: 'posted', ...GO }) }],
+  ['the asker is the starter and has it', { live: [COORD, back('lead', 'sid-1')] }],
+  ['the asker asks as the coordinator and has it', { board: askedBoard({ asker_id: 's-coord' }), ...past(24, [MISSED, { role: 'route', to: 'coord', delivered: true }, { role: 'coordinator', to: 'coord', delivered: true }]) }],
+  ['the answer is eight days old', past(8 * 24, [MISSED, TOOK])],
+  ['its session held the message', past(24, [{ ...MISSED, reason: 'held' }, TOOK])],
+  ['its row with the id has ended', { live: [COORD, back('asker', 'sid-1', null)] }],
+  ['a namesake that is no member runs', { live: [COORD, back('asker', 'sid-2')] }],
+  ['a second pass: it has it already', past(24, [MISSED, TOOK, { role: 'asker_late', to: 'asker', delivered: true }])],
+] as [string, Partial<Opts>][]) {
+  test(`nothing goes out late: ${name}`, async ($, on) => {
+    const { clock, h } = await coordinator($, on, { live: RUNS, board: askedBoard(), ...TWO_DAYS_OLD, ...o })
+    await clock.advance(140_000)
+    expect([h.sent, h.submitted.filter(t => t.includes(TAIL))]).toEqual([[], []])
+  })
+}
+
+test('a member started fresh under its name gets it, not while two run; its ended row is no namesake', async ($, on) => {
+  const live = [back('Ada', 's-Ada'), back('Bea', 'old', null), back('Bea', 'new-1'), back('Bea', 'new-2')]
+  const board = acmeBoard({ owner_queue: [{ id: 'Q7', session: 'Bea', asker_id: 'old', answer_to: 'asker', starter: 'lead' }] })
+  const { clock, h } = await crewSession($, on, 'Ada', { crew: acmeCrew(), deliverer: 'Ada\nBea', live, board, ...past(24, [{ ...MISSED, to: 'Bea' }, TOOK], { id: 'Q7' }) })
+  await clock.advance(140_000)
+  expect(h.sent).toEqual([])
+  live.pop()
+  await clock.advance(70_000)
+  expect(h.sent.map(s => s.to)).toEqual(['new-1'])
+  await clock.advance(140_000)
+  expect(late(h, 'Q7')).toEqual([['Bea', true, null]])
+})
+
+test('lateAsker: the id wins over the name; by name a session of an unknown crew gets nothing', () => {
+  const q = { session: 'Bea', asker_id: 'sid-1' }
+  const unknown = { ...back('Bea', 'sid-2'), crew: 'unknown' as const }
+  expect(lateAsker(q, [back('Bea', 'sid-2'), back('renamed', 'sid-1')], ['Bea'])?.sessionId).toBe('sid-1')
+  expect(lateAsker(q, [back('Bea', 'sid-1', null), back('Bea', 'sid-2')], ['Bea'])?.sessionId).toBe('sid-2')
+  expect(lateAsker(q, [unknown], ['Bea'])).toBeUndefined()
+  expect(lateAsker(q, [unknown, back('Bea', 'sid-3')], ['Bea'])).toBeUndefined()
+  const consulted = { ...back('Bea', 'sid-4'), weRole: 'worker' as const }
+  expect(lateAsker(q, [consulted], ['Bea'])).toBeUndefined()
+  expect(lateAsker(q, [consulted, back('Bea', 'sid-3')], ['Bea'])?.sessionId).toBe('sid-3')
+  expect(lateAsker({ ...q, asker_id: 'sid-2' }, [unknown], [])?.sessionId).toBe('sid-2')
+})
+
+test('a Follow-up and a yes both missed: only the yes arrives, without a starter only its time', async ($, on) => {
+  const [asked, yes] = [past(30, [MISSED], { answer: 'followup' }), past(24, [MISSED])]
+  const answers = asked.answers + yes.answers
+  const ledger = asked.ledger + yes.ledger
+  // The routing prompts are not stored yet: the coordinator is told first.
+  let stores = false
+  const { clock, h } = await coordinator($, on, { live: RUNS, board: askedBoard({ starter: null }), answers, ledger, stores: () => stores })
+  await clock.advance(20_000)
+  expect(h.sent).toEqual([])
+  stores = true
+  await clock.advance(200_000)
+  expect(h.sent.map(s => s.text)).toEqual([
+    `Q1: proposal accepted (answered from the board pane in foxy)\nThis answer was given on 2026-11-02 16:00 UTC, while you were away; coord has had it since, ask there before you act. ${TAIL}`,
+  ])
+})
+
+test('nobody has had it: the text names only the time, for an answer from weside when it was given there', async ($, on) => {
+  const ledger = past(24, [MISSED, { role: 'route', to: 'coord', delivered: false, reason: 'not stored after a resubmit' }], { via: 'weside', answered_at: '2026-11-02T04:30:00Z' })
+  const { clock, h } = await coordinator($, on, { live: RUNS, board: askedBoard({ starter: null }), ...ledger })
+  await clock.advance(70_000)
+  expect(h.sent[0]!.text).toContain(`\nThis answer was given on 2026-11-02 04:30 UTC, while you were away. ${TAIL}`)
+})
+
+test('a question off the board is read from its posted line; a one-way Go stays one', async ($, on) => {
+  const pr_url = 'https://example.test/pull/7'
+  const questions = logLine({ outcome: 'posted', session: 'asker', asker_id: 'sid-1', ask: 'Merge it?', one_way: 'money', pr_url }) + logLine({ outcome: 'pruned' })
+  const { clock, h } = await coordinator($, on, { live: RUNS, board: boardOf({ owner_queue: [] }), questions, ...past(24, [MISSED, TOOK, { role: 'route', to: 'coord', delivered: true }, { role: 'coordinator', to: 'coord', delivered: true }]) })
+  await clock.advance(70_000)
+  expect(h.sent).toHaveLength(1)
+  expect(h.sent[0]!.text).toContain(`the owner's go on ${pr_url}`)
+  expect(h.sent[0]!.text).toContain('The question: "Merge it?"')
+  expect(h.sent[0]!.text).not.toContain('proposal accepted')
+  expect(askedQuestion('Q1', [], questions)?.isGone).toBe(false)
+})
+
+test('a late try that finds it away again writes no row and waits a minute; another refusal ends it', async ($, on) => {
+  let reason = "No agent named 'sid-1' is reachable."
+  const { clock, h } = await coordinator($, on, { live: RUNS, board: askedBoard(), ...TWO_DAYS_OLD, send: () => ({ isDelivered: false, reason }) })
+  await clock.advance(130_000)
+  expect([h.sent.length, late(h)]).toEqual([3, []])
+  reason = 'the session refuses messages'
+  await clock.advance(200_000)
+  expect([h.sent.length, late(h)]).toEqual([4, [['asker', false, reason]]])
+  expect(h.submitted).toEqual([])
+})
+
+test('a held notice for a late answer ends that row and sends no answer again', async ($, on) => {
+  const { clock, h } = await coordinator($, on, { live: RUNS, board: askedBoard(), ...TWO_DAYS_OLD })
+  await clock.advance(70_000)
+  await $.session.receive({ origin: { kind: 'unclassified' }, text: NOTICE_TEXT } as never)
+  await clock.advance(200_000)
+  expect(late(h)).toEqual([['asker', true, null], ['asker', false, 'held']])
+  expect([h.sent.length, h.submitted, h.rows('Q1', 'asker').length]).toEqual([1, [], 1])
+})
+
+test('a deputy that is the late asker itself gets a prompt, though a namesake runs', async ($, on) => {
+  const live = [back('Bea', 's-Bea'), back('Bea', 's-other')]
+  const queue = [{ id: 'Q7', session: 'Bea', asker_id: 's-Bea', answer_to: 'asker', starter: 'lead' }]
+  const { clock, h } = await deputy($, on, { live, board: acmeBoard({ owner_queue: queue }), ...past(24, [{ ...MISSED, to: 'Bea' }, TOOK], { id: 'Q7' }) })
+  await clock.advance(100_000)
+  expect(h.submitted.filter(t => t.includes(TAIL))).toHaveLength(1)
+  expect([h.sent, late(h, 'Q7')]).toEqual([[], [['Bea', true, null]]])
+})
+
+test('a question before the newest on a PR is overtaken, the newest is not, nor one that is not one-way', () => {
+  const log = logLine({ outcome: 'posted', ...GO }) + logLine({ id: 'Q9', outcome: 'posted', ...GO })
+  expect(['Q1', 'Q9'].map(id => askedQuestion(id, [], log)?.isOvertaken)).toEqual([true, false])
+  expect(askedQuestion('Q1', [], log.replaceAll('"one_way":"money",', ''))?.isOvertaken).toBe(false)
+})
+
+test('the coordinator was away too: once the asker got it late it is owed no routing line', async ($, on) => {
+  const AWAY: Row = { role: 'route', to: 'coord', delivered: false, reason: 'coordinator not running' }
+  const got = past(24, [MISSED, AWAY, { role: 'asker_late', to: 'asker', delivered: true }])
+  const { clock, h } = await coordinator($, on, { live: RUNS, board: askedBoard({ starter: null }), ...got })
+  await clock.advance(70_000)
+  expect([h.sent, h.submitted]).toEqual([[], []])
+})
+
+test('the coordinator has the answer though its routing line was lost: the text names it', async ($, on) => {
+  const rows: Row[] = [MISSED, { role: 'coordinator', to: 'coord', delivered: true }, { role: 'route', to: 'coord', delivered: false, reason: 'not stored after a resubmit' }]
+  const { clock, h } = await coordinator($, on, { live: RUNS, board: askedBoard({ starter: null, answer_to: null }), ...past(24, rows) })
+  await clock.advance(70_000)
+  expect(h.sent[0]!.text).toContain('coord has had it since')
+})
+
+test('a late answer says nothing about the way', () => {
+  const row = (id: string, role: string, min: number) => JSON.stringify({ id, answer_ts: iso(T0), to: 'x', role, click_ts: iso(T0), ts: iso(T0 + min * 60_000), delivered: false, reason: 'x' })
+  expect(brokenDelivery(ledgerState([row('Q1', 'asker', 0), row('Q1', 'asker_late', 1), row('Q2', 'asker_late', 2)].join('\n')).rows)).toBeUndefined()
+})
+
+// A question leaves the board once its answer is carried; what it was asked as stands in its posted line.
+const postedLine = (extra: Record<string, unknown> = {}) => `${JSON.stringify({ id: 'Q1', outcome: 'posted', session: 'asker', answer_to: 'asker', ...extra })}\n`
+const offBoard = { board: boardOf({ owner_queue: [] }), questions: postedLine() }
+const reached: Row = { role: 'asker', to: 'asker', delivered: true }
+const REFUSED: Row = { role: 'asker', to: 'asker', delivered: false, reason: 'held' }
+for (const [name, o] of [
+  ['the asker has it', past(1, [reached])],
+  ['the starter took it', past(1, [REFUSED, { role: 'starter', to: 'lead', delivered: true }])],
+  ['the asker got it late', past(1, [REFUSED, { role: 'route', to: 'coord', delivered: false, reason: 'coordinator not running' }, { role: 'asker_late', to: 'asker', delivered: true }])],
+] as [string, Partial<Opts>][]) {
+  test(`a question off the board owes the coordinator nothing: ${name}`, async ($, on) => {
+    const { clock, h } = await coordinator($, on, { ...offBoard, ...o })
+    await clock.advance(9_000)
+    expect([h.submitted, h.sent]).toEqual([[], []])
+  })
+}
+
+test('the question leaves the board right after its asker got the answer: no copy follows', async ($, on) => {
+  const { clock, h } = await coordinator($, on, { board: directBoard(), questions: postedLine() })
+  await h.click({ id: 'Q1', answer: 'accept', ts: iso(T0 + 1_000), session: 'foxy' })
+  await clock.advance(3_000)
+  h.files.set(BOARD_PATH, offBoard.board)
+  h.touch(BOARD_PATH)
+  await clock.advance(30_000)
+  expect([h.sent.length, h.submitted, h.rows('Q1').map(r => r.role)]).toEqual([1, [], ['asker']])
+})
+
+for (const [name, o] of [
+  ['nobody took it', past(1, [REFUSED, { role: 'route', to: 'coord', delivered: true }])],
+  ['a Follow-up', past(1, [reached], { answer: 'followup' })],
+  ['a question without answer_to', { ...past(1, [reached]), questions: postedLine({ answer_to: undefined }) }],
+  ['no posted line', { ...past(1, [reached]), questions: '' }],
+] as [string, Partial<Opts>][]) {
+  test(`a question off the board still goes to the coordinator: ${name}`, async ($, on) => {
+    const { clock, h } = await coordinator($, on, { ...offBoard, ...o })
+    await clock.advance(9_000)
+    expect(h.submitted).toHaveLength(1)
+    expect(h.rows('Q1', 'coordinator').map(r => r.delivered)).toEqual([true])
+  })
+}
+
+test('a log that cannot be read holds the copy back until it can', async ($, on) => {
+  let fails = true
+  const { clock, h } = await coordinator($, on, { ...offBoard, ...past(1, [reached]), questions: postedLine({ answer_to: undefined }), logFails: () => fails })
+  await clock.advance(9_000)
+  expect(h.submitted).toEqual([])
+  fails = false
+  await clock.advance(6_000)
+  expect(h.submitted).toHaveLength(1)
+})
+
+test('a read of the log that times out keeps no fresh answer from its asker', async ($, on) => {
+  const { clock, h } = await coordinator($, on, { board: boardOf({ owner_queue: [{ id: 'Q2', session: 'other', answer_to: 'asker' }] }), ...past(1, [reached]), questions: postedLine(), logFails: () => 'rejects' })
+  await h.click({ id: 'Q2', answer: 'accept', ts: iso(T0 + 1_000), session: 'foxy' })
+  await clock.advance(6_000)
+  expect([h.sent.map(s => s.to), h.submitted]).toEqual([['other'], []])
+  expect(h.logs.filter(l => l.includes('board-questions.jsonl')).length).toBeGreaterThan(0)
 })

@@ -19,13 +19,13 @@ the tickets and git telling the same story. You route; you do not build.
   without the board) you post with `board.py ask --session <asker>`; its last field
   `answer to <session>` names the asker. On **Follow-up** tell {human.local} in one line which session to talk to (name, window)
   and answer nothing yourself. Carry an answer only where the deliverer could not deliver it.
-  Exception: a prod release or native build needs {human}'s word in the executing session's window.
+  Exception: a prod release{native? or native build} needs {human}'s word in the executing session's window.
 - A recommendation that rests on a number names source, period and n, recounted by its sender;
   send a line without them back.
 - Each question reaches {human.local} as its own board item at once; `board.py bundle` only
   summarizes, it holds nothing back.
-- Reconcile board, tickets and git on every sweep (`board.py staging`; `board.py check --tickets
-  <export>`, fetched in one query); fix a mismatch at its source. Check that every open epic has a working master or worker,
+- Reconcile board, tickets and git on every sweep (`board.py staging`; `board.py check`, without a
+  fresh snapshot with `--tickets <export>`); fix a mismatch at its source. Check that every open epic has a working master or worker,
   and run `epic_state.py line` on each with `line:`: a reached line without an open "good as is?"
   question goes to its master (none: to you), per `references/epic-plan.md` § Finish line. Run
   `we-worker close --sweep --apply`: it closes each merged PR whose worker marker still lies.

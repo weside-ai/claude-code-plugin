@@ -1,4 +1,4 @@
-# Risk rules of this repo, read by we/scripts/risk_paths.py from origin/main only.
+# Risk rules of this repo, read by we/scripts/risk_paths.py on the default branch only.
 # A PR touching a [brake-change] path is `T2 one-way brake-change`: it merges on the owner's go,
 # asked as a question; after the yes the asking session arms it with `arm_pr.sh <PR>`.
 # Grammar: `[section]`, `path <glob>` and `json <file> <key>` lines (risk_paths.py's docstring).
@@ -52,3 +52,9 @@ path we/scripts/command_center/crew_commands.py
 path we/scripts/we-crew-collector
 # A value from outside steers the machine through it: how much the crew may start.
 path we/scripts/command_center/load_target.py
+# Decides whether a wish from outside moves a ticket; the file comes with a later PR.
+path we/scripts/command_center/crew_wishes.py
+# Writes to the ticketing system; the file comes with a later PR.
+path we/scripts/ticket_rest.py
+# What a person's answer in the terminal sends out, and what text from outside the terminal shows.
+path we/scripts/command_center/crew_terminal_answers.py

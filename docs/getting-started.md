@@ -13,7 +13,8 @@ Requirements: Claude Code (2.1.302 or later for the `/flow` pane), Git, Python 3
 
 Run `/we:setup` in the repo. It detects the stack from marker files (`pyproject.toml`,
 `package.json`, `Cargo.toml`, `go.mod`) and the ticketing tool (Jira through an MCP server, GitHub
-Issues through `gh`, or none), then asks up to nine skippable questions: goals, ticketing, stack,
+Issues through `gh`, or none) and says what on GitHub keeps a crew from merging: auto-merge off, no
+required check, merge commits off. It changes nothing there. Then it asks up to nine skippable questions: goals, ticketing, stack,
 test discipline, verification, worker cap, how plans reach the default branch, time zone, and, where the `weside`
 CLI (1.19.0 or later) is installed and logged in, the circle that shows this crew in the weside app. Picking a circle installs a small
 background program (`weside crew service`) that keeps the board there up to date; skipping installs and
@@ -27,7 +28,8 @@ several people work in the repo, each on their own machine; yes adds the `humans
 
 Setup also offers the rule bridge for non-Claude agents (when the repo has `.claude/rules/`), the
 shipped statusline (model, branch, PR, context, background sessions, cost) and the companion launcher `wclaude`
-([companion.md](companion.md#a-companion-session)).
+([companion.md](companion.md#a-companion-session)). It ends with a list of what this repo lacks and
+what does not work without it.
 
 The statusline can also feed claude-swap usage: [Statusline usage feed for claude-swap](#statusline-usage-feed-for-claude-swap).
 
@@ -45,13 +47,14 @@ The statusline can also feed claude-swap usage: [Statusline usage feed for claud
 4. Auto-merge is armed right after the PR opens, and GitHub merges once the branch's required checks
    are green. A diff in the computed one-way class, such as a money path, waits for your yes first
    ([who merges what](../we/skills/master/SKILL.md#close-the-run)). What holds a
-   merge is the branch's required checks, so set them up before the first story.
+   merge is the branch's required checks, so set them up before the first story: in a repo without any
+   check your crew cannot merge, even after your yes.
 5. `/we:merged` — removes the worktrees and branches and moves the ticket to In Review once the PR
    is linked. Done follows with the first release candidate that carries the story and passes; in a
    repo without release candidates `/we:merged` sets Done itself.
 
 Which paths are risky is yours to say: `.weside/risk-paths`; `/we:setup` copies a template with the crew.
-Without that file on the default branch a PR gets no class, and nothing is armed.
+You approve every merge until a rules file is on the default branch.
 The whole loop with its reasons: [workflow.md](workflow.md).
 
 ## Plugin settings

@@ -203,16 +203,17 @@ def zentrale_cli(w, monkeypatch, capsys, cache: str) -> dict:
     return json.loads(capsys.readouterr().out)
 
 
-def test_the_crews_repos_feed_the_owner_section(crew_repos, monkeypatch, capsys):
+def test_the_crews_repos_feed_the_sections(crew_repos, monkeypatch, capsys):
     """AC 1: the real `repos_of` reads `repos`; unlisted, acme/infra is never asked."""
     write_crew(crew_repos, "acme/infra")
     named = zentrale_cli(crew_repos, monkeypatch, capsys, "with")
-    assert "acme/infra#7" in [r["item"] for r in named["sections"]["owner"]]
+    assert "acme/infra#7" in [r["item"] for r in named["sections"]["waiting"]]
+    assert "acme/infra#7" not in [r["item"] for r in named["sections"]["owner"]]
     assert "github acme/infra" in named["sources"]
     write_crew(crew_repos)
     (crew_repos["gh"] / "calls").unlink()
     plain = zentrale_cli(crew_repos, monkeypatch, capsys, "without")
-    assert "acme/infra#7" not in [r["item"] for r in plain["sections"]["owner"]]
+    assert "acme/infra#7" not in [r["item"] for r in plain["sections"]["waiting"]]
     assert "github acme/infra" not in plain["sources"]
     assert (crew_repos["gh"] / "calls").read_text().split() == ["app"]
 

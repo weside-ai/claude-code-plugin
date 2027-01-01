@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 import pytest
-from test_crew import join
+from test_crew import join, merged
 
 sys.path.insert(0, str(Path(__file__).parent))
 import worker_launch as wl
@@ -198,9 +198,9 @@ def test_allow_bypass_of_the_crew_adds_the_flag(tmp_path):
     assert FLAG in call["argv"]
 
 
-@pytest.mark.parametrize("told", [True, False])
-def test_a_listed_repo_without_the_crews_rights_starts_no_bypass(tmp_path, told):
-    """The crew is the main repo's, but the workers' rights find none on the repo's default branch."""
+@pytest.mark.parametrize("state_of", ["merged", "on disk alone", "not told"])
+def test_a_listed_repo_starts_in_the_crews_mode_once_its_entry_is_merged(tmp_path, state_of):
+    """The crew is the main repo's; one that cannot be told gives no mode."""
     project, env = setup(tmp_path, crew=None)
     core = tmp_path / "core"
     (core / ".weside").mkdir(parents=True)
@@ -208,11 +208,14 @@ def test_a_listed_repo_without_the_crews_rights_starts_no_bypass(tmp_path, told)
     (core / ".weside" / "crew.json").write_text(json.dumps({**CREW, "launch": launch}))
     state = tmp_path / "home" / ".claude" / "we-state"
     join(state, core, project)
-    if not told:
+    if state_of != "on disk alone":
+        merged(core)
+    if state_of == "not told":
         (core / ".weside" / "crew.json").write_text("{half")
     out = run(project, env, "AC-12-impl", "--bg", GO)
     (call,) = started(tmp_path)
-    assert FLAG not in call["argv"] and "--permission-mode" not in call["argv"], out.stderr
+    given = (FLAG in call["argv"], "--permission-mode" in call["argv"])
+    assert given == ((state_of == "merged",) * 2), out.stderr
 
 
 def test_the_timer_registers_and_arms_a_session_start_hook(tmp_path):
@@ -357,7 +360,7 @@ def test_a_name_without_the_story_key_refuses_before_claude(tmp_path, name):
     proc = run(project, env, name, "--bg", GO)
     assert proc.returncode == 2
     assert proc.stderr.startswith(
-        f"we-worker: worker name {name} carries no story key ([A-Z]+-\\d+), e.g. "
+        f"we-worker: worker name {name} carries no story key ([A-Z][A-Z0-9_]*-\\d+), e.g. "
     )
     assert not started(tmp_path)
 
@@ -545,6 +548,45 @@ def test_a_start_without_room_waits_in_its_lane_without_queue(tmp_path):
     assert window.returncode == 4 and "start it with --bg" in window.stderr
     assert run(project, env, "stop", "AC-12-impl").returncode == 0
     assert not started(tmp_path)
+
+
+def test_a_target_set_to_0_holds_a_start_from_a_repo_without_a_crew(tmp_path):
+    """The red arm of a check that looks for the target in the queue's folder or in the repo's crew:
+    it finds none there and lets every start through without a word."""
+    project, env = setup(tmp_path, crew=None)
+    machine = tmp_path / "home/.claude/we-state/crew"
+    machine.mkdir(parents=True)
+    shown = tmp_path / "host" / str(machine).lstrip("/")
+    shown.parent.mkdir(parents=True)
+    shown.symlink_to(machine)
+    env["WE_WORKER_HOST_ROOT"] = str(tmp_path / "host")
+    env.pop("WE_STATE_DIR", None)
+    now = time.time()
+    safe = {"memory_bytes": 1000, "cpu_share": 0.8, "memory_window_s": 1800, "cpu_window_s": 1800}
+    samples = [{"at": now - 600, "anon": 550}, {"at": now, "anon": 550}]
+    doc = {"at": now, "printed": {}, "safe": {**safe, "settle_s": 300}, "samples": samples}
+    (machine / "measured.json").write_text(json.dumps(doc))
+    (machine / "target.json").write_text(json.dumps({"percent": 0}))
+    proc = run(project, env, "AC-12-impl", "--bg", GO)
+    assert proc.returncode == 0, proc.stderr
+    [line] = [x for x in proc.stdout.splitlines() if " queued (" in x]
+    assert "until " in line and "machine load 55% (memory)" in line and "it is 0%" in line
+    proc = run(project, env, "AC-13-impl", "--bg", GO)  # behind it: the same sentence, no refusal
+    assert "position 2" in proc.stdout and "machine load 55%" in proc.stdout, proc.stderr
+    assert run(project, env, "AC-14-win", GO).returncode == 4
+    assert not started(tmp_path)
+    rerun = {**env, "WE_WORKER_QUEUE_TURN": "AC-12-impl"}
+    assert run(project, rerun, "AC-12-impl", "--bg", GO).returncode == 4
+    proc = run(project, env, "start-now", "AC-13-impl", "--reason", "owner: needed tonight")
+    assert proc.returncode == 0 and len(started(tmp_path)) == 1, proc.stdout + proc.stderr
+    log = tmp_path / "home/.claude/we-state/workers/launched.jsonl"
+    [start] = [json.loads(x) for x in log.read_text().splitlines()]
+    assert (start["name"], start["over_limit"]) == ("AC-13-impl", True)
+    (machine / "target.json").write_text(json.dumps({"percent": 60}))
+    assert run(project, rerun, "AC-12-impl", "--bg", GO).returncode == 0
+    assert len(started(tmp_path)) == 2
+    assert "over_limit" not in json.loads(log.read_text().splitlines()[-1])
+    assert run(project, env, "stop", "AC-12-impl").returncode == 0
 
 
 def test_a_develop_brief_starts_without_the_ticketing_plugin(tmp_path):
@@ -838,7 +880,7 @@ def test_without_a_crew_the_default_key_pattern_decides(tmp_path, name, code):
     project, env = setup(tmp_path, crew=None)
     proc = run(project, env, name, "--bg", GO)
     assert proc.returncode == code
-    assert ("carries no story key ([A-Z]+-\\d+)" in proc.stderr) is bool(code)
+    assert ("carries no story key ([A-Z][A-Z0-9_]*-\\d+)" in proc.stderr) is bool(code)
 
 
 def test_an_unknown_flag_before_the_claude_args_refuses(tmp_path):

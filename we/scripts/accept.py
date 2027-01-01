@@ -17,9 +17,9 @@ only carries it.
 run      takes a run id, never a file. Before anything is downloaded it reads, through one `gh`
          seam (`gh api repos/{owner}/{repo}/actions/runs/<id>`, `git ls-remote --tags origin`):
          (1) the run's `path` is `.weside/config.json` `acceptance.receipts_workflow` and that
-         file exists on `origin/main`; (2) its `event` is `push` and its `head_branch` matches
+         file exists on origin's default branch; (2) its `event` is `push` and its `head_branch` matches
          `acceptance.rc_tag_glob`; (3) its `head_sha` is the tag's peeled commit, an ancestor of
-         `origin/main`. A failure exits 1 with `refused: run <id> <reason>`. An artifact listed
+         that branch. A failure exits 1 with `refused: run <id> <reason>`. An artifact listed
          `expired` or not listed exits 1 with `verdict expired, rerun receipts on the RC`. After
          the download (4) the verdict must name exactly that `rc` and `run_id`.
          Before anything moves, each `done` entry's PRs are read (`missing_prs`): a PR of this repo
@@ -66,6 +66,7 @@ if _HERE not in sys.path:
 
 import board  # noqa: E402
 import crew as crew_mod  # noqa: E402
+import risk_runner  # noqa: E402
 import ticket_adapter  # noqa: E402
 
 VERSION = 1
@@ -130,9 +131,17 @@ class Gh:
             return None
         return max(map(_version, PROD_TAG.findall(tags)), default=None)
 
+    def main_ref(self):
+        """`origin/<default branch>` (`risk_runner.default_ref`)."""
+        ref = risk_runner.default_ref(str(self.cwd or "."), risk_runner.plain_git)
+        if ref is None:
+            raise AcceptError(risk_runner.NO_DEFAULT, 2)
+        return ref
+
     def on_main(self, path):
-        self._out(["git", "fetch", "-q", "origin", "main"], "git fetch")
-        return self._out(["git", "cat-file", "-e", f"origin/main:{path}"], "git").returncode == 0
+        ref = self.main_ref()
+        self._out(["git", "fetch", "-q", "origin", ref.partition("/")[2]], "git fetch")
+        return self._out(["git", "cat-file", "-e", f"{ref}:{path}"], "git").returncode == 0
 
     def tag_commit(self, tag):
         """The tag's peeled commit on origin, or None."""
@@ -161,7 +170,7 @@ class Gh:
         pr = self._api(f"repos/{repo}/pulls/{number}", f"PR {repo}#{number}")
         return pr.get("merge_commit_sha") if pr.get("merged") else None
 
-    def is_ancestor(self, sha, of="origin/main"):
+    def is_ancestor(self, sha, of):
         # A commit this clone lacks is no ancestor either: `of` is local with all its history.
         argv = ["git", "merge-base", "--is-ancestor", sha, of]
         return self._out(argv, "git merge-base").returncode == 0
@@ -211,8 +220,9 @@ def provenance(gh, run_id, workflow, tag_glob):
     sha = str(run.get("head_sha") or "")
     if not sha or gh.tag_commit(tag) != sha:
         raise refuse(f"head_sha {sha or 'none'} is not the commit of {tag}")
-    if not gh.is_ancestor(sha):
-        raise refuse(f"head_sha {sha} of {tag} is not on origin/main")
+    main = gh.main_ref()
+    if not gh.is_ancestor(sha, main):
+        raise refuse(f"head_sha {sha} of {tag} is not on {main}")
     repo = (run.get("repository") or {}).get("full_name")
     if not repo:
         raise refuse("names no repository")

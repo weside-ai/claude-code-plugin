@@ -65,6 +65,9 @@ async function projectKey($: $, top: string): Promise<string | undefined> {
   }
 }
 
+// A closed epic's finished story plans lie in the archive (scripts/plan_archive.py).
+const storyPaths = (key: string) => [`docs/plans/${key}-story.md`, `docs/plans/_archive/${key}-story.md`]
+
 async function gather($: $, keys: string[], master?: MasterOrchestration): Promise<FlowGroup[]> {
   const top = await repoTop($)
   await git($, top, ['fetch', 'origin', '--quiet'], 60_000)
@@ -77,11 +80,11 @@ async function gather($: $, keys: string[], master?: MasterOrchestration): Promi
     const ordered = master?.epic === key ? master.stories.map(s => s.key) : []
     if (!epicHit && ordered.length) {
       // A master's epic whose plan lies in another repo: an epic group of the stories it orchestrates.
-      groups.push({ key, epicTitle: key, storyKeys: ordered, paths: ordered.map(k => `docs/plans/${k}-story.md`) })
+      groups.push({ key, epicTitle: key, storyKeys: ordered, paths: ordered.flatMap(storyPaths) })
       continue
     }
     if (!epicHit) {
-      groups.push({ key, storyKeys: [key], paths: [`docs/plans/${key}-story.md`] })
+      groups.push({ key, storyKeys: [key], paths: storyPaths(key) })
       continue
     }
     const epicPath = strip(epicHit)

@@ -781,6 +781,46 @@ LISTED = {
 }
 
 
+@pytest.mark.parametrize(
+    ("states", "act", "start", "row", "to"),
+    [
+        ({"selected": "Backlog"}, "wake", "on_hold", "on_hold", "backlog"),
+        ({"selected": "Backlog"}, "park", "selected", "selected", "on_hold"),
+        ({"selected": "Backlog"}, "park", "backlog", None, "on_hold"),
+        ({"selected": "In Progress"}, "to_backlog", "selected", "selected", "backlog"),
+    ],
+)
+def test_of_states_that_share_a_status_the_boards_last_row_decides(
+    world, states, act, start, row, to
+):
+    """Red arm: the ticket's status alone names the first of them, and the wish is refused."""
+    world.crew({**CREW, "board": {"states": states}})
+    world.server.put({**NAMES, **states}[start])
+    if row:
+        world.add_row(to=row)
+    assert world.run(world.lay(act, start)) == ("done", None, None)
+    assert world.server.moves() == 1 and world.rows()[-1]["to"] == to
+
+
+def test_a_board_move_within_one_status_is_a_move_meanwhile(bare, monkeypatch):
+    bare.crew({**CREW, "board": {"states": {"selected": "Backlog"}}})
+    bare.add_row(to="backlog")
+    file = begun(bare, monkeypatch, "move")
+    bare.add_row(to="selected")
+    assert bare.run(file) == ("refused", "moved_meanwhile", "selected")
+    assert bare.server.moves() == 0
+
+
+def test_the_rules_come_from_the_repos_default_branch(world):
+    """Red arm: a crew without `rules_from` in a repo whose default branch is no `main`."""
+    git(world.tmp / "r", "symbolic-ref", "HEAD", "refs/heads/trunk")
+    git(world.root, "push", "-q", "origin", "HEAD:refs/heads/trunk", ":refs/heads/main")
+    git(world.root, "fetch", "-q", "--prune", "origin")
+    git(world.root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+    world.server.put("On Hold")
+    assert world.run(world.lay("wake", "on_hold")) == ("done", None, None)
+
+
 def test_a_component_owner_parks_and_wakes_its_own(world):
     assert world.run(world.lay(by="bO ")) == ("done", None, None)  # as weside compares names
     assert world.run(world.lay("wake", "on_hold", by="Bo")) == ("done", None, None)
@@ -871,6 +911,7 @@ def test_a_risk_plan_needs_its_panel_and_the_comment_names_it(world, monkeypatch
 
 def test_a_state_under_the_name_of_another_is_not_moved_to(world):
     """Red arm: the crew file gives the backlog the name of On hold, and a wake moves nowhere."""
+    world.add_row(to="on_hold")
     world.crew({**CREW, "board": {"states": {"backlog": "On Hold"}}})
     world.server.put("On Hold")
     assert world.run(world.lay("wake", "on_hold")) == ("refused", "not_possible_there", None)
@@ -1184,6 +1225,18 @@ def test_nothing_is_sent_to_a_session(world, monkeypatch):
     new = {p.name for p in world.state.rglob("*") if p.is_file()} - {p.name for p in before}
     assert {n for n in new if not n.endswith((".lock", ".json"))} == {"board-transitions.jsonl"}
     assert json.loads(world.board.read_text()) == {}
+
+
+def test_a_helper_that_reaches_its_time_limit_says_so(bare):
+    bare.access()
+    with pytest.raises(SystemExit) as caught:
+        cw._ends(bare.folder)(signal.SIGALRM, None)
+    assert caught.value.code == cw.LATER
+    assert bare.state_file()["fault"] == f"not done within {cw.HELPER_S} seconds"
+    cc._save(bare.folder / cw.STATE, {})
+    with pytest.raises(SystemExit):
+        cw._ends(bare.folder)(signal.SIGTERM, None)
+    assert bare.state_file()["fault"] is None
 
 
 def test_old_wishes_go(bare):

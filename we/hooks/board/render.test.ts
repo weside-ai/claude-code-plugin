@@ -44,11 +44,11 @@ const BOARD = JSON.stringify({
 
 const PROBE = JSON.stringify({
   sessions: [
-    { name: 'lead', pid: 1, status: 'waiting', weRole: 'master', profile: '3-me_example.com', envRead: true, mode: 'bypassPermissions' },
+    { name: 'lead', pid: 1, status: 'waiting', weRole: 'master', profile: '3-me_example.com', envRead: true, mode: 'bypassPermissions', overLimit: ['PROJ-41-fix', 'PROJ-42-fix'] },
     { name: 'apps', pid: 2, status: 'busy', weRole: null, profile: null, envRead: true, mode: 'bypassPermissions' },
     { name: 'img', pid: 3, status: 'busy', weRole: 'worker', profile: null, envRead: true, mode: 'bypassPermissions' },
     { name: 'billing', pid: 4, status: 'busy', weRole: 'master', profile: '3-me_example.com', envRead: true, mode: 'bypassPermissions' },
-    { name: 'meter', pid: 5, status: 'busy', weRole: 'worker', profile: null, envRead: true, mode: 'auto', role: 'worker', starter: 'billing', tree: '/home/me/work/billing-PROJ-63' },
+    { name: 'meter', pid: 5, status: 'busy', weRole: 'worker', profile: null, envRead: true, mode: 'auto', role: 'worker', starter: 'billing', tree: '/home/me/work/billing-PROJ-63', overLimit: ['PROJ-64-fix'] },
     { name: 'stray', pid: 6, status: 'idle', envRead: true, mode: 'bypassPermissions' },
   ],
 })
@@ -118,6 +118,7 @@ Finish what is open → money → marketing. The kernel runs on its own.
 │ ◉ lead  [Lead]  PROJ-40  waiting  ● bypass  P1                                                   │
 │ Handoffs companion ↔ company                                                                     │
 │ waits for the v2.4.1 rollout, then a re-test                                                     │
+│ ⚠ started past the limit: PROJ-41-fix, PROJ-42-fix                                               │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ ◉ billing  [Vera]  PROJ-60  #562  busy  ● bypass                                                 │
@@ -127,6 +128,7 @@ Finish what is open → money → marketing. The kernel runs on its own.
 │                                                                                                  │
 │ └ ● meter  PROJ-63  #564  busy  ●  ⌂ billing-PROJ-63  ← billing  CI                              │
 │     mode auto differs (most run bypass)                                                          │
+│     ⚠ started past the limit: PROJ-64-fix                                                        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ ● apps  PROJ-65 PROJ-66 PROJ-67 PROJ-68  busy  ● bypass  P2                                      │
@@ -140,7 +142,7 @@ Finish what is open → money → marketing. The kernel runs on its own.
 [ + 1 idle/other ]
 ⚠ Live, not on the board: stray
 
-[ Refresh ]  [ Zentrale ]  file 21:11 UTC · live 21:11 UTC · watch 3 s, all 1 min
+[ Refresh ]  [ Command centre ]  file 21:11 UTC · live 21:11 UTC · watch 3 s, all 1 min
 ● runs  ◉ waits for you  ○ rests  ? unknown  second ● = start mode`
 
 const AT_60 = `
@@ -194,6 +196,7 @@ its own.
 │ ◉ lead  [Lead]  PROJ-40  waiting  ● bypass  P1           │
 │ Handoffs companion ↔ company                             │
 │ waits for the v2.4.1 rollout, then a re-test             │
+│ ⚠ started past the limit: PROJ-41-fix, PROJ-42-fix       │
 ╰──────────────────────────────────────────────────────────╯
 ╭──────────────────────────────────────────────────────────╮
 │ ◉ billing  [Vera]  PROJ-60  #562  busy  ● bypass         │
@@ -204,6 +207,7 @@ its own.
 │                                                          │
 │ └ ● meter  PROJ-63  #564  busy  ●  CI                    │
 │     mode auto differs (most run bypass)                  │
+│     ⚠ started past the limit: PROJ-64-fix                │
 ╰──────────────────────────────────────────────────────────╯
 ╭──────────────────────────────────────────────────────────╮
 │ ● apps  PROJ-65 PROJ-66 PROJ-67 PROJ-68  busy  ● bypass  │
@@ -218,7 +222,7 @@ its own.
 [ + 1 idle/other ]
 ⚠ Live, not on the board: stray
 
-[ Refresh ]  [ Zentrale ]
+[ Refresh ]  [ Command centre ]
 file 21:11 UTC · live 21:11 UTC · watch 3 s, all 1 min
 ● runs  ◉ waits for you  ○ rests  ? unknown
 second ● = start mode`
@@ -448,7 +452,7 @@ const limitsPane = async ($: Parameters<Parameters<typeof test>[2]>[0], on: Para
 
 test('/board with a limits command shows the load, its parts, the sessions and the next resets, without the masters counter', async ($, on) => {
   const { drawn } = await limitsPane($, on, RUN(loadOf(0.72, 0.58)))
-  expect(drawn).toContain('Load 0.72 (quota 7d 0.72 · pod 0.58) · Sessions 14/≈19 · next resets: account 4 Tue 06:00, account 14 Sat 22:00')
+  expect(drawn).toContain('Load 0.72 (quota 7d 0.72 · machine 0.58) · Sessions 14/≈19 · next resets: account 4 Tue 06:00, account 14 Sat 22:00')
   expect(drawn).toContain('1 waiting for you')
   expect(drawn.some(line => line.includes('masters active'))).toBe(false)
 })
@@ -460,7 +464,7 @@ test('/board with a target shows the measured percent of it and the tightest res
 
 test('/board shows ? and the age for a stale part, never the older value', async ($, on) => {
   const { drawn } = await limitsPane($, on, RUN(loadOf(null, 0.58)))
-  expect(drawn.some(line => line.startsWith('Load ? (quota ? (2 h) · pod 0.58) · Sessions 14/≈19'))).toBe(true)
+  expect(drawn.some(line => line.startsWith('Load ? (quota ? (2 h) · machine 0.58) · Sessions 14/≈19'))).toBe(true)
 })
 
 test('/board shows Load ? when the limits command fails', async ($, on) => {

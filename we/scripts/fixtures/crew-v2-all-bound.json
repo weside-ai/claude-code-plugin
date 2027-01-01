@@ -102,7 +102,11 @@
     "paths": "scripts/dev/risk-paths.txt"
   },
   "oracles": {
+    "receipt_check": "python3 scripts/plan_receipts.py",
     "receipt_dir": "tests/receipts/stories"
+  },
+  "cadences": {
+    "rc_train": "2x daily"
   },
   "sla": {
     "tz": "Europe/Berlin",

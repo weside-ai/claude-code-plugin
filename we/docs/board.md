@@ -60,7 +60,7 @@ Finish what is open → money → marketing.
 
 [ + 2 idle/other ]
 
-[ Refresh ]  [ Zentrale ]
+[ Refresh ]  [ Command centre ]
 file 18:10 UTC · live 18:10 UTC · watch 3 s, all 1 min
 ● runs  ◉ waits for you  ○ rests  ? unknown
 second ● = start mode
@@ -196,7 +196,7 @@ flow pane's **Board** button does the same. The Flow pane shows first its sectio
 queue and run per open PR, stories waiting on acceptance, every gap, and the swimlane page's path),
 read from the last snapshot of `scripts/flow_intervals.py --snapshot` with its age shown; a snapshot
 older than 5 min starts one refresh in the background. Below it come the story lights for what this
-session works on, when the session names a key. The board's **Zentrale** button opens the
+session works on, when the session names a key. The board's **Command centre** button opens the
 command centre in six sections: **With the owner**, **Red**, **Waiting**, **Working**, **CI** and
 **Accounts**. In a repo that names a weside circle its head says whether rows and lanes come from
 weside or from this machine, and why (§ The crew in weside; `weside_view.py`). weside's strips also show the times nothing is known of, as `?`, where an empty cell says that nobody
@@ -204,14 +204,14 @@ ran; an ongoing one is judged from the crew document and the carrier's `read_at`
 `heard_at` in the file, which is as old as its last new log row. It renders
 `scripts/command_center/zentrale.py --json`; that script's docstring owns
 what each section holds, its sources, thresholds and `schema_version`, and `open_ends.py` owns the
-row contract, including when a `user merge` change is with the owner: only when nothing is left to
-wait for (a head without any check on a base that requires none counts). **Swimlanes** draws `scripts/flow_intervals.py --json` as one lane per session (keys
+row contract: a pull request is always with the session that leads it, never with the owner, whose
+part is the merge question. **Swimlanes** draws `scripts/flow_intervals.py --json` as one lane per session (keys
 `1` and `2`: 8 h and 24 h); **Sections** returns. Below the title the pane names the web view: the
 link from the crew's `zentrale.web_url` (none while it is unset) and whether `we-crewd` answers on
 this host (`scripts/command_center/crewd.py probe`). `we-crewd` serves the same document and the
 flow page read-only, for a browser or a phone behind the network's own gate; its docstring owns the
 bind rule, the field allowlist, the redaction and the headers, and a launcher of the host starts it
-with `crewd.py serve --bind "$(crewd.py pod-ip)"`. The server
+with `crewd.py serve --bind "$(crewd.py host-ip)"`. The server
 ends with code 0 once the installed plugin changes; the launcher starts it again after every end, not
 only after a failure. Until `/board` runs in a session the pane polls
 nothing; the deliverer (§ Answers) checks the board file every three seconds in every session, pane or not, and acts only in the one that holds the mark (§ Who delivers). Once open, the pane checks the file's modification time every three seconds and re-reads it
@@ -245,7 +245,9 @@ not the board's: a session without a crew (no crew file, an unreadable one, or a
 `WESIDE_COMPANION` that is no member of the cwd's crew) on the default board, or any session on a
 board stamped for another crew. `path`, `check`, `escalation list` and `escalation count` only read
 and pass. An explicit `--board` on an
-unstamped file passes. The role hook names a state directory another crew holds (one line, with the
+unstamped file passes. The crew's id is its repo's address once there is one, before that a path; the
+first write after the first push renews a stamp that holds the crew's own earlier path
+(`crew.py` `same_crew`), and another address stays another crew. The role hook names a state directory another crew holds (one line, with the
 fix) and a plugin older than the user install that a project-scope install keeps in place.
 
 **Logs per board.** Every JSONL file beside the board carries the board file's stem: `board.json`
@@ -378,7 +380,7 @@ the coordinator's session, or in its deputy's while the coordinator is gone (§ 
 from session start, pane open or not, every three seconds, and at once after a press in that session. The pane says it in red above the queue when neither names a
 coordinator, when a press (a line without `via`, or one from weside) has had no verdict from any recipient for five
 minutes, and as `delivery broken since <time> (<reason>)` from the second delivery in a row that
-failed (`owner` copies aside); the event poller pushes that once per outage (`delivery_broken`). Per line it writes one row per recipient to
+failed (`owner` copies and late answers aside); the event poller pushes that once per outage (`delivery_broken`). Per line it writes one row per recipient to
 `board-deliveries.jsonl` beside the answers file (through `hooks/board/deliveries.py`, append-only):
 
 ```json
@@ -391,6 +393,7 @@ failed (`owner` copies aside); the event poller pushes that once per outage (`de
 | `asker` (`owner_queue[].session`; the live name of its `asker_id` when a live session has that id) | unless the line was written in the asker's own session, or the asker is the coordinator (its `coordinator` prompt carries the answer, and its delivered row lets `prune` drop the question); a question no longer on the board has none | a message to that session: the same text, for **Update** `check whether <id> is still current and well worded; re-ask it with a new id or withdraw it` | the engine queued it there |
 | `owner` (`owner_queue[].owner`) | unless it is the coordinator, the asker or the session that wrote the line | a message to that session: the coordinator's text plus `(copy for the owner of this subject)`; a refusal is a ledger row only, no routing line | the engine queued it there |
 | `starter` (`owner_queue[].starter`) | only on a question with `answer_to: asker`, once the asker refused or was not reached | a message to the asker's starter: the asker's text plus `(for <asker>, which did not take it: carry it on or act on it)` | the engine queued it there |
+| `asker_late` (the asker once more) | the asker was not reachable or gone when its answer came and runs again within seven days (§ An asker that was away) | a message to that session's id, a prompt when it is the deliverer's own: the asker's text, when the answer was given, who has had it since with the request to ask there first, and to check before acting that the situation is still the same | as `asker`, or `coordinator` for a prompt |
 | `route` (the orchestrator) | the asker was not reached (with `answer_to: asker` and a starter: the starter was not reached either) | a prompt: `<id>: the owner's answer (<kind>) did not reach <asker> (<reason>); wake that session or route the answer` | as `coordinator` |
 | `route` on a Follow-up (the orchestrator) | on a question with `answer_to: asker`, once the starter took a Follow-up the asker did not | a prompt: `followup_route` naming the starter, `<id>: Follow-up → tell the owner in one line: talk to <starter> (<cwd>). Do not answer or relay it yourself.` | as `coordinator` |
 
@@ -407,7 +410,9 @@ starter the same text when the asker is gone) and the coordinator `followup_rout
 relay it yourself.`, the window from the asker's board line `cwd`); when the starter took it, a
 second `followup_route` names the starter. Without a starter the `followup_route` waits
 for the asker's delivery: an asker not reached leaves only the routing line. A question without the
-stamp keeps the coordinator's full text.
+stamp keeps the coordinator's full text. Once the question has left the board, an answer
+that the asker (at once or late) or its starter took still owes the coordinator nothing: the deliverer reads the stamp
+from the `posted` line in `board-questions.jsonl`.
 
 The board's optional `answer_prompts` words these texts in the orchestrator's own language, `{id}`
 standing for the question's id, `{pr}` for its PR link and `{who}` for the session a `followup_route` names: `{"accept": "{id}: Vorschlag angenommen"}`;
@@ -424,6 +429,7 @@ Outcomes, each a row (readers fold the rows of one `id`, `answer_ts` and `role` 
 | the asker's session holds the message (a `[Cross-session delivery notice]` naming it, usually another permission mode) | asker `delivered: false, reason: held`; the routing prompt | `not delivered, with <orchestrator> (held)` |
 | the orchestrator's prompt is never stored (30 s idle after it; a turn that ends meanwhile is no miss, the prompt may be queued behind it) | `reason: resubmitted`, the prompt once more; still none after another 30 s idle: `delivered: false` and a toast there | `not delivered, with <orchestrator> (not stored after a resubmit)` |
 | the coordinator carried the answer itself (it woke the asker with the answer in its start brief) | `board.py delivered <id> --by wake [--session <name>]`: one `route` row `delivered: true` to that session (default the asker), `reason: by wake`, through `deliveries.py`; it refuses an unknown id and one without an answer | `→ delivered to <asker> 16:08 UTC (by wake)`: a delivered `route` row to another session than the coordinator wins over every refusal; the routing line itself (`to` the coordinator) still shows `not delivered, with <orchestrator>` |
+| an asker that was not reachable runs again within seven days | its own row stays; one `asker_late` row `delivered: true`. Away again: no row, the next try a minute later. Any other refusal, or a held notice: `delivered: false`, which ends it | unchanged: it says who got the answer first |
 | the orchestrator's session is not running | a pane whose live column names it gone writes `delivered: false, reason: coordinator not running` for an answer a minute old with no row and owed to it (not one written in its own chat); the deliverer delivers it once it runs, its newer row replacing the marker | `not delivered, with <orchestrator> (not running)` |
 
 On start the deliverer reads the ledger first: a key with a verdict is never sent again, a key with
@@ -433,6 +439,24 @@ than that; older lines, hand-written ones included, are never sent. Lines with a
 five (older hand-written lines with `decided` or a sentence) are read without error and never sent;
 the pane shows the last known answer instead. A failed ledger write is logged and the line is
 carried again on the next pass.
+
+### An asker that was away
+
+An answer whose asker was not reachable goes to starter or coordinator at once, and to the asker itself
+when it runs again within seven days: once, and only the newest answer of its question. While one waits
+the deliverer lists the sessions once a minute.
+
+- It is the session with the question's `asker_id`, resumed. Else it is the one running session with the
+  asker's name, if `crew.py deliverer` prints that name: a member is started fresh under its name, any other name may be
+  somebody else's by now. While two sessions carry the name, or the crew of the one is not known, nothing goes out.
+  Both look at the sessions `claude agents` lists for the deliverer: one under another config folder is not seen.
+  A consultation under a member's name is passed over where the listing tells it is a worker; one it does not tell apart counts as the member.
+- A question no longer on the board is read from its `posted` line in `board-questions.jsonl`.
+- Nothing goes out for a question that was replaced, superseded, withdrawn or closed with its PR since, for a go on a
+  one-way PR a later question was asked about, nor to an asker that
+  has the answer already as the starter or the coordinator.
+- Starter and coordinator take their turn first, so the text can name who has the answer.
+  Once the asker has it, a coordinator that was away too gets no routing line any more.
 
 ### Who delivers
 
@@ -593,7 +617,7 @@ Every `ask` past the field check appends one line to `board-questions.jsonl`:
 since the numbers restart on an empty state directory) and `checkout` (the main checkout the asker
 works in, null when nobody could tell: then `asked_in` holds the session's id, and the question is
 in no document until a listing names that session within five minutes; after that it stays out, and
-the Zentrale marks it `this machine`); the crew document reads them (§ The crew in weside), the
+the command centre marks it `this machine`); the crew document reads them (§ The crew in weside), the
 board shows none. A duplicate answer adds a `duplicate-answer` line (§ Answers given in a chat). The
 line keeps the question's text after it leaves `owner_queue` (§ Pruning, `close-merged`), so
 questions per day and answer times come from this log joined with `board-answers.jsonl` by `id`.
@@ -627,7 +651,7 @@ the board lock (`prune` in `board.py`), and `board.py prune` runs it alone and p
 
 | Entry | Leaves when |
 |---|---|
-| a question (or item) an Accept or Deny closed | nothing is owed to its asker any more, since the deliverer finds the asker only on the board: each answer line on the id is older than the ledger's `epoch`, written in the asker's own session, or has an asker row `delivered: true` in `board-deliveries.jsonl` (refused, or not taken 24 h after the answer: a delivered `starter` or `route` row, which the deliverer writes to the coordinator then, `ROUTE_AFTER_MS` in `deliver.ts`). A close no one carried stays however old, a `duplicate-answer` line changes nothing, and a **Go** on a one-way merge-go or an Accept on a `window-go` leaves like any other close: the asker holds the go in its prompt and in `board.py show`, the owner's queue keeps only what waits for the owner |
+| a question (or item) an Accept or Deny closed | nothing is owed to its asker any more, since the deliverer finds the asker only on the board: each answer line on the id is older than the ledger's `epoch`, written in the asker's own session, or has an asker row `delivered: true` in `board-deliveries.jsonl` (refused, or not taken 24 h after the answer: a delivered `starter` or `route` row, which the deliverer writes to the coordinator then, `ROUTE_AFTER_MS` in `deliver.ts`, or a delivered `asker_late` row; the newest row of a role counts, so one `held` after its delivery is none). A close no one carried stays however old, a `duplicate-answer` line changes nothing, and a **Go** on a one-way merge-go or an Accept on a `window-go` leaves like any other close: the asker holds the go in its prompt and in `board.py show`, the owner's queue keeps only what waits for the owner |
 | a question its asker took back, unanswered | a `withdrawn` or `superseded` line names it (`board.py withdraw`, `supersede`; § Several humans) |
 | a news item | its newest answer line is `read` |
 | a `returned` item | at once (reason `returned`): its asker has it |
@@ -730,8 +754,9 @@ the fold of its events by `id` in log order (`fold_escalations`). A party opens 
 
 - `self` → `escalation` (`waiting_on: escalation`) while the `roles.escalation` holder has a board
   line (`sessions[].name` equal to its slug or name) that is not `parked`; `idle` counts as there.
-- `self` → `crew.fallback.escalation` when that line is `parked` or missing: a role key gives stage
-  `escalation` waiting on that role; `human_bundle` or no fallback gives stage `bundle`.
+- `self` → along `crew.fallback` from `escalation` when that line is `parked` or missing: the first role
+  somebody holds gives stage `escalation` waiting on that role; `human_bundle`, a chain nobody on
+  holds a role or a circle gives stage `bundle`.
 - `self` with `touches` → `bundle` with `advice_from: escalation`, whatever the holder's line says.
 - `escalation` → `bundle` (`waiting_on: human`).
 
@@ -826,13 +851,23 @@ row is written after the ticket was read back (§ The crew in weside)).
 <KEY>, "status": <board.states.<state>>}]`, which the session executes with its ticketing tool and
 verifies by re-reading the status; stderr says so before that line (a caller reading `2>&1` still finds the JSON last) and names the fallback when no ticketing tool
 answers (tell the starter which keys stay unmoved, never report the move as done). A `done` move adds a `{"op": "comment", "key": <KEY>, "text":
-<the acceptance comment>}` after its transition. The row is written before the line, so an
+<the acceptance comment>}` after its transition. A move between two states that share a status
+(`board.states`) carries no transition and says so. A move to `in_progress` adds the transition of the story's epic
+to the same line when the ticket snapshot (**Check**) is fresh and shows that epic on hold, in the backlog or selected; an epic's Done stays the human's. `github-issues` has no transport: `crew.py validate
+--strict` refuses it, a crew on GitHub Issues sets `none`. The row is written before the line, so an
 unexecuted `carry:` shows in `check`.
 
-**Check.** `board.py check --tickets FILE` (alias `--jira`) compares a ticket export the session fetches with
+**Check.** `board.py check` compares the ticket snapshot beside the board (`<board stem>-tickets.json`,
+written on a schedule by `command_center/ticket_fetch.py`) with the log and the board: its open stories
+and, with the crew's `flow.board_jql`, the parked ones (else a line says they were not compared), no epic (it has no row of its own) and no finished ticket. Its first line says when the snapshot was taken; a row younger than that is
+no drift. A snapshot that is missing or older than `flow.tickets_stale_min` minutes compares nothing: `board.py check: nothing
+compared, tickets: …`, exit 2. `--tickets FILE` (alias `--jira`) compares a ticket export instead, which the session fetches with
 its ticketing tool in one query (JSON: a list of `{key, status}`, a search result's `issues`, or an object key → status name; the caller picks the scope, e.g. Selected, In Progress,
-In Review and Done of the running epics; without Done an uncarried `done` move shows no drift) with the log and the board. It reads no ticketing system. Lines,
+In Review and Done of the running epics; without Done an uncarried `done` move shows no drift). Neither reads a ticketing system. Lines,
 sorted by key:
+
+A status that several states share stands for the last row's state when that is one of them, else for
+the first of them after `on_hold` (`crew.py` `state_of_status`, for every reader of a ticket status).
 
 - `drift: <KEY> jira "<status>" board <state>`: the status is not the last row's `to`;
 - `drift: <KEY> jira "<status>" board none`: no row, and the status is beyond `backlog`;
@@ -856,9 +891,9 @@ a writer pins a byte copy of it.
 
 **Provenance.** `accept.py run --run-id <id>` takes a run id, never a file, and reads before any
 download, through one `gh` seam: the run's `path` is `.weside/config.json` `acceptance.receipts_workflow`
-(a trailing `@<ref>` ignored) and that file exists on `origin/main`; its `event` is `push` and its
+(a trailing `@<ref>` ignored) and that file exists on origin's default branch; its `event` is `push` and its
 `head_branch` matches `acceptance.rc_tag_glob`; its `head_sha` is the tag's peeled commit
-(`git ls-remote --tags origin`) and an ancestor of `origin/main`. Then the artifact must be listed
+(`git ls-remote --tags origin`) and an ancestor of that branch. Then the artifact must be listed
 and not `expired`, and the downloaded verdict must name that `rc` and `run_id`. A failure exits 1
 with `refused: run <id> <reason>` (`verdict expired, rerun receipts on the RC` for the artifact) and
 writes nothing. Without both config keys it exits 2.
@@ -994,9 +1029,22 @@ The states and when new work may start are the table in `load_target.py`'s docst
 (`warming_up`, `stale`, `not_measured`), `age_s`, and `memory_now`, the memory of the last sample alone.
 `target` is null on a machine that takes none. `--set` writes the target first.
 
+**Every `we-worker` start obeys it**, from any session and any repo of the machine
+(`scripts/worker_launch.py` `load_row`, one condition of its room rule): while new work may not start,
+`we-worker` puts the start into its lane's queue and says target, measured value and until when it waits
+there; it begins once the measured load is below the target, and at the queue's deadline its starter
+reads that nothing started. What runs goes on. Without a measurement the start goes on under the memory
+rule with one warning, so a broken reading never stops the crew; a target of 0 holds without one, and a
+`target.json` that cannot be read holds nothing. The check reads the last result in the folder of
+`target.json` and measures nothing itself: a crew with a `state_dir` of its own keeps its result
+elsewhere, and of two crews that share the folder the last result counts. A `launch.worker` template
+that starts `claude` without `we-worker` is not held. `we-worker start-now` passes it on the owner's
+word or an approved standing exception: the starter's frame then carries `⚠ started past the limit: <workers>` until they end (the live
+column). Companions and masters are not held.
+
 A command that prints no `pod.safe` means the crew has no target: the line shows the larger of two
-ratios instead, `Load 0.72 (quota 7d 0.72 · pod 0.58)`, the **quota** (its burn until the resets over
-the headroom left; `window` names the window that binds) and the **pod** (the sessions' memory over the
+ratios instead, `Load 0.72 (quota 7d 0.72 · machine 0.58)`, the **quota** (its burn until the resets over
+the headroom left; `window` names the window that binds) and the **machine** (the sessions' memory over the
 usable memory). A part whose reading is missing or older than an hour shows `?` with its reason or age,
 and the load `?` with it; a failed command shows `Load ? (limits unread)`, never the older value.
 
@@ -1029,16 +1077,18 @@ and their switch points from claude-swap's own store; no call of it renews a tok
 
 ## The live column
 
-Every minute `hooks/board/probe.py` runs `claude agents --json` and reads, per running session,
-only the facts a verdict needs: busy, waiting, blocked, idle or gone; the `WE_ROLE` environment
-variable as `master`, `worker` or `other`; the claude-swap profile's folder name from
-`CLAUDE_CONFIG_DIR`; and the newest permission mode in the session's transcript. Of a process's
-environment it looks at those two keys alone and prints neither value as read. A session that runs
-but is not on the board is named in one warning line below the board, `⚠ Live, not on the board:
-<names>`, outside the **+ N idle/other** fold, so a session that never wrote its line shows. In a
-repo with a crew the column lists only that crew's sessions (`probe.py --crew`: a session whose `cwd`
-resolves to the same crew file); one whose `cwd` cannot be read stays, marked unknown. The answer
-deliverer matches the board's `updated_by` against this list, so it acts only in its own crew.
+Every minute `hooks/board/probe.py` runs `claude agents --json` and reads, per running session, only the
+facts a verdict needs: busy, waiting, blocked, idle or gone; the `WE_ROLE` environment variable as
+`master`, `worker` or `other`; the claude-swap profile's folder name from `CLAUDE_CONFIG_DIR`; and the
+newest permission mode in the session's transcript. Of a process's environment it looks at those two
+keys alone and prints neither value as read. A session's running workers that `we-worker start-now`
+started past the limit, listed over every claude-swap profile, come from the launcher's log
+(`launched.jsonl`, `over_limit`), whichever repo they work in. A session that runs but is not on the
+board is named in one warning line below the board, `⚠ Live, not on the board: <names>`, outside the **+
+N idle/other** fold, so a session that never wrote its line shows. In a repo with a crew the column
+lists only that crew's sessions (`probe.py --crew`: a session whose `cwd` resolves to the same crew
+file); one whose `cwd` cannot be read stays, marked unknown. The answer deliverer matches the board's
+`updated_by` against this list, so it acts only in its own crew.
 
 The second `●` in a master's title is the start mode, with the permission mode as its label; a
 worker's line shows the lamp alone. A red or yellow lamp names its reason on the next line:
@@ -1176,10 +1226,10 @@ already there still closes, also when the folder it was asked in is gone: that i
 withdrawn, the verdict and the time are sent, the words of the answer are not.
 
 A crew whose other repos still name it in their config moves over in three steps: put each repo's
-`owner/repo` into the main repo's `repos`, start a session in the main repo once, delete
-`weside.circle_id` from the other repos' `.weside/config.json`. It is not read there any more, and
-`flow.repos` nowhere. The key `crew` no longer decides crew or circle but stays there until a later release
-reads the workers' rights through `repos` too (`scripts/worker_rights.py`). `repos` also names the repos whose pull requests the command centre reads.
+`owner/repo` into the main repo's `repos` on its default branch, start a session in the main repo once, delete
+`crew` and `weside.circle_id` from the other repos' `.weside/config.json`. Neither is read there any more, and
+`flow.repos` nowhere. The workers' rights and the start mode (`launch.allow_bypass`, `launch.worker_mode`)
+of a listed repo hold once its entry is on the main repo's default branch; until then the defaults do. `repos` also names the repos whose pull requests the command centre reads.
 
 **The document.** `schema_version` (1), `document_id`, `revision`, `sources`, `items`, `members`,
 `settings`, `without_circle`, `load`, `commands`, `message_to`, `command_reach`.
@@ -1329,7 +1379,8 @@ for the items of its `components`, everyone else nothing (`WISH_RIGHTS`). With s
 offered to `product` alone, on the machine of a human who runs it: the rule of `board.py select`. Epic plan, story plan and Ready
 gate are read from `risk.rules_from` after a fetch, never from the checkout.
 
-The result is `done` (moved, read back, commented), `expired` (never carried out in its seven days) or `refused`:
+The result is `done` (moved, read back, commented; without the comment where the ticketing system
+did not take it until the wish's time was over), `expired` (never carried out in its seven days) or `refused`:
 
 | `detail` of a refused wish | When |
 |---|---|
@@ -1346,7 +1397,7 @@ The result is `done` (moved, read back, commented), `expired` (never carried out
 | `risk_unknown` | the plan's tier cannot be computed |
 | `review_missing` | the Ready panel's verdict is not green |
 | `other_owner` | another person owns the state the ticket leaves |
-| `not_possible_there` | the ticketing system has no such step from there |
+| `not_possible_there` | the ticketing system has no such step from there, or both states share one ticket status |
 | `unreadable` | an unknown name or value |
 
 **The access for it.** The machine carries wishes out only where a person has laid down
@@ -1376,7 +1427,7 @@ the source `work_item_writes` and each member's `may_wish`. A gap after that kee
 ticketing system turns the access down, a right is missing, or the config names no project), `unreachable` (no answer). Once it works again the
 wishes go on by themselves. Without the file there is no offer.
 
-**The carrier's file** `<circle id>.weside.json`, which `weside_view.py` reads for the Zentrale:
+**The carrier's file** `<circle id>.weside.json`, which `weside_view.py` reads for the command centre:
 
 ```json
 {
@@ -1397,8 +1448,8 @@ wishes go on by themselves. Without the file there is no offer.
   since weside answers then and only takes nothing. `false` keeps `read_at`, `state` and `changes` of the
   last good one.
 - `reason`: null, or `{"code": …, "text": …, "moved_at": …}` with a code of the closed list below.
-  With a reason the Zentrale shows this machine only. It has its own words for each code
-  (`weside_view.py` `AT_THE_END`, `OWN_LINE`) and takes a code it does not know as no reason; `text` is for whoever
+  With a reason the command centre shows this machine only. It has its own words for each code
+  (`weside_view.py` `AT_THE_END`, `OWN_LINE`; for `login` the same words at a session's start, `hooks/events_on_start.py`) and takes a code it does not know as no reason; `text` is for whoever
   reads the file, one sentence without a token, a path or an answer's body, and is not shown.
 
   | Code | When | Further fields |
@@ -1425,12 +1476,12 @@ wishes go on by themselves. Without the file there is no offer.
 
 **What a companion entered in weside** stands in the same file as items without a machine behind them:
 `question` with `origin: weside` and a number of its own, `W<n>`, `note`, `own_state`, `column_order` and `mark`.
-The Zentrale (questions with the owner, the rest under **From weside**), the board pane and `board.py show`
+The command centre (questions with the owner, the rest under **From weside**), the board pane and `board.py show`
 (`W<n>`; a ticket key or a session's name for the `notes` there) all take them from
 `scripts/command_center/crew_terminal_answers.py`: its one filter drops control characters, escape
 sequences and invisible characters from every string, and it words every line. A note always reads `Note
 from <companion>`, and no session is woken for one. A question's title is that of its work item on the
-board; withheld on either, only the key shows. They stand there also while the Zentrale shows this
+board; withheld on either, only the key shows. They stand there also while the command centre shows this
 machine only.
 
 **An answer to a companion's question** never goes into `board-answers.jsonl`. The board pane gives it with
@@ -1540,7 +1591,7 @@ has not gone out is withdrawn.
 { "commands": { "update": [ { "name": "app", "run": "app update", "version": "app --version" } ] } }
 ```
 
-- The lines are read from the merged state (`risk.rules_from`, default `origin/main`) after a fetch, never from
+- The lines are read from the merged state (`risk.rules_from`, default: origin's default branch) after a fetch, never from
   the working tree. No shell runs them; a program is absolute or on `PATH`, since one relative to the
   checkout would be whatever branch is there. Where a pipe is needed, `sh -c '…'` is the program.
 - They run in the home folder with `HOME`, `PATH` and `LANG` alone, one after the other, in a process
@@ -1574,7 +1625,8 @@ coordinator's session gets one fixed line without a word of it and fetches the t
   deadline; until then it gives it again. It prints where the message came from, the text as one JSON
   string of ASCII characters, and what the text is not: a go for a merge, a production release, a
   deletion, money, secrets or a native build. A message sent with the CLI login may come from a session, is never
-  quoted as the owner's words and withdraws no question.
+  quoted as the owner's words and withdraws no question. To a message from the app the session answers once,
+  in its companion's own direct chat with the owner in weside.
 - **It has to run without a permission prompt**, or a message to a session nobody sits at lapses. The
   plugin adds no rule: a crew whose coordinator starts with prompts allows this script alone in its own
   settings, with the plugin's path written out up to `we/` as the session types it:

@@ -13,7 +13,8 @@ the text ``scripts/render_process.py`` renders: a worker (``agent_type``, a proc
 installed version's own copy of this hook renders (``plugin_install.handover``, which also logs the
 serve) and its text follows the line ``plugin_install.stale_line``; an unreadable folder or a failing
 copy falls back to this version's text, silently. Every other source gets the same text. Claude Code replaces a hook output over its cap (``AUTHORING.md`` § Measured facts) by
-a preview, so the text is gated at ``render_process.BUDGET``: over it, nothing is printed, one
+a preview, so the text is gated at ``render_process.BUDGET``: over it, people are named shorter
+(``render_process.fitted``, the same names ``role_on_start.py`` uses); still over, nothing is printed, one
 stderr line names the template to read, exit 1.
 
 After printing, it appends ``{ts, session_id, pid, source, by: "plugin", crew}`` (``crew``:
@@ -140,7 +141,7 @@ def output(hook_input: dict, environ: dict | None = None) -> tuple[str | None, s
     form = "worker" if kind == "worker" else "full"
     shown = render_process.PROCESS / ("L0-worker.md" if form == "worker" else "L0.md")
     try:
-        text = render_process.render_l0(crew, form)
+        text = render_process.render_l0(render_process.fitted(crew, form), form)
     except (OSError, render_process.RenderError) as exc:
         return None, f"process_on_start: {shown} not rendered ({exc})"
     if len(text) > render_process.BUDGET:

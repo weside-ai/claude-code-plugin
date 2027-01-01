@@ -93,6 +93,50 @@ def test_over_budget_prints_nothing_names_the_file_and_exits_1(tmp_path):
     ].startswith(str(render_process.PROCESS / "L0.md"))
 
 
+def long_crew() -> dict:
+    """Every role held by a one-word name of 24 characters, the human and four specialists too."""
+    data = json.loads((SCRIPTS / "fixtures" / "crew-v2-all-bound.json").read_text())
+    names = {
+        key: (key * 24)[:24].capitalize()
+        for key in (*crewlib.ROLE_KEYS, "legal", "sales", "ux", "marketing")
+    }
+    del data["humans"], data["local_rules"]
+    data["files"] = {}
+    data["human"]["name"] = "Hieronymusmaximilianusxy"
+    data["roles"] = {role: role for role in crewlib.ROLE_KEYS}
+    data["members"] = {
+        key: {"name": name, **({} if key in crewlib.ROLE_KEYS else {"specialist": key})}
+        for key, name in names.items()
+    }
+    data["sla"]["t2_second_reviewer"] = "security"
+    return data
+
+
+def test_a_crew_with_long_names_gets_its_l0_and_the_card_uses_the_same_words(tmp_path):
+    root = repo(tmp_path, long_crew())
+    crew = crewlib.load(root / ".weside" / "crew.json")
+    assert len(render_process.render_l0(crew)) > render_process.BUDGET
+    text = context(run(tmp_path, root, {"WE_ROLE": "master"}))
+    assert text and len(text) <= render_process.BUDGET
+    assert "coordinator is the flow master;" in text
+    done = subprocess.run(
+        [sys.executable, str(HOOK.with_name("role_on_start.py"))],
+        input=json.dumps({"session_id": "s", "source": "startup", "cwd": str(root)}),
+        env={
+            **{k: v for k, v in os.environ.items() if not k.startswith(("WE_", "WESIDE_"))},
+            "HOME": str(tmp_path / "home"),
+            "WE_ROLE": "master",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    card = context(done)
+    assert "The WHAT stays with product." in card
+    for word in ("Hieronymus", "Coordinatorcoord", "Productproduct"):
+        assert word not in text + card
+
+
 def test_red_arm_without_the_budget_check_the_over_budget_l0_is_printed(tmp_path):
     """Control: the same crew through the hook with the budget check removed goes through."""
     data = json.loads(GENERIC.read_text())
@@ -191,6 +235,9 @@ def test_a_refused_crew_gets_the_l0_from_the_defaults_with_the_reason_on_every_s
             assert text.startswith(f"{label}: "), (case, text[:200])
             first, rest = text.split("\n\n", 1)
             assert first.startswith(f"{label}: ") and reason in first, (case, first)
+            if form == "full":  # who holds what is unknown: titles and train, never the human
+                assert "The product owner: the WHAT" in rest and "RC train 2x daily ·" in rest
+                assert "the architect and the security owner challenge security" in rest
             expected = render_process.render_l0({**fallback, "crew_error": None}, form)
             assert rest == expected, (case, form)
         pinned = context(run(tmp_path, root, {"WESIDE_COMPANION": "Ada"}))

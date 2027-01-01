@@ -13,8 +13,8 @@ never half of one. The file is `{"schema_version": 2, "@taken": <UTC now>, "stor
 them, `summary`, `epic` (the parent's key), `components`, `owners` (the `owner-*` labels),
 `versions` (the fix version names), `priority`, `due` (the due date, `YYYY-MM-DD`), `updated` (UTC) and `labels` as they came
 (missing where the answer has none: not known; `crew_document.py` decides what a label means). A crew with `flow.board_jql` has a third section `board`, `{KEY: record}` with `is_epic`
-beside the others: parked and lately finished stories. Only `command_center/crew_document.py` reads
-it (`read_board`), so no other reader shows a story it did not show before. There is no other write path: `ticket_fetch.py` (the scheduled
+beside the others: parked and lately finished stories. Only `command_center/crew_document.py` and
+`board.py` (`check`, and the epic of a started story) read it (`read_board`), so no other reader shows a story it did not show before. There is no other write path: `ticket_fetch.py` (the scheduled
 fetch from the ticket system's REST search) calls `write` as a function, `crew_wishes.py` calls `write_one`.
 
 One ticket alone (`write_one`): a ticket just read back replaces its record, in the section its
@@ -268,6 +268,12 @@ def read_records(path: Path | None, until: datetime, stale_min: float) -> tuple:
         return stories, epics, f"tickets: stale since {taken.strftime(ISO)}", False
     minutes = int((until - taken).total_seconds() // 60)
     return stories, epics, f"tickets: taken {taken.strftime(ISO)} ({minutes} min old)", True
+
+
+def taken(path: Path | None) -> datetime | None:
+    """When the snapshot was taken, None when it is not read or does not say."""
+    data, _why = _load(path)
+    return fi.parse_ts((data or {}).get("@taken"))
 
 
 def read_board(path: Path | None) -> dict | None:

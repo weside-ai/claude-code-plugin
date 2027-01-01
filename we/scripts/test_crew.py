@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -52,6 +53,13 @@ def join(state: Path, main: Path, *listed: Path) -> None:
     file.write_text(json.dumps({**json.loads(file.read_text()), "repos": repos}))
     state.mkdir(parents=True, exist_ok=True)
     (state / "crews.json").write_text(json.dumps({"crews": [str(main)]}))
+
+
+def merged(main: Path) -> None:
+    """What `main` holds now is on its origin's default branch."""
+    git(main, "add", ".")
+    git(main, "commit", "-q", "--allow-empty", "-m", "merged")
+    git(main, "update-ref", "refs/remotes/origin/main", "HEAD")
 
 
 def workspace(tmp_path: Path, crew_data: dict | None = None) -> tuple[Path, Path]:
@@ -459,13 +467,14 @@ def test_validate_strict_refuses_a_wrong_events_entry_by_name(tmp_path, routes, 
 
 
 def test_validate_warns_when_the_crew_has_no_risk_rules(tmp_path):
-    """A crew repo without rules gets no risk class; validate says so."""
+    """A crew repo without rules has every PR wait for the yes; validate says so."""
     core, _ = workspace(tmp_path)
     rules = core / ".weside" / "risk-paths"
     rules.unlink(missing_ok=True)
     out = run(core, "validate")
     assert out.returncode == 0
     assert out.stderr.startswith("warning: no risk rules: the crew sets no `risk.command`")
+    assert "you approve every merge until a rules file is on the default branch" in out.stderr
     rules.write_text("# no brake, on purpose\n")
     assert run(core, "validate").stderr == ""
 
@@ -1140,14 +1149,71 @@ def test_crew_id_is_the_origin_slug_shared_by_a_listed_repo(joined):
     assert crew.crew_id(crew.find(biz)) == "acme/core"
 
 
-def test_a_stamp_from_before_the_id_named_the_host_is_still_the_crews():
-    """Else a crew on another host could not write its own board any more."""
+def test_a_stored_id_names_the_same_crew_after_its_repo_got_an_address(tmp_path):
+    """Else a crew that starts without GitHub could not write its own board after the first push. An
+    id from before the host was in it counts as before; another address is another crew."""
+    root = tmp_path / "app"
+    file = root / ".weside" / "crew.json"
+    file.parent.mkdir(parents=True)
+    file.write_text("{}")
+    path_id = crew.crew_id(file)
+    git(root, "init", "-q")
+    git_id = crew.crew_id(file)
+    assert path_id == str(file) and git_id == str(root / ".git")
+    assert crew.same_crew(path_id, file) and crew.same_crew(git_id, file)
+    assert not crew.same_crew("app/.git", file)
+
+    git(root, "remote", "add", "origin", "https://gitlab.example.com/acme/app.git")
     there = "gitlab.example.com/acme/app"
-    assert crew.is_stamp_of(there, there) and crew.is_stamp_of("acme/app", there)
-    assert crew.is_stamp_of("acme/app", "acme/app")
-    assert not crew.is_stamp_of(there, "acme/app")
-    assert not crew.is_stamp_of("acme/other", there)
-    assert not crew.is_stamp_of("app/.git", "/srv/app/.git")
+    for stored in (there, "acme/app", path_id, git_id):
+        assert crew.same_crew(stored, file), stored
+    for stored in ("acme/other", str(tmp_path / "other" / ".git"), str(root), ""):
+        assert not crew.same_crew(stored, file), stored
+
+    git(root, "remote", "set-url", "origin", "https://github.com/acme/moved.git")
+    assert crew.same_crew(git_id, file)
+    assert not crew.same_crew(there, file) and not crew.same_crew("acme/app", file)
+
+
+SHARED = {"on_hold": "To Do", "backlog": "To Do", "selected": "To Do", "in_review": "In Progress"}
+
+
+def test_a_status_two_states_share_reads_as_the_boards_own_state_else_the_first():
+    """A Jira project with three statuses: a ticket in To Do nobody moved is not parked."""
+    doc = {"board": {"states": SHARED}}
+    assert crew.state_of_status(doc, "to do") == "backlog"
+    assert crew.state_of_status(doc, "To Do", "selected") == "selected"
+    assert crew.state_of_status(doc, "To Do", "on_hold") == "on_hold"
+    assert crew.state_of_status(doc, "In Progress", "in_review") == "in_review"
+    assert crew.state_of_status(doc, "In Progress", "done") == "in_progress"
+    assert crew.state_of_status(doc, "Blocked", "selected") is None
+    assert crew.state_of_status({}, "On Hold") == "on_hold"
+    assert crew.state_of_status({}, None) is None
+
+
+@pytest.mark.parametrize("key", ["PROJ-12", "AB2-7", "MY_APP-3"])
+def test_the_default_key_takes_every_jira_project_key(key):
+    default = crew.DEFAULTS["naming"]["key"]
+    assert re.fullmatch(default, key)
+    assert not re.fullmatch(default, key.split("-")[1])
+    assert re.search(crew.whole_key(key), f"feat/{key}-x")
+    assert not re.search(crew.whole_key("APP-3"), "feat/MY_APP-3")
+
+
+def test_only_the_strict_check_refuses_a_ticketing_that_cannot_move(tmp_path, capsys):
+    """Else setup writes `github-issues` and every later board verb fails."""
+    file = tmp_path / ".weside" / "crew.json"
+    file.parent.mkdir()
+    doc = {"version": crew.VERSION, "roles": {}, "members": {}}
+    file.write_text(json.dumps({**doc, "board": {"ticketing": "github-issues"}}))
+    assert crew.load(file)["board"]["ticketing"] == "github-issues"
+    assert crew.main(["validate", "--from", str(tmp_path)]) == 0
+    capsys.readouterr()
+    assert crew.main(["validate", "--strict", "--from", str(tmp_path)]) == 1
+    err = capsys.readouterr().err
+    assert "github-issues" in err and '"none"' in err
+    file.write_text(json.dumps({**doc, "board": {"ticketing": "none"}}))
+    assert crew.main(["validate", "--strict", "--from", str(tmp_path)]) == 0
 
 
 def test_stamp_is_named_after_the_board_stem_and_written_once(tmp_path):
@@ -1359,20 +1425,36 @@ def test_merge_takes_the_defaults_where_no_crew_that_can_be_read_lists_the_repo(
     assert "`merge` takes the defaults" in out.stderr and str(file) in out.stderr
 
 
-def test_a_listed_repo_without_a_crew_on_its_default_branch_starts_no_session_without_prompts(
-    joined, tmp_path
-):
-    """The workers' rights read the repo's default branch, where a listed repo has no crew: without
-    them no bypass. The crew's own repo and the other launch keys keep the crew's value."""
+def test_a_listed_repo_has_the_crews_start_mode_once_its_entry_is_merged(joined, own_state_dir):
+    """As the workers' rights, which come with it; the crew's own repo reads its file on disk, and the
+    other keys of `launch` need no merge."""
     core, biz = joined
     file = core / ".weside" / "crew.json"
-    launch = {"allow_bypass": True, "worker_mode": "bypass", "language": "de"}
-    launch = {k: v for k, v in launch.items() if k in crew.DEFAULTS["launch"]}
+    launch = {"allow_bypass": True, "worker_mode": "bypass", "worker_timer": "~/t.py"}
     file.write_text(json.dumps({**json.loads(file.read_text()), "launch": launch}))
-    own = {k: run(core, "launch", k).stdout.strip() for k in ("allow_bypass", "worker_mode")}
-    listed = {k: run(biz, "launch", k).stdout.strip() for k in ("allow_bypass", "worker_mode")}
-    assert own == {"allow_bypass": "true", "worker_mode": "bypass"}
-    assert listed == {"allow_bypass": "false", "worker_mode": "default"}
+    late, other = core.parent / "late", core.parent / "other"
+    for repo in (late, other):
+        repo.mkdir()
+        git(repo, "init", "-q")
+        git(repo, "remote", "add", "origin", f"https://github.com/acme/{repo.name}.git")
+
+    def modes(*repos):
+        keys = ("allow_bypass", "worker_mode", "worker_timer")
+        return {r.name: [run(r, "launch", k).stdout.strip() for k in keys] for r in repos}
+
+    crews, held = ["true", "bypass", "~/t.py"], ["false", "default", "~/t.py"]
+    assert modes(core, biz) == {"core": crews, "biz": held}
+    merged(core)
+    join(own_state_dir, core, biz, late)  # `late` in the working tree alone
+    none = ["false", "default", ""]
+    assert modes(core, biz, late, other) == {
+        "core": crews,
+        "biz": crews,
+        "late": held,
+        "other": none,
+    }
+    (own_state_dir / "crews.json").write_text("{half")
+    assert modes(core, biz) == {"core": crews, "biz": none}
 
 
 def test_merge_rev_reads_a_crew_with_file_paths_and_the_working_tree_still_checks_them(tmp_path):

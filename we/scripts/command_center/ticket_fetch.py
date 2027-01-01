@@ -11,7 +11,7 @@ token reaches the process only through the environment (a secret runner such as 
 never as an argument or in a URL. The stories' JQL is `--jql`, else the crew's `flow.tickets_jql`
 (`crew.py`); without one nothing is fetched. The open epics' JQL is `--epics-jql`, else
 `flow.epics_jql`; without one no epics are fetched. `flow.board_jql` (the parked and lately finished
-stories, for the crew document alone) is a third query; when it fails, one stderr line names it, the
+stories, for the crew document and `board.py check`) is a third query; when it fails, one stderr line names it, the
 section is left out and the snapshot is written as before: no reader of today loses its stories. Each query pages through Jira Cloud's `POST
 /rest/api/3/search/jql` (`fields`: `FIELDS`, `nextPageToken` until the answer carries none or
 `isLast`); the issues map to their records (`ticket_snapshot.records`): every issue of the epics

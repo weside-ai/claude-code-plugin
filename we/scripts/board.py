@@ -42,7 +42,7 @@ Usage:
   board.py [--board FILE] supersede <Q> --by <Q2> [--reason T]
   board.py [--board FILE] move <KEY> <on_hold|backlog|in_progress|in_review|in_test|done>
            [--reopen TEXT] [--epic EPIC] [--pr REF]… [--comment-file FILE] [--input FILE]
-  board.py [--board FILE] check --tickets FILE
+  board.py [--board FILE] check [--tickets FILE]
   board.py [--board FILE] book staging --until <YYYY-MM-DDTHH:MMZ>
   board.py [--board FILE] unbook [<rc tag>]
   board.py [--board FILE] staging
@@ -156,7 +156,7 @@ prune    drops what is handled from board.json (docs/board.md § Pruning) and pr
          the ledger's epoch, written in the asker's own session, or the asker's row in
          board-deliveries.jsonl is `delivered: true` (the coordinator's row when the coordinator
          asked it itself; refused, or not taken within PRUNE_AFTER_H:
-         the starter's or the route row is), a Go on a one-way merge-go and an accepted
+         the starter's, the route or the `asker_late` row is), a Go on a one-way merge-go and an accepted
          `window-go` included; an unanswered `withdrawn` or `superseded` one; a news item the
          owner marked read; a `returned` item at once; a bundle (`B-…`) PRUNE_AFTER_H after its `ts`. Escalation
          items (`E<n>`, `E<n>a`) stay for `escalation settle`. Each drop appends one `pruned` line
@@ -203,7 +203,7 @@ escalation the decision story between two owners (docs/board.md § Escalations):
          stage `self`, waiting on both parties until `sla_due` (the crew's `sla`, daytime hours).
          `route` (the coordinator) moves a record past its `sla_due`: `self` → `escalation` while
          the `roles.escalation` holder's board line is there and not `parked`, else to
-         `crew.fallback.escalation` (`human_bundle` → stage `bundle`); `escalation` → `bundle`; a
+         the first held role along `crew.fallback` (none → stage `bundle`); `escalation` → `bundle`; a
          `--touches` record goes from `self` straight to `bundle` with `advice_from: escalation`.
          Entering `escalation` adds one `news` item `E<n>` of kind `escalation` with `for` the role
          waited on; entering `bundle` replaces it by one of kind `todo` (a `--touches` record adds
@@ -268,17 +268,24 @@ move     moves a story to another state when that state's entry rule holds (docs
          `in_review` with --pr refs each docs only or in a repo without an RC and --comment-file
          (`/we:merged`; row `via: merged`, `pr`); a `done`
          move carries the transition and then the acceptance comment, and every
-         `acceptance.done_sample`-th `via: receipt` row adds a `sample` `log` entry. A
+         `acceptance.done_sample`-th `via: receipt` row adds a `sample` `log` entry. A move to
+         `in_progress` also carries the transition of the story's epic, when a fresh ticket
+         snapshot (see `check`) shows that epic parked or not started. A
          refusal prints `board.py move <KEY> <state>: refused: <reason>` per failure.
          Both write one row to board-transitions.jsonl after every rule passed, call the
          ticketing adapter once (`ticket_adapter.py`, by `board.ticketing`) and, with
          `board.ticketing: jira`, print `carry: <JSON list>` as the last line for the session
          to execute with its ticketing tool. A refusal writes, calls and carries nothing.
-check    compares a ticket export (`--tickets FILE`, alias `--jira`: JSON, an object key → status
-         name, a list of `{key, status}` or a search result's `issues`; the session fetches it in
-         one query, the script reads no ticketing system) with the transitions log and the
-         board: one `drift:` line per mismatch, one `error:` line per unknown status, exit 1;
-         else `no drift (<n> keys)`. Exit 2 for an unusable snapshot.
+check    compares the ticket snapshot beside the board (`<board stem>-tickets.json`,
+         command_center/ticket_snapshot.py) with the transitions log and the board: its open and
+         parked stories, no epic and no finished ticket; a row younger than its `@taken` is no
+         drift. Missing, without a time or older than the crew's `flow.tickets_stale_min`: one line
+         says so, exit 2; without the section `board` (`flow.board_jql`) a line says that the
+         parked stories were not compared.
+         `--tickets FILE` (alias `--jira`) takes an export instead: JSON, an object key → status
+         name, a list of `{key, status}` or a search result's `issues`. The script reads no
+         ticketing system. One `drift:` line per mismatch, one `error:` line per unknown status,
+         exit 1; else `no drift (<n> keys)`. Exit 2 for an unusable snapshot.
 book     books staging for the caller's session until a UTC minute (docs/board.md § Staging): one
          issue in the crew's repo (`board_staging.py` owns the issue grammar), refused with
          `board.py book: refused: <rc> in acceptance since <UTC>` while an acceptance is open and
@@ -329,11 +336,13 @@ import board_staging  # noqa: E402
 import cold_reader  # noqa: E402
 import crew as crew_mod  # noqa: E402
 import crew_circle  # noqa: E402
+import crew_lookup  # noqa: E402
 import flow_log  # noqa: E402  (the one writer of the flow log)
 import lens_verdict  # noqa: E402
 import member_state  # noqa: E402
 import plan_tier  # noqa: E402
 import ready_gate  # noqa: E402
+import risk_runner  # noqa: E402
 import session_listing  # noqa: E402
 import ticket_adapter  # noqa: E402
 import worker_launch as wl  # noqa: E402  (the one reader of `claude agents --json`)
@@ -684,18 +693,20 @@ def _parse_ts(text):
 
 def _ledger(state):
     """The deliverer's first start (`epoch`, None without one), every (id, answer_ts, role)
-    with a `delivered: true` row in board-deliveries.jsonl, and every (id, answer_ts, to) of a
-    delivered `coordinator` row (the coordinator as asker gets no asker row: deliver.ts
-    `recipientsOf`)."""
-    epoch, delivered, to_coordinator = None, set(), set()
+    whose newest row in board-deliveries.jsonl is `delivered: true` (a held notice can follow a
+    delivery), and every (id, answer_ts, to) of a delivered
+    `coordinator` row (the coordinator as asker gets no asker row: deliver.ts `recipientsOf`)."""
+    epoch, newest = None, {}
     for row in state.deliveries():
         if set(row) == {"epoch"}:
             ts = _parse_ts(row["epoch"])
             epoch = ts if epoch is None or (ts and ts < epoch) else epoch
-        elif row.get("delivered") is True:  # a later refusal never follows a delivery
-            delivered.add((row.get("id"), row.get("answer_ts"), row.get("role")))
-            if row.get("role") == "coordinator":
-                to_coordinator.add((row.get("id"), row.get("answer_ts"), row.get("to")))
+            continue
+        key = (row.get("id"), row.get("answer_ts"), row.get("role"))
+        if key not in newest or str(row.get("ts")) >= str(newest[key].get("ts")):
+            newest[key] = row
+    delivered = {key for key, row in newest.items() if row.get("delivered") is True}
+    to_coordinator = {(*k[:2], newest[k].get("to")) for k in delivered if k[2] == "coordinator"}
     return epoch, delivered, to_coordinator
 
 
@@ -725,7 +736,9 @@ def prune(board, state, now):
         key = (line.get("id"), line.get("ts"))
         if (*key, asker) in to_coordinator:
             return True  # the coordinator asked it itself: its prompt was the asker's copy
-        return any((*key, role) in delivered for role in ("asker", "starter", "route"))
+        return any(
+            (*key, role) in delivered for role in ("asker", "starter", "route", "asker_late")
+        )
 
     def answered(item, qid, close):
         """A closed question goes once its asker is owed nothing: delivered to the asker, or
@@ -2323,7 +2336,8 @@ def _on_hold_refusal(state, args, crew):
     ticket = _reads(args, crew).ticket(args.key.strip())
     if ticket is None:
         return CARRY
-    found = state_of_status(crew, ticket.get("status"))
+    was = (state.last_rows().get(args.key.strip()) or {}).get("to")
+    found = crew_mod.state_of_status(crew, ticket.get("status"), was)
     if found is None:
         return (
             f"board.py ask: refused: {args.key} has the status {ticket.get('status')!r}, which no "
@@ -3219,7 +3233,8 @@ def cmd_prune(state, args, crew, now):
 
         def done(key):
             if key in tickets:
-                return state_of_status(crew, tickets[key]) == "done"
+                was = (last.get(key) or {}).get("to")
+                return crew_mod.state_of_status(crew, tickets[key], was) == "done"
             return last[key].get("to") == "done" if key in last else None
 
         asking = {q.get("session") for q in board.get("owner_queue") or [] if isinstance(q, dict)}
@@ -3547,8 +3562,8 @@ def _next_stage(rec, crew, board):
             return "bundle", "human", "escalation"
         if _holder_available(crew, board):
             return "escalation", "escalation", None
-        target = (crew.get("fallback") or {}).get("escalation") or "human_bundle"
-        if target != "human_bundle":
+        target = crew_mod.fallback_role(crew, "escalation")
+        if target:
             return "escalation", target, None
     return "bundle", "human", None
 
@@ -3878,10 +3893,10 @@ def rule_owner(m):
 
 
 def rule_plan_on_main(m):
-    """The plan file is on `risk.rules_from` (default `origin/main`), after the select's one
+    """The plan file is on `risk.rules_from` (default: the default branch), after the select's one
     `git fetch` (`plan_tier.fetch_origin`); its blob goes into the select comment."""
     rel = _rel(m.root, m.plan)
-    ref = str((m.crew.get("risk") or {}).get("rules_from") or "origin/main")
+    ref = risk_runner.crew_ref(m.root, m.crew)
     if rel is None:
         return [f"plan {m.plan} lies outside {m.root}"]
     # the one fetch of a select (bounded): the tier after it reads the same ref unfetched
@@ -4005,7 +4020,7 @@ def rule_refiner(m):
 def _epic_plans(m):
     """(ref, epic, hits) of the story: its `epic:` in the plan blob on main ("" without one) and the
     epic plans on `risk.rules_from` naming it (`_epics_on_ref`)."""
-    ref = str((m.crew.get("risk") or {}).get("rules_from") or "origin/main")
+    ref = risk_runner.crew_ref(m.root, m.crew)
     story = _show(m.root, str(m.selected.get("plan") or "")) or ""
     epic = ready_gate.frontmatter(story).get("epic", "").strip()
     if not epic or epic == "null":
@@ -4180,7 +4195,7 @@ def _gh_argv(ref):
 # crash seen after A-2` links nothing.
 _TICKET_LINE = re.compile(
     r"^[\s>*_#-]*(?:tickets?|refs?|closes|fixes|resolves|delivers)[*_]*"
-    r"(?:\s*:.*|\s+[*_`]*[A-Za-z][A-Za-z0-9]*-\d+.*)$",
+    r"(?:\s*:.*|\s+[*_`]*[A-Za-z][A-Za-z0-9_]*-\d+.*)$",
     re.IGNORECASE | re.MULTILINE,
 )
 
@@ -4188,7 +4203,7 @@ _TICKET_LINE = re.compile(
 def _linked(key, pr):
     """The key as a whole token in the head branch or title, or on a ticket line of the body (a
     story delivered by a bundle PR or another story's PR)."""
-    rx = re.compile(r"(?<![A-Z0-9-])" + re.escape(key) + r"(?![0-9])")
+    rx = re.compile(crew_mod.whole_key(key))
     if any(rx.search(str(pr.get(f) or "")) for f in ("headRefName", "title")):
         return True
     return any(rx.search(m.group(0)) for m in _TICKET_LINE.finditer(str(pr.get("body") or "")))
@@ -4671,7 +4686,7 @@ def _transition(state, args, crew, now, target, head):
             "ticket": adapter.name,
         },
     )
-    ops = _transition_ops(adapter, m, status, already)
+    ops = _transition_ops(adapter, m, status, already) + _epic_ops(m, adapter, now)
     if "tier" in m.extra:
         print(f"tier: {m.extra['tier']}")
     if "round" in m.extra:
@@ -4712,18 +4727,6 @@ def _select_comment(m):
 CARRY = object()  # `_source_state`: the session has to read the ticket first
 
 
-def state_of_status(crew, status):
-    """The board state a ticket status name maps to (`board.states`, case-insensitive), else None."""
-    states = {
-        **crew_mod.DEFAULTS["board"]["states"],
-        **((crew.get("board") or {}).get("states") or {}),
-    }
-    want = str(status or "").strip().lower()
-    return next(
-        (st for st, name in states.items() if want and name and str(name).lower() == want), None
-    )
-
-
 def _status_bus(crew):
     """Several humans whose ticketing system carries the status (`board.ticketing` is not
     `none`): only then is the ticket's status the state every machine shares."""
@@ -4731,12 +4734,22 @@ def _status_bus(crew):
     return crew_mod.several_humans(crew) and ticketing != "none"
 
 
+def _move_ops(adapter, m, target, status, already):
+    """The transition of a written row: none when the ticket already stands there, none between two
+    states that share the ticket status."""
+    if already:
+        print(f"ticket already {m.source}: no transition")
+        return []
+    if crew_mod.same_status(m.crew, m.source, target):
+        print(f'{m.source} and {target} share the ticket status "{status}": no transition')
+        return []
+    return adapter.move(m.key, status)
+
+
 def _transition_ops(adapter, m, status, already):
     """The carry of a written row: the transition (none when the ticket already stands there),
     and for `selected` the select comment and the crew's `board.select_unlabel` labels."""
-    ops = [] if already else adapter.move(m.key, status)
-    if already:
-        print(f"ticket already {m.source}: no transition")
+    ops = _move_ops(adapter, m, m.target, status, already)
     if m.target == "selected":
         comment = _select_comment(m)
         if already and m.source != m.target:
@@ -4745,6 +4758,38 @@ def _transition_ops(adapter, m, status, already):
         for label in (m.crew.get("board") or {}).get("select_unlabel") or []:
             ops += adapter.unlabel(m.key, label)
     return ops
+
+
+def _ticket_snapshot(state, crew, now):
+    """(open stories, open epics, parked and lately finished ones or None when not fetched, header
+    line, when it was taken or None unless fresh) of the ticket snapshot beside the board."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "command_center"))
+    import ticket_snapshot  # noqa: PLC0415
+
+    path = ticket_snapshot.path_for(state.board_path)
+    stale_min = {**crew_mod.DEFAULTS["flow"], **(crew.get("flow") or {})}["tickets_stale_min"]
+    stories, epics, line, fresh = ticket_snapshot.read_records(path, now, stale_min)
+    rest = ticket_snapshot.read_board(path)
+    return stories, epics, rest, line, ticket_snapshot.taken(path) if fresh else None
+
+
+def _epic_ops(m, adapter, now):
+    """The transition of the epic whose story starts while the epic still stands before In
+    Progress; none without a fresh snapshot that knows both."""
+    if m.target != "in_progress":
+        return []
+    stories, epics, rest, _line, taken = _ticket_snapshot(m.state, m.crew, now)
+    known = {**(rest or {}), **stories, **epics}
+    epic = (known.get(m.key) or {}).get("epic")
+    if taken is None or epic not in known:
+        return []
+    was = crew_mod.state_of_status(m.crew, known[epic]["status"])
+    waits = was in ("on_hold", "backlog", "selected")
+    if not waits or crew_mod.same_status(m.crew, was, "in_progress"):
+        return []
+    board = m.crew.get("board") or {}
+    names = {**crew_mod.DEFAULTS["board"]["states"], **(board.get("states") or {})}
+    return adapter.move(epic, names["in_progress"])
 
 
 FORWARD = ("backlog", "selected", "in_progress", "in_review", "in_test", "done")
@@ -4776,7 +4821,8 @@ def _source_state(state, adapter, crew, key, verb="move"):
                 f"board.py {verb} {key}: refused: the --input file names no status for {key}: "
                 f'read the ticket and add "tickets": {{"{key}": {{"status": "<its status>", …}}}}'
             )
-        found = state_of_status(crew, status)
+        was = (state.last_rows().get(key) or {}).get("to")
+        found = crew_mod.state_of_status(crew, status, was)
         if found is None:
             raise BoardError(
                 f"board.py {verb} {key}: refused: the ticket's status {status!r} maps to no board "
@@ -4927,9 +4973,7 @@ def move_done(
         "ticket": adapter.name,
     }
     state.record_transition(key, lambda _last: row)
-    ops = [] if already else adapter.move(key, status)
-    if already:
-        print(f"ticket already {source}: no transition")
+    ops = _move_ops(adapter, m, "done", status, already)
     ops += adapter.comment(key, m.comment)
     sample = _sample(state, crew, key, now) if row["via"] == "receipt" else None
     return row, ops, sample
@@ -4962,27 +5006,51 @@ def _jira_snapshot(path, verb="check"):
     return data
 
 
-def cmd_check(state, args, crew, now):
-    snapshot = _jira_snapshot(args.jira)
-    states = {
-        **crew_mod.DEFAULTS["board"]["states"],
-        **((crew.get("board") or {}).get("states") or {}),
-    }
-    by_name = {name: st for st, name in states.items()}
+def _beside_the_board(state, crew, now):
+    """(key → status name, when taken) of the snapshot beside the board: open and parked stories. An
+    epic has no row of its own, and a finished ticket is not behind the board."""
+    stories, _epics, rest, line, taken = _ticket_snapshot(state, crew, now)
+    if taken is None:
+        raise BoardError(f"board.py check: nothing compared, {line}", code=2)
+    print(line)
+    if rest is None:
+        print("parked stories: not compared (the snapshot has no `board` section: flow.board_jql)")
+    for key, rec in (rest or {}).items():
+        parked = crew_mod.state_of_status(crew, rec["status"], "on_hold") == "on_hold"
+        if parked and not rec.get("is_epic"):
+            stories.setdefault(key, rec)
+    return {key: rec["status"] for key, rec in stories.items()}, taken
+
+
+def _status_drift(snapshot, taken, last, crew):
+    """(key, line) per ticket whose status is not its last row's state; a row younger than `taken`
+    is a move the snapshot cannot know yet."""
     order = list(crew_mod.STATES)
-    last = state.last_rows()
     found = []
     for key, status in snapshot.items():
-        st = by_name.get(status)
+        row = last.get(key)
+        moved = _parse_ts((row or {}).get("ts"))
+        if taken and moved and moved > taken:
+            continue
+        st = crew_mod.state_of_status(crew, status, (row or {}).get("to"))
         if st is None:
             found.append((key, f'error: {key} jira "{status}" is no board state'))
             continue
-        row = last.get(key)
         if row is None:
             if order.index(st) > order.index("backlog"):
                 found.append((key, f'drift: {key} jira "{status}" board none'))
         elif row.get("to") != st:
             found.append((key, f'drift: {key} jira "{status}" board {row.get("to")}'))
+    return found
+
+
+def cmd_check(state, args, crew, now):
+    if args.jira:
+        snapshot, taken = _jira_snapshot(args.jira), None
+    else:
+        snapshot, taken = _beside_the_board(state, crew, now)
+    last = state.last_rows()
+    found = _status_drift(snapshot, taken, last, crew)
     for session in state.board().get("sessions") or []:
         if not isinstance(session, dict):
             continue
@@ -5178,8 +5246,8 @@ def _add_move_verbs(verbs):
 
     ck = verbs.add_parser("check", help="board-vs-ticketing drift over a snapshot")
     ck.add_argument(
-        "--tickets", "--jira", dest="jira", required=True, metavar="FILE",
-        help="ticket export: key and status name per ticket, JSON",
+        "--tickets", "--jira", dest="jira", metavar="FILE",
+        help="a ticket export (key and status name per ticket, JSON) instead of the snapshot beside the board",
     )  # fmt: skip
     ck.set_defaults(run=cmd_check)
 
@@ -5463,8 +5531,8 @@ def crew_guard(args, env=None, cwd=None):
 
     Refused (two crews, AC11): a writing verb of a session without a crew on the default board
     (no `--board`), and a writing verb of a crew's session on a board whose stamp
-    (`crew.stamp_path`) names another crew. The session's own board, resolved from its crew, is
-    stamped by its first write. A session without a crew that names a board with `--board` passes
+    (`crew.stamp_path`) names another crew (`crew.same_crew`). The session's own board, resolved from
+    its crew, is stamped by its first write, and anew by the first one after its repo got an address. A session without a crew that names a board with `--board` passes
     and writes under the board's own stamp: the explicit file is the intent, and only a second
     crew's session can mistake another crew's board for its own."""
     verb = _verb_name(args)
@@ -5483,10 +5551,11 @@ def crew_guard(args, env=None, cwd=None):
             return None, None
         owner = f"crew {stamp}" if stamp else "the default board, no crew stamped yet"
         return _guard_text(verb, why, target, owner), None
-    if stamp is not None and not crew_mod.is_stamp_of(stamp, cid):
+    if stamp is not None and not crew_mod.same_crew(stamp, crew_path):
         return _guard_text(verb, why or f"crew {cid}", target, f"crew {stamp}", mine), None
     own = mine is not None and _same_file(mine, target)
-    return None, (target if own and stamp is None else None)
+    unstamped = stamp is None or stamp in crew_lookup.earlier_ids(crew_path)
+    return None, (target if own and unstamped else None)
 
 
 def _same_file(a, b):
@@ -5583,9 +5652,9 @@ def main(argv=None, now=None, adapter=None, writer=None):
         state = StateDir(args.board or default_board(), now=now, stamps_updated=coordinator)
         code = args.run(state, args, crew, now)
         if stamp_board is not None and code == 0 and Path(stamp_board).expanduser().exists():
-            cid, *_ = _session_crew(Path.cwd(), os.environ)
+            cid, crew_path, *_ = _session_crew(Path.cwd(), os.environ)
             if cid is not None:
-                crew_mod.write_stamp(stamp_board, cid)
+                crew_mod.write_stamp(stamp_board, cid, crew_lookup.earlier_ids(crew_path))
         return code
     except BoardError as exc:
         print(str(exc), file=sys.stderr)

@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "human": {"name": "Hal", "decides": ["vision", "money", "prod"]},
+  "human": {"name": "Hal", "decides": ["vision", "money", "prod", "native builds"]},
   "question_label": "ASK",
   "labels": {"recommendation": "Advice", "ready": "done-for-now"},
   "skill_prefix": "acme",
@@ -26,6 +26,8 @@
     "lex": {"name": "Lex", "title": "Legal", "workplace": "../biz", "on_call": true, "specialist": "legal"}
   },
   "risk": {"command": "scripts/risk-class.sh"},
+  "oracles": {"receipt_check": "python3 scripts/plan_receipts.py"},
+  "cadences": {"rc_train": "2x daily"},
   "sla": {"tz": "Europe/Berlin", "t2_second_reviewer": "bo"},
   "release": {"runbook": "docs/RELEASE.md"},
   "local_rules": [

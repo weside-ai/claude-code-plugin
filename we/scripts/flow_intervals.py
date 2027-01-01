@@ -130,6 +130,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import board as board_mod  # noqa: E402  (owns which outcomes close a question)
 import crew as crew_mod  # noqa: E402
+import crew_lookup  # noqa: E402
 import flow_log  # noqa: E402
 import worker_supervisor  # noqa: E402
 
@@ -235,11 +236,21 @@ def locate_board(args, cwd: Path, crew_path: Path | None, crew: dict | None) -> 
 
 
 def resolve_project(board: Path | None, crew_path: Path | None) -> str | None:
-    """The project a board belongs to: its crew stamp, else the crew's id, else None."""
+    """The project a board belongs to: its crew stamp, else the crew's id, else None. A stamp from
+    before the crew's repo got an address reads as the id it has now."""
     stamp = crew_mod.read_stamp(board) if board is not None else None
-    if stamp:
+    if stamp and (crew_path is None or stamp not in crew_lookup.earlier_ids(crew_path)):
         return stamp
     return crew_mod.crew_id(crew_path) if crew_path is not None else None
+
+
+def project_names(project: str | None, crew_path: Path | None) -> frozenset:
+    """The names rows of `project` may carry: its own, and what the crew was called before its repo
+    got an address."""
+    names = {project} if project else set()
+    if crew_path is not None and project == crew_mod.crew_id(crew_path):
+        names |= crew_lookup.earlier_ids(crew_path)
+    return frozenset(names)
 
 
 def board_sessions(src, board: Path | None) -> list:
@@ -289,7 +300,9 @@ class Attribution:
             self.names.add(str(slug).casefold())
             if isinstance(entry, dict) and isinstance(entry.get("name"), str):
                 self.names.add(entry["name"].casefold())
-        self.key_rx = re.compile((crew.get("naming") or {}).get("key") or r"[A-Z]+-\d+")
+        self.key_rx = re.compile(
+            (crew.get("naming") or {}).get("key") or crew_mod.DEFAULTS["naming"]["key"]
+        )
         # the project's keys: the stories its board moved and the keys its lines carry
         self.keys = {t["key"] for t in transitions if isinstance(t.get("key"), str)}
         for x in lines:
@@ -892,7 +905,7 @@ def _ci_waits(src, ci: dict | None, transitions, probes, crew, explicit) -> str:
         return f"CI wait: {ci.get('gap') or 'no data: ci'}"
     import ci_source  # noqa: PLC0415 (command_center/, on sys.path below)
 
-    pattern = (crew.get("naming") or {}).get("key") or r"[A-Z]+-\d+"
+    pattern = (crew.get("naming") or {}).get("key") or crew_mod.DEFAULTS["naming"]["key"]
     for key, heads in ci_source.by_key(ci, transitions, pattern).items():
         for h in heads:
             a, b = parse_ts(h["start"]), parse_ts(h["end"])
@@ -912,11 +925,21 @@ def _ci_waits(src, ci: dict | None, transitions, probes, crew, explicit) -> str:
 
 
 def build(
-    board, state_dir, log_dir, tz, crew, since, until, foreign=(), project=None, ci=None
+    board,
+    state_dir,
+    log_dir,
+    tz,
+    crew,
+    since,
+    until,
+    foreign=(),
+    project=None,
+    ci=None,
+    names=frozenset(),
 ) -> dict:
     """The one builder both readers call: `{intervals, gaps, counts, lanes, transitions, markers,
     interval_s, missing_started, project, attribution, board_lines}`; only rows of `project` (module docstring
-    § Project)."""
+    § Project); `names`: what else a `--from` row of it may call it (`project_names`)."""
     crew = crew or crew_mod.DEFAULTS
     src = Sources(since, until)
     src.missing_started = 0
@@ -936,7 +959,7 @@ def build(
     samples, events, markers, keep, attribution = attribute(
         src, board, crew, samples, events, markers, transitions, launched, lines
     )
-    rows_from, foreign_dropped = _drop_foreign(rows_from, project, attribution)
+    rows_from, foreign_dropped = _drop_foreign(rows_from, {project, *names}, attribution)
     explicit = _explicit_waits(src, waits, events, questions, answers, queue)
     _drop_logs(explicit, keep, attribution)
     _drop_gaps(src, attribution, foreign_dropped, project)
@@ -1065,13 +1088,13 @@ def _drop_logs(explicit: dict, keep, counts: dict) -> None:
             counts["dropped_log_rows"] += len(explicit.pop(who))
 
 
-def _drop_foreign(rows_from: list, project, counts: dict) -> tuple:
-    """`(kept rows, {file: dropped})`: a `--from` row naming another `project` goes."""
+def _drop_foreign(rows_from: list, names: set, counts: dict) -> tuple:
+    """`(kept rows, {file: dropped})`: a `--from` row naming a project not in `names` goes."""
     kept, dropped = [], Counter()
     for r in rows_from:
         file = r.pop("_file", None)
         other = r.get("project")
-        if isinstance(other, str) and other and other != project:
+        if isinstance(other, str) and other and other not in names:
             dropped[file] += 1
             continue
         kept.append(r)
@@ -1885,9 +1908,10 @@ def main(argv=None, now: datetime | None = None, cwd: Path | None = None) -> int
     project = resolve_project(board, crew_path)
     if args.project:
         stamp = crew_mod.read_stamp(board) if board is not None else None
-        if stamp and stamp != args.project:
+        ours = args.project in project_names(project, crew_path)
+        if stamp and not ours:
             p.error(f"--project {args.project!r}: the board {board} belongs to {stamp!r}")
-        project = args.project
+        project = project if ours else args.project
     if args.snapshot_path:
         print(snapshot_paths(snapshot_dir(), project)[0])
         return 0
@@ -1904,6 +1928,7 @@ def main(argv=None, now: datetime | None = None, cwd: Path | None = None) -> int
         args.from_,
         project,
         ci,
+        project_names(project, crew_path),
     )
     report_sources(built)
     return _emit(args, built)

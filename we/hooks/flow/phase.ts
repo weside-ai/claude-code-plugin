@@ -67,12 +67,12 @@ export const PHASE_URGENCY: Record<FlowPhase, number> = {
 export const matchesKey = (name: string, key: string): boolean =>
   new RegExp(`(^|[^0-9])${key}([^0-9]|$)`, 'i').test(name)
 
-const ANY_KEY = /[A-Z][A-Z0-9]+-\d+/
+const ANY_KEY = /[A-Z][A-Z0-9_]*-\d+/
 
 // Ticket keys in a text, each once in order. With `prefix` (ticketing.project_key) any case
 // matches, so `feat/proj-12-x` counts; without it only upper case, or `utf-8` would be a key.
 export const keysIn = (text: string, prefix?: string): string[] => {
-  const pattern = prefix ? new RegExp(`\\b${prefix}-\\d+\\b`, 'gi') : /\b[A-Z][A-Z0-9]+-\d+\b/g
+  const pattern = prefix ? new RegExp(`\\b${prefix}-\\d+\\b`, 'gi') : /\b[A-Z][A-Z0-9_]*-\d+\b/g
   return [...new Set(text.match(pattern)?.map(k => k.toUpperCase()) ?? [])]
 }
 

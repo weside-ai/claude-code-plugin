@@ -68,6 +68,12 @@ import time
 from pathlib import Path
 from typing import Any, Union
 
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import risk_runner  # noqa: E402
+
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 GIT_TIMEOUT_S = 10
 GH_TIMEOUT_S = 30
@@ -267,7 +273,9 @@ def _nested(argv: list[str], owner: str, depth: int) -> str | None:
 Where = Union[str, Path, tuple[str, ...], None]
 
 
-def _git(cwd: Where, *args: str, timeout: float = GIT_TIMEOUT_S) -> str | None:
+def _git(
+    cwd: Where, *args: str, timeout: float = GIT_TIMEOUT_S, env: dict | None = None
+) -> str | None:
     """`git` run in `cwd`: a directory, or the global path options of a command (`git_target`)."""
     where = list(cwd) if isinstance(cwd, tuple) else ["-C", str(cwd or ".")]
     try:
@@ -277,6 +285,7 @@ def _git(cwd: Where, *args: str, timeout: float = GIT_TIMEOUT_S) -> str | None:
             text=True,
             check=False,
             timeout=timeout,
+            env=env,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -296,8 +305,8 @@ def origin_slug(cwd: Where) -> str | None:
 
 
 def default_branch(cwd: Where) -> str:
-    head = _git(cwd, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-    return head.split("/", 1)[1] if head and "/" in head else "main"
+    """`risk_runner.default_branch`, `main` where it is unknown."""
+    return risk_runner.default_branch(cwd, _git) or "main"
 
 
 def protected_branches(cwd: Where) -> set[str]:
@@ -1053,11 +1062,7 @@ def _merge_part(argv: list[str]) -> bool:
 def _on_default(root: Where, rel: str) -> dict | None:
     """The JSON object at `rel` on the default branch of the repo at `root` (origin's), else None.
     `rel` is a path from the repo's top."""
-    text = _git(
-        root,
-        "show",
-        f"{_git(root, 'rev-parse', '--abbrev-ref', 'origin/HEAD') or 'origin/main'}:{rel}",
-    )
+    text = _git(root, "show", f"origin/{default_branch(root)}:{rel}")
     try:
         data = json.loads(text) if text else None
     except ValueError:
@@ -1066,23 +1071,17 @@ def _on_default(root: Where, rel: str) -> dict | None:
 
 
 def _crew_on_default(cwd: str | Path | None) -> dict | None:
-    """The crew in force for `cwd` as the default branch holds it: its `.weside/crew.json`, or the
-    crew file its `.weside/config.json` points at, each read from that repo's origin/HEAD. A file in
-    the worktree never counts: the worker could edit the rules that brake it."""
+    """The crew in force for `cwd` as the default branches hold it: the repo's own `.weside/crew.json`,
+    else that of the main repo whose `repos` lists the repo (`risk_runner.listed_crew`). A file in a
+    working tree never counts: the worker could edit the rules that brake it. None without a crew and
+    where the main repo cannot be told: the built-in rights hold."""
     root = _git(cwd, "rev-parse", "--show-toplevel")
     if not root:
         return None
     own = _on_default(root, ".weside/crew.json")
     if own is not None:
         return own
-    pointer = (_on_default(root, ".weside/config.json") or {}).get("crew")
-    if not isinstance(pointer, str) or not pointer.strip():
-        return None
-    target = (Path(root) / pointer.strip()).resolve()
-    other = _git(target.parent, "rev-parse", "--show-toplevel")
-    if not other:
-        return None
-    return _on_default(other, str(target.relative_to(Path(other).resolve())))
+    return risk_runner.listed_crew(root)[1] or None
 
 
 def crew_rights(cwd: str | Path | None) -> dict:

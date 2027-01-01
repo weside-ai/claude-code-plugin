@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -434,6 +435,21 @@ def test_a_hanging_claude_agents_times_out(monkeypatch):
     assert seen["timeout"] == wl.AGENTS_TIMEOUT_S
 
 
+@pytest.mark.parametrize("answer", ['{"sessions": []}', "null", '"none"', '["a", 1]'])
+def test_a_listing_of_another_shape_is_not_read_as_nobody_runs(monkeypatch, answer):
+    done = subprocess.CompletedProcess([], 0, stdout=answer, stderr="")
+    monkeypatch.setattr(wl.subprocess, "run", lambda *_a, **_kw: done)
+    with pytest.raises(wl.LaunchError, match="printed no list of sessions"):
+        wl.sessions()
+
+
+def test_an_empty_listing_is_nobody_and_a_row_of_another_shape_is_dropped(monkeypatch):
+    for answer, want in (("[]", []), ('[{"name": "a"}, 1]', [{"name": "a"}])):
+        done = subprocess.CompletedProcess([], 0, stdout=answer, stderr="")
+        monkeypatch.setattr(wl.subprocess, "run", lambda *_a, _d=done, **_kw: _d)
+        assert wl.sessions() == want
+
+
 # --- one owner of the worker template: the crew's launch.worker -------------------------------
 
 
@@ -641,7 +657,14 @@ def test_checkpoint_pushes_the_tracked_changes_to_a_wip_branch(env, tmp_path, mo
 
 class TestCheckName:
     @pytest.mark.parametrize(
-        "name,key", [("AB-2856-hook", "AB-2856"), ("AB-2856", "AB-2856"), ("XY-1-p2-x", "XY-1")]
+        "name,key",
+        [
+            ("AB-2856-hook", "AB-2856"),
+            ("AB-2856", "AB-2856"),
+            ("XY-1-p2-x", "XY-1"),
+            ("AB2-7-hook", "AB2-7"),
+            ("MY_APP-3", "MY_APP-3"),
+        ],
     )
     def test_a_name_with_a_key_gives_the_key(self, name, key):
         assert wl.check_name(name) == key
@@ -652,7 +675,7 @@ class TestCheckName:
             wl.check_name(name, example="AB-2856")
         assert exc.value.code == 2
         assert str(exc.value) == (
-            f"worker name {name} carries no story key ([A-Z]+-\\d+), e.g. AB-2856-{name}"
+            f"worker name {name} carries no story key ([A-Z][A-Z0-9_]*-\\d+), e.g. AB-2856-{name}"
             " (close, the board and the supervisor find a story's workers by that key)"
         )
 
@@ -1224,7 +1247,7 @@ def test_a_queued_start_held_only_by_its_own_repo_limit_holds_nobody_up(
 
 
 def test_capacity_without_cswap_on_path_skips_the_window_check_silently(
-    monkeypatch, tmp_path, capsys
+    monkeypatch, tmp_path, capsys, own_state_dir
 ):
     """Claude Review on #229: cswap is optional; its absence is no warning on every start."""
     monkeypatch.setattr(wl.shutil, "which", lambda _name: None)
@@ -1271,9 +1294,9 @@ def test_capacity_counts_busy_background_sessions_only(cap, env):
 
 
 @pytest.fixture
-def lanes(tmp_path, monkeypatch):
+def lanes(tmp_path, monkeypatch, own_state_dir):
     """In-process `capacity` with `build` and `utility` busy workers, no cswap, room on the
-    machine; returns `(code, stderr)` of a start in `lane`."""
+    machine and none of its load target; returns `(code, stderr)` of a start in `lane`."""
     state = tmp_path / "lanes"
     state.mkdir()
     monkeypatch.setenv("WE_WORKER_STATE_DIR", str(state))
@@ -1417,6 +1440,151 @@ def test_anon_and_waiting_test_runs_hold_a_start_only_where_the_repo_sets_them(
     assert "anon 3.0 GiB (needs < 3 GiB)" in err and "waiting test runs 2 (needs < 2)" in err
     config.write_text(json.dumps({"workers": {"max_anon_gib": 4, "max_waiting_test_runs": 3}}))
     assert run(0, 0, "build") == (0, "")
+
+
+# --- the load target ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def load(tmp_path, monkeypatch):
+    """The machine's target and measurement in a state directory of the test's own, which the host
+    root (the room check reads under it) shows too; `put(target, measured, …)` writes both."""
+    state, host = tmp_path / "machine", tmp_path / "load-host"
+    (state / "crew").mkdir(parents=True)
+    shown = host / str(state).lstrip("/")
+    shown.parent.mkdir(parents=True)
+    shown.symlink_to(state)
+    monkeypatch.setenv("WE_STATE_DIR", str(state))
+    monkeypatch.setenv("WE_WORKER_HOST_ROOT", str(host))
+    # the name its writer uses: under another one every start would go on, with a warning at most
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "hooks" / "board"))
+    import limits  # noqa: PLC0415
+
+    file = state / "crew" / limits.RESULT
+
+    def put(target, measured=50, age=0, seconds=600, safe=True):
+        limits = {"memory_bytes": 1000, "cpu_share": 0.8, "settle_s": 300, "cpu_limit_cores": 16}
+        limits.update(memory_window_s=1800, cpu_window_s=1800)
+        end = time.time() - age
+        doc = {
+            "at": end,
+            "printed": {},
+            "safe": limits if safe else None,
+            "samples": [{"at": end - s, "anon": measured * 10} for s in (seconds, 0)],
+        }
+        file.write_text(json.dumps(doc))
+        if target is not None:
+            wl._load_target().set_target(target)
+
+    return {"put": put, "file": file, "target": state / "crew" / "target.json"}
+
+
+@pytest.mark.parametrize(
+    ("target", "measured", "waits"),
+    [(65, 64, False), (65, 65, True), (65, 72, True), (0, 0, True), (100, 99, False),
+     (100, 100, True), (None, 64, False), (None, 65, True)],
+)  # fmt: skip
+def test_a_start_of_either_lane_waits_while_the_target_is_reached(
+    lanes, load, capsys, target, measured, waits
+):
+    """AC 11: from a repo without a crew, too: the target is the machine's."""
+    load["put"](target, measured)
+    for lane in wl.LANES:
+        code, err = lanes["run"](0, 0, lane)
+        assert code == (wl.RESOURCE_HALT if waits else 0), err
+        if waits:
+            assert f"machine load {measured}% (memory)" in err and "refused" not in err
+            assert (f"< {65 if target is None else target}%" if target != 0 else "it is 0%") in err
+    assert "warning" not in capsys.readouterr().err
+
+
+def test_at_a_reached_target_every_start_reads_it_before_the_queue_and_the_cap(lanes, load):
+    """Red with the room rule's place at the end: the second start of the day read "queued start(s)
+    ahead", without target or value, and was not queued."""
+    _queue_entry(lanes["state"], "B-9-queued", 100.0, os.getpid())
+    load["put"](65, 72)
+    code, err = lanes["run"](8, 0, "build")
+    assert code == wl.RESOURCE_HALT and "machine load 72%" in err
+    load["put"](65, 40)
+    assert lanes["run"](8, 0, "build")[0] == 3
+    load["put"](0, 40)
+    wl.capacity(lanes["cgroup"], "we-worker", quota_only=True)  # `start-now` passes it
+
+
+@pytest.mark.parametrize("gap", ["stale", "warming_up", "not_measured"])
+def test_without_a_measurement_a_start_goes_on_with_one_warning(lanes, load, capsys, gap):
+    load["put"](
+        40, 90, age=400 if gap == "stale" else 0, seconds=60 if gap == "warming_up" else 600
+    )
+    if gap == "not_measured":
+        load["file"].unlink()  # a target was set, and nothing measures
+    assert lanes["run"](0, 0, "build") == (0, "")
+    [line] = capsys.readouterr().err.splitlines()
+    assert "warning" in line and gap in line
+    _cgroup(lanes["cgroup"], used_pct=86)  # today's memory rule holds as before
+    code, err = lanes["run"](0, 0, "build")
+    assert code == wl.RESOURCE_HALT and "working set 86%" in err and "machine load" not in err
+
+
+def test_a_target_of_0_holds_without_a_fresh_measurement(lanes, load):
+    load["put"](0, 10, age=4000)
+    assert lanes["run"](0, 0, "build")[0] == wl.RESOURCE_HALT
+    load["file"].unlink()
+    code, err = lanes["run"](0, 0, "build")
+    assert code == wl.RESOURCE_HALT and "machine load n/a" in err and "it is 0%" in err
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["", "{half", "null", "[]", "7", '"x"', "{}", "[" * 100_000, "\udcff",
+     '{"safe": 3}', '{"safe": {}, "samples": []}', '{"at": "now", "safe": {"memory_bytes": 1}}',
+     '{"at": 1e400, "safe": {}}', '{"at": 9e12, "printed": {}, "safe": {"memory_bytes": 1}}',
+     '{"at": 5, "error": "limits command exit 1", "safe": null}'],
+)  # fmt: skip
+def test_a_broken_or_foreign_measurement_never_holds_a_start(lanes, load, capsys, content):
+    load["put"](40, 90)
+    load["file"].write_bytes(content.encode("utf-8", "surrogateescape"))
+    assert lanes["run"](0, 0, "build") == (0, "")
+    [line] = capsys.readouterr().err.splitlines()
+    assert "warning" in line
+    wl._load_target().set_target(0)  # the target alone answers: nothing new starts
+    code, err = lanes["run"](0, 0, "build")
+    assert code == wl.RESOURCE_HALT and "it is 0%" in err
+
+
+def test_no_error_of_the_target_itself_holds_a_start(lanes, load, capsys, monkeypatch):
+    load["put"](40, 90)
+    load["target"].write_text("{half")
+    assert lanes["run"](0, 0, "build") == (0, "")
+    assert "target.json" in capsys.readouterr().err
+    load["target"].unlink()  # none set: 65
+    assert lanes["run"](0, 0, "build")[0] == wl.RESOURCE_HALT
+    load["file"].unlink()
+    load["file"].mkdir()  # not a file
+    assert lanes["run"](0, 0, "build") == (0, "")
+    assert "IsADirectoryError" in capsys.readouterr().err
+
+    def broken():
+        raise ImportError("load_target")
+
+    monkeypatch.setattr(wl, "_load_target", broken)
+    assert lanes["run"](0, 0, "build") == (0, "")
+    assert "ImportError" in capsys.readouterr().err
+
+
+def test_a_crew_without_a_target_starts_as_before(lanes, load, capsys, tmp_path):
+    """Its command prints no safe limits; or there is no crew and no measurement at all."""
+    rows = lambda: [r["what"] for r in wl.resources(wl.POOL_DEFAULTS, tmp_path, tmp_path)]  # noqa: E731
+    load["put"](None, 90, safe=False)
+    assert lanes["run"](0, 0, "build") == (0, "")
+    assert rows() == ["working set", "memory pressure full avg60"]
+    load["put"](0, 90, safe=False)  # a target left over from another command
+    assert lanes["run"](0, 0, "build") == (0, "")
+    load["file"].unlink()
+    load["target"].unlink()
+    assert lanes["run"](0, 0, "build") == (0, "")
+    assert rows() == ["working set", "memory pressure full avg60"]
+    assert capsys.readouterr().err == ""
 
 
 # --- needs: a skill's frontmatter `needs:` against workers.context ------------------------------

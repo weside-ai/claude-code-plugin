@@ -10,7 +10,7 @@ is the human), `for` (whose work stands still; empty when it is the holder), `ma
 `for`, else of `holder`: the board line's `parent`, else a worker marker's starter, else the session
 itself when its line says `role: master`), `since` (UTC ISO or `unknown`), `since_note` (`opened`,
 `day` or empty), `age_s`, `source`, `classes` (a PR's: `red`, `draft`, `user merge`,
-`green, not armed`, `waiting on CI`), `red` (true for a red PR).
+`green, merge question missing`, `green, not armed`, `waiting on CI`), `red` (true for a red PR).
 
 Sources and holders:
 - `question`: `board.open_questions` (open by `question_status`; obsolete ones only counted);
@@ -34,12 +34,12 @@ Sources and holders:
   required names of each PR's base (`required_checks.sh`), classed by `arm_pr.sh`'s rule
   (`flow_report.pr_verdict`): draft; red (a failing required check); user merge (a body line
   `user merge:`); green, not armed; waiting on CI (a required check pending longer than
-  `CI_WAIT_LIMIT`). An armed PR under the limit, or armed and green, is no row. A `user merge` PR
-  is held by `owner` only when it can be merged now: no draft, its checks neither red nor pending,
-  and no open `merge-go` question names it (that question stands for it), and the newest
-  `merge-go` question naming it has no `accept` or `deny`; else by its leader, as every other PR
-  is. A head with no check at all on a base that requires none has nothing to wait
-  for and counts as not pending.
+  `CI_WAIT_LIMIT`). An armed PR under the limit, or armed and green, is no row. Its leader holds
+  every PR, never `owner`: what the owner has to decide is the `merge-go` question. A `user merge` PR
+  that can be merged now (no draft, its checks neither red nor pending) also says `green, merge
+  question missing` when the board was read, no open `merge-go` question names it and the newest one
+  that did has no `accept` or `deny`. A head with no check at all on a base that requires none has
+  nothing to wait for and counts as not pending.
 
 Project: rows whose session does not belong to the board's project (`flow_intervals.Attribution`)
 are dropped and named in `attribution` (`not attributed to <project>: …`).
@@ -72,6 +72,7 @@ CI_WAIT_LIMIT = timedelta(minutes=60)  # longer than a normal required run: stuc
 DONE_GONE_AFTER = timedelta(days=30)  # as long as a ticket system view keeps a finished story
 OWNER = "owner"
 NO_HOLDER = "no holder"
+NO_QUESTION = "green, merge question missing"
 ROW_FIELDS = (
     "kind",
     "item",
@@ -98,6 +99,7 @@ END_KINDS = {
 }
 _CONTROL = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-_]|[\x00-\x1f\x7f-\x9f]")
 _USER_MERGE = re.compile(r"^\s*user merge:", re.IGNORECASE | re.MULTILINE)
+_REF = re.compile(r"[\w.-]+/[\w.-]+(?:/pull/|#)\d+")  # one PR with its repo, as `_pr_ref` reads it
 ISO = "%Y-%m-%dT%H:%M:%SZ"
 
 
@@ -159,12 +161,12 @@ class Crew:
             return starter[1]
         return str(line.get("name") or name) if line.get("role") == "master" else ""
 
-    def leader(self, key: str | None, number: int | None = None) -> str:
-        """The session that leads a key or PR: the line whose `pr` names the number, else the
-        worker line holding the key, else any line holding it."""
+    def leader(self, key: str | None, repo: str = "", number: int | None = None) -> str:
+        """The session that leads a key or PR: the line whose `pr` names the PR, else the worker line
+        holding the key, else any line holding it."""
         if number is not None:
             for x in self.lines:
-                if re.search(rf"(?:#|/pull/|^){number}$", str(x.get("pr") or "")):
+                if _names_pr(str(x.get("pr") or ""), repo, number):
                     return x["name"]
         if key:
             holding = [
@@ -247,6 +249,14 @@ def _pr_ref(url: str) -> str | None:
     return f"{found.group(1)}/{found.group(2)}#{found.group(3)}".lower() if found else None
 
 
+def _names_pr(text: str, repo: str, number: int) -> bool:
+    """Whether a board line's `pr` names PR `number` of `repo`: a URL or `owner/repo#n` names its own
+    repo alone, a bare number any."""
+    refs = [_pr_ref(found) for found in _REF.findall(text)]
+    bare = _REF.sub("", text)
+    return f"{repo}#{number}".lower() in refs or bool(re.search(rf"(?:#|/pull/|^){number}$", bare))
+
+
 def wait_rows(who: Crew, until) -> list:
     out = []
     for x in who.lines:
@@ -320,13 +330,10 @@ def story_rows(state, crew: dict, who: Crew, snapshot: dict, done: set, until) -
                 until,
             )
         )
-    states = {
-        **crew_mod.DEFAULTS["board"]["states"],
-        **((crew.get("board") or {}).get("states") or {}),
-    }
-    name = str(states.get("in_progress") or "In Progress").casefold()
+    rows = state.last_rows()
     for key, status in sorted(snapshot.items()):
-        if key in seen or status.casefold() != name:
+        was = (rows.get(key) or {}).get("to")
+        if key in seen or crew_mod.state_of_status(crew, status, was) != "in_progress":
             continue
         holder = who.leader(key)
         out.append(
@@ -347,18 +354,17 @@ def done_keys(state, crew: dict, path: Path, until: datetime, zone: tzinfo) -> s
     if not fresh or taken is None:
         return set()
     records = {**epics, **(ticket_snapshot.read_board(path) or {}), **stories}
-    states = {
-        **crew_mod.DEFAULTS["board"]["states"],
-        **((crew.get("board") or {}).get("states") or {}),
-    }
-    finished = {str(states.get("done") or "Done").casefold(), "closed"}  # unknown stays a row
     out = set()
     for key, last in state.last_rows().items():
         moved, _note = _since(last.get("ts"), zone)
         if last.get("to") != "in_progress" or moved is None or moved > taken:
             continue
         if key in records:
-            if records[key]["status"].casefold() in finished:
+            status = records[key]["status"]  # an unknown one stays a row
+            if (
+                status.casefold() == "closed"
+                or crew_mod.state_of_status(crew, status, "in_progress") == "done"
+            ):
                 out.add(key)
         elif until - moved > DONE_GONE_AFTER:
             out.add(key)
@@ -368,8 +374,11 @@ def done_keys(state, crew: dict, path: Path, until: datetime, zone: tzinfo) -> s
 # --- GitHub ---------------------------------------------------------------------------------
 
 
-def classify(pr: dict, required: list, merge_go: bool, until: datetime) -> tuple:
-    """(classes, since, note, red, the owner's to merge) of one open PR (module docstring § `pr`)."""
+def classify(
+    pr: dict, required: list, merge_go: bool, until: datetime, asked: bool = True
+) -> tuple:
+    """(classes, since, note, red) of one open PR (module docstring § `pr`). `merge_go`: its merge
+    question is open; `asked`: it is open, answered or not known."""
     checks = fr.head_contexts(pr)
     verdict, fails = fr.pr_verdict(checks, required)
     created = fi.parse_ts(pr.get("createdAt"))
@@ -388,6 +397,9 @@ def classify(pr: dict, required: list, merge_go: bool, until: datetime) -> tuple
     if user_merge:
         classes.append("user merge")
         times.append((created, "opened"))
+        settled = verdict == "pass" or not (checks or required)  # no check and none required
+        if settled and not asked and not pr.get("isDraft"):
+            classes.append(NO_QUESTION)
     armed = bool(pr.get("autoMergeRequest"))
     if not pr.get("isDraft") and not user_merge and not merge_go:
         if verdict == "pass" and not armed:
@@ -413,33 +425,34 @@ def classify(pr: dict, required: list, merge_go: bool, until: datetime) -> tuple
                 classes.append("waiting on CI")
                 times.append((min(waiting), ""))
     if not classes:
-        return [], None, "", False, False
+        return [], None, "", False
     since, note = min(times, key=lambda t: t[0] or until)
-    settled = verdict == "pass" or not (checks or required)  # no check and none required
-    owners = user_merge and not pr.get("isDraft") and settled and not merge_go
-    return classes, since, note, red, owners
+    return classes, since, note, red
 
 
-def pr_rows(repo_doc: dict, who: Crew, merge_go: set, answered: set, until: datetime) -> list:
+def pr_rows(
+    repo_doc: dict, who: Crew, merge_go: set, answered: set | None, until: datetime
+) -> list:
+    """The PR rows of one repo, each held by its leader. `answered` is None while the board is unread."""
     out = []
     repo = repo_doc["repo"]
     for number, pr in sorted(repo_doc["prs"].items()):
         ref = f"{repo}#{number}".lower()
         required = repo_doc["required"].get(pr.get("baseRefName") or "", [])
-        classes, since, note, red, owners = classify(pr, required, ref in merge_go, until)
+        asked = answered is None or ref in merge_go or ref in answered
+        classes, since, note, red = classify(pr, required, ref in merge_go, until, asked)
         if not classes:
             continue
         key = fr.story_key(
             {"title": pr.get("title") or "", "branch": pr.get("headRefName") or ""}, fr.DEFAULT_KEY
         )
-        leader = who.leader(key, number)
-        holder = OWNER if owners and ref not in answered else leader
+        leader = who.leader(key, repo, number)
         out.append(
             row(
                 "pr",
                 f"{repo}#{number}",
                 pr.get("title"),
-                holder,
+                leader,
                 leader,
                 who.master(leader),
                 since,
@@ -531,7 +544,7 @@ def build(
     attribution = attribution_for(board, state, crew, lines)
     zone = zone or crew_mod.time_zone(crew_path.parent.parent if crew_path else None)
     who = Crew(lines, crew, attribution, zone)
-    merge_go, answered = set(), set()
+    merge_go, answered = set(), None
     if doc_board:
         snap_path = ticket_file or ticket_snapshot.path_for(board)
         b_rows, b_header, b_gaps, merge_go = board_rows(

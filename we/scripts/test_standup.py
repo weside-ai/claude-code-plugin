@@ -242,6 +242,9 @@ def test_unread_sessions_and_board_are_null_not_zero(tree, monkeypatch):
     doc = run(tree, agents=None, zentrale_doc=None)
     gaps = doc["gaps"]
     assert "sessions: not read (claude agents: exit 1)" in gaps
+    failed = standup.Gather()
+    failed.read("zentrale", no_sessions)
+    assert failed.gaps == ["command centre: not read (claude agents: exit 1)"]
     assert "utilization: n/a (sessions not read)" in gaps
     assert "board: not read (board.json: unreadable)" in gaps
     u = doc["utilization"]
@@ -322,7 +325,7 @@ def test_utilization_numbers(tree):
         "used": 3,
         "limit": 4,
         "free": 1,
-        "source": "zentrale.working · worker_launch.cap_limits",
+        "source": "command centre, working · worker_launch.cap_limits",
     }
     assert u["build_masters"]["used"] == 2 and u["build_masters"]["limit"] is None
     assert u["test_slot"]["holder"] == "w-PROJ-9003"
@@ -879,6 +882,19 @@ def test_crew_of_session_bridges_the_stamp_to_the_repo(tmp_path, tree):
     boards, (repo,) = _bridge(tmp_path, tree)
     assert standup.crew_of_session("sid-9001", boards) == (boards / "board.json", repo)
     assert standup.crew_of_session("sid-none", boards) == (None, None)
+
+
+def test_crew_of_session_knows_a_stamp_from_before_the_address(tmp_path, tree):
+    boards, (repo,) = _bridge(tmp_path, tree, stamp=str(tree / "repo" / ".git"))
+    assert standup.crew_of_session("sid-9001", boards) == (boards / "board.json", repo)
+
+
+def test_a_shared_status_is_the_stage_the_board_has():
+    names = {**dict.fromkeys(("on_hold", "backlog", "selected"), "To Do"), "done": "Done"}
+    tickets = dict.fromkeys(("A-1", "A-2", "A-3"), "To Do") | {"A-4": "Blocked"}
+    last = {"A-2": {"to": "selected"}, "A-3": {"to": "on_hold"}}
+    stages = standup._ticket_stages(tickets, {"board": {"states": names}}, last)
+    assert stages == {"A-1": "backlog", "A-2": "selected", "A-3": "on_hold"}
 
 
 @pytest.mark.parametrize("stamp, crews", [(None, 1), ("acme/other", 1), ("acme/app", 2)])

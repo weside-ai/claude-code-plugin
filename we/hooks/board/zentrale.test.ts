@@ -25,9 +25,12 @@ const doc = (fast: boolean, extra: Partial<ZentraleDoc['sections']> = {}, gaps: 
   schema_version: 1, project: 'acme', built_at: '2026-11-20T21:10:00Z', fast, header: ['Project: acme'], gaps,
   sources: {},
   sections: {
-    owner: [row('Q4'), row('acme/app#24', { kind: 'pr', classes: ['user merge'], since_note: 'opened', age: '10h00' })],
+    owner: [row('Q4')],
     red: [row('acme/app#22', { kind: 'pr', holder: 'ABC-22-fix', for: '', classes: ['red'], red: true, age: '0h30' })],
-    waiting: [row('beta-3', { kind: 'wait', holder: 'release (no session)', for: 'beta-3', master: '', title: '', age: '1h00' })],
+    waiting: [
+      row('acme/app#24', { kind: 'pr', holder: 'ABC-12-fix', for: '', classes: ['user merge'], since_note: 'opened', age: '10h00' }),
+      row('beta-3', { kind: 'wait', holder: 'release (no session)', for: 'beta-3', master: '', title: '', age: '1h00' }),
+    ],
     working: [session('lead')],
     ci: { repos: [], locks: 'locks: not read (flow.log_dir unset)' },
     accounts: [account('dev', { active: true }), account('account 2', { status: 'token_expired', red: true })],
@@ -108,15 +111,15 @@ test('/board: Zentrale opens the sections in order, an empty one says nothing, a
   const { ui, lines } = await draw($)
   await ui.unmount()
   expect(lines.filter(Boolean)).toEqual([
-    'Zentrale · acme',
+    'Command centre · acme',
     'Web: https://crew.example.org/crew/ · server answers',
     'Project: acme',
     'With the owner',
     '  Q4 · owner · for ABC-12-fix (alpha-7) · 0h50 · title Q4',
-    '  acme/app#24 · owner · for ABC-12-fix (alpha-7) · 10h00 opened · user merge · title acme/app#24',
     'Red',
     '  acme/app#22 · ABC-22-fix · (alpha-7) · 0h30 · red · title acme/app#22',
     'Waiting',
+    '  acme/app#24 · ABC-12-fix · (alpha-7) · 10h00 opened · user merge · title acme/app#24',
     '  beta-3 · release (no session) · for beta-3 · 1h00',
     'Working',
     '  lead · master · epic PROJ-1 · since 2h10 · 9.17.0',
@@ -133,7 +136,7 @@ test('/board: Zentrale opens the sections in order, an empty one says nothing, a
 for (const [name, web, line] of [
   ['answers', WEB, 'Web: https://crew.example.org/crew/ · server answers'],
   ['down', { ...WEB, alive: false }, 'Web: https://crew.example.org/crew/ · server does not answer'],
-  ['no url', { ...WEB, url: null }, 'Web: no link (zentrale.web_url unset) · server answers'],
+  ['no url', { ...WEB, url: null }, 'Web: no link · server answers'],
 ] as const) {
   test(`Zentrale: the web line, ${name} (AC9)`, async ($, on) => {
     const { clock, ran } = world(on, () => RUN(JSON.stringify(doc(false))), web)

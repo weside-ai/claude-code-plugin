@@ -19,7 +19,11 @@ session (or a consultation) starts nothing either. Otherwise:
    a file, and ``CLAUDE_CODE_SESSION_ID`` from the hook input (it reads the session's board line).
    A running tail keeps its process over ``/clear``; ``event_tail.hand_over`` gives it the new id.
 
-Prints nothing on success: the lines arrive later through the inbox. Fails open: any failure is
+On ``startup`` and ``resume`` it also says in one ``systemMessage`` line when weside rejected the
+machine's sign-in or it is gone (``weside_view.sign_in_line``), to every session of a crew with a circle
+but a worker or a consultation, with or without ``events:``.
+
+Else it prints nothing: the lines arrive later through the inbox. Fails open: any failure is
 one stderr line ``events_on_start: skipped (<class>: <message>)`` and exit 0.
 """
 
@@ -62,6 +66,25 @@ def start(hook_input: dict, environ: dict) -> list[str]:
     return said
 
 
+def sign_in(hook_input: dict, environ: dict) -> str | None:
+    """The sentence about the sign-in, None for nothing to say and for any failure."""
+    try:
+        if hook_input.get("source") not in ("startup", "resume"):
+            return None
+        import crew as crew_mod  # noqa: PLC0415
+
+        kind, _ = crew_mod.session_kind(environ, hook_input.get("agent_type"), hook_input)
+        cwd = Path(hook_input.get("cwd") or os.getcwd())
+        crew_file = None if kind in ("worker", "consult") else crew_mod.find(cwd)
+        if crew_file is None:
+            return None
+        import weside_view  # noqa: PLC0415
+
+        return weside_view.sign_in_line(crew_file, crew_mod.load(crew_file), cwd)
+    except Exception:
+        return None
+
+
 def _note(hook_input: dict, environ: dict) -> None:
     """Never at the cost of poller and tail."""
     try:
@@ -82,7 +105,11 @@ def main() -> int:
         import hook_compat  # noqa: PLC0415
 
         raw = json.loads(sys.stdin.read() or "{}")
-        hook_input = hook_compat.normalize_input(raw if isinstance(raw, dict) else {})
+        raw = raw if isinstance(raw, dict) else {}
+        hook_input = hook_compat.normalize_input(raw)
+        line = sign_in(hook_input, dict(os.environ))
+        if line:
+            print(json.dumps(hook_compat.format_session_start(raw, system_message=line)))
         start(hook_input, dict(os.environ))
     except Exception as exc:  # a session start never fails on the event wiring
         print(f"events_on_start: skipped ({type(exc).__name__}: {exc})", file=sys.stderr)

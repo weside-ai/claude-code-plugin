@@ -55,12 +55,13 @@ A skip is legitimate only when one of these holds:
 ## 1 · Collect
 
 Each Bash call is a fresh shell. Prepend this block to every later block that uses its variables:
-an empty `$ALLOW` matches every login, and the resolve step then touches human threads.
+an empty `$ALLOW` matches every login, and the resolve step then touches human threads (a repo with
+no review bot, `review.available: []`, gets a pattern that matches none).
 
 ```bash
 PR=$(gh pr view --json number --jq .number); REPO=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
 OWNER=${REPO%%/*}; NAME=${REPO#*/}; BASE=$(gh pr view $PR --json baseRefName --jq .baseRefName)
-ALLOW=$(jq -r '(.review.available // ["claude","codex","coderabbit"]) | join("|")' .weside/config.json 2>/dev/null || echo "claude|codex|coderabbit")
+ALLOW=$(jq -r '(.review.available // ["claude","codex","coderabbit"]) | if . == [] then "^$" else join("|") end' .weside/config.json 2>/dev/null || echo "claude|codex|coderabbit")
 THREADS_Q='query($pr:Int!,$owner:String!,$repo:String!){repository(owner:$owner,name:$repo){pullRequest(number:$pr){reviewThreads(first:100){nodes{id isResolved comments(first:1){nodes{databaseId author{login} body path line}}}}}}}'
 BOT_OPEN='.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved==false) | select(.comments.nodes[0].author.login | endswith("[bot]") or test("'"$ALLOW"'";"i"))'
 ```
@@ -139,9 +140,8 @@ Findings table: `| # | Source | Bot? | Severity | File:Line | Issue | Thread ID 
   way: list every transition of that state (load, reload, save, add, edit, remove, move, cancel, conflict), fix all of
   them in this round, and put the list in the report. Bad: fix the move the review named, the next review finds the
   edit. Good: one round, a table of nine transitions, each fixed or shown safe.
-- Validate the changed surface only: the repo's static gates and the affected tests (the repo's test selector, else by name). The push in § 3 runs the
-  pre-push hooks, so they are not run by hand first, unless the clone has none installed
-  (`test -x "$(git rev-parse --git-path hooks/pre-push)"` fails): then run the pre-push stage over the diff range. Never run a full sweep. CI runs the full suite on main. No local LLM review; the CI review re-reviews the fix.
+- Validate the fix's own tests only, by name (the repo's test selector only when its rules ask for it here). The push in § 3 runs the
+  static gates; a clone without the hook (`test -x "$(git rev-parse --git-path hooks/pre-push)"` fails) runs the pre-push stage over the diff range. Never run a full sweep. CI runs the full suite on main. No local LLM review; the CI review re-reviews the fix.
 
 ## 3 · Commit, resolve, merge the base on a conflict, push
 
@@ -171,8 +171,6 @@ Findings table: `| # | Source | Bot? | Severity | File:Line | Issue | Thread ID 
    pre-commit stage, `pre-commit run --hook-stage manual --from-ref origin/$BASE --to-ref HEAD`; red → fix, commit, run it again.
    A run that ended without a verdict is not red: `references/worker-dispatch.md` § Dev-only worker contract.
    A merge that changed the diff means collecting again.
-   After a merge on a migration branch, `alembic heads` must show exactly one head. If the second head came in from the base,
-   the merge-heads migration belongs on the base branch: keep your fixes unpushed, report it, and stop as blocked.
 4. **Push once:** `git push`.
 
 ## 4 · Wait and repeat
@@ -199,7 +197,7 @@ Terminal states. Report exactly one:
    and on its `merged` or `merged-green` exit runs `/we:merged $PR` itself, on red, `merged-red` (exit 15) or a Codex exit the next round
    (`/we:master` § Push, PR, CI step 5 and its bounds). On a green end the main session arms auto-merge as `/we:master` § Close the run says (method, exceptions, `user merge: <reason>`). This verb runs in the master or in a worker, never as a subagent (L0 §Sessions: a subagent reads and reviews, never builds); run in a worker, you report `merge-ready` and leave the arm to the master: a worker arms only when its brief says `PR owner: worker`; it may run the ready merge line `arm_pr.sh` prints (`process/L0-worker.md`). Any `gh pr merge` other than the one `arm_pr.sh` prints on `ready` still needs the user's word.
 2. **Cap reached, still red.** Report what is open and what you tried.
-3. **Blocked.** Infrastructure is red after a re-run, a skipped BLOCKING stays red after the cited skip, or there are two migration heads.
+3. **Blocked.** Infrastructure is red after a re-run, or a skipped BLOCKING stays red after the cited skip.
    The PR needs a human.
 
 When the user is away, take the safest branch, record the open question in the report, and stop.

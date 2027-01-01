@@ -247,7 +247,11 @@ def test_an_old_pointer_says_how_the_repo_moves_over(tmp_path):
     )
     _directory(tmp_path).unlink()
     line = context(run(tmp_path, side, {}))
-    assert "`acme/side` into `repos`" in line and "leave the key here" in line and "\n" not in line
+    assert (
+        "`acme/side` into `repos`" in line
+        and "then delete the key here" in line
+        and "\n" not in line
+    )
 
 
 def side_repo(path: Path) -> Path:

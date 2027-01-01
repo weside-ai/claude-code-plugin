@@ -30,7 +30,7 @@ side, each within its `SOURCE_BUDGET_S`; one past its budget is the gap `<source
 
 | Source | Call | Gives |
 |---|---|---|
-| plans | `epic_state.frontmatter` over `docs/plans/*.md` of `origin/main` (`plan_files`, one `git cat-file --batch`; not `_archive/`), `epic_state.finish_line` | epics, line, intent, story plans, their `## Open Fork` |
+| plans | `epic_state.frontmatter` over `docs/plans/*.md` of origin's default branch (`plan_files`, one `git cat-file --batch`; not `_archive/`), `epic_state.finish_line` | epics, line, intent, story plans, their `## Open Fork` |
 | board | `board.StateDir`: `board()`, `last_rows()` (stage per key), `transitions()` (moves in the window), `open_questions` | lines, questions, stages |
 | tickets | `ticket_snapshot.read` | stage of keys without a board move (only when fresh) |
 | flow | `flow_intervals.build` once over both windows | touch hours per key, worker hours, waits per `waiting_on`, story efficiency |
@@ -111,6 +111,7 @@ import flow_intervals as fi  # noqa: E402
 import flow_log  # noqa: E402
 import flow_report  # noqa: E402
 import ready_gate  # noqa: E402
+import risk_runner  # noqa: E402
 
 SCHEMA_VERSION = 1
 FIELDS = (
@@ -159,6 +160,7 @@ SIGNALS = {
     ),
 }
 ISO = "%Y-%m-%dT%H:%M:%SZ"
+SHOWN = {"zentrale": "command centre"}  # a source whose key is not the word a reader sees
 # seconds a source may take before it becomes a gap line; the sources run side by side
 SOURCE_BUDGET_S = {"sampler": 30.0, "github": 50.0, "sessions": 20.0, "zentrale": 30.0}
 GH_POOL = 8  # gh calls at once over every repo (GitHub limits concurrent requests)
@@ -235,7 +237,7 @@ def _items(lines: list) -> list:
 
 def plan_files(root: Path, runner=subprocess.run) -> tuple:
     """`({file name: text} of `docs/plans/*.md` without `_archive/`, where)`: from the remote's
-    default branch (`origin/HEAD`, else `origin/main`) in one `git cat-file --batch`, as `/flow`
+    default branch (`risk_runner.default_branch`) in one `git cat-file --batch`, as `/flow`
     and `plan_push.py` read plans, since a session's checkout may lag behind `main`; the working
     tree only where the repo has no such ref (no git, no remote)."""
 
@@ -271,11 +273,10 @@ def plan_files(root: Path, runner=subprocess.run) -> tuple:
                 pos += size + 1
         return found
 
-    head = (git("symbolic-ref", "--short", "refs/remotes/origin/HEAD") or "").strip()
-    for ref in [r for r in (head, "origin/main") if r]:
-        listing = git("ls-tree", "--name-only", f"{ref}:docs/plans")
-        if listing is None:
-            continue
+    branch = risk_runner.default_branch(root, lambda _root, *args: git(*args))
+    ref = f"origin/{branch}"
+    listing = git("ls-tree", "--name-only", f"{ref}:docs/plans") if branch else None
+    if listing is not None:
         names = [n for n in listing.splitlines() if n.endswith(".md")]
         blobs = batch([f"{ref}:docs/plans/{n}" for n in names])
         files = {
@@ -375,7 +376,7 @@ class Gather:
             why = (
                 str(exc).strip().splitlines()[0][:160] if str(exc).strip() else type(exc).__name__
             )
-            self.gaps.append(f"{name}: not read ({why})")
+            self.gaps.append(f"{SHOWN.get(name, name)}: not read ({why})")
             self.sources[name] = "not read"
             return None
         self.seconds[name] = later.seconds if later is not None else time.perf_counter() - t0
@@ -452,13 +453,13 @@ def scope(key, branch_name, conversation_keys, pattern) -> tuple:
     return None, "portfolio"
 
 
-def _ticket_stages(snapshot: dict, crew: dict) -> dict:
-    names = {
-        **crew_mod.DEFAULTS["board"]["states"],
-        **((crew.get("board") or {}).get("states") or {}),
+def _ticket_stages(snapshot: dict, crew: dict, last: dict) -> dict:
+    """`{key: board state}` of the tickets whose status names one; `last`: the board's last rows."""
+    stages = {
+        k: crew_mod.state_of_status(crew, v, (last.get(k) or {}).get("to"))
+        for k, v in snapshot.items()
     }
-    back = {str(v).casefold(): k for k, v in names.items() if v}
-    return {k: back[v.casefold()] for k, v in snapshot.items() if v.casefold() in back}
+    return {k: st for k, st in stages.items() if st}
 
 
 def build(  # noqa: PLR0912, PLR0915  one call per source, in order
@@ -593,7 +594,7 @@ def build(  # noqa: PLR0912, PLR0915  one call per source, in order
         )
         if not fresh:
             raise ValueError(re.sub(r"^tickets: (not read \((.*)\)|(.*))$", r"\2\3", line))
-        return _ticket_stages(mapping, crew)
+        return _ticket_stages(mapping, crew, bd.get("last") or {})
 
     ticket_stage = g.read("tickets", _tickets) or {}
 
@@ -813,7 +814,7 @@ def crew_of_session(session: str, boards_dir: Path | None = None, names=()) -> t
     live `names`, as `crew_view` matches; a resumed session has a new id), and the repo holding
     that board's crew file. The line carries no path, so the bridge is the board's stamp
     (`crew.read_stamp`): the crew files (`crew.find`) of the board's other lines' `cwd` whose
-    `crew.crew_id` is the stamp. `(None, None)` when no board or more than one holds the session;
+    crew the stamp names (`crew.same_crew`). `(None, None)` when no board or more than one holds the session;
     `(board, None)` when no crew file or more than one matches the stamp."""
     where = Path(boards_dir) if boards_dir else crew_mod.state_dir(None, None)
     hits = []
@@ -839,9 +840,7 @@ def crew_of_session(session: str, boards_dir: Path | None = None, names=()) -> t
         if crew_path is not None and crew_path.resolve() not in found:
             here = crew_path.resolve().parent
             found[crew_path.resolve()] = here.parent if here.name == ".weside" else Path(cwd)
-    repos = [
-        repo for cp, repo in found.items() if crew_mod.is_stamp_of(stamp, crew_mod.crew_id(cp))
-    ]
+    repos = [repo for cp, repo in found.items() if crew_mod.same_crew(stamp, cp)]
     return path, (repos[0] if len(repos) == 1 else None)
 
 
@@ -1235,7 +1234,7 @@ def _utilization(ctx) -> dict:  # noqa: PLR0915
         "used": busy,
         "limit": limit,
         "free": None if busy is None or limit is None else max(0, int(limit) - busy),
-        "source": "zentrale.working · worker_launch.cap_limits",
+        "source": "command centre, working · worker_launch.cap_limits",
     }
     # a crew member's session is a companion, not an epic's master (flow_intervals.member_names);
     # a master counts as a build master only when it leads an epic (the question is how many epics
@@ -1250,7 +1249,7 @@ def _utilization(ctx) -> dict:  # noqa: PLR0915
         "free": None,
         "other_masters": None if rest is None else len(rest) - len(masters),
         "companions": None if heads is None else len(heads) - len(rest),
-        "source": "zentrale.working: masters with a board line `epic` or a name after"
+        "source": "command centre, working: masters with a board line `epic` or a name after"
         " naming.master, without crew members (flow_intervals.member_names); no crew key for a"
         " limit",
     }
@@ -1269,17 +1268,17 @@ def _utilization(ctx) -> dict:  # noqa: PLR0915
     out["test_slot"] = {
         "holder": _lock(locks, "test slot") if locks else None,
         "waiting": waiters,
-        "source": "zentrale.ci.locks · worker_supervisor.status_records",
+        "source": "command centre, locks · worker_supervisor.status_records",
     }
     out["gate_lock"] = {
         "holder": _lock(locks, "gate lock") if locks else None,
-        "source": "zentrale.ci.locks",
+        "source": "command centre, locks",
     }
     accounts = (ctx["zentrale"].get("sections") or {}).get("accounts")
     out["accounts"] = {
         "with_room": None if accounts is None else _accounts_room(accounts),
         "total": None if accounts is None else len(accounts),
-        "source": "zentrale.accounts",
+        "source": "command centre, accounts",
     }
     live_starters = {e.get("starter") for e in sessions or [] if e.get("role") == "worker"}
     out["idle"] = {

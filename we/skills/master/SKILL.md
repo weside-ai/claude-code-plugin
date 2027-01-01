@@ -89,7 +89,7 @@ no confirm: the invocation is the go.
   date. Once a day without a new production state since your last report, one line to the coordinator
   names the one blocking item, before the human asks.
 - **Ask for a go early:** as soon as its evidence can be ready by the time it is answered, naming the
-  conditions still open in the question; never only after all of them are met.
+  conditions still open in the question; a merge question has its own time (§ Close the run, One-way).
 - **A decision that flips an earlier one** (an answer, a class, a cut): `rg` its subject over the plan
   and its sibling plans and fix every hit in one commit before the next review round.
 
@@ -141,10 +141,10 @@ A new epic's refine and build take only the slots left. Every status report open
 with one line: what of the chain serves users in production today, and the next step that changes that.
 
 **Fill the slots:** each time a PR merges or a worker ends, list every story whose dependency is now met (the
-merged artifact its plan names, not the whole story) and every story without a plan, and dispatch until the worker
+merged artifact its plan names, not the whole story), and dispatch until the worker
 limit (L0 §Sessions) is reached. Two stories whose plans share at most two files both start from `origin/<default>` in
 parallel; the second brief names the shared files and says "keep edits local; on a conflict after the first merges,
-merge `origin/<default>` and re-run the affected suites" (hr, 11.12.2026). Sharing more files, the second is dispatched on the
+merge `origin/<default>` and re-run the change's own tests" (hr, 11.12.2026). Sharing more files, the second is dispatched on the
 first one's branch head as soon as that one reports (it merges `origin/<default>` after the first merged; its PR waits
 for that merge). Wait for the merge only while the first plan's design is still open (owner, 09.11.2026).
 
@@ -181,7 +181,7 @@ Contract: ${CLAUDE_PLUGIN_ROOT}/references/worker-dispatch.md § Dev-only worker
 [Needs: ticketing]   (only when the ticket has comments newer than the plan's approval: without it the worker starts without the ticketing tools)
 Traps: ${CLAUDE_PLUGIN_ROOT}/references/session-traps.md (stash, HEAD after commit, watcher exit 0, gate lock).
 Tests: <test_discipline from .weside/config.json, spelled out; absent → tests after the code, same change>.
-Gates: the changed and affected test files: <the repo's test selector command, where its rules name one; else each file by path>, no -n/xdist; never a directory sweep; [critical chunk: run <integration suite> against <database>].
+Gates: the change's own test files, each by path; <the repo's test selector command and when its rules run it, where they name one>, no -n/xdist; never a directory sweep; [critical chunk: run <integration suite> against <database>].
 [Code graph: graphify affected "<symbol>" …]   (only when tools.graphify is true and the chunk changes a symbol called from outside its file)
 Repo constraints: <generated artifacts to regenerate and commit; baselines you leave alone>.
 Tools: read with the Read tool, search with `rg <pattern> <abs path>` through Bash (a `we-worker` session has no Grep or Glob tool); never `cd <dir> && …` or `cat`.
@@ -265,7 +265,7 @@ A worker briefed `PR owner: worker` runs steps 2–3 and its fix rounds; you act
 
 - **Who merges what** (the one table; `/we:pr`, the master card and the epic template point here, L0 states the one-way class in brief). Line 1 of
   `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/risk_runner.py here origin/<default>` in the PR branch's
-  worktree gives the class (the crew's `risk.command`, else `risk_paths.py`); `arm_pr.sh` runs the same, for a PR into the default branch only: a PR into an integration branch gets no class, the one-way gate applies to the later integration branch → default PR, and a PR retargeted to the default branch is armed again with `arm_pr.sh`. Every PR that is not one-way you arm right after `gh pr create`: a review that must
+  worktree gives the class (the crew's `risk.command`, else `risk_paths.py`); `arm_pr.sh` runs the same, for a PR into the default branch only: a PR into an integration branch gets no class, the one-way gate applies to the later integration branch → default PR, and a PR retargeted to the default branch is armed again with `arm_pr.sh`. Where the repo's rules set a test selector run before the arm, it comes first, at the time they name (one-way: before the merge question). Every other PR that is not one-way you arm right after `gh pr create`: a review that must
   block the merge is a required check of the repo, and GitHub waits for it. Under the crew's
   `merge.armer: workflow` the repo's own workflow arms every ready PR: your step is `pr_ready.sh <PR> ready --sha <head>`,
   and `arm_pr.sh` refuses. A PR with a label of `merge.hold_labels` is the human's merge in either mode. No hook checks the arm;
@@ -276,6 +276,7 @@ A worker briefed `PR owner: worker` runs steps 2–3 and its fix rounds; you act
   | `T0`, `T2` | you: `${CLAUDE_PLUGIN_ROOT}/scripts/arm_pr.sh <PR>`, right after `gh pr create` | the repo's required checks (GitHub waits) |
   | `T2` with a card hit (`trust-loosening:`, `brake-review:` hit line) | you, the same arm | as `T2`; the security card verdict is a PR comment for the human and the security owner |
   | `T2 one-way <class>` | you, only after the human's yes on the board: `arm_pr.sh <PR>` | the yes, passed back with its question number, then the required checks |
+  | `T2 one-way no-rules` (the repo's crew has no risk rules on the default branch) | you, as any one-way class | the yes, for every PR until a `.weside/risk-paths` (`/we:setup` brings a starter) is on the default branch, the PR that brings it included |
   | `T? uncommitted changes under <path>` (exit 3), any other line or exit | nobody yet: the class is not known | commit or remove the file, classify again; `arm_pr.sh` refuses it (exit 6) |
 
   - `--method squash|rebase` when `.weside/orchestrate.md` names it. The helper never merges; act on
@@ -318,7 +319,7 @@ A worker briefed `PR owner: worker` runs steps 2–3 and its fix rounds; you act
   the last commit before the arm, above `origin/<default>` and every armed open PR.
 - Stop leftover workers, except the auto retro. Keep the PR branch's worktree until the merge. Release
   single-owner ports per `worker-dispatch.md` § Finish sequence.
-- In a repo with a crew each milestone (plan on main, PR opened or merged, a blocker) goes as one line to the coordinator. A Lead bound to a companion also writes back at those milestones per
+- In a repo with a crew each milestone (plan on main, a blocker) goes as one line to the coordinator. A Lead bound to a companion also writes back at the milestones of
   `${CLAUDE_PLUGIN_ROOT}/references/companion-session.md` § Writeback.
 - An epic run: `/we:merged` writes the epic's Updates Log line (`we-worker close`); the next story
   does not wait on any further upkeep. Pull only keys on the epic's `line:`; work a worker finds beyond it becomes an `## Extensions` entry,

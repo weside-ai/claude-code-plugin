@@ -67,6 +67,23 @@ def test_the_answer_at_every_border(target, measured, state, may_start):
     assert lt.may_start(state) is may_start
 
 
+@pytest.mark.parametrize("stored", [None, "x", {}, {"safe": None, "error": "exit 1"}, {"safe": 3}])
+def test_a_target_set_to_0_is_off_without_any_measurement(stored):
+    assert lt.answer(stored, NOW) is None  # nobody set one
+    lt.set_target(5)
+    assert lt.answer(stored, NOW) is None
+    lt.set_target(0)
+    got = lt.answer(stored, NOW)
+    assert (got["target"], got["state"], got["may_start"], got["gap"]) == (
+        0,
+        "off",
+        False,
+        "not_measured",
+    )
+    # a command that ran and prints no safe limits takes no target, whatever is left in the file
+    assert lt.answer({"printed": {}, "safe": None}, NOW) is None
+
+
 def test_a_lower_target_answers_no_until_measured_is_below_it():
     lt.set_target(40)
     assert lt.answer(found(), NOW)["may_start"] is False  # 50 measured

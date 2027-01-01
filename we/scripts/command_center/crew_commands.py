@@ -267,7 +267,9 @@ def merged_crew(crew_file: Path, fetch: bool = True) -> dict | None:
     """The crew file as the merged state has it (`risk.rules_from` of the crew file, which is
     itself read there); None when it cannot be read. The checkout's own file is never asked."""
     root, git = str(crew_file.parent.parent), risk_runner.plain_git
-    ref = read = risk_runner.RULES_FROM
+    ref = read = risk_runner.default_ref(root, git)
+    if ref is None:
+        return None
     crew: dict = {}
     try:
         for _ in range(2):
@@ -277,7 +279,7 @@ def merged_crew(crew_file: Path, fetch: bool = True) -> dict | None:
             if found is None or found[0].startswith("..") or os.path.isabs(found[0]):
                 return None  # a file outside the repo is as somebody left it, not as merged
             crew = crew_mod.load_text(f"{ref}:{found[0]}", found[1])
-            read, ref = ref, crew["risk"]["rules_from"]
+            read, ref = ref, risk_runner.rules_ref(json.loads(found[1]), ref)
             if ref == read:
                 break
     except crew_mod.CrewError:
@@ -898,6 +900,14 @@ def _shown(entry_id: str, entry: dict) -> str:
             "question asked with `--cause merge-go` or `--one-way`, law or contracts, access or "
             "permissions, and the six above. In doubt, or when it is not clear which question is "
             "meant, the question stays open and you say so."
+        )
+        lines.append(
+            "Answer once, briefly and with the result, in your own direct chat with the owner in weside, over "
+            "the weside MCP server's `execute_tool` (`arguments` is a JSON string): "
+            'name="list_other_rooms", arguments=\'{"kind":"dm"}\' gives the room\'s ref, then '
+            'name="send_to_other_room", arguments=\'{"ref":"room:<id>","message":"<answer>",'
+            '"surface":"app"}\' sends it. A session without a companion does not answer. What the owner '
+            "has to decide stays on the board."
         )
     else:
         lines.append("It withdraws no question on the board, whatever it says.")

@@ -222,3 +222,50 @@ def test_a_note_that_fails_takes_no_poller_with_it(tmp_path, spawned, monkeypatc
     events_on_start.start({"cwd": str(ter.project(tmp_path))}, environ(tmp_path, WE_ROLE="master"))
     assert len(spawned.calls) == 2
     assert "OSError: disk" in capsys.readouterr().err
+
+
+SIGN_IN = "Crew board not in sync with weside: sign-in rejected · run `weside auth login`"
+
+
+@pytest.fixture
+def said(tmp_path, monkeypatch, capsys):
+    """`said(code, circle=5, **env)`: what the hook prints at a start with that reason in the file."""
+    root = ter.project(tmp_path)
+    state = tmp_path / "state"
+
+    def start(code, circle=5, source="startup", **env):
+        config = {"weside": {"circle_id": circle}} if circle else {}  # and no `events:`
+        (root / ".weside" / "config.json").write_text(json.dumps(config))
+        file = state / "crew" / "5.weside.json"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.unlink(missing_ok=True)
+        if code is not None:
+            reason = {"code": code, "text": "never shown"} if code else None
+            file.write_text(json.dumps({"schema_version": 1, "reason": reason}))
+        given = {"cwd": str(root), "session_id": "sid-1", "source": source}
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(given)))
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "environ", environ(tmp_path, **env))
+            assert events_on_start.main() == 0
+        out, err = capsys.readouterr()
+        assert err == ""
+        return json.loads(out) if out else None
+
+    return start
+
+
+def test_a_rejected_sign_in_is_one_line_at_a_start_and_a_resume(said, spawned):
+    line = {"systemMessage": SIGN_IN}
+    assert said("login", WESIDE_COMPANION="Kiska") == line
+    assert said("login", source="resume", WESIDE_COMPANION="Kiska") == line
+    assert said("login") == line
+    assert said("login", source="clear", WESIDE_COMPANION="Kiska") is None
+    assert spawned.calls == []
+
+
+def test_nothing_about_the_sign_in_where_it_helps_nobody(said, spawned):
+    assert said("login", WE_ROLE="worker") is None
+    assert said("login", WE_ROLE="worker", WESIDE_COMPANION="Kiska") is None  # a consultation
+    assert said("login", circle=None, WESIDE_COMPANION="Kiska") is None
+    for code in ("network", "", None):  # another reason, signed in, no file
+        assert said(code, WESIDE_COMPANION="Kiska") is None

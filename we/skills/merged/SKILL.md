@@ -23,8 +23,8 @@ needs: [ticketing]
 /we:merged --keep-worktrees  # tickets and record only; the trees stay on disk
 ```
 
-Free text after the number is an instruction ("lass den Integrationsbaum stehen", "PROJ-139 bleibt
-offen"). It overrides the defaults below.
+Free text after the number is an instruction ("leave the integration tree", "PROJ-139 stays
+open"). It overrides the defaults below.
 
 ## 1 · Verify the merge
 

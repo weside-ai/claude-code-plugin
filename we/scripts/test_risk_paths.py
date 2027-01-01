@@ -1,4 +1,4 @@
-"""risk_paths.py: the plugin repo classifies its own brake changes, rules from origin/main only.
+"""risk_paths.py: the plugin repo classifies its own brake changes, rules from the default branch only.
 
 Each case builds a throwaway repo whose `refs/remotes/origin/main` carries this checkout's
 `.weside/risk-paths`; `HEAD` carries the fixture change. No network.
@@ -8,6 +8,8 @@ Run: `python3 -m pytest -q we/scripts/test_risk_paths.py`
 
 from __future__ import annotations
 
+import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -186,6 +188,12 @@ def test_glob_grammar_and_order(repo: Path) -> None:
         ("we/scripts/command_center/crew_commands.py", "we/scripts/command_center/ci_state.py"),
         ("we/scripts/command_center/load_target.py", "we/scripts/command_center/ci_state.py"),
         ("we/scripts/we-crew-collector", "we/scripts/sampler_age.py"),
+        ("we/scripts/command_center/crew_wishes.py", "we/scripts/command_center/ci_state.py"),
+        ("we/scripts/ticket_rest.py", "we/scripts/sampler_age.py"),
+        (
+            "we/scripts/command_center/crew_terminal_answers.py",
+            "we/scripts/command_center/ci_state.py",
+        ),
     ],
 )
 def test_what_crosses_the_machine_or_applies_an_answer_is_t2_by_its_own_line(
@@ -367,3 +375,200 @@ def test_only_added_rule_lines_are_two_way(
     out = classify(repo)
     assert out.returncode == 0, out.stderr
     assert out.stdout.splitlines()[0] == first
+
+
+# --- risk_runner.py: the default branch and a crew without rules --------------------------------
+
+RUNNER = SCRIPT.with_name("risk_runner.py")
+MONEY = "[money]\npath pay/**\n"
+CREW = '{"version": 2, "roles": {}, "members": {}'
+
+
+def run_here(repo: Path, *args: str, verb: str = "here", **env: str) -> tuple[int, str]:
+    """(exit code, line 1) of `risk_runner.py <verb> <args>`; the state folder is an empty one."""
+    found = subprocess.run(
+        [sys.executable, str(RUNNER), verb, *args],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+        env={
+            **os.environ,
+            "GIT_ALLOW_PROTOCOL": "file",  # no test asks the real host
+            "WE_STATE_DIR": str(repo / "none"),
+            **env,
+        },
+    )
+    return found.returncode, (found.stdout.splitlines() or [""])[0]
+
+
+def on_branch(tmp_path: Path, branch: str, files: dict[str, str]) -> Path:
+    """A repo whose only remote branch is `origin/<branch>`, holding `files`; HEAD, one commit
+    ahead, changes `pay/a.py`."""
+    tmp_path.mkdir(exist_ok=True)
+    git(tmp_path, "init", "-q", "-b", branch)
+    git(tmp_path, "config", "user.email", "t@example.invalid")
+    git(tmp_path, "config", "user.name", "t")
+    for rel, text in {"README.md": "x\n", **files}.items():
+        write(tmp_path, rel, text)
+    git(tmp_path, "update-ref", f"refs/remotes/origin/{branch}", commit(tmp_path, "base"))
+    git(tmp_path, "checkout", "-q", "-b", "feat")
+    write(tmp_path, "pay/a.py", "x\n")
+    commit(tmp_path, "pay")
+    return tmp_path
+
+
+def points_at(repo: Path, branch: str) -> None:
+    git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", f"refs/remotes/origin/{branch}")
+
+
+def test_the_rules_of_a_default_branch_by_another_name_classify(tmp_path: Path) -> None:
+    repo = on_branch(tmp_path, "develop", {".weside/risk-paths": MONEY})
+    points_at(repo, "develop")
+    assert run_here(repo, "origin/develop") == (0, "T2 one-way money")
+
+
+def test_without_origin_head_master_is_found_and_develop_is_not(tmp_path: Path) -> None:
+    master = on_branch(tmp_path / "m", "master", {".weside/risk-paths": MONEY})
+    assert run_here(master, "origin/master") == (0, "T2 one-way money")
+    develop = on_branch(tmp_path / "d", "develop", {".weside/risk-paths": MONEY})
+    code, line = run_here(develop, "origin/develop")
+    assert code == 2 and "git remote set-head origin -a" in line
+    told = run_here(develop, "origin/develop", WE_DEFAULT_REF="origin/develop")
+    assert told == (0, "T2 one-way money")
+
+
+@pytest.mark.parametrize("branch", ["master", "develop"])
+def test_a_crew_without_rules_is_one_way_on_its_default_branch(
+    tmp_path: Path, branch: str
+) -> None:
+    repo = on_branch(tmp_path, branch, {".weside/crew.json": CREW + "}"})
+    points_at(repo, branch)
+    assert run_here(repo, f"origin/{branch}") == (0, "T2 one-way no-rules")
+
+
+@pytest.mark.parametrize("verb", ["here", "head"])
+def test_a_crew_that_comes_with_its_rules_in_the_pr_is_one_way(tmp_path: Path, verb: str) -> None:
+    """The rules count from the default branch only, so the PR that brings both has none yet."""
+    repo = on_branch(tmp_path, "main", {})
+    write(repo, ".weside/crew.json", CREW + "}")
+    assert run_here(repo, "origin/main") == (0, "T0")  # not in the PR yet
+    write(repo, ".weside/risk-paths", MONEY)
+    sha = commit(repo, "setup")
+    git(repo, "update-ref", "refs/remotes/origin/epic", "origin/main")
+    if verb == "head":
+        git(repo, "checkout", "-q", "--detach", "origin/main")
+    args = (sha,) if verb == "head" else ()
+    assert run_here(repo, *args, "origin/main", verb=verb) == (0, "T2 one-way no-rules")
+    assert run_here(repo, *args, "origin/epic", verb=verb) == (0, "T0")
+
+
+def test_a_head_that_is_not_here_could_bring_a_crew(tmp_path: Path) -> None:
+    repo = on_branch(tmp_path, "main", {})
+    code, line = run_here(repo, "b" * 40, "origin/main", verb="head")
+    assert (code, line) == (2, f"head {'b' * 12} not here (fetch it)")
+
+
+def test_a_crew_file_that_does_not_parse_is_still_a_crew(tmp_path: Path) -> None:
+    repo = on_branch(tmp_path, "main", {".weside/crew.json": "{half"})
+    assert run_here(repo, "origin/main") == (0, "T2 one-way no-rules")
+
+
+def test_an_integration_branch_of_a_crew_without_rules_waits_for_nobody(tmp_path: Path) -> None:
+    """`arm_pr.sh` classifies no PR into it, so the watcher must not ask for a yes there."""
+    repo = on_branch(tmp_path, "main", {".weside/crew.json": CREW + "}"})
+    git(repo, "update-ref", "refs/remotes/origin/feat/int", "refs/remotes/origin/main")
+    assert run_here(repo, "origin/feat/int") == (0, "T0")
+
+
+def test_rules_on_the_ref_the_crew_names_classify(tmp_path: Path) -> None:
+    """`risk.rules_from` names another branch than the default: its rules hold, and the base still
+    has to be an ancestor of the default branch, not of that one."""
+    crew = CREW + ', "risk": {"rules_from": "origin/rules"}}'
+    repo = on_branch(tmp_path, "develop", {".weside/crew.json": crew})
+    points_at(repo, "develop")
+    git(repo, "checkout", "-q", "--orphan", "rules")
+    write(repo, ".weside/risk-paths", MONEY)
+    git(repo, "update-ref", "refs/remotes/origin/rules", commit(repo, "rules"))
+    git(repo, "checkout", "-q", "feat")
+    assert run_here(repo, "origin/develop") == (0, "T2 one-way money")
+    git(repo, "update-ref", "-d", "refs/remotes/origin/rules")
+    code, line = run_here(repo, "origin/develop")
+    assert code == 2 and "origin/rules" in line
+
+
+def test_a_head_that_names_a_pruned_branch_does_not_hide_main(tmp_path: Path) -> None:
+    """The remote renamed `master` to `main`; `origin/HEAD` still names the old branch."""
+    repo = on_branch(tmp_path, "main", {".weside/risk-paths": MONEY})
+    points_at(repo, "master")
+    assert run_here(repo, "origin/main") == (0, "T2 one-way money")
+
+
+def test_origin_itself_names_the_default_branch_where_the_clone_is_behind(tmp_path: Path) -> None:
+    """The default went from `master` to `main` and both are still there: git never renews
+    `origin/HEAD` of an old clone, which read its rules on `master` and said T0."""
+    repo = on_branch(tmp_path / "r", "main", {".weside/risk-paths": MONEY})
+    git(repo, "checkout", "-q", "--orphan", "master")
+    git(repo, "rm", "-rqf", ".weside", "pay")
+    git(repo, "update-ref", "refs/remotes/origin/master", commit(repo, "before the rules"))
+    git(repo, "checkout", "-q", "feat")
+    points_at(repo, "master")
+    there = tmp_path / "there.git"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(there))
+    refs = "refs/remotes/origin/{0}:refs/heads/{0}"
+    git(repo, "push", "-q", str(there), refs.format("main"), refs.format("master"))
+    git(repo, "remote", "add", "origin", str(there))
+    assert run_here(repo, "origin/main") == (0, "T2 one-way money")
+    git(repo, "remote", "set-url", "origin", str(tmp_path / "nowhere"))
+    assert run_here(repo, "origin/main") == (0, "T0")  # offline the clone's own state holds
+
+
+@pytest.fixture
+def neighbour(tmp_path: Path) -> tuple[Path, Path, dict]:
+    """(`acme/site` without crew or rules, the main repo beside it, the state folder with its entry)."""
+    site = on_branch(tmp_path / "site", "main", {})
+    git(site, "remote", "add", "origin", "https://github.com/acme/site.git")
+    main = on_branch(tmp_path / "core", "main", {})
+    state = tmp_path / "state"
+    write(state, "crews.json", json.dumps({"crews": [str(main)]}))
+    write(main, ".weside/crew.json", CREW + ', "repos": ["acme/site"]}')
+    return site, main, {"WE_STATE_DIR": str(state)}
+
+
+def test_a_crew_that_was_never_pushed_lists_nobody_and_a_missing_one_stays_unknown(
+    neighbour: tuple[Path, Path, dict], tmp_path: Path
+) -> None:
+    site, main, state = neighbour
+    git(main, "update-ref", "-d", "refs/remotes/origin/main")
+    assert run_here(site, "origin/main", **state) == (0, "T0")
+    git(main, "remote", "add", "origin", str(tmp_path / "nowhere"))
+    assert run_here(site, "origin/main", **state)[0] == 2
+    git(main, "remote", "remove", "origin")
+    main.rename(tmp_path / "gone")
+    assert run_here(site, "origin/main", **state)[0] == 2
+
+
+def test_a_repo_whose_own_crew_came_after_this_clones_last_fetch_has_it(
+    neighbour: tuple[Path, Path, dict], tmp_path: Path
+) -> None:
+    """The base here is from before the crew file; the look at the lists fetches the repo itself."""
+    _site, main, state = neighbour
+    git(main, "checkout", "-q", "main")
+    commit(main, "crew")
+    git(tmp_path, "clone", "-q", "--bare", str(main), "there.git")
+    git(main, "remote", "add", "origin", f"file://{tmp_path}/there.git")
+    assert run_here(main, "origin/main", **state) == (0, "T2 one-way no-rules")
+
+
+def test_the_list_counts_as_origin_has_it_not_as_the_clone_last_saw_it(
+    neighbour: tuple[Path, Path, dict], tmp_path: Path
+) -> None:
+    site, main, state = neighbour
+    assert run_here(site, "origin/main", **state) == (0, "T0")
+    git(main, "checkout", "-q", "main")
+    commit(main, "list the site")
+    git(tmp_path, "clone", "-q", "--bare", str(main), "there.git")
+    url = f"file://{tmp_path}/there.git"
+    git(main, "remote", "add", "origin", "https://github.com/acme/core.git")
+    git(main, "config", f"url.{url}.insteadOf", "https://github.com/acme/core.git")
+    assert run_here(site, "origin/main", **state) == (0, "T2 one-way no-rules")

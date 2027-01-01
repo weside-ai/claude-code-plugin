@@ -121,6 +121,18 @@ def _file(crew_path, crew, cwd: Path) -> tuple:
     return place.board, crew_circle.collector_runs(place.folder.parent)
 
 
+def sign_in_line(crew_path, crew, cwd: Path) -> str | None:
+    """The sentence of a session's start while the carrier's file says the sign-in was rejected or is
+    gone; only its reason code is read, no text of the file is ever shown."""
+    place = crew_terminal_answers.place_of(crew_path, crew, cwd)
+    if place is None or not place.board.is_file():
+        return None
+    reason = json.loads(place.board.read_text(encoding="utf-8")).get("reason")
+    if not isinstance(reason, dict) or reason.get("code") != "login":
+        return None
+    return f"Crew board {NOT_IN_SYNC}: {OWN_LINE['login']}"
+
+
 def load(path: Path) -> dict:
     """The file without a control character in any text; raises `NotShown`."""
     try:

@@ -19,10 +19,10 @@ import {
 } from './board'
 import type { Lamp, Liveness, SessionGroup, StartMode } from './board'
 import {
-  NOTICE, NOT_RUNNING, REBUILD_ID, RESUBMITTED, STUCK_MS, answerLines, askerName, brokenDelivery, stuckAnswers, deliveryLine, isMissed, keyOf, ledgerState, markerRows, isFinal, noticeMatches, pendingLines, rebuildWaits, rowOf, textOf,
+  NOTICE, NOT_RUNNING, REBUILD_ID, RESUBMITTED, STUCK_MS, answerLines, askedQuestion, askerName, brokenDelivery, stuckAnswers, deliveryLine, isMissed, keyOf, ledgerState, markerRows, isFinal, isLateRetry, lateLines, missedLines, noticeMatches, offBoardTaken, pendingLines, rebuildWaits, rowOf, textOf,
   storedHits, transcriptVerdict, versionAtLeast,
 } from './deliver'
-import type { Awaiting, Delivery, Ledger, Seen } from './deliver'
+import type { AnswerLine, Awaiting, Delivery, Ledger, Seen } from './deliver'
 import { DEPUTY_WAITS_MS, cannotSend, firstSeen, isHeldBy, markOf, markPathOf, nextStep } from './lease'
 import { buildWork, groupKeys, layoutWork, storiesInScope, storyKey, storyPhase, widthOf, workOf } from './work'
 import type { Part } from './work'
@@ -351,8 +351,11 @@ async function limitsOnce($: $, force: boolean) {
 const FLOOR = '2.1.312'
 // A session whose name the live column does not know is probed again at most this often.
 const NAME_PROBE_MS = 300_000
-// How long a deputy leaves a coordinator that did not take its copy alone.
+// How long a deputy leaves a coordinator that did not take its copy alone, and the pace of the looks for
+// an asker that is back.
 const COPY_RETRY_MS = 60_000
+// How many questions one read of their log asks for: its output stays far below what a process may print.
+const LOG_IDS = 40
 
 const delivery = {
   isOn: false,
@@ -372,6 +375,11 @@ const delivery = {
   isOut: false,
   retryAt: new Map<string, number>(),
   seenAt: new Map<string, number>(),
+  // When the live column was last asked for an asker that is back, and whether its answer is in.
+  lateAt: Number.NEGATIVE_INFINITY,
+  isLateReady: false,
+  // Of a question off the board, by its id: whether its answer went to the asker directly (`answer_to`).
+  wasDirect: new Map<string, boolean>(),
 }
 
 const isoOf = (ms: number) => new Date(ms).toISOString()
@@ -501,7 +509,7 @@ async function deliverOne($: $, c: Deliverer, d: Delivery) {
   const key = keyOf(d.line.id, d.line.ts, d.role)
   if (delivery.isMute || isInFlight(key) || !(await maySend($, c.ledgerPath, key))) return
   const text = textOf(d, c.board.answerPrompts)
-  if (d.to === c.name) return submitAwaited($, c.ledgerPath, d, text, 1)
+  if (d.sessionId ? d.sessionId === c.id : d.to === c.name) return submitAwaited($, c.ledgerPath, d, text, 1)
   // From a deputy the coordinator's copy is a message, and only its delivery is a verdict.
   const isCopy = d.role === 'coordinator' || d.role === 'route'
   if (isCopy && (delivery.retryAt.get(key) ?? 0) > (await $.clock.now())) return
@@ -509,7 +517,7 @@ async function deliverOne($: $, c: Deliverer, d: Delivery) {
   try {
     let sent: { isDelivered: boolean; reason?: string }
     try {
-      sent = await $.session.send({ to: d.to, text })
+      sent = await $.session.send({ to: d.sessionId ? { sessionId: d.sessionId } : d.to, text })
       // Two sessions of the asker's name: the question's `asker_id` says which one asked.
       const sessionId = d.role === 'asker' ? c.board.queue.find(q => q.id === d.line.id)?.asker_id : undefined
       if (!sent.isDelivered && sessionId && /agents are named/.test(sent.reason ?? '')) {
@@ -533,8 +541,10 @@ async function deliverOne($: $, c: Deliverer, d: Delivery) {
       if (isFirst) await appendRows($, c.ledgerPath, [rowOf(d, isoOf(now), false, NOT_RUNNING)])
       return
     }
+    // Away again: no row, the next look finds it or not.
+    if (d.role === 'asker_late' && !sent.isDelivered && isLateRetry(sent.reason)) return
     const row = rowOf(d, isoOf(now), sent.isDelivered, sent.isDelivered ? undefined : sent.reason || 'not delivered')
-    if (!(await appendRows($, c.ledgerPath, [row])) || row.delivered || d.role === 'owner') return
+    if (!(await appendRows($, c.ledgerPath, [row])) || row.delivered || d.role === 'owner' || d.role === 'asker_late') return
     // A refused asker with a starter waits for the starter's turn (pendingLines) before any route.
     if (d.role === 'asker' && d.hasStarter) return
     await deliverOne($, c, { role: 'route', to: c.coordinator, line: d.line, about: row })
@@ -630,11 +640,17 @@ async function deliverTick($: $, file: string) {
       return as ? { as, ...(q?.pr_url ? { pr: q.pr_url } : {}) } : undefined
     }
     const now = await $.clock.now()
-    for (const d of pendingLines(lines, ledger, c.coordinator, askerOf, ownerOf, now, acceptOf, routeOf)) {
+    const taken = offBoardTaken(lines, ledger, id => c.board.queue.some(q => q.id === id))
+    await learnDirect($, c.boardPath, taken.map(l => l.id))
+    // Not known, as the log could not be read: nobody is sent a copy that may not be owed.
+    const settled = new Set(taken.filter(l => delivery.wasDirect.get(l.id) ?? true))
+    const owedBy = (l: Ledger) => pendingLines(lines, l, c.coordinator, askerOf, ownerOf, now, acceptOf, routeOf, settled)
+    for (const d of owedBy(ledger)) {
       const line = keyOf(d.line.id, d.line.ts, '')
       delivery.seenAt.set(line, firstSeen(delivery.seenAt.get(line), now))
       if (c.place === 0 || now - delivery.seenAt.get(line)! >= DEPUTY_WAITS_MS) await deliverOne($, c, d)
     }
+    await deliverLate($, c, lines, ledger, owedBy)
     await checkAwaiting($)
   } catch (err) {
     $.ui.log(`board: delivery: ${err instanceof Error ? err.message : String(err)}`)
@@ -643,8 +659,66 @@ async function deliverTick($: $, file: string) {
   }
 }
 
+// The askers that were away when their answer came and run again (deliver.ts lateLines). Only a fresh
+// listing tells, so while an answer waits for its asker one is asked for per COPY_RETRY_MS; the tick after
+// it came does the sending, and no other answer waits for the listing.
+async function deliverLate($: $, c: Deliverer, lines: readonly AnswerLine[], before: Ledger, owedBy: (ledger: Ledger) => Delivery[]) {
+  const now = await $.clock.now()
+  if (!missedLines(lines, before, now).length) return
+  if (!delivery.isLateReady) {
+    if (now - delivery.lateAt < COPY_RETRY_MS) return
+    delivery.lateAt = now
+    void probe($).then(() => {
+      delivery.isLateReady = true
+    })
+    return
+  }
+  delivery.isLateReady = false
+  const listed = await read($, live)
+  if (!listed || listed.error) return
+  // Read again: this tick's own sends are in it.
+  const ledger = ledgerState((await readText($, c.ledgerPath)) ?? '')
+  const missed = missedLines(lines, ledger, now)
+  const ids = missed.map(line => line.id)
+  const own = await questionLines($, c.boardPath, ids)
+  if (own === undefined) return
+  // A later question about the same PR stands under an id of its own.
+  const urls = ids.flatMap(id => askedQuestion(id, c.board.queue, own)?.pr_url ?? [])
+  const log = urls.length ? await questionLines($, c.boardPath, [...ids, ...urls]) : own
+  if (log === undefined) return
+  const members = crewBoard ? crewDeliverers : []
+  const questionOf = (id: string) => askedQuestion(id, c.board.queue, log)
+  for (const d of lateLines(missed, ledger, questionOf, listed.sessions, members, owedBy(ledger))) await deliverOne($, c, d)
+}
+
+// Reads once per id from its `posted` line how a question that has left the board was asked.
+async function learnDirect($: $, boardPath: string, ids: readonly string[]) {
+  const unknown = [...new Set(ids)].filter(id => !delivery.wasDirect.has(id))
+  for (let i = 0; i < unknown.length; i += LOG_IDS) {
+    const some = unknown.slice(i, i + LOG_IDS)
+    const log = await questionLines($, boardPath, some)
+    if (log === undefined) return
+    for (const id of some) delivery.wasDirect.set(id, askedQuestion(id, [], log)?.answer_to === 'asker')
+  }
+}
+
+// The lines of board-questions.jsonl that hold one of these values; the log only grows, so grep reads it. Undefined
+// when it cannot be read: then nobody knows whether a question was withdrawn.
+async function questionLines($: $, boardPath: string, values: readonly string[]): Promise<string | undefined> {
+  const path = boardPath.replace(/\.json$/, '-questions.jsonl')
+  try {
+    if (!(await $.fs.exists(path))) return ''
+    const run = await $.process.run(['grep', '-F', ...values.flatMap(v => ['-e', JSON.stringify(v)]), '--', path], { timeoutMs: 10_000 })
+    if (run.exitCode <= 1 && !run.isStdoutTruncated) return run.stdout
+    $.ui.log(`board: ${path}: ${run.stderr.trim() || `grep exit ${run.exitCode}`}`)
+  } catch (err) {
+    $.ui.log(`board: ${path}: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  return undefined
+}
+
 // A held notice for one of our asker messages: that row turns `held`, and the next pass gives the answer
-// to the asker's starter, else the coordinator its routing line (deliver.ts pendingLines).
+// to the asker's starter, else the coordinator its routing line (deliver.ts pendingLines); a late one only ends.
 async function heldNotice($: $, file: string, text: string) {
   const c = await delivererOf($, file)
   if (!c) return
@@ -1212,6 +1286,7 @@ export const registerBoard = (on: On, options: PluginOptions) => {
         <Box key={`w-${w.name}`} flexDirection="column">
           {lines([parts], inner, `w-${w.name}`)}
           {startReason(start, `w-${w.name}-start`, 4)}
+          {own?.overLimit?.length ? <Box paddingLeft={4}><Text color="warning">{`⚠ started past the limit: ${own.overLimit.join(', ')}`}</Text></Box> : null}
           {w.note && <Box paddingLeft={4}><Text color="warning">{`⚠ ${w.note}`}</Text></Box>}
         </Box>
       )
@@ -1226,6 +1301,7 @@ export const registerBoard = (on: On, options: PluginOptions) => {
       }
       const s = group.head
       const { lamp, liveness, start } = verdictOf(s)
+      const over = liveMap?.get(s.name)?.overLimit ?? []
       const keys = (s.keys ?? []).filter(Boolean)
       const title: Part[][] = [
         [{ text: lamp.glyph, color: lamp.color, bold: true }, { text: ` ${s.name}`, bold: true }],
@@ -1278,6 +1354,7 @@ export const registerBoard = (on: On, options: PluginOptions) => {
         s.now ? <Text key="now">{s.now}</Text> : null,
         steer ? <Text key="steer" color="suggestion">{steer}</Text> : null,
         s.note ? <Text key="note" color="warning">{`⚠ ${s.note}`}</Text> : null,
+        over.length ? <Text key="over" color="warning">{`⚠ started past the limit: ${over.join(', ')}`}</Text> : null,
         workBox,
         group.workers.length ? <Box key="workers" flexDirection="column" marginTop={1}>{group.workers.map(workerLine)}</Box> : null,
       ])
@@ -1423,13 +1500,13 @@ export const registerBoard = (on: On, options: PluginOptions) => {
         )}
         {l?.error && <Text color="warning">{`Live column: ${l.error}`}</Text>}
 
-        {pack([{ key: 'refresh', width: 11 }, { key: 'zentrale', width: 12 }, { key: 'stamp', width: stampText.length }], b => b.width, width).map((line, i) => (
+        {pack([{ key: 'refresh', width: 11 }, { key: 'zentrale', width: 18 }, { key: 'stamp', width: stampText.length }], b => b.width, width).map((line, i) => (
           <Box key={`foot-${i}`} flexDirection="row" gap={2} marginTop={i ? 0 : 1}>
             {line.map(b =>
               b.key === 'refresh' ? (
                 <Button key="refresh" hotkey="r" label="Refresh" onPress={() => refreshPressed($, file)} />
               ) : b.key === 'zentrale' ? (
-                <Button key="zentrale" label="Zentrale" onPress={() => void openZentrale($, v?.path)} />
+                <Button key="zentrale" label="Command centre" onPress={() => void openZentrale($, v?.path)} />
               ) : (
                 <Text key="stamp" dimColor>{stampText}</Text>
               ),

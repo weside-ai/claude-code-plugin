@@ -80,7 +80,7 @@ def test_every_role_renders_within_the_budget_with_crew_values():
 
 def test_the_template_renders_against_the_defaults_alone():
     text = rp.render_l0(crewlib._merge({"version": 2, "roles": {}, "members": {}}))
-    assert "The product owner: the WHAT" in text
+    assert "Companions lead" not in text and "product owner" not in text
     assert "the human" in text and "QUESTION ·" in text and "Recommendation: …" in text
     assert "Specialists" not in text, "the specialists line drops without specialists"
     assert "## Local" not in text, "the local section drops without local_rules"
@@ -642,7 +642,7 @@ def _template_without(name: str, line: str) -> str:
 @pytest.mark.parametrize("kind", ["full", "worker"])
 def test_an_unbound_crew_renders_as_the_template_without_the_security_line(kind):
     """Without ``roles.security`` the line holding the bare token drops, so the render equals the
-    template without it: byte-identical to the release before the role key."""
+    template without it."""
     crew = generic()
     name = "L0-worker.md" if kind == "worker" else "L0.md"
     text = (rp.PROCESS / name).read_text(encoding="utf-8")
@@ -686,9 +686,11 @@ def test_a_role_holder_is_never_listed_as_specialist_even_with_the_field():
 
 
 def test_an_optional_role_token_with_a_fallback_keeps_its_line():
-    """Only the bare token drops its line; ``{security|…}`` renders its fallback."""
-    text = rp.render("a {security|nobody}\nb {security}\nc", generic())
-    assert text == "a nobody\nc"
+    """Only the bare token drops its line; ``{security|…}`` names who stands for the role, and the
+    literal only where nobody could read the crew."""
+    template = "a {security|nobody}\nb {security}\nc"
+    assert rp.render(template, generic()) == "a Hal\nc"
+    assert rp.render(template, crewlib.fallback(None, "x")) == "a nobody\nc"
 
 
 def test_the_master_card_carries_the_trust_loosening_order_only_when_bound():
@@ -793,7 +795,9 @@ def test_the_all_bound_fixture_binds_every_optional_line():
     template = (rp.PROCESS / "L0.md").read_text(encoding="utf-8")
     for match in rp.TOKEN.finditer(template):
         key = match.group(1)
-        if key == "single":  # the one-human arm: dropped in a crew with humans, like this one
+        if key in rp.MARKERS:
+            assert rp._resolve(crew, key) == ("" if key != "no_rc" else None), key
+        elif key == "single":  # the one-human arm: dropped in a crew with humans, like this one
             assert rp._resolve({**crew, "humans": {}}, key) == "", key
         elif key != "crew_notice":
             assert rp._resolve(crew, key), key
@@ -1007,3 +1011,307 @@ def test_the_crew_reader_accepts_a_null_epic_wip_limit_and_refuses_a_word(tmp_pa
         check=False,
     )
     assert bad.returncode == 1 and "limits.epic_wip must be a number or null" in bad.stderr
+
+
+# --- a crew smaller than all roles, without a train, or with long names --------------------------
+
+GOLDEN = HERE / "fixtures" / "l0-all-bound.golden.txt"
+SMALLEST = {
+    "version": 2,
+    "human": {"name": "Hal", "decides": ["money", "prod"]},
+    "roles": {"product": "ada", "coordinator": "otto"},
+    "members": {"ada": {"name": "Ada"}, "otto": {"name": "Otto"}},
+}
+TRAIN_WORDS = re.compile(r"\bRCs?\b|candidate|/we:accept <|accept\.py|receipt", re.IGNORECASE)
+TITLES = re.compile(rf"\b({'|'.join(rp.ROLE_TITLES.values())})\b", re.IGNORECASE)
+
+
+def crew_of(**change) -> dict:
+    return crewlib._merge({**json.loads(json.dumps(SMALLEST)), **change})
+
+
+def every_text(crew: dict) -> dict[str, str]:
+    texts = {f"L0 {kind}": rp.render_l0(crew, kind) for kind in ("full", "worker")}
+    return {**texts, **{f"card {role}": rp.render_card(crew, role) for role in rp.all_roles()}}
+
+
+def golden_text() -> str:
+    crew, out = all_bound(), []
+    for arm, one in (("several humans", crew), ("one human", {**crew, "humans": {}})):
+        for name, text in every_text(one).items():
+            out.append((f"{arm} · {name}", text))
+        if one["humans"]:
+            out.append((f"{arm} · humans", rp.humans_part(one, "master")))
+    return "".join(f"=== {head}\n{text}\n" for head, text in out)
+
+
+def test_a_fully_bound_crew_reads_the_recorded_text_letter_for_letter():
+    """The golden is the text before the lines learned to drop. A change of wording that is meant for
+    every crew records it anew in the same commit."""
+    assert golden_text() == GOLDEN.read_text(encoding="utf-8")
+
+
+def test_the_smallest_crew_reads_of_nobody_it_lacks():
+    texts = every_text(crew_of())
+    for name, text in texts.items():
+        assert not TITLES.search(text), (name, TITLES.search(text))
+        assert not re.search(r"\bHal\b[^.;|\n]{0,3}\bHal\b", text), name
+    l0 = texts["L0 full"]
+    assert (
+        "  - Ada: the WHAT and for whom (epics, order, close). Otto: communication, priorities, "
+        "transparency, session lifecycle.\n"
+    ) in l0
+    for line in (
+        "Otto is the flow master; Hal challenges security.",
+        "(its path not yet bound; Hal): goals with metrics",
+        "they name who waits (Ada, Hal);",
+        "| T3 company | Hal | Hal |",
+        "4 h to settle, then Hal; a two-way door proceeds meanwhile",
+        "Otto adds a worker with the architecture role's card to review.",
+        "- **Prod ships only on Hal's word** (the release runbook).\n",
+        "Hal decides weekly (`/we:optimize`)",
+    ):
+        assert line in l0, line
+    assert (
+        "- You wait on: Hal (new epics, money, a new outcome; priority conflicts between areas; "
+        "HOW and risk of a plan).\n"
+    ) in texts["card product"]
+
+
+@pytest.mark.parametrize("gone", ["product", "coordinator"])
+def test_without_product_or_coordinator_the_human_stands_once_in_a_phrase(gone):
+    roles = {k: v for k, v in SMALLEST["roles"].items() if k != gone}
+    l0 = rp.render_l0(crew_of(roles=roles))
+    assert not TITLES.search(l0)
+    if gone == "product":
+        assert "a measurable goal) and the rest of the fence." in l0
+        assert "a new story Hal puts on `line:` for the same outcome. Any other" in l0
+        assert "to `## Extensions`: Hal decides each on the board" in l0
+        assert "they name who waits (Hal);" in l0
+    else:
+        assert "(a worker asks its starter). Tickets, git and PR are the truth." in l0
+
+
+def test_a_crew_without_any_role_names_the_human_and_no_companion():
+    texts = every_text(crewlib._merge(DEFAULTS_ONLY))
+    for name, text in texts.items():
+        assert not TITLES.search(text), name
+    l0 = texts["L0 full"]
+    assert "Companions lead and advise" not in l0
+    assert "## Sessions\n\n- **Masters work:**" in l0 and "\n\n\n" not in l0.rstrip()
+
+
+def test_a_crew_with_only_a_security_owner_shows_their_line_without_an_empty_bullet():
+    l0 = rp.render_l0(crew_of(roles={"security": "ada"}))
+    assert "says.\n  - Ada owns its label" in l0
+
+
+def test_an_unbound_role_goes_along_its_fallback_to_who_holds_one():
+    chain = {"architecture": "hr", "hr": "coordinator"}
+    crew = crew_of(fallback=chain)
+    assert crewlib.fallback_role(crew, "architecture") == "coordinator"
+    l0 = rp.render_l0(crew)
+    assert "| T2 risk |" in l0 and "Otto signs only a new primitive or seam" in l0
+    assert "Otto and Hal challenge security." in l0 and "Otto decides weekly" in l0
+    for circle in (
+        {"architecture": "hr", "hr": "architecture"},
+        {"architecture": "architecture"},
+        {"architecture": "human_bundle"},
+        {"architecture": "hr"},
+    ):
+        assert crewlib.fallback_role(crew_of(fallback=circle), "architecture") is None, circle
+        assert "Hal signs only a new primitive" in rp.render_l0(crew_of(fallback=circle))
+
+
+def test_one_member_holding_every_role_keeps_every_line():
+    """Nobody stands in for anybody, so nothing is joined: only the names differ from the text of a
+    crew with one member per role."""
+    one = json.loads(GENERIC.read_text())
+    one["roles"] = dict.fromkeys(crewlib.ROLE_KEYS, "ada")
+    many = {**one, "members": {**one["members"]}, "roles": {}}
+    for role in crewlib.ROLE_KEYS:
+        many["members"][f"m-{role}"] = {"name": f"N{role}"}
+        many["roles"][role] = f"m-{role}"
+    one["sla"] = many["sla"] = {}
+    wanted = every_text(crewlib._merge(many))
+    held = rf"\bN({'|'.join(crewlib.ROLE_KEYS)})\b"
+    for name, text in every_text(crewlib._merge(one)).items():
+        assert text == re.sub(held, "Ada", wanted[name]), name
+
+
+# lines a crew without a train reads in place of those about candidates
+NO_TRAIN = {
+    "L0 full": (
+        "| In Review | PR merged and linked | `/we:merged` |\n"
+        "| Done | every PR merged and linked, a comment with a `Not proven:` line | — |\n\n"
+        "Nothing queues a walk: a `walk` AC nobody walked before the merge stands in the `Not proven:` "
+        "line;\nHal walks it before prod, or it lapses.\n\n**Ready gate:**",
+        "on a risk path with the test that would catch it.",
+        "## Cadences\n\nreplenishment weekly (Ada,",
+        "an oracle class — `ci`\n",
+    ),
+    "card acceptance": (
+        "you walk what is merged, and prod gets only a commit you accepted.",
+        "- Before prod, walk what the `Not proven:` lines of the merged stories name",
+        "from the accepted commit.",
+        "ask for a new commit.",
+        "1. Read the\n   `Not proven:` lines of the stories Done since the last prod release, oldest first.\n"
+        "2. Walk them, then report in one line.\n",
+        "- You wait on: masters (merged stories), Hal (the go for prod).",
+    ),
+    "card machinery": (
+        "2. Check the open infrastructure PRs.",
+        "- Others wait on you: every master (green CI, gate locks).",
+    ),
+}
+
+
+def test_a_crew_without_a_train_waits_for_no_candidate_and_hears_of_no_native_build():
+    texts = every_text(crew_of())
+    for name, text in texts.items():
+        assert not TRAIN_WORDS.search(text), (name, TRAIN_WORDS.search(text))
+        assert "native build" not in text.lower(), name
+    for name, lines in NO_TRAIN.items():
+        for line in lines:
+            assert line in texts[name], (name, line)
+    held = crew_of(roles={**SMALLEST["roles"], "acceptance": "otto"})
+    assert "Otto walks it before prod, or it lapses." in rp.render_l0(held)
+
+
+@pytest.mark.parametrize("rhythm", [None, "by hand", "2x daily"])
+def test_either_entry_of_the_train_keeps_every_line_about_candidates(rhythm):
+    """A receipts workflow alone is a train too; only the rhythm in § Cadences needs ``rc_train``."""
+    crew = {**all_bound(), "receipts_train": True}
+    crew["cadences"] = {**crew["cadences"], "rc_train": rhythm}
+    recorded = {**every_text(all_bound())}
+    said = f"RC train {rhythm} · " if rhythm else ""
+    recorded["L0 full"] = recorded["L0 full"].replace("RC train 2x daily · ", said)
+    assert every_text(crew) == recorded
+
+
+def test_the_receipt_class_and_native_builds_follow_their_own_keys():
+    crew = all_bound()
+    crew["oracles"] = {**crew["oracles"], "receipt_check": None}
+    assert "an oracle class — `ci`\n" in rp.render_l0(crew)
+    crew = crew_of(oracles={"receipt_check": "check"})
+    assert "the receipt directory, written with the plan), `ci`" in rp.render_l0(crew)
+    crew = crew_of(human={"name": "Hal", "decides": ["Native builds of the app"]})
+    l0 = rp.render_l0(crew)
+    assert "store and native builds, one-way classes" in l0
+    assert "(the release runbook). Native builds only on Hal's go." in l0
+    assert "a prod release or native build needs Hal's word" in rp.render_card(crew, "coordinator")
+    crew = all_bound()  # any human's entry brings the rule; it names the one who decides
+    crew["humans"]["hale"]["decides"] = ["prod"]
+    assert "Native builds only on" not in rp.render_l0(crew)
+    crew["humans"]["marisol"]["decides"] = ["native builds"]
+    assert f"Native builds only on {crew['humans']['hale']['name']}'s go." in rp.render_l0(crew)
+
+
+def test_the_train_is_read_beside_the_crew_file_from_every_repo(tmp_path, monkeypatch):
+    """A session in a neighbour repo reads the crew's text, whatever config lies where it works."""
+    state = tmp_path / "home" / "we-state"
+    monkeypatch.setenv("WE_STATE_DIR", str(state))
+    repo, near = tmp_path / "repo", tmp_path / "near"
+    for root in (repo, near):
+        (root / ".weside").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+    (repo / ".weside" / "crew.json").write_text(json.dumps(SMALLEST))
+    join(state, repo, near)
+    config = repo / ".weside" / "config.json"
+    bound = json.dumps({"acceptance": {"receipts_workflow": ".github/workflows/rc.yml"}})
+    (near / ".weside" / "config.json").write_text(bound)
+
+    def trains() -> set[bool]:
+        return {crewlib.has_train(crewlib.find_and_load(root)[1]) for root in (repo, near)}
+
+    assert trains() == {False}, "no config beside the crew file: the neighbour's does not count"
+    for text, train in ((bound, True), ('{"acceptance": {}}', False), ("{not json", True)):
+        config.write_text(text)
+        assert trains() == {train}, text
+
+
+LONG = 24
+
+
+def long_names(name=lambda key: (key * LONG)[:LONG].capitalize()) -> dict:
+    """Every role held by a member with a one-word name of 24 characters, four specialists and the
+    human with such names, train and native builds on."""
+    data = json.loads(ALL_BOUND.read_text())
+    data.pop("humans")
+    data["roles"] = {role: role for role in crewlib.ROLE_KEYS}
+    data["members"] = {role: {"name": name(role)} for role in crewlib.ROLE_KEYS}
+    for field in ("legal", "marketing", "ux", "sales"):
+        data["members"][field] = {"name": name("x" + field), "specialist": field}
+    data["human"]["name"] = name("human")
+    data["sla"]["t2_second_reviewer"] = "security"
+    data["local_rules"] = []
+    return data
+
+
+def test_names_too_long_for_the_limit_become_role_words_in_l0_and_card():
+    crew = crewlib._merge(long_names())
+    assert rp.l0_chars(crew) > rp.BUDGET
+    crew["local_rules"] = ["x" * 160] * ((rp.BUDGET - len(rp.render_l0(crew))) // 160 + 1)
+    assert len(rp.render_l0(crew)) > rp.BUDGET, "full names do not fit"
+    shown = rp.fitted(crew)
+    l0 = rp.render_l0(shown)
+    assert len(l0) <= rp.BUDGET
+    assert "coordinator is the flow master; architecture and security challenge security." in l0
+    assert ": legal, marketing, ux, sales.\n" in l0 and "| T3 company | the human," in l0
+    card = rp.render_card(shown, "product")
+    assert "send a\n  new epic or a new outcome to the human with" in card
+    for entry in crew["members"].values():
+        assert entry["name"] not in l0 + card
+
+
+def test_a_long_crew_without_local_rules_fits_with_the_notice_reserve(tmp_path):
+    repo = crew_repo(tmp_path, long_names())
+    path = repo / ".weside" / "crew.json"
+    data = {**long_names(), "files": {}}
+    path.write_text(json.dumps(data))
+    assert rp.l0_chars(crewlib.load(path)) > rp.BUDGET
+    assert rp.serves(repo) is True
+
+
+def _two_words(first: str) -> str:
+    return f"{first} {'Longlastname' * 3}"
+
+
+def test_two_word_names_shorten_to_the_first_word_unless_two_people_share_it():
+    data = long_names(lambda key: _two_words(key.capitalize()))
+    crew = crewlib._merge(data)
+    assert len(rp.render_l0(crew)) > rp.BUDGET
+    l0 = rp.render_l0(rp.fitted(crew))
+    assert "Coordinator is the flow master;" in l0 and "Longlastname" not in l0
+    assert "Xlegal (legal), Xmarketing (marketing)" in l0
+    clashes = (("product", "hr"), ("product", None), ("product", "legal"))
+    for one, other in clashes:  # two members, a member and the human, a holder and a specialist
+        data = long_names(lambda key: _two_words(key.capitalize()))
+        data["members"][one]["name"] = "Anna " + "Bauer" * 6
+        (data["members"][other] if other else data["human"])["name"] = "Anna " + "Schmidt" * 5
+        l0 = rp.render_l0(rp.fitted(crewlib._merge(data)))
+        assert "Anna" not in l0 and "coordinator is the flow master;" in l0, other
+    data = long_names(lambda key: _two_words(key.capitalize()))
+    data["roles"]["hr"] = "product"  # one member, two roles: one person, no clash
+    l0 = rp.render_l0(rp.fitted(crewlib._merge(data)))
+    assert "Product decides weekly" in l0
+
+
+def test_a_text_within_the_limit_is_never_shortened():
+    crew = crewlib._merge(long_names(lambda key: f"{key[:3].capitalize()} Lee"))
+    assert len(rp.render_l0(crew)) <= rp.BUDGET
+    assert rp.fitted(crew) is crew and rp.fitted(crew, "worker") is crew
+    assert "Coo Lee is the flow master;" in rp.render_l0(rp.fitted(crew))
+
+
+def test_several_humans_keep_apart_when_their_names_are_shortened(monkeypatch):
+    """Two humans cannot both be "the human": the slug tells them apart."""
+    crew = all_bound()
+    crew["humans"]["hale"]["name"] = "Alex " + "H" * 60
+    crew["humans"]["marisol"]["name"] = "Alex " + "M" * 60
+    monkeypatch.setenv("WE_HUMAN", "marisol")
+    assert len(rp.render_l0(crew)) > rp.BUDGET
+    shown = rp.fitted(crew)
+    l0 = rp.render_l0(shown)
+    assert "| T3 company | hale," in l0 and "The board is marisol's only inbox" in l0
+    assert "you work for marisol)" in rp.humans_part(shown, "product")

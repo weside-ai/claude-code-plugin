@@ -550,15 +550,20 @@ class Carrier:
         kept = mark if isinstance(mark, dict) else {}
         cc._save(path, {**kept, **what, "at": cc.iso(self.clock())})
 
-    def read(self, key: str) -> tuple[dict, str | None, float]:
-        """(the ticket, its state on the board, when it was read)."""
+    def read(self, key: str, to: str | None = None) -> tuple[dict, str | None, float]:
+        """(the ticket, its state on the board, when it was read). Of several states that share its
+        status it is `to`, where the wish has begun, else the one of the board's own last row."""
         at = self.clock()
         try:
             issue = self.tickets.read(key)
         except ticket_rest.GoneError:
             raise Refused("unknown_item") from None
         status = issue["fields"]["status"]["name"]
-        return issue, boardlib.state_of_status(self.crew, status), at
+        last = (self.state.last_rows().get(key) or {}).get("to")
+        state = crew_mod.state_of_status(self.crew, status, last)
+        if to and crew_mod.state_of_status(self.crew, status, to) == to:
+            state = to
+        return issue, state, at
 
     def snapshot(self, issue: dict, state: str | None, at: float) -> None:
         moment = datetime.fromtimestamp(at, timezone.utc)
@@ -569,10 +574,10 @@ class Carrier:
         return Refused("moved_meanwhile", state)
 
     def status_of(self, state: str) -> str:
-        """The ticketing system's name of a state; `Refused` where it is another state's as well."""
+        """The ticketing system's name of a state; `Refused` where it has none."""
         states = (self.crew.get("board") or {}).get("states") or {}
         name = states.get(state) or crew_mod.DEFAULTS["board"]["states"][state]
-        if boardlib.state_of_status(self.crew, name) != state:
+        if not name:
             raise Refused("not_possible_there")
         return name
 
@@ -600,6 +605,8 @@ class Carrier:
         issue, state, at = self.read(wish.key)
         if state != wish.start:
             raise self.elsewhere(issue, state, at)
+        if crew_mod.same_status(self.crew, wish.start, wish.to):
+            raise Refused("not_possible_there")  # no ticket could show whether it was moved
         if self.tickets.step(wish.key, self.status_of(wish.to)) is None:
             raise Refused("not_possible_there")
         path = wish_file(file)
@@ -633,7 +640,7 @@ class Carrier:
     def rules(self, wish: Wish, slug: str, epic: str | None):
         """The entry rules of the target state, as `board.py move` and `select` run them, in the
         author's role and from the state the ticket has; `Refused` by the name of the first that fails."""
-        ref = str((self.crew.get("risk") or {}).get("rules_from") or risk_runner.RULES_FROM)
+        ref = risk_runner.crew_ref(self.root, self.crew)
         args = SimpleNamespace(reopen=wish.trigger, epic=epic, refiner=False)
         plan = f"docs/plans/{wish.key}-story.md"
 
@@ -658,7 +665,7 @@ class Carrier:
         """Steps 4 to 9."""
         path = wish_file(file)
         if not mark["moved_at"]:
-            issue, state, at = self.read(wish.key)
+            issue, state, at = self.read(wish.key, wish.to)
             if state == wish.start:
                 if not self.ours(file, machine):
                     return
@@ -696,14 +703,14 @@ class Carrier:
         except ticket_rest.GoneError:
             raise Refused("unknown_item") from None
         except ticket_rest.TurnedDownError:
-            if self.read(wish.key)[1] == wish.start:
+            if self.read(wish.key, wish.to)[1] == wish.start:
                 raise Refused("not_possible_there") from None
 
     def read_back(self, wish: Wish) -> tuple:
         for n in range(SETTLE):
             if n:
                 time.sleep(1)
-            found = self.read(wish.key)
+            found = self.read(wish.key, wish.to)
             if found[1] != wish.start:
                 return found
         raise LaterError("the ticket does not show the move yet")
@@ -775,8 +782,16 @@ def _hold(folder: Path, number: str) -> bool:
     return False
 
 
-def _ends(*_signal) -> None:
-    sys.exit(LATER)
+def _ends(folder: Path):
+    """What ends the helper on a signal; its own time limit leaves its reason."""
+
+    def end(number, _frame) -> None:
+        if number == signal.SIGALRM:
+            why = f"not done within {HELPER_S} seconds"
+            cc._save(folder / STATE, {**state_of_access(folder), "fault": why})
+        sys.exit(LATER)
+
+    return end
 
 
 def _fault(exc: Exception) -> str:
@@ -795,8 +810,8 @@ def main(argv: list, open_=None) -> int:
         del os.environ[name]  # nothing the command before it knows goes to git or a risk command
     if not _hold(folder, number) or not token:
         return LATER
-    signal.signal(signal.SIGTERM, _ends)
-    signal.signal(signal.SIGALRM, _ends)
+    signal.signal(signal.SIGTERM, _ends(folder))
+    signal.signal(signal.SIGALRM, _ends(folder))
     signal.alarm(HELPER_S)
     os.chdir(root)
     cc._save(folder / STATE, {**state_of_access(folder), "started": word, "fault": None})

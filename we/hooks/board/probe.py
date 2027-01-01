@@ -15,7 +15,9 @@ crew drops out, and one whose `cwd` is missing or no longer exists stays with `c
 Without the flag every session on the host is listed.
 
 A session in a tree whose launcher marker (`we-worker-<name>.json` in its git dir, `scripts/worker_launch.py`)
-names it carries the marker's `role`, `starter` and `tree`.
+names it carries the marker's `role`, `starter` and `tree`. A session that started a worker past the
+limit (`we-worker start-now`) carries that worker's name in `overLimit` while it runs, whichever
+crew's repo the worker works in (`worker_launch.over_limit`).
 
 A failing, unparsable or non-list `claude agents --json` prints `{"error": …}`: the pane shows the
 error instead of an empty live column; nothing brakes on it.
@@ -23,6 +25,7 @@ error instead of an empty live column; nothing brakes on it.
 Usage: probe.py [--crew FILE]
 """
 
+import contextlib
 import json
 import os
 import re
@@ -33,6 +36,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "scripts"))
 import claude_home
 import crew as crewlib
+import session_listing
+import worker_launch
 
 SWAP_SESSIONS = f"{claude_home.swap_sessions()}/"
 CLAUDE_HOME = str(claude_home.config_dir({"HOME": os.path.expanduser("~")}))
@@ -125,6 +130,23 @@ def crew_of(cwd, cache):
     return cache["by_cwd"][cwd]
 
 
+def over_limit(agents):
+    """`{starter: [its running workers started past the limit]}`. A pinned master's own listing
+    holds none of its workers, so every profile is asked, and only while such a worker may run.
+    A row without a pid is an ended worker the listing still keeps."""
+    past = worker_launch.over_limit()
+    if not past:
+        return {}
+    with contextlib.suppress(worker_launch.LaunchError):  # else this profile's own rows
+        agents = session_listing.all_sessions()
+    out = {}
+    for a in agents:
+        name = a.get("name") if isinstance(a, dict) else None
+        if name in past and a.get("pid") and worker_launch._pid_lives(a["pid"]):
+            out.setdefault(past[name], set()).add(name)
+    return {starter: sorted(names) for starter, names in out.items()}
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     want = None
@@ -150,6 +172,7 @@ def main(argv=None):
         # an answer of another shape is unreadable, never an empty host: the pane names it
         print(json.dumps({"error": "claude agents --json printed no list"}))
         return 0
+    over = over_limit(agents)
     out = []
     for agent in agents:
         if not isinstance(agent, dict):
@@ -174,6 +197,7 @@ def main(argv=None):
                     (env or {}).get("CLAUDE_CONFIG_DIR"), agent.get("cwd"), agent.get("sessionId")
                 ),
                 **marker_of(agent.get("cwd"), agent.get("name")),
+                **({"overLimit": over[agent["name"]]} if agent.get("name") in over else {}),
                 **({"crew": "unknown"} if crew == "unknown" else {}),
             }
         )

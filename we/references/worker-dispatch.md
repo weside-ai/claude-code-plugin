@@ -39,7 +39,7 @@ worker cannot rely on reading this file: the Lead's brief carries every rule the
   agent file's `model: opus` (measured 28.11.2026), the agent keeps setting the effort. The rule
   covers only those workers: the master itself, companion sessions and lens agents stay on Opus. The
   choice is the master's; what the worker really ran on is read from its
-  transcript, never from the brief: `model=` in `we-worker status`, the model in the Zentrale's
+  transcript, never from the brief: `model=` in `we-worker status`, the model in the command centre's
   section Working (`crew_view.py`) and the PR body's `Model:` line (`/we:pr`). `haiku` only for a
   chunk the master names mechanical (a rename, a generated file, a gate run).
 - Codex is not a dispatch backend; it reviews advisory only (owner 30.09.2026).
@@ -155,7 +155,8 @@ it started in (`WE_WORKER_LANE` in its settings file, `lane` in its marker and `
 line). The master starts a utility worker with `worker_launch.py launch --utility --model <model>` (the template's
 `{lane}`); a full build never.
 
-**Room on the machine.** Both lanes also wait for memory room and, where the repo's `workers` sets
+**Room on the machine.** Both lanes also wait for memory room, for the measured load to fall below the
+machine's load target (`docs/board.md` § Limits) and, where the repo's `workers` sets
 `max_anon_gib` or `max_waiting_test_runs`, for those (exit 4; a `--bg` start queues itself, a window start cannot):
 `we-worker --help` § Room. A `dead waiter` in `we-worker status` starts nothing until `we-worker status --restart-waiters`.
 
@@ -312,9 +313,10 @@ arms only when its brief says `PR owner: worker`; it may run the ready merge lin
   Above it the PR body carries `Model: <id>`, printed by
   `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/command_center/transcript.py model` from the worker's own transcript.
 - Tests: only the ones `references/test-economy.md` asks for.
-- Local gates: the repo's linter, formatter and type-checker on the changed files, plus only the
-  tests the change affects (importers of the touched code, its callers' tests, the contract suites
-  when a route or boundary changed). Never the whole suite; CI runs it. A test needing a database or
+- Local gates: only the change's own tests (the static gates: § Finish sequence step 1): the test files it adds or touches and those of the touched code, by name (the
+  contract suites when a route or boundary changed). The repo's test selector is not a step of the
+  build: it runs only when the repo's rules set a time for it, a run before the arm as the first
+  part of the arming step (`/we:master` § Close the run). Never the whole suite; CI runs it. A test needing a database or
   a network service is skipped and listed, unless the brief names an integration suite for a
   critical chunk (money, auth, tenant isolation, migration): then the worker runs it and quotes the
   last 20 lines in the report.
@@ -383,9 +385,8 @@ commands may stand beside it.
 The session or worker that writes last on the PR branch runs this once over
 `git diff origin/<default-branch>...HEAD`, committing after each step:
 
-1. The affected tests over the finished branch: those the repo's test selector picks (its
-   rules name it), by name only where it has none; except a test whose last green run in this
-   session was on the current HEAD. The static gates run once, in the pre-push hook of the push and
+1. The change's own tests over the finished branch (§ Dev-only worker contract, Local gates), except
+   a test whose last green run in this session was on the current HEAD. The static gates run once, in the pre-push hook of the push and
    again in CI: never by hand before it.
 2. Only when the diff touches money, auth, tenant isolation or a migration: the contract's
    `code-review` at `high` through the Skill tool, never as a slash command written into a subagent

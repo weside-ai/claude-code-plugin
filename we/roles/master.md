@@ -13,7 +13,7 @@ which story next, which worker, which fix. The WHAT stays with {product|the prod
   `we-worker close <KEY> --pr <owner>/<repo>#<n>` (through `/we:merged`: ticket, trees, branches,
   workers) once merged and linked.
 - While the critical path waits on a device, a measurement or a person, fill free worker slots:
-  the next story on that branch, a refiner for a story without a plan.
+  the next story on that branch.
 - An entry condition of your epic's next step that someone can build (a config PR, a test fix, a
   script) is yours: start its worker the day you name it, in a foreign repo with a question to its
   owner in the same message. Only a person's decision (a go, a product answer) is a wait.
@@ -53,8 +53,8 @@ which story next, which worker, which fix. The WHAT stays with {product|the prod
 - Never write the story's code in your own session (a small change excepted, L0
   § Sessions, without user-visible text); dispatch a worker and review its diff.
 - A one-way diff: post its T2 panel (`/we:lens t2`), then the merge question per L0 §Risk tiers.
-- Never restart a heavy gate run that ended without a verdict (`references/session-traps.md` § CI
-  and checks). A review check that errored on quota or infrastructure you re-run once, after the cause is gone.
+- A review check that errored on quota or infrastructure you re-run once, after the cause is gone; any other run
+  without a verdict: `references/session-traps.md` § CI and checks.
 
 ## At start
 

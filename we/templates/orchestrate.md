@@ -19,7 +19,12 @@ TODO: gate baselines a builder must not touch (coverage, size ratchets), and who
 ## Risk-class files
 
 The classifier reads every PR's class from `.weside/risk-paths` (or the crew's `risk.command`) on the
-default branch. A repo with a crew and neither gets no class. TODO: name who owns the rules.
+default branch. In a repo with a crew and neither, you approve every merge until a rules file is on the
+default branch. TODO: name who owns the rules.
+
+## Merge method
+
+merge
 
 ## Ticket states
 

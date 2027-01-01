@@ -694,6 +694,30 @@ def test_the_loop_looks_at_orders_between_the_rounds(tmp_path, monkeypatch, circ
     assert slept == naps and len(looks) == len(naps)
 
 
+def test_the_poller_ends_when_its_folder_is_no_longer_the_crews(tmp_path, monkeypatch):
+    """The repo got its address: the next session starts one in the new folder, two would poll."""
+    for name, value in env_for(tmp_path).items():
+        monkeypatch.setenv(name, value)
+    root = ter.project(tmp_path)
+    folder = ep.events_dir(root)
+
+    def pushed(_self):
+        url = "https://github.com/acme/app.git"
+        subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(root), "remote", "add", "origin", url], check=True)
+        return ep.read_block(root / ".weside" / "config.json")
+
+    own_time(monkeypatch, sleep=lambda _s: None)
+    monkeypatch.setattr(ep.Poller, "round", pushed)
+    begun = []
+    starts = lambda *a: begun.append(a[2]) or types.SimpleNamespace(pid=1)  # noqa: E731
+    monkeypatch.setattr(ep, "start_poller", starts)
+    assert ep.run_loop(root, rounds=9) == 0
+    assert ep.events_dir(root) != folder
+    assert (folder / "poller.log").read_text().count("another one now") == 1
+    assert not ep.lock_held(folder) and begun == [ep.events_dir(root)]
+
+
 # --- a newer version of the plugin -----------------------------------------------------------
 
 
