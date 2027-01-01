@@ -84,6 +84,16 @@
 # On exit 6, and on exit 1 with a failed review check, an armed PR is disarmed here
 # (`gh pr merge --disable-auto`), so it cannot merge before its fix round; a failed disarm says
 # `auto-merge on (disarm failed: <error>) — run gh pr merge <PR> --disable-auto`.
+# A disarm of this watcher is taken back on the same head. The exit above comes at once, so the caller
+# hears of the red review; before it, the watcher starts itself detached (`--rearm`, internal), which
+# keeps reading that head (log: `<owner>-<repo>-<PR>.rearm.log` beside the lock). Once the review
+# checks it disarmed for are green there (a fixed check run, findings skipped with a reason) and no
+# review check is red, it runs `arm_pr.sh` (which refuses a red required check) with the PR's former
+# merge method; checks still running hold the merge, as before the disarm. It arms nothing when the
+# head moved, the PR closed or someone armed it, and `arm_pr.sh` runs as a worker there: a one-way
+# class or a hold label stays disarmed. GitHub arms no PR that is green already: the line
+# `ready: … — merge: …`, like a refusal, then goes to the session's inbox (`wake_poller.deliver`),
+# else it stands in the log only.
 # <state> is `mergeStateStatus/mergeable` (UNKNOWN right after a push); `DIRTY/…` reads
 # `DIRTY/… — conflicts with the base: merge it`, a stale branch `BEHIND/… — behind the base: merge
 # it` (`mergeable` CONFLICTING ends the watch with exit 12 first).
@@ -121,6 +131,7 @@
 # WATCH_CODEX_CHECK (default `Codex Review`), WATCH_CODEX_READS (comment reads per head after that
 # check completed, default 10), WATCH_MAX_LIFETIME (s, overrides --max-hours), WATCH_REVIEW_RX
 # (extended regex, case-insensitive, of the check names that count as a review, default `review`),
+# WATCH_REARM (`off`: a disarm stays), WATCH_ARM (the arm script, tests only),
 # WATCH_QUOTA_FLOOR (default 500), WATCH_MIN_INTERVAL (the floor, default 60; tests only).
 set -uo pipefail
 
@@ -131,6 +142,8 @@ EXPECT=""
 UNTIL_MERGED=""
 HUMAN_MERGE=""
 MAX_HOURS=6
+REARM=""        # internal: the merge method the detached re-arm run brings back
+REARM_AFTER=""  # internal: the review checks it waits for, one per line
 REPO=${WATCH_REPO:-}
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -138,6 +151,8 @@ while [ $# -gt 0 ]; do
     --until-merged) UNTIL_MERGED=1 ;;
     --human-merge) UNTIL_MERGED=1; HUMAN_MERGE=1 ;;
     --sha) EXPECT=${2:?$USAGE}; shift ;;
+    --rearm) REARM=${2:?$USAGE}; shift ;;
+    --rearm-after) REARM_AFTER=${2:?$USAGE}; shift ;;
     --max-hours) MAX_HOURS=${2:?$USAGE}; shift ;;
     -R|--repo) REPO=${2:?$USAGE}; shift ;;
     -*) echo "$USAGE" >&2; exit 2 ;;
@@ -173,7 +188,8 @@ LIFETIME=${WATCH_MAX_LIFETIME:-$MAX_SECONDS}
 BORN=$(date +%s)
 
 # Line 1: the head SHA. Line 2: mergeStateStatus<TAB>mergeable<TAB>state<TAB>auto-merge on|off
-# <TAB>isDraft<TAB>the labels joined by a comma<TAB>merge commit<TAB>baseRefName<TAB>mergedAt.
+# <TAB>isDraft<TAB>the labels joined by a comma<TAB>merge commit<TAB>baseRefName<TAB>mergedAt
+# <TAB>the armed merge method (MERGE, SQUASH, REBASE).
 # Then one line per check: <verdict>\t<name>\t<run id or empty>\t<details url>,
 # verdict pending | pass | fail | cancelled. Only the newest run of each check (workflow and
 # name) on the head counts: a draft run's red ci-summary beside the ready run is history, not red.
@@ -187,7 +203,8 @@ CLASSIFY='def ckey: [(.workflowName // ""), (.name // .context // "")];
   .headRefOid, ((.mergeStateStatus // "UNKNOWN") + "\t" + (.mergeable // "UNKNOWN")
     + "\t" + (.state // "OPEN") + "\t" + (if .autoMergeRequest then "on" else "off" end)
     + "\t" + ((.isDraft // false) | tostring) + "\t" + ([(.labels // [])[].name] | join(","))
-    + "\t" + (.mergeCommit.oid // "") + "\t" + (.baseRefName // "") + "\t" + (.mergedAt // "")),
+    + "\t" + (.mergeCommit.oid // "") + "\t" + (.baseRefName // "") + "\t" + (.mergedAt // "")
+    + "\t" + (.autoMergeRequest.mergeMethod // "")),
   (((.statusCheckRollup // []) | newest)[] | (
   (if .__typename == "StatusContext" then
      (if .state == "SUCCESS" then "pass" elif (.state == "PENDING" or .state == "EXPECTED") then "pending" else "fail" end)
@@ -354,10 +371,23 @@ merge_stuck() {  # green, but GitHub will not merge it by itself
   [ "$(field 4)" = off ] || [ "$(field 1)" = DIRTY ] || [ "$(field 1)" = BEHIND ] \
     || { [ "$(field 1)" = BLOCKED ] && [ $(($(date +%s) - STABLE_SINCE)) -ge "$BLOCKED_GRACE" ]; }
 }
-disarm() {  # prints the auto-merge note after disarming an armed PR; never exits
+rearm_later() {  # rearm_later <review checks>: the detached run that takes this disarm back (header)
+  local method dir log detach=nohup
+  [ "${WATCH_REARM:-}" != off ] || return 0
+  method=$(field 10 | tr '[:upper:]' '[:lower:]')
+  dir="${WE_STATE_DIR:-$HOME/.claude/we-state}/watch-locks"
+  mkdir -p "$dir" 2>/dev/null && log="$dir/${REPO//\//-}-${PR//[^A-Za-z0-9]/-}.rearm.log" || return 0
+  command -v setsid >/dev/null 2>&1 && detach="setsid nohup"
+  # no inherited descriptor: the caller's output must end with this watcher, and the lock too
+  $detach bash "$HERE/watch-pr-checks.sh" "$PR" -R "$REPO" --sha "$SHA" --rearm "${method:-merge}" \
+    --rearm-after "$1" </dev/null >"$log" 2>&1 9>&- &
+}
+disarm() {  # disarm <red review checks, one per line>: prints the auto-merge note after disarming an
+  # armed PR and leaves the run behind that arms the same head again; never exits
   local out
   if [ "$(field 4)" != on ] || [ -n "$MERGED_EARLY" ]; then echo "auto-merge off"; return; fi
   if out=$(gh pr merge "$PR" -R "$REPO" --disable-auto 2>"$GH_ERR"); then
+    rearm_later "$1"
     echo "auto-merge disarmed"
   else
     echo "auto-merge on (disarm failed: $(sed '/^[[:space:]]*$/d' "$GH_ERR" | tail -n 1)) — run \`gh pr merge $PR --disable-auto\`"
@@ -453,7 +483,7 @@ red_exit() {  # red_exit <failed names>: the red final line; a failed review che
       reason=$(error_lines "$run" | grep -oiE "$QUOTA_RX" | head -n 1)
       [ -n "$reason" ] && quota_exit "$name: $reason"
     done <<<"$FAILED_RUNS"
-    [ "$(field 4)" = on ] && note=" · $(disarm)"
+    [ "$(field 4)" = on ] && note=" · $(disarm "$(cut -f1 <<<"$FAILED_RUNS" | grep -iE "$REVIEW_RX")")"
   fi
   echo "final $SHA: red · failed: $1 · $(merge_note)$note$(predates)"; exit 1
 }
@@ -486,7 +516,7 @@ codex_exit() {  # exit 6 when the Codex comment for this head carries WARNING or
         return 0
       fi
       [ -n "$MERGED_EARLY" ] && merged_red "codex $verdict"
-      echo "final $SHA: codex $verdict · $(disarm) — then /we:ci-review"
+      echo "final $SHA: codex $verdict · $(disarm "$CODEX_CHECK") — then /we:ci-review"
       exit 6 ;;
     ERROR)
       local why
@@ -497,6 +527,52 @@ codex_exit() {  # exit 6 when the Codex comment for this head carries WARNING or
   esac
 }
 
+tell_session() {  # tell_session <line>: into the inbox of the session that started the watcher
+  echo "$1"
+  [ -n "${CLAUDE_CODE_MESSAGING_SOCKET:-}" ] && [ -n "${CLAUDE_CODE_MESSAGING_TOKEN:-}" ] || return 0
+  python3 -c 'import os, sys
+sys.path.insert(0, sys.argv[1])
+import wake_poller
+env = os.environ
+wake_poller.deliver(env["CLAUDE_CODE_MESSAGING_SOCKET"], env["CLAUDE_CODE_MESSAGING_TOKEN"], sys.argv[2])' \
+    "$HERE" "$1" || echo "not delivered"
+}
+reviews_green() {  # every check of REARM_AFTER passes on the head and no review check is red
+  local rows name
+  rows=$(tail -n +3 <<<"$OUT")
+  while IFS= read -r name; do
+    [ -z "$name" ] || grep -qxF -- "pass"$'\t'"$name" <<<"$(cut -f1,2 <<<"$rows")" || return 1
+  done <<<"$REARM_AFTER"
+  ! awk -F'\t' '$1 == "fail" || $1 == "cancelled" { print $2 }' <<<"$rows" | grep -qiE "$REVIEW_RX"
+}
+rearm_run() {  # the detached run (header): one head, one arm
+  local line rc
+  while :; do
+    if view; then
+      SHA=$(head -n 1 <<<"$OUT")
+      [ "$SHA" = "$EXPECT" ] || { echo "head moved $EXPECT -> $SHA: not armed"; exit 0; }
+      [ "$(field 3)" = OPEN ] || { echo "$(field 3): not armed"; exit 0; }
+      [ "$(field 4)" = off ] || { echo "armed by someone else"; exit 0; }
+      if reviews_green; then
+        # as a worker: arm_pr.sh then refuses a one-way class instead of arming it
+        line=$(WE_ROLE=worker bash "${WATCH_ARM:-$HERE/arm_pr.sh}" "$PR" --repo "$REPO" --method "$REARM" 2>/dev/null); rc=$?
+        line=$(grep -E '^(armed|ready|refused|red|gh failed|crew|no checks|not armed)' <<<"$line" | tail -n 1)
+        case "$rc" in
+          0) case "$line" in *"$EXPECT"*) echo "$line"; exit 0 ;; esac
+             # a push between the read and the arm: that head was never this run's to arm
+             gh pr merge "$PR" -R "$REPO" --disable-auto >/dev/null 2>&1
+             tell_session "watch-pr-checks.sh (automatic line): PR #$PR ($REPO): armed a newer head than $EXPECT and disarmed it again"; exit 0 ;;
+          2 | 7 | 8) echo "$line" ;;  # unreadable, another required check red, not registered: look again
+          5) echo "$line"; exit 0 ;;
+          *) tell_session "watch-pr-checks.sh (automatic line): PR #$PR ($REPO), review green again on ${EXPECT:0:12}, auto-merge still off: $line"; exit 0 ;;
+        esac
+      fi
+    fi
+    tick
+  done
+}
+
+[ -z "$REARM" ] || { quota_wait; rearm_run; }
 take_lock
 quota_wait
 SHA=""

@@ -15,6 +15,7 @@ sys.path.insert(0, str(SCRIPTS))
 
 import compact_on_start as cos  # noqa: E402
 import epic_state  # noqa: E402
+import role_on_start  # noqa: E402
 
 GENERIC = SCRIPTS / "fixtures" / "crew-v2-generic.json"
 TODAY = epic_state.today("Europe/Berlin").isoformat()
@@ -157,6 +158,34 @@ def test_pin_gets_identity_and_role_skill_reload_and_no_crew_nothing(tmp_path):
     assert cos.render(hook(root, agent_type="x"), MASTER, Runner(root)) == (None, None)
 
 
+def test_the_role_skill_is_not_asked_for_when_the_start_prints_card_and_addendum(tmp_path):
+    root = workspace(tmp_path, UPDATES)
+    skill = root / ".claude" / "skills" / "acme-ada" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("---\nname: acme-ada\n---\n")
+    addendum = root / ".weside" / "roles" / "ada.md"
+    addendum.parent.mkdir()
+    crew_file = root / ".weside" / "crew.json"
+    data = json.loads(crew_file.read_text())
+    env = {"WESIDE_COMPANION": "Ada"}
+    for account in (False, True):
+        crew_file.write_text(json.dumps({**data, "weside_account": account}))
+        addendum.write_text("My notes.\n")
+        text, _ = cos.render(hook(root), env, Runner(root))
+        printed, _err = role_on_start.output(hook(root), env)
+        assert "My notes." in printed, "the role hook prints them in the same start"
+        assert "acme-ada" not in text and "ontinue as Ada." in text
+        assert ("`we:materialize`" in text) is account
+        (skill.parent / "method.md").write_text("The method.")  # the skill says: read it now
+        text, _ = cos.render(hook(root), env, Runner(root))
+        assert "invoke the Skill tool with `acme-ada`" in text
+        (skill.parent / "method.md").unlink()
+        addendum.write_text("x" * 20_000)  # over the budget: the role hook prints neither
+        assert role_on_start.output(hook(root), env)[0] is None
+        text, _ = cos.render(hook(root), env, Runner(root))
+        assert "invoke the Skill tool with `acme-ada`" in text
+
+
 def test_a_refused_crew_gets_head_line_companion_and_memory_never_nothing(tmp_path):
     root = workspace(tmp_path, UPDATES)
     path = root / ".weside" / "crew.json"
@@ -283,6 +312,46 @@ def test_every_key_gets_its_open_questions_and_the_answers_of_seven_days(tmp_pat
     assert "- Q7 PROJ-8 accept 2026-12-02T12:00Z · no approved head known · ask" in text
     assert "Q4" not in text and "Q5" not in text  # another key; older than seven days
     assert "Q3 PROJ-8 read" not in text  # a Read decides nothing
+
+
+def test_a_question_withdrawn_unanswered_stays_the_sessions_to_bring_back(tmp_path):
+    def posted(qid, session="proj-7", ask="Apply for the grant?"):
+        return {"id": qid, "outcome": "posted", "session": session, "key": "PROJ-8", "ask": ask}
+
+    def gone(qid, ts="2026-11-27T10:00:00Z", **more):
+        return {"id": qid, "outcome": "withdrawn", "session": "proj-7", "ts": ts, **more}
+
+    log = [
+        *(posted(q) for q in ("Q20", "Q21", "Q22", "Q23", "Q25")),
+        posted("Q24", session="pia"),
+        posted("Q30", ask="long\n" + "x" * 200),
+        gone("Q20"),
+        gone("Q21", ts="2026-11-10T10:00:00Z"),  # older than 14 days
+        gone("Q22", **{"for": "Q20"}),
+        gone("Q23"),  # answered before
+        gone("Q24"),
+        {"id": "Q25", "outcome": "superseded", "session": "proj-7", "ts": "2026-11-27T10:00:00Z"},
+        gone("Q30", ts="2026-11-28T10:00:00Z"),
+    ]
+    board = {"sessions": [{"name": "proj-7", "session_id": "sid"}], "owner_queue": []}
+    root = workspace(tmp_path, None, board)
+    path = tmp_path / "state" / "board-questions.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in log))
+    answer = {"id": "Q23", "answer": "followup", "ts": "2026-11-26T10:00:00Z"}
+    (tmp_path / "state" / "board-answers.jsonl").write_text(json.dumps(answer) + "\n")
+    title = "Withdrawn without an answer (still yours to bring back):"
+    text, _ = cos.render(hook(root), {}, Runner(root), now=NOW)
+    block = text.split(title + "\n")[1].split("\n\n")[0].splitlines()
+    assert block == [
+        "- Q20 PROJ-8 · Apply for the grant?",
+        "- Q30 PROJ-8 · long " + "x" * 114 + "…",
+    ]
+    many = [r for i in range(40, 50) for r in (posted(f"Q{i}"), gone(f"Q{i}"))]
+    path.write_text("".join(json.dumps(r) + "\n" for r in many))
+    text, _ = cos.render(hook(root), {}, Runner(root), now=NOW)
+    assert [f"- Q{i} " in text for i in range(40, 50)] == [False] * 2 + [True] * 8
+    path.write_text("")
+    assert title not in cos.render(hook(root), {}, Runner(root), now=NOW)[0]
 
 
 def test_many_answers_are_cut_oldest_first_never_the_whole_context(tmp_path):
