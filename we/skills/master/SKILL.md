@@ -141,7 +141,7 @@ A new epic's refine and build take only the slots left. Every status report open
 with one line: what of the chain serves users in production today, and the next step that changes that.
 
 **Fill the slots:** each time a PR merges or a worker ends, list every story whose dependency is now met (the
-merged artifact its plan names, not the whole story) and every story without a plan, and dispatch until the worker
+merged artifact its plan names, not the whole story), and dispatch until the worker
 limit (L0 §Sessions) is reached. Two stories whose plans share at most two files both start from `origin/<default>` in
 parallel; the second brief names the shared files and says "keep edits local; on a conflict after the first merges,
 merge `origin/<default>` and re-run the change's own tests" (hr, 11.12.2026). Sharing more files, the second is dispatched on the

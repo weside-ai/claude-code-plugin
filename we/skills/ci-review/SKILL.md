@@ -172,8 +172,6 @@ Findings table: `| # | Source | Bot? | Severity | File:Line | Issue | Thread ID 
    pre-commit stage, `pre-commit run --hook-stage manual --from-ref origin/$BASE --to-ref HEAD`; red → fix, commit, run it again.
    A run that ended without a verdict is not red: `references/worker-dispatch.md` § Dev-only worker contract.
    A merge that changed the diff means collecting again.
-   After a merge on a migration branch, `alembic heads` must show exactly one head. If the second head came in from the base,
-   the merge-heads migration belongs on the base branch: keep your fixes unpushed, report it, and stop as blocked.
 4. **Push once:** `git push`.
 
 ## 4 · Wait and repeat
@@ -200,7 +198,7 @@ Terminal states. Report exactly one:
    and on its `merged` or `merged-green` exit runs `/we:merged $PR` itself, on red, `merged-red` (exit 15) or a Codex exit the next round
    (`/we:master` § Push, PR, CI step 5 and its bounds). On a green end the main session arms auto-merge as `/we:master` § Close the run says (method, exceptions, `user merge: <reason>`). This verb runs in the master or in a worker, never as a subagent (L0 §Sessions: a subagent reads and reviews, never builds); run in a worker, you report `merge-ready` and leave the arm to the master: a worker arms only when its brief says `PR owner: worker`; it may run the ready merge line `arm_pr.sh` prints (`process/L0-worker.md`). Any `gh pr merge` other than the one `arm_pr.sh` prints on `ready` still needs the user's word.
 2. **Cap reached, still red.** Report what is open and what you tried.
-3. **Blocked.** Infrastructure is red after a re-run, a skipped BLOCKING stays red after the cited skip, or there are two migration heads.
+3. **Blocked.** Infrastructure is red after a re-run, or a skipped BLOCKING stays red after the cited skip.
    The PR needs a human.
 
 When the user is away, take the safest branch, record the open question in the report, and stop.

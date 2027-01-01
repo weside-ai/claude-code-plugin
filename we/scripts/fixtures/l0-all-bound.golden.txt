@@ -510,7 +510,7 @@ which story next, which worker, which fix. The WHAT stays with Ada.
   `we-worker close <KEY> --pr <owner>/<repo>#<n>` (through `/we:merged`: ticket, trees, branches,
   workers) once merged and linked.
 - While the critical path waits on a device, a measurement or a person, fill free worker slots:
-  the next story on that branch, a refiner for a story without a plan.
+  the next story on that branch.
 - An entry condition of your epic's next step that someone can build (a config PR, a test fix, a
   script) is yours: start its worker the day you name it, in a foreign repo with a question to its
   owner in the same message. Only a person's decision (a go, a product answer) is a wait.
@@ -1147,7 +1147,7 @@ which story next, which worker, which fix. The WHAT stays with Ada.
   `we-worker close <KEY> --pr <owner>/<repo>#<n>` (through `/we:merged`: ticket, trees, branches,
   workers) once merged and linked.
 - While the critical path waits on a device, a measurement or a person, fill free worker slots:
-  the next story on that branch, a refiner for a story without a plan.
+  the next story on that branch.
 - An entry condition of your epic's next step that someone can build (a config PR, a test fix, a
   script) is yours: start its worker the day you name it, in a foreign repo with a question to its
   owner in the same message. Only a person's decision (a go, a product answer) is a wait.
