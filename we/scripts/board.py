@@ -686,18 +686,20 @@ def _parse_ts(text):
 
 def _ledger(state):
     """The deliverer's first start (`epoch`, None without one), every (id, answer_ts, role)
-    with a `delivered: true` row in board-deliveries.jsonl, and every (id, answer_ts, to) of a
-    delivered `coordinator` row (the coordinator as asker gets no asker row: deliver.ts
-    `recipientsOf`)."""
-    epoch, delivered, to_coordinator = None, set(), set()
+    whose newest row in board-deliveries.jsonl is `delivered: true` (a held notice can follow a
+    delivery), and every (id, answer_ts, to) of a delivered
+    `coordinator` row (the coordinator as asker gets no asker row: deliver.ts `recipientsOf`)."""
+    epoch, newest = None, {}
     for row in state.deliveries():
         if set(row) == {"epoch"}:
             ts = _parse_ts(row["epoch"])
             epoch = ts if epoch is None or (ts and ts < epoch) else epoch
-        elif row.get("delivered") is True:  # a later refusal never follows a delivery
-            delivered.add((row.get("id"), row.get("answer_ts"), row.get("role")))
-            if row.get("role") == "coordinator":
-                to_coordinator.add((row.get("id"), row.get("answer_ts"), row.get("to")))
+            continue
+        key = (row.get("id"), row.get("answer_ts"), row.get("role"))
+        if key not in newest or str(row.get("ts")) >= str(newest[key].get("ts")):
+            newest[key] = row
+    delivered = {key for key, row in newest.items() if row.get("delivered") is True}
+    to_coordinator = {(*k[:2], newest[k].get("to")) for k in delivered if k[2] == "coordinator"}
     return epoch, delivered, to_coordinator
 
 
