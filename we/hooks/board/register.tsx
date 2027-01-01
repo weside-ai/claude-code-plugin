@@ -84,7 +84,7 @@ const ANSWER: Record<BoardAnswerKind, { label: string; color: string }> = {
   rebuild: { label: 'rebuild asked', color: 'inactive' },
   pr_merged: { label: 'PR merged', color: 'success' },
   pr_closed: { label: 'PR closed', color: 'inactive' },
-  stale_head: { label: 'PR has changed, will be asked again', color: 'warning' },
+  stale_head: { label: 'PR had changed; answer again', color: 'warning' },
 }
 
 const NEWS: Record<BoardNewsKind, { glyph: string; color: string }> = {

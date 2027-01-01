@@ -1399,8 +1399,9 @@ def _own_pr(
             f"PR {selector} is not this branch's PR (its head is {head.get('headRefName')})",
             head,
         )
-    if owner and repo and f"{owner}/{repo}" != slug:
-        return f"PR {selector} comes from {owner}/{repo}", head
+    # GitHub names no head repo once a fork is deleted: with no branch to match, that refuses too
+    if (branch is None or (owner and repo)) and f"{owner}/{repo}" != slug:
+        return f"PR {selector} comes from {owner or '?'}/{repo or '?'}", head
     return None, head
 
 

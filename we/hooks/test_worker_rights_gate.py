@@ -1161,6 +1161,18 @@ def test_the_ready_line_of_another_branchs_pr_holds_on_exactly_its_sha(world):
         assert decision == "deny" and why in reason, (command, reason)
 
 
+@needs_jq
+@pytest.mark.parametrize("gone", [("headRepository", "headRepositoryOwner"), ("headRepository",)])
+def test_the_ready_line_of_a_pr_whose_head_repo_is_gone_is_denied(world, gone):
+    """A deleted fork: GitHub names no head repo, so nothing says the PR is one of this repo."""
+    prs = json.loads((world["tmp"] / "prs.json").read_text())
+    prs["8"].update(dict.fromkeys(gone))
+    (world["tmp"] / "prs.json").write_text(json.dumps(prs))
+    line = "gh pr merge 8 --merge --match-head-commit {sha}"
+    decision, reason = _merge_line(world, {"checks": GREEN}, line=line)
+    assert decision == "deny" and "PR 8 comes from" in reason, reason
+
+
 @pytest.mark.parametrize("owner", ["master", "worker"])
 @pytest.mark.parametrize(
     ("command", "why"),
