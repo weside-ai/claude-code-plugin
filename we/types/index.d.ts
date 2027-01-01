@@ -87,7 +87,7 @@ export type BoardQueueItem = {
   // The open PR a merge question is about, and its one-way class: Accept reads Go beside the link.
   pr_url?: string | null
   one_way?: string | null
-  // The PR's 40-hex head when the question was asked: the one an Accept approves.
+  // The PR's 40-hex head the question was asked on: information for a later head, no limit of the yes.
   head?: string | null
   // `task` (`board.py ask --kind task`): the pane offers Taken instead of Accept.
   kind?: string | null
@@ -271,8 +271,8 @@ export type BoardView = {
 // close of a merge-go question whose PR merged (`pr_merged`, the owner's hand merge) or closed (`pr_closed`).
 export type BoardAnswerKind = 'accept' | 'deny' | 'followup' | 'update' | 'withdraw' | 'read' | 'rebuild' | 'pr_merged' | 'pr_closed' | 'stale_head'
 // The answers the deliverer carries; Read only appends its line.
-// `stale_head` is an Accept whose PR had another head than the question (answer.py `apply`): it closes nothing.
-export type BoardDeliveredKind = Exclude<BoardAnswerKind, 'read'>
+// `stale_head` stands only in older logs (a yes counted for one head then): it closes nothing and is not carried.
+export type BoardDeliveredKind = Exclude<BoardAnswerKind, 'read' | 'stale_head'>
 // The texts a delivery sends, each overridable by the board's `answer_prompts`: one per delivered kind
 // for the orchestrator (and the asker), `update_asker`, what Update asks of the asking session, and the
 // two Accepts with a meaning of their own: `accept_hand` (Go on a one-way merge-go with its PR, `{pr}`

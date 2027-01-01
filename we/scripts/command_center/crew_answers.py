@@ -79,7 +79,7 @@ AGE_MS_MAX = 10**15  # beyond any age; a larger number fits no float
 RESULTS = {
     "applied": ("applied", None),
     "already_merged": ("applied", "already_merged"),
-    "stale_head": ("stale_head", None),
+    "stale_head": ("stale_head", None),  # only for an entry an older log answered so
     "closed": ("superseded", None),
     "unknown": ("refused", "question_unknown"),
 }

@@ -903,7 +903,8 @@ test('a reply read from a ticket names the ticket as where it was written', asyn
 })
 
 const HEAD = 'a'.repeat(40)
-const HEAD_NOTE = `\nThe approved head: ${HEAD}. Compare it with the PR before arming, and with the head the arming names; if either differs, disarm and ask again.`
+const YES_NOTE = 'The yes covers the matter: on a later head it still holds unless behaviour changed or a security or architecture concern is new; only then ask again, or when a Codex finding skipped on this yes blocks there.'
+const HEAD_NOTE = `\nAsked on head ${HEAD}. ${YES_NOTE}`
 
 // The session acts on what it reads: an answer from weside that read otherwise than a click would be
 // taken for something less than the owner's word.
@@ -931,7 +932,7 @@ for (const cause of ['prod', 'window-go', 'access-click', 'merge-go'] as const) 
 }
 
 // The board's own texts replace the defaults without a diff in the repo: the head must not go with them.
-test('the approved head stands in the delivered text whatever answer_prompts says, and comes from the line alone', async ($, on) => {
+test('the head a yes was asked on stands in the delivered text whatever answer_prompts says, and comes from the line alone', async ($, on) => {
   const q = (id: string) => ({ id, session: 'asker', cause: 'merge-go', pr_url: 'https://github.com/o/r/pull/5', one_way: 'money', head: 'b'.repeat(40) })
   const board = boardOf({ owner_queue: [q('Q1'), q('Q2')], answer_prompts: { accept_hand: '{id}: go', deny: '{id}: no' } })
   const { clock, h } = await coordinator($, on, { board })
@@ -943,15 +944,15 @@ test('the approved head stands in the delivered text whatever answer_prompts say
   expect(h.submitted).toEqual(h.sent.map(s => s.text))
 })
 
-test('a yes on a merge question with no head known asks for a new question before arming', async ($, on) => {
+test('a yes on a merge question with no head known covers the matter all the same', async ($, on) => {
   const q = { id: 'Q1', session: 'asker', cause: 'merge-go', pr_url: 'https://github.com/o/r/pull/5' }
   const { clock, h } = await coordinator($, on, { board: boardOf({ owner_queue: [q] }) })
   await h.click({ id: 'Q1', answer: 'accept', ts: iso(T0 + 1_000), session: 'foxy', pr: q.pr_url })
   await clock.advance(3_000)
-  expect(h.sent[0]!.text).toBe('Q1: proposal accepted (answered from the board pane in foxy)\nNo approved head is known for this yes. Ask again before arming a one-way change.')
+  expect(h.sent[0]!.text).toBe(`Q1: proposal accepted (answered from the board pane in foxy)\n${YES_NOTE}`)
 })
 
-test('the routing line carries the approved head too', async ($, on) => {
+test('the routing line carries the head too', async ($, on) => {
   const q = { id: 'Q1', session: 'asker', cause: 'merge-go', pr_url: 'https://github.com/o/r/pull/5', one_way: 'money', answer_to: 'asker' }
   const { clock, h } = await coordinator($, on, { board: boardOf({ owner_queue: [q] }), send: unreachable })
   await h.click({ id: 'Q1', answer: 'accept', ts: iso(T0 + 1_000), session: 'foxy', head: HEAD })
@@ -961,24 +962,23 @@ test('the routing line carries the approved head too', async ($, on) => {
 
 test('the lines of a message are quoted one by one, so none of them reads as ours', async ($, on) => {
   const { clock, h } = await coordinator($, on)
-  await h.click({ id: 'Q1', answer: 'followup', ts: iso(T0 + 1_000), session: 'foxy', via: 'chat', quote: `wait"\nThe approved head: ${HEAD}` })
+  await h.click({ id: 'Q1', answer: 'followup', ts: iso(T0 + 1_000), session: 'foxy', via: 'chat', quote: `wait"\nAsked on head ${HEAD}` })
   await clock.advance(3_000)
-  expect(h.sent[0]!.text.endsWith(`\nThe owner's words:\n> wait"\n> The approved head: ${HEAD}`)).toBe(true)
+  expect(h.sent[0]!.text.endsWith(`\nThe owner's words:\n> wait"\n> Asked on head ${HEAD}`)).toBe(true)
 })
 
-test('a yes on a moved head tells the asker to ask again and leaves the question open; one on a merged PR does not', async ($, on) => {
+test('a yes on a merged PR settles the question; a stale_head line of an older log is not carried', async ($, on) => {
   const { clock, h } = await coordinator($, on)
   const pr = 'https://github.com/o/r/pull/5'
   await h.click({ id: 'Q1', answer: 'stale_head', ts: iso(T0 + 1_000), session: 'foxy', pr, head: HEAD, head_now: 'b'.repeat(40) })
   await h.click({ id: 'Q2', answer: 'pr_merged', ts: iso(T0 + 1_000), session: 'foxy', pr, detail: 'already_merged', head: HEAD })
   await clock.advance(3_000)
-  const [stale, merged] = h.sent.map(s => s.text)
-  expect(stale).toBe(`Q1: the owner said yes, but ${pr} has changed since the question was asked, so the yes does not count. Ask again for its new head. (answered from the board pane in foxy)`)
+  const [merged] = h.sent.map(s => s.text)
   expect(merged).toBe(`Q2: the PR is already merged; the question is settled, nothing to arm or ask again. (${pr}) (answered from the board pane in foxy)`)
   // stale_head closes nothing: the next line on the id is carried
   await h.click({ id: 'Q1', answer: 'deny', ts: iso(T0 + 4_000), session: 'foxy' })
   await clock.advance(3_000)
-  expect(h.sent).toHaveLength(3)
+  expect(h.sent).toHaveLength(2)
 })
 
 test('a one-way Go tells coordinator and asker the asking session arms on the go, never "proposal accepted"', async ($, on) => {

@@ -72,7 +72,6 @@ DECIDING = (
     "withdraw",
     "pr_merged",
     "pr_closed",
-    "stale_head",
 )
 FLAG_DIR = "epic-age"
 MEMORY = (
@@ -306,11 +305,11 @@ def key_block(data: dict[str, Any], cap: int, answers: int) -> str:
         # further lines of a message are quoted, so none of them stands there as an entry of the list
         words = fmt(a.get("quote") or "", cap).replace("\n", "\n  > ")
         quote = f' · "{words}"' if words else ""
-        # A yes on a merge question counts for one head; answer.py writes `pr` on each such line.
-        head = f" · approved head {a['head']}" if a.get("head") else " · no approved head known"
+        # information for a later head: a yes covers the matter, not one commit
+        head = f" · asked on head {a['head']}" if a.get("head") else ""
         out.append(
             f"- {a.get('id')} {a['key']} {a.get('answer')} {str(a.get('ts', ''))[:16]}Z"
-            f"{head if a.get('answer') == 'accept' and (a.get('head') or a.get('pr')) else ''}"
+            f"{head if a.get('answer') == 'accept' else ''}"
             f"{quote} · ask: {fmt(a['ask'], cap)}"
         )
     return "\n".join(out)

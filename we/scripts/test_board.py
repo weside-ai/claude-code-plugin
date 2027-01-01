@@ -1289,26 +1289,17 @@ class TestOneWayGo:
         ]
         assert [x["ok"] for x in logged] == [False, True]
 
-    @pytest.mark.parametrize(
-        "pr_state, head, wrote, status",
-        [
-            ("OPEN", HEAD_B, "stale_head", "open"),
-            ("MERGED", HEAD_B, "pr_merged", "answered: pr_merged"),
-        ],
-    )
-    def test_a_yes_in_the_chat_that_does_not_count_says_so(
-        self, crewless, merge_gh, capsys, pr_state, head, wrote, status
-    ):
+    def test_a_yes_in_the_chat_on_a_merged_pr_says_so(self, crewless, merge_gh, capsys):
         qid = self.ask_with_finding(crewless, capsys)
-        merge_gh(pr_state, head=head)
+        merge_gh("MERGED", head=HEAD_B)
         argv = ("answer", qid, "accept", "--session", "foxy", "--via", "chat")
         assert go(crewless, *argv) == 0
         out = capsys.readouterr()
-        assert json.loads(out.out)["answer"] == wrote
-        assert (HEAD_B in out.err) == (wrote == "stale_head")
+        assert json.loads(out.out)["answer"] == "pr_merged"
+        assert "is merged already" in out.err
         assert self.comments(crewless) == []
         go(crewless, "show", qid)
-        assert json.loads(capsys.readouterr().out)["status"] == status
+        assert json.loads(capsys.readouterr().out)["status"] == "answered: pr_merged"
 
     @pytest.mark.parametrize("cause", ["prod", "window-go", "merge-go"])
     def test_an_answer_from_weside_gives_the_status_of_a_click(self, crewless, capsys, cause):

@@ -133,7 +133,7 @@ def test_an_answer_a_day_old_counts_from_now(world):
 @pytest.mark.parametrize(
     ("pr", "want", "line"),
     [
-        (("OPEN", MOVED), ("stale_head", None), "stale_head"),
+        (("OPEN", MOVED), ("applied", None), "accept"),
         (("MERGED", MOVED), ("applied", "already_merged"), "pr_merged"),
     ],
 )
@@ -144,7 +144,7 @@ def test_a_yes_on_a_changed_change_request(world, pr, want, line):
     assert result(file) == want and [a["answer"] for a in world.answers()] == [line]
 
 
-def test_a_head_nobody_can_read_makes_the_answer_wait_a_minute(world):
+def test_a_state_nobody_can_read_makes_the_answer_wait_a_minute(world):
     world.pr = None
     file = world.lay("u7", created_at="2026-01-01T10:00:00Z")
     other = world.lay("u1", created_at="2026-01-01T10:01:00Z")
