@@ -279,7 +279,9 @@ move     moves a story to another state when that state's entry rule holds (docs
 check    compares the ticket snapshot beside the board (`<board stem>-tickets.json`,
          command_center/ticket_snapshot.py) with the transitions log and the board: its open and
          parked stories, no epic and no finished ticket; a row younger than its `@taken` is no
-         drift. Missing, without a time or older than two hours: one line says so, exit 2.
+         drift. Missing, without a time or older than the crew's `flow.tickets_stale_min`: one line
+         says so, exit 2; without the section `board` (`flow.board_jql`) a line says that the
+         parked stories were not compared.
          `--tickets FILE` (alias `--jira`) takes an export instead: JSON, an object key → status
          name, a list of `{key, status}` or a search result's `issues`. The script reads no
          ticketing system. One `drift:` line per mismatch, one `error:` line per unknown status,
@@ -4725,18 +4727,16 @@ def _transition_ops(adapter, m, status, already):
     return ops
 
 
-SNAPSHOT_STALE_MIN = 120  # the scheduled fetch runs far more often: older means it stopped
-
-
-def _ticket_snapshot(state, now):
-    """(open stories, open epics, parked and lately finished ones, header line, when it was taken
-    or None unless fresh) of the ticket snapshot beside the board."""
+def _ticket_snapshot(state, crew, now):
+    """(open stories, open epics, parked and lately finished ones or None when not fetched, header
+    line, when it was taken or None unless fresh) of the ticket snapshot beside the board."""
     sys.path.insert(0, str(Path(__file__).resolve().parent / "command_center"))
     import ticket_snapshot  # noqa: PLC0415
 
     path = ticket_snapshot.path_for(state.board_path)
-    stories, epics, line, fresh = ticket_snapshot.read_records(path, now, SNAPSHOT_STALE_MIN)
-    rest = ticket_snapshot.read_board(path) or {}
+    stale_min = {**crew_mod.DEFAULTS["flow"], **(crew.get("flow") or {})}["tickets_stale_min"]
+    stories, epics, line, fresh = ticket_snapshot.read_records(path, now, stale_min)
+    rest = ticket_snapshot.read_board(path)
     return stories, epics, rest, line, ticket_snapshot.taken(path) if fresh else None
 
 
@@ -4745,8 +4745,8 @@ def _epic_ops(m, adapter, now):
     Progress; none without a fresh snapshot that knows both."""
     if m.target != "in_progress":
         return []
-    stories, epics, rest, _line, taken = _ticket_snapshot(m.state, now)
-    known = {**rest, **stories, **epics}
+    stories, epics, rest, _line, taken = _ticket_snapshot(m.state, m.crew, now)
+    known = {**(rest or {}), **stories, **epics}
     epic = (known.get(m.key) or {}).get("epic")
     if taken is None or epic not in known:
         return []
@@ -4976,11 +4976,13 @@ def _jira_snapshot(path, verb="check"):
 def _beside_the_board(state, crew, now):
     """(key → status name, when taken) of the snapshot beside the board: open and parked stories. An
     epic has no row of its own, and a finished ticket is not behind the board."""
-    stories, _epics, rest, line, taken = _ticket_snapshot(state, now)
+    stories, _epics, rest, line, taken = _ticket_snapshot(state, crew, now)
     if taken is None:
         raise BoardError(f"board.py check: nothing compared, {line}", code=2)
     print(line)
-    for key, rec in rest.items():
+    if rest is None:
+        print("parked stories: not compared (the snapshot has no `board` section: flow.board_jql)")
+    for key, rec in (rest or {}).items():
         parked = crew_mod.state_of_status(crew, rec["status"], "on_hold") == "on_hold"
         if parked and not rec.get("is_epic"):
             stories.setdefault(key, rec)

@@ -3435,7 +3435,7 @@ class TestCheckBesideTheBoard:
         assert act(moving, "check") == code
         assert ("no drift" in capsys.readouterr().out) is (code == 0)
 
-    @pytest.mark.parametrize("minutes, code", [(119, 0), (121, 2), (None, 2)])
+    @pytest.mark.parametrize("minutes, code", [(44, 0), (46, 2), (None, 2)])
     def test_an_old_or_missing_snapshot_says_so_and_never_no_drift(
         self, moving, capsys, minutes, code
     ):
@@ -3447,6 +3447,21 @@ class TestCheckBesideTheBoard:
         if code:
             why = "stale since" if minutes else "not read (no snapshot)"
             assert err.startswith(f"board.py check: nothing compared, tickets: {why}")
+
+    def test_the_crews_own_age_limit_counts(self, moving, capsys):
+        crew_path = moving / "work" / ".weside" / "crew.json"
+        data = json.loads(crew_path.read_text(encoding="utf-8"))
+        data["flow"] = {"tickets_stale_min": 5}
+        crew_path.write_text(json.dumps(data), encoding="utf-8")
+        ticket_file(moving, 10, stories={"PROJ-9": {"status": "Backlog"}})
+        assert act(moving, "check") == 2
+        assert "stale since" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("sections, said", [({}, True), ({"board": {}}, False)])
+    def test_parked_stories_nobody_fetched_are_named(self, moving, capsys, sections, said):
+        ticket_file(moving, stories={"PROJ-9": {"status": "Backlog"}}, **sections)
+        assert act(moving, "check") == 0
+        assert ("parked stories: not compared" in capsys.readouterr().out) is said
 
 
 class TestEpicFollowsItsStory:
@@ -3476,7 +3491,7 @@ class TestEpicFollowsItsStory:
         ops = [(KEY, "In Progress")] + [("PROJ-1", "In Progress")] * follows
         assert self.start(moving, capsys) == ops
 
-    @pytest.mark.parametrize("minutes, epic", [(None, None), (121, "PROJ-1"), (10, None)])
+    @pytest.mark.parametrize("minutes, epic", [(None, None), (46, "PROJ-1"), (10, None)])
     def test_no_usable_snapshot_or_no_epic_carries_the_story_alone(
         self, moving, capsys, minutes, epic
     ):

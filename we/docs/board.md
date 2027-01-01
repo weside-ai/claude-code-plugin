@@ -854,9 +854,9 @@ to the same line when the ticket snapshot (**Check**) is fresh and shows that ep
 unexecuted `carry:` shows in `check`.
 
 **Check.** `board.py check` compares the ticket snapshot beside the board (`<board stem>-tickets.json`,
-written on a schedule by `command_center/ticket_fetch.py`) with the log and the board: its open and parked
-stories, no epic (it has no row of its own) and no finished ticket. Its first line says when the snapshot was taken; a row younger than that is
-no drift. A snapshot that is missing or older than two hours compares nothing: `board.py check: nothing
+written on a schedule by `command_center/ticket_fetch.py`) with the log and the board: its open stories
+and, with the crew's `flow.board_jql`, the parked ones (else a line says they were not compared), no epic (it has no row of its own) and no finished ticket. Its first line says when the snapshot was taken; a row younger than that is
+no drift. A snapshot that is missing or older than `flow.tickets_stale_min` minutes compares nothing: `board.py check: nothing
 compared, tickets: …`, exit 2. `--tickets FILE` (alias `--jira`) compares a ticket export instead, which the session fetches with
 its ticketing tool in one query (JSON: a list of `{key, status}`, a search result's `issues`, or an object key → status name; the caller picks the scope, e.g. Selected, In Progress,
 In Review and Done of the running epics; without Done an uncarried `done` move shows no drift). Neither reads a ticketing system. Lines,
