@@ -903,7 +903,7 @@ test('a reply read from a ticket names the ticket as where it was written', asyn
 })
 
 const HEAD = 'a'.repeat(40)
-const YES_NOTE = 'The yes covers the matter: on a later head it still holds unless behaviour changed or a security or architecture concern is new; only then ask again.'
+const YES_NOTE = 'The yes covers the matter: on a later head it still holds unless behaviour changed or a security or architecture concern is new; only then ask again, or when a Codex finding skipped on this yes blocks there.'
 const HEAD_NOTE = `\nAsked on head ${HEAD}. ${YES_NOTE}`
 
 // The session acts on what it reads: an answer from weside that read otherwise than a click would be

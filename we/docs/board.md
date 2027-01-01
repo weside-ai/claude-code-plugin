@@ -360,7 +360,8 @@ and the reasons. What a reader of the board sees of it:
 
 The state is read before the board's lock is taken, so a hanging `gh` holds nobody up. A yes to a
 merge holds on a later head unless behaviour changed or a security or architecture concern is new;
-the asking session judges that itself, no script compares heads, and it asks again only then. The
+the asking session judges that itself, no script compares heads, and it asks again only then, or when
+a Codex finding skipped on the yes blocks the later head (§ Answers given in a chat, the go comment). The
 delivered text says so and names the head the question was asked on, whatever `answer_prompts` says.
 
 **Accept**, **Deny** and **Withdraw** close the question at once: the card stays dim with the question struck
