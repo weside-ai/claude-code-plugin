@@ -1237,12 +1237,14 @@ class TestOneWayGo:
         qid = qid_of(capsys.readouterr().out)
         item = board_of(crewless)["owner_queue"][-1]
         assert "Codex #1 retry loop; Codex #3-#4 cap Codex #5 too" in item["ask"].splitlines()[-1]
-        go(crewless, "answer", qid, "accept", "--session", "foxy", "--via", "chat")
+        said = ("--via", "chat", "--quote", "yes\nCodex #7 still needs a fix")
+        go(crewless, "answer", qid, "accept", "--session", "foxy", *said)
         [comment] = self.comments(crewless)
-        assert (
-            "Codex finding skipped on this yes: Codex #1 retry loop; Codex #3, #4 cap"
-            in comment["body"]
-        )
+        # the CI job reads only the lines that start like this: every number stands in one of them
+        read = ("Codex #", "Codex finding skipped on this yes:")
+        assert [x for x in comment["body"].splitlines() if x.startswith(read)] == [
+            "Codex finding skipped on this yes: Codex #1 retry loop; Codex #3, #4 cap Codex #5 too"
+        ]
 
     @pytest.mark.parametrize(
         "written",
