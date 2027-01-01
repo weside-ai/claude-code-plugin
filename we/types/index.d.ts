@@ -87,7 +87,7 @@ export type BoardQueueItem = {
   // The open PR a merge question is about, and its one-way class: Accept reads Go beside the link.
   pr_url?: string | null
   one_way?: string | null
-  // The PR's 40-hex head when the question was asked: the one an Accept approves.
+  // The PR's 40-hex head the question was asked on: information for a later head, no limit of the yes.
   head?: string | null
   // `task` (`board.py ask --kind task`): the pane offers Taken instead of Accept.
   kind?: string | null
