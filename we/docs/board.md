@@ -875,7 +875,11 @@ the first of them after `on_hold` (`crew.py` `state_of_status`, for every reader
   last row is `in_review`;
 - `error: <KEY> jira "<status>" is no board state`: the run goes on over the other keys.
 
-Any line exits 1; none prints `no drift (<n> keys)`. An unreadable or invalid snapshot exits 2.
+Beside the board, a story in progress without a row is no drift: one last line,
+`in progress without a board row (no drift): <KEY>, <KEY>`, names them all and leaves the exit code
+alone. With `--tickets` it is a `board none` line like any other.
+
+Any `drift:` or `error:` line exits 1; none prints `no drift (<n> keys)`. An unreadable or invalid snapshot exits 2.
 
 ## Acceptance
 

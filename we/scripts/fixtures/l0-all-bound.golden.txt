@@ -38,7 +38,7 @@ Outranks every line and role card.
 | ON_HOLD | filed, reopen trigger named in its text | 28 days untouched (a comment counts) → its owner closes it |
 | Backlog | epic approved, key on its `line:` | a refiner worker writes the plan (the epic's master starts it, else Otta; the owner judges) |
 | Selected | Ready gate green, tier computed; on a T2 plan three lenses green | a master pulls it (may swarm on a sibling epic) |
-| In Progress | pulled from Selected, or `--fast` | the master: PR merged, DoD met |
+| In Progress | pulled from Selected, or `--fast` | the master: PR merged |
 | In Review | PR merged and linked: "merged, RC pending" | `/we:accept` |
 | Done | the first RC carrying the story, RC suite green (receipt green or none; no plan: a generated `Not proven:` line) | — |
 
@@ -678,7 +678,7 @@ Outranks every line and role card.
 | ON_HOLD | filed, reopen trigger named in its text | 28 days untouched (a comment counts) → its owner closes it |
 | Backlog | epic approved, key on its `line:` | a refiner worker writes the plan (the epic's master starts it, else Otto; the owner judges) |
 | Selected | Ready gate green, tier computed; on a T2 plan three lenses green | a master pulls it (may swarm on a sibling epic) |
-| In Progress | pulled from Selected, or `--fast` | the master: PR merged, DoD met |
+| In Progress | pulled from Selected, or `--fast` | the master: PR merged |
 | In Review | PR merged and linked: "merged, RC pending" | `/we:accept` |
 | Done | the first RC carrying the story, RC suite green (receipt green or none; no plan: a generated `Not proven:` line) | — |
 

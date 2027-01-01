@@ -45,7 +45,7 @@ a crew with ``humans``), ``specialists (``Name
 dropped when there is none), a key of ``crew.OPTIONAL_ROLE_KEYS`` without a holder (the line holding
 its bare token is dropped, so an unbound crew renders as before), the empty markers of ``MARKERS``
 (the line holding one is dropped where it does not apply: ``rc`` and ``no_rc``, the crew cuts release
-candidates or not, ``crew.has_train``; ``native``, an entry in any human's ``decides`` names
+candidates or not, ``crew.has_train``; ``waves`` and ``no_waves``, ``waves.source`` is set or not; ``native``, an entry in any human's ``decides`` names
 native builds; ``roles``, somebody holds a role other than ``security``; ``companions``, a role or a
 specialist),
 ``challengers`` (the architecture and the security role with their verb, one name once),
@@ -368,6 +368,7 @@ CONDITIONS: dict[str, Callable[[dict[str, Any]], bool]] = {
         any(_holder(crew, role) for role in crewlib.ROLE_KEYS) or bool(specialist_members(crew))
     ),
     "rc": crewlib.has_train,
+    "waves": lambda crew: bool(crew["waves"]["source"]),
     "rc_rhythm": lambda crew: bool(crew["cadences"]["rc_train"]),
     "receipt": lambda crew: bool(crew["oracles"]["receipt_check"]),
     "native": lambda crew: any(
@@ -375,7 +376,7 @@ CONDITIONS: dict[str, Callable[[dict[str, Any]], bool]] = {
         for entry in crewlib.humans(crew).values()
     ),
 }
-NOT = {"no_rc": "rc"}
+NOT = {"no_rc": "rc", "no_waves": "waves"}
 MARKERS = (*CONDITIONS, *NOT)
 
 

@@ -1015,6 +1015,16 @@ def test_the_crew_reader_accepts_a_null_epic_wip_limit_and_refuses_a_word(tmp_pa
 
 # --- a crew smaller than all roles, without a train, or with long names --------------------------
 
+
+@pytest.mark.parametrize("source, said", [(None, True), ("jira_fix_version", False)])
+def test_replenishment_names_the_epic_wip_limit_only_without_waves(source, said):
+    crew = all_bound()
+    crew["waves"] = {**crew["waves"], "source": source}
+    text = " ".join(rp.render_l0(crew).split())
+    assert ("by cost of delay to the epic WIP limit; arrivals" in text) is said
+    assert ("by cost of delay; arrivals" in text) is not said
+
+
 GOLDEN = HERE / "fixtures" / "l0-all-bound.golden.txt"
 SMALLEST = {
     "version": 2,
