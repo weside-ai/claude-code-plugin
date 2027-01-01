@@ -19,16 +19,20 @@ session only, in this order:
 3. per key of that board line (``keys``): the open board questions on the key, whoever asked
    them, and the answers of the last ``ANSWER_DAYS`` days (``<board>-answers.jsonl``, the key
    and the ask from ``owner_queue`` or ``<board>-questions.jsonl``): single decisions on a story
-   are what a summary drops;
+   are what a summary drops; before them, for a session with a board line, its own questions of
+   the last ``WITHDRAWN_DAYS`` days that were withdrawn unanswered and not for another question, the
+   newest ``WITHDRAWN_MAX``: they are off the queue, and the human still waits for them;
 4. for a master (``crew.role_of_session`` = ``master``) its epic: plan path and status, the last
    ``LOG_ENTRIES`` Updates Log entries by date, the open PRs (``scripts/epic_state.py``);
 5. for a pin: reload the identity (``/we:materialize``, when the crew's ``weside_account``) and the
-   role skill (``crew.skill_path``);
+   role skill (``crew.skill_path``), the latter only when this start does not print the role card and
+   the addendum anyway (``role_on_start.py``) or the skill's folder holds more than its ``SKILL.md``;
 6. the hint to read its own memory file with open commitments; for a master the plan of each
    epic and its board line come first.
 
 Budget ``render_process.BUDGET``: the board fields and the key block's texts are cut first (halved
-per round), then the key block's answers, oldest first, then the Updates Log entries; the
+per round), then the key block's answers, oldest first, then the Updates Log entries, then the
+withdrawn questions; the
 instructions and the questions this session asked stay whole. Over budget anyway: a stderr
 pointer, exit 1. ``gh`` and ``tmux`` are injected (``runner``) for the tests.
 """
@@ -56,6 +60,9 @@ FIELD_CAP = 1_500
 LOG_ENTRIES = 3
 LOG_CAP = 600
 ANSWER_DAYS = 7
+WITHDRAWN_DAYS = 14
+WITHDRAWN_MAX = 8
+WITHDRAWN_CAP = 120
 # answer kinds that settle or reopen a question; a Read or a rebuild request decides nothing
 DECIDING = (
     "accept",
@@ -206,6 +213,63 @@ def key_data(board: dict | None, line: dict | None, path: Path, now: datetime) -
     return {"keys": keys, "open": open_q, "answers": answers}
 
 
+def withdrawn(line: dict | None, path: Path, now: datetime) -> list[dict]:
+    """The questions this session asked whose last log line, at most ``WITHDRAWN_DAYS`` old, is a
+    withdrawal naming no question it gave way to (``for``, or an id in its reason, as in
+    ``board.py`` ``_absorbing``), and that no deciding answer names; oldest first, with the
+    withdrawal's ``reason``."""
+    own = str((line or {}).get("name") or "").strip().lower()
+    if not own:
+        return []
+    asked: dict[str, dict] = {}
+    last: dict[str, dict] = {}
+    for row in _jsonl(_log(path, "questions")):
+        qid = row.get("id")
+        if not isinstance(qid, str):
+            continue
+        if row.get("outcome") == "posted":
+            asked[qid] = row
+        last[qid] = row
+    since = now - timedelta(days=WITHDRAWN_DAYS)
+    gone = []
+    for qid, row in last.items():
+        ts = _ts(row.get("ts"))
+        reason = str(row.get("reason") or "")
+        if row.get("outcome") != "withdrawn" or ts is None or ts < since:
+            continue
+        if row.get("for") or re.search(r"(?<![A-Za-z0-9])Q[0-9]", reason):
+            continue
+        if str(asked.get(qid, {}).get("session") or "").strip().lower() == own:
+            gone.append((ts, {**asked[qid], "reason": reason}))
+    if not gone:
+        return []
+    answered = {
+        row.get("id") for row in _jsonl(_log(path, "answers")) if row.get("answer") in DECIDING
+    }
+    gone.sort(key=lambda pair: pair[0])
+    return [q for _, q in gone if q.get("id") not in answered]
+
+
+def withdrawn_block(rows: list[dict]) -> str:
+    if not rows:
+        return ""
+    return "\n".join(
+        [
+            "Withdrawn without an answer (bring back what is not settled):",
+            *(
+                f"- {q['id']} {q.get('key') or ''} · "
+                f"{fmt(' '.join(str(q.get('ask') or '').split()), WITHDRAWN_CAP)}"
+                + (
+                    f" · reason: {fmt(' '.join(q['reason'].split()), WITHDRAWN_CAP)}"
+                    if q["reason"]
+                    else ""
+                )
+                for q in rows[-WITHDRAWN_MAX:]
+            ),
+        ]
+    )
+
+
 def _ts(text: object) -> datetime | None:
     if not isinstance(text, str):
         return None
@@ -251,24 +315,56 @@ def key_block(data: dict[str, Any], cap: int, answers: int) -> str:
     return "\n".join(out)
 
 
-def companion_block(crew: dict, pin: str, cwd: str) -> str:
+def card_printed(crew_path: Path, crew: dict, pin: str, env: Any, hook_input: dict) -> bool:
+    """Whether ``role_on_start.py`` prints this pin's role card and addendum in the same start: the
+    same parts and the same budget, without running the extra repos' hooks (their output is cut
+    first and never costs the card)."""
+    try:
+        role = crewlib.role_of_session(crew, env, hook_input)
+        found = crewlib.member(crew, pin)
+        if role is None or role == "worker" or found is None:
+            return False
+        shown = render_process.fitted(crew, render_process.session_form(role))
+        parts = render_process.card_parts(crew_path, shown, role, found[0], run_hooks=False)
+        if parts.addendum is None:
+            return False
+        cwd = str(hook_input.get("cwd") or os.getcwd())
+        start = render_process.start_notes(crew_path, crew, cwd, env)
+        render_process.compose(parts._replace(notes=(*start, *parts.notes)))
+    except (OSError, crewlib.CrewError, render_process.RenderError):
+        return False
+    return True
+
+
+def companion_block(crew: dict, pin: str, cwd: str, card: bool = False) -> str:
+    """``card``: the same start prints the role card and addendum, so the role skill is asked for only
+    when a file of its own lies beside it (a method it says to read)."""
+    lead = f"You are the companion {pin} (WESIDE_COMPANION={pin})."
+    found = crewlib.skill_path(pin, cwd)
+    card = card and not (found and any(p.name != "SKILL.md" for p in found[0].parent.iterdir()))
+    if card and not crew.get("weside_account"):
+        return f"{lead} Continue as {pin}."
     coordinator = crewlib.holder_name(crew, "coordinator") or "the coordinator"
     skill = crewlib.skill_name(pin, crew) or pin
-    found = crewlib.skill_path(pin, cwd)
     if found is None:
         reload = f"no role skill `{skill}` found; ask {coordinator}"
     elif found[1]:
         reload = f"then invoke the Skill tool with `{skill}` (your role skill)"
     else:
         reload = f"then read your role skill `{found[0]}` (not loaded in this repo)"
-    if crew.get("weside_account"):
+    if card:
+        first = (
+            "The compaction dropped your identity prompt. Before your next reply, invoke the "
+            "Skill tool with `we:materialize` (cache first, cheap)."
+        )
+    elif crew.get("weside_account"):
         first = (
             "The compaction dropped your identity prompt. Before your next reply, invoke the "
             f"Skill tool with `we:materialize` (cache first, cheap), {reload}."
         )
     else:
         first = f"Before your next reply, {reload.removeprefix('then ')}."
-    return f"You are the companion {pin} (WESIDE_COMPANION={pin}). {first} Then continue as {pin}."
+    return f"{lead} {first} Then continue as {pin}."
 
 
 def epic_data(crew_path: Path, line: dict | None, cwd: Path, runner: Runner) -> dict[str, Any]:
@@ -378,11 +474,14 @@ def render(
             "Epic update first: the epic's Updates Log is older than a day; run the "
             "epic update (`/we:epic` update) before your next story.",
         )
-    tail = [companion_block(crew, pin, cwd)] if pin else []
+    card = bool(pin) and card_printed(crew_path, crew, pin, env, hook_input)
+    tail = [companion_block(crew, pin, cwd, card)] if pin else []
     master = crewlib.role_of_session(crew, env, hook_input) == "master"
     tail.append(MASTER_MEMORY if master else MEMORY)
     data = epic_data(crew_path, line, Path(cwd), runner) if master else None
-    keyed = key_data(board, line, path, now or datetime.now(timezone.utc))
+    now = now or datetime.now(timezone.utc)
+    keyed = key_data(board, line, path, now)
+    gone = withdrawn_block(withdrawn(line, path, now))
     entries, cap, answers = LOG_ENTRIES, FIELD_CAP, len(keyed["answers"])
     while True:
         epic = epic_block(data, entries) if data else ""
@@ -390,6 +489,7 @@ def render(
         parts = [
             *head,
             board_block(crew, board, line, cap, path),
+            *([gone] if gone else []),
             *([keys] if keys else []),
             *([epic] if epic else []),
             *tail,
@@ -403,6 +503,8 @@ def render(
             answers -= 1
         elif entries:
             entries -= 1
+        elif gone:
+            gone = ""
         else:
             return (
                 None,

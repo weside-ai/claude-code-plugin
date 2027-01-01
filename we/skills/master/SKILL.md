@@ -238,7 +238,7 @@ A worker briefed `PR owner: worker` runs steps 2–3 and its fix rounds; you act
 5. You stay on an auto-merge PR until it is merged; the user never runs `/we:ci-review` or
    `/we:merged` by hand on it (owner 28.10.2026). On the watcher's exit or the PR's event line, without asking:
    - red, or exit 6 (Codex WARNING/BLOCKING on the head; the watcher has disarmed auto-merge on it and on a red
-     review check) → `/we:ci-review <PR>`, which re-arms when green. Never from the shared main checkout: `EnterWorktree(path=<wt>)` first,
+     review check) → `/we:ci-review <PR>`, which re-arms when green (on the same head the watcher takes its own disarm back). Never from the shared main checkout: `EnterWorktree(path=<wt>)` first,
      or a `we:dev-medium` worker in `<wt>` runs it; as an event-routed master always the worker (ci-review watches). Green but not yet armed → the same, open threads and
      findings remain on a green run.
    - `final … merged` (exit 0, or 7 with red non-required checks named) or `merged-green` → `/we:merged <PR>`

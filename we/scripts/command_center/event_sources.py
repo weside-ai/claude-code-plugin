@@ -42,7 +42,10 @@ Kinds and their config keys (``events.sources.<key>``):
     matches ``review_rx`` (default ``review``, case-insensitive) concluded (``pr_review_verdict``,
     pass or red, per check id; such a check is never also ``pr_checks_red``), the verdict ``pass``
     (``pr_green``, per head), merged within ``merged_window`` hours (default 2) (``pr_merged``, per
-    PR). The first round per repo records silently. Each event carries the PR's story key from its
+    PR). A draft gives no ``pr_checks_red`` (its CI may be red by design); what is still red once it is
+    ready fires then. A red Codex check whose comment says ``VERDICT:DRAFT`` for this head judged
+    nothing and gives no ``pr_review_verdict`` (``_codex_unread``, one comment read per red Codex
+    check, none in a quiet round). The first round per repo records silently. Each event carries the PR's story key from its
     head branch, else its title (the title only matches, it never enters a field).
 ``run_queued_long`` (``queued``: ``{repo, limit_min, limits, recheck_max}``)
     A run queued longer than ``limit_min`` (default 60) or ``limits[<workflow name>]``. The queued list also returns finished runs: each candidate past
@@ -226,11 +229,12 @@ _NODE_ID = re.compile(r"^[A-Za-z0-9_./:\[\]-]{1,200}$")
 _KEY = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 _MARKER = re.compile(r"<!--\s*we-event\s+(\{.*?\})\s*-->", re.DOTALL)
 MARKER_IDS = 10
+CODEX_COMMENT = "<!-- codex-review -->"
 DEFAULT_KEY_RX = crew_mod.DEFAULTS["naming"]["key"]
 PULLS_QUERY = """query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     open: pullRequests(states: OPEN, first: 50, orderBy: {field: UPDATED_AT, direction: DESC}) {
-      nodes { number title headRefName headRefOid baseRefName mergeable
+      nodes { number title headRefName headRefOid baseRefName mergeable isDraft
         commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) { nodes {
           __typename
           ... on CheckRun { databaseId name status conclusion startedAt
@@ -880,6 +884,20 @@ class Round:
         self.seen[key] = self.now
         return not first
 
+    def _codex_unread(self, repo: str, number: int, head: str, check: Any) -> bool:
+        """Whether a red Codex check judged nothing: its sticky comment carries ``VERDICT:DRAFT`` for
+        this head. Only a bot's comment counts; an unreadable list is no proof, so the line goes out."""
+        if "codex" not in str(check or "").lower():
+            return False
+        rows = self.gh(f"repos/{repo}/issues/{int(number)}/comments?per_page=100")
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict) or (row.get("user") or {}).get("type") != "Bot":
+                continue
+            body = str(row.get("body") or "")
+            if CODEX_COMMENT in body and "<!-- VERDICT:DRAFT -->" in body and head in body:
+                return True
+        return False
+
     def _pr_state(
         self,
         repo: str,
@@ -918,11 +936,17 @@ class Round:
             }
             if review.search(str(check or "")):
                 key = f"prrev:{repo}#{n}:{ident}"
-                if verdict != "pending" and self._say(key, first):
+                if (
+                    verdict != "pending"
+                    and self._say(key, first)
+                    and not (verdict == "fail" and self._codex_unread(repo, n, head, check))
+                ):
                     self._pr_emit("pr_review_verdict", key, repo, pr, at, verdict=verdict, **extra)
                 continue
             key = f"prred:{repo}#{n}:{ident}"
             required = not names or check in names or raw.get("isRequired") is True
+            if pr.get("isDraft") is True:
+                continue  # not marked seen: still red when the PR is ready, it is news then
             if verdict == "fail" and required and self._say(key, first):
                 self._pr_emit("pr_checks_red", key, repo, pr, at, **extra)
         judged = dict(commit, statusCheckRollup={"contexts": {"nodes": nodes}})

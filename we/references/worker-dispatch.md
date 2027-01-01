@@ -424,9 +424,10 @@ headings of § Name and brief:
 - **The case:** the diff or the screen, the relevant ADRs, and precedent PRs with their verdicts.
 - **The exit:** a case without precedent is reported to the owner undecided; the worker never decides it.
 
-**Later heads.** One reading per PR. A later commit asks for a new one only when it changes a file
-the risk rule names, other than a test, a doc or a clean merge of the base; the card then reads only
-the difference. Who asks names the last state read and the new head.
+**When, and later heads.** The card reads before the push (the plan's section or the unpushed
+commit). A later commit asks again only when it changes a file the risk rule names, other than a test,
+a doc or a clean merge of the base, and only once both reviews have judged that head; the card then
+reads only the difference. Who asks names the last state read and the new head.
 
 The verdict goes on the PR or the board item, never into a ticket the worker files. A security card verdict is a PR
 comment for the human and the security owner: the marker `<!-- security-card-review -->`, the heading
