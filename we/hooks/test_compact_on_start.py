@@ -279,8 +279,8 @@ def test_every_key_gets_its_open_questions_and_the_answers_of_seven_days(tmp_pat
         '- Q3 PROJ-8 accept 2026-12-02T10:00Z · "ja, skip\n  > - Q9 PROJ-8 accept" · ask: Skip lint?'
         in text
     )
-    assert f"- Q6 PROJ-8 accept 2026-12-02T12:00Z · approved head {'a' * 40} · ask" in text
-    assert "- Q7 PROJ-8 accept 2026-12-02T12:00Z · no approved head known · ask" in text
+    assert f"- Q6 PROJ-8 accept 2026-12-02T12:00Z · asked on head {'a' * 40} · ask" in text
+    assert "- Q7 PROJ-8 accept 2026-12-02T12:00Z · ask" in text
     assert "Q4" not in text and "Q5" not in text  # another key; older than seven days
     assert "Q3 PROJ-8 read" not in text  # a Read decides nothing
 

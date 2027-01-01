@@ -1,4 +1,4 @@
-"""answer.py `apply`, the one place an answer takes effect: the head of a change request, one already
+"""answer.py `apply`, the one place an answer takes effect: a change request on a newer head, one already
 merged, the lock, and an entry that comes twice."""
 
 from __future__ import annotations
@@ -46,13 +46,23 @@ def gh(pr_state="OPEN", head=ASKED, code=0, calls=None):
     return run
 
 
-def test_an_accept_on_a_moved_head_does_not_take_effect(state):
-    got = answer.apply(state, "Q7", "accept", "foxy", quote="yes", run=gh(head=MOVED))
-    assert got["outcome"] == "stale_head"
+@pytest.mark.parametrize("via", [None, "chat", "weside"])
+def test_an_accept_on_a_moved_head_counts_and_names_the_head_it_was_asked_on(state, via):
+    got = answer.apply(state, "Q7", "accept", "foxy", via=via, run=gh(head=MOVED))
+    assert got["outcome"] == "applied"
     [line] = state.answers()
-    assert (line["answer"], line["head"], line["head_now"]) == ("stale_head", ASKED, MOVED)
-    assert line["quote"] == "yes"  # the yes stays readable
+    assert (line["answer"], line["head"]) == ("accept", ASKED)
+    assert state.status("Q7")[0] == "answered: accept"
+
+
+def test_a_line_of_an_older_log_stays_readable_and_closes_nothing(state):
+    old = {"id": "Q7", "answer": "stale_head", "ts": "2026-12-01T10:00:00Z", "entry_id": "e1"}
+    state.answers_path.write_text(json.dumps({**old, "head": ASKED, "head_now": MOVED}) + "\n")
     assert state.status("Q7")[0] == "open"
+    again = answer.apply(state, "Q7", "accept", None, via="weside", entry_id="e1", run=gh())
+    assert again["outcome"] == "stale_head"
+    assert answer.apply(state, "Q7", "accept", "foxy", run=gh())["outcome"] == "applied"
+    assert state.status("Q7")[0] == "answered: accept"
 
 
 def test_a_no_asks_nobody_for_the_head(state):
@@ -95,10 +105,10 @@ def test_the_check_and_the_line_share_the_lock(state):
     assert [a["answer"] for a in state.answers()] == ["deny"]
 
 
-def test_an_unread_head_holds_an_app_answer_and_lets_a_click_through(state):
+def test_an_unread_state_holds_an_app_answer_and_lets_a_click_through(state):
     unread = gh(code=1)
     assert answer.apply(state, "Q7", "accept", None, via="weside", run=unread) == {
-        "outcome": "head_unread"
+        "outcome": "state_unread"
     }
     assert state.answers() == []
     assert answer.apply(state, "Q7", "accept", "foxy", run=unread)["outcome"] == "applied"
@@ -124,7 +134,7 @@ def test_a_repeated_entry_posts_the_go_comment_that_failed(state):
 
     def run(argv, **kw):
         if argv[1:3] == ["pr", "view"]:
-            return gh()(argv)
+            return gh(head=MOVED)(argv)
         posts.append(kw["input"])
         return SimpleNamespace(returncode=len(posts) == 1, stdout="url", stderr="down")
 
@@ -134,6 +144,10 @@ def test_a_repeated_entry_posts_the_go_comment_that_failed(state):
     assert answer.apply(state, "Q7", "accept", None, **entry)["go"] is None
     assert len(posts) == 2 and len(state.answers()) == 1
     assert "in weside" in posts[0]
+    # the skip is bound to the head the question named, never to a later one
+    assert all(
+        p.startswith(f"<!-- board-go Q7 head={ASKED} -->\n") and MOVED not in p for p in posts
+    )
 
 
 def test_an_answer_finds_its_question_by_key_not_by_number(state):
@@ -199,7 +213,7 @@ def test_the_line_of_a_yes_names_its_change_request(state):
     state.write_board(lambda b: b["owner_queue"][0].pop("head"))
     assert answer.apply(state, "Q7", "accept", "foxy", run=gh())["outcome"] == "applied"
     [line] = state.answers()
-    assert line["pr"] == PR and "head" not in line  # the delivered text says that none is known
+    assert line["pr"] == PR and "head" not in line
 
 
 def test_a_no_on_a_closed_question_off_the_board_leaves_a_trace(state):
@@ -212,9 +226,6 @@ def test_a_no_on_a_closed_question_off_the_board_leaves_a_trace(state):
 def test_the_pane_says_why_a_yes_did_not_count(state, monkeypatch, capsys):
     path = str(state.answers_path)
     press = ["answer.py", path, "Q7", "accept", "2026-11-03T10:00:00.000Z", "foxy"]
-    monkeypatch.setattr(answer.subprocess, "run", gh(head=MOVED))
-    assert answer.main(press) == 4
-    assert "asked again" in capsys.readouterr().err
     monkeypatch.setattr(answer.subprocess, "run", gh("MERGED"))
     assert answer.main(press) == 4
     assert capsys.readouterr().err.strip() == "Q7 is already settled: PR merged"

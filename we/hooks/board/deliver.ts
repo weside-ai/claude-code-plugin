@@ -36,7 +36,7 @@ import type { BoardAcceptVariant, BoardAnswer, BoardAnswerKind, BoardDeliveredKi
 import { CLOSING, acceptVariantOf, answerKindOf, answerPrompt } from './board'
 import { cannotSend } from './lease'
 
-const DELIVERED: readonly BoardDeliveredKind[] = ['accept', 'deny', 'followup', 'update', 'withdraw', 'rebuild', 'pr_merged', 'pr_closed', 'stale_head']
+const DELIVERED: readonly BoardDeliveredKind[] = ['accept', 'deny', 'followup', 'update', 'withdraw', 'rebuild', 'pr_merged', 'pr_closed']
 
 // How long a pane waits for any ledger row of an answer before it marks the coordinator not running.
 export const MARK_AFTER_MS = 60_000
@@ -60,7 +60,7 @@ export type AnswerLine = {
   recommendation?: string
   // The PR a `pr_merged`/`pr_closed` line closed its question on (`board.py close-merged`).
   pr?: string
-  // On a yes to a merge question the head it approves; on `stale_head` the one it was asked for.
+  // On a yes to a merge question the head it was asked on.
   head?: string
   // `already_merged`: the PR was merged before the yes (answer.py `apply`).
   detail?: string
@@ -387,21 +387,19 @@ const questionOf = (line: AnswerLine) =>
   `${line.ask ? `\nThe question: "${line.ask}"` : ''}${
     line.recommendation ? `\n${REC[line.answer] ?? 'The recommendation'}: "${line.recommendation}"` : ''
   }`
-// The head a yes approved travels with it: answer.py compared it seconds before it wrote the line, and
-// `arm_pr.sh` arms the head it reads, so only the arming session can tell that both are this one.
+// A yes to a merge covers the matter, not one commit: the arming session judges a later head itself, and
+// the head the question was asked on tells it what changed since.
 const headOf = (line: AnswerLine) =>
-  line.answer === 'accept' && line.head
-    ? `\nThe approved head: ${line.head}. Compare it with the PR before arming, and with the head the arming names; if either differs, disarm and ask again.`
-    : line.answer === 'accept' && line.pr
-    ? '\nNo approved head is known for this yes. Ask again before arming a one-way change.'
+  line.answer === 'accept' && (line.head || line.pr)
+    ? `\n${line.head ? `Asked on head ${line.head}. ` : ''}The yes covers the matter: on a later head it still holds unless behaviour changed or a security or architecture concern is new; only then ask again.`
     : ''
 // A message of several lines is quoted line by line: none of them can stand there as one of ours.
 const wordsOf = (quote: string | undefined) =>
   !quote ? '' : quote.includes('\n') ? `\nThe owner's words:\n${quote.split('\n').map(l => `> ${l}`).join('\n')}` : `\nThe owner's words: "${quote}"`
-// A deliverer that dies between sending and its ledger row sends once more. A go on a PR is safe by its head;
+// A deliverer that dies between sending and its ledger row sends once more. A go on a PR is safe to repeat;
 // any other answer from weside says how to tell a repetition.
 const repeatOf = (line: AnswerLine) =>
-  line.entryId && !line.head ? '\nAn entry id you have seen before is a repetition, not a new go.' : ''
+  line.entryId && !line.head && !line.pr ? '\nAn entry id you have seen before is a repetition, not a new go.' : ''
 const quoteOf = (line: AnswerLine) =>
   `${questionOf(line)}${wordsOf(line.quote)}${headOf(line)}${repeatOf(line)}`
 

@@ -85,7 +85,7 @@ _CLOSED = ("withdrawn", "superseded", "replaced")
 _ANSWERS = {
     **dict.fromkeys(("accept", "deny", "followup", "update"), "answered"),
     **dict.fromkeys(("withdraw", "pr_merged", "pr_closed"), "closed"),
-    "stale_head": "to be asked again",
+    "stale_head": "to be asked again",  # a line of an older log
 }
 
 

@@ -327,15 +327,18 @@ and its status, the read before any session repeats it or writes the same answer
 | Field | Meaning |
 |---|---|
 | `id` | the question's `owner_queue[].id`, or the item's `news[].id` |
-| `answer` | `accept`, `deny`, `followup`, `update` or `withdraw` for a question, `pr_merged` or `pr_closed` when `board.py close-merged` closed it (with `pr`), or when an Accept found its PR merged (`detail: already_merged`); `stale_head` for an Accept whose PR has a new head (§ Where an answer takes effect); `read` for a news item; `rebuild` for Refresh's request (id `rebuild`, § Refresh) |
+| `answer` | `accept`, `deny`, `followup`, `update` or `withdraw` for a question, `pr_merged` or `pr_closed` when `board.py close-merged` closed it (with `pr`), or when an Accept found its PR merged (`detail: already_merged`); `read` for a news item; `rebuild` for Refresh's request (id `rebuild`, § Refresh) |
 | `ts` | when it was pressed, ISO UTC |
 | `session` | the name of the session the line was written in, as `claude agents` lists it; `null` when the live column does not know it |
 | `ask`, `recommendation` | the open question's ask and recommendation, verbatim, on a line `board.py` wrote; a pane line takes them from the board item when it is delivered |
 | `via`, `quote` | only on a line `board.py answer` wrote (`chat`, and the owner's own words when given), `board.py signals` read from a ticket (`ticket`, and the reply; § Several humans) or weside sent (`weside`, and the message) |
 | `pr` | also on every Accept of a `merge-go`: the PR it lets go |
-| `head`, `head_now` | on an Accept of a `merge-go` the head the question was asked for, the one the yes approves; on `stale_head` also the PR's head then |
+| `head` | on an Accept of a `merge-go` the head the question was asked on, as information for the session that arms |
 | `answered_from`, `through` | on a line from weside: the entry's `answered_from`, and for `companion` its name: one line, letters, digits, space, `-`, `.` and apostrophes, at most 60 characters; left out when nothing remains. `board.py show` prints both |
 | `entry_id`, `answered_at` | on a line from weside: the answer's id there, by which a repeat is found, and when it was given; `ts` is when it took effect here |
+
+An older log also holds `stale_head` lines (with `head_now`), from when a yes counted for one head:
+they stay readable and close nothing; nobody writes or carries them any more.
 
 The file only grows (`answer.py` and `board.py` append with `O_APPEND`, nothing rewrites it);
 `board.py` removes the question from `owner_queue`, or the item from `news`, once handled (§ Pruning). The pane
@@ -350,16 +353,15 @@ and the reasons. What a reader of the board sees of it:
 
 | The answer | What happens |
 |---|---|
-| an Accept on a `merge-go` whose PR has another head than the question | one line `stale_head`: the question stays open and reads `PR has changed, will be asked again`; its asker is told to ask again for the new head |
+| an Accept on a `merge-go` whose PR has another head than the question | it counts: the yes covers the matter, and the asking session judges whether it still holds |
 | an Accept on a `merge-go` whose PR is merged | the question closes as `pr_merged`; nothing is armed and nobody is told to ask again |
-| the head cannot be read (`gh` down or slow) | a click counts as before; an answer from weside waits and is tried again |
+| the PR's state cannot be read (`gh` down or slow) | a click counts as before; an answer from weside waits and is tried again |
 | any answer on a question that an answer closed | no answer line; a `duplicate-answer` line in `board-questions.jsonl` (none for a second Accept once the question is off the board) |
 
-The head is read before the board's lock is taken, so a hanging `gh` holds nobody up, and the
-comparison is seconds old when the line is written. It spares a yes that is void already; it binds
-none. The approved head therefore stands in the delivered text, whatever `answer_prompts` says, and
-the session that arms compares it. A merge question asked without a head says there that none is
-known.
+The state is read before the board's lock is taken, so a hanging `gh` holds nobody up. A yes to a
+merge holds on a later head unless behaviour changed or a security or architecture concern is new;
+the asking session judges that itself, no script compares heads, and it asks again only then. The
+delivered text says so and names the head the question was asked on, whatever `answer_prompts` says.
 
 **Accept**, **Deny** and **Withdraw** close the question at once: the card stays dim with the question struck
 through, no buttons, the stamp and the delivery line under it, below the open questions for ten minutes
@@ -389,7 +391,7 @@ failed (`owner` copies and late answers aside); the event poller pushes that onc
 
 | Recipient (`role`) | When | Carrier | Delivered when |
 |---|---|---|---|
-| `coordinator` (the orchestrator) | always, unless the line came from its own chat (`via: chat`, `session` = the orchestrator) or goes to its asker directly (`answer_to: asker`; a Follow-up still names whom to talk to) | a prompt as if typed: `<id>: proposal accepted` (an Accept on a one-way `merge-go` with its PR, **Go**: ``<id>: the owner's go on <pr_url> — the asking session arms that PR with `arm_pr.sh`; `board.py show <id>` keeps the go``; **Taken** on a task: `<id>: taken — the owner does this task; do not do it yourself`), `<id>: proposal denied`, `<id>: follow-up. Complete the question with what it lacks (options, consequences, recommendation) and offer to talk it over.` or `<id>: please check whether this question is still current and correctly worded (goal still active? needs an update?)`, then where it was written (`(answered from the board pane in <session>)`, `(answered in the chat of <session>)` `(answered on ticket <KEY> (<human>))` or `(answered in weside, entry <id>)` (`in weside, through <name>, entry <id>` when a companion passed it on) after a space: transparency, no check), then on lines of their own the question (`The question: "<ask>"`), its recommendation (`The recommendation accepted: "…"`, `denied` on a Deny) the owner's words when the line has a `quote`, on an Accept of a `merge-go` the approved head in full with the request to compare it before arming, and on any other answer from weside that an entry id seen before is a repetition | the session stored the prompt as a user row |
+| `coordinator` (the orchestrator) | always, unless the line came from its own chat (`via: chat`, `session` = the orchestrator) or goes to its asker directly (`answer_to: asker`; a Follow-up still names whom to talk to) | a prompt as if typed: `<id>: proposal accepted` (an Accept on a one-way `merge-go` with its PR, **Go**: ``<id>: the owner's go on <pr_url> — the asking session arms that PR with `arm_pr.sh`; `board.py show <id>` keeps the go``; **Taken** on a task: `<id>: taken — the owner does this task; do not do it yourself`), `<id>: proposal denied`, `<id>: follow-up. Complete the question with what it lacks (options, consequences, recommendation) and offer to talk it over.` or `<id>: please check whether this question is still current and correctly worded (goal still active? needs an update?)`, then where it was written (`(answered from the board pane in <session>)`, `(answered in the chat of <session>)` `(answered on ticket <KEY> (<human>))` or `(answered in weside, entry <id>)` (`in weside, through <name>, entry <id>` when a companion passed it on) after a space: transparency, no check), then on lines of their own the question (`The question: "<ask>"`), its recommendation (`The recommendation accepted: "…"`, `denied` on a Deny) the owner's words when the line has a `quote`, on an Accept of a `merge-go` the head it was asked on and when the yes holds on a later one, and on any other answer from weside that an entry id seen before is a repetition | the session stored the prompt as a user row |
 | `asker` (`owner_queue[].session`; the live name of its `asker_id` when a live session has that id) | unless the line was written in the asker's own session, or the asker is the coordinator (its `coordinator` prompt carries the answer, and its delivered row lets `prune` drop the question); a question no longer on the board has none | a message to that session: the same text, for **Update** `check whether <id> is still current and well worded; re-ask it with a new id or withdraw it` | the engine queued it there |
 | `owner` (`owner_queue[].owner`) | unless it is the coordinator, the asker or the session that wrote the line | a message to that session: the coordinator's text plus `(copy for the owner of this subject)`; a refusal is a ledger row only, no routing line | the engine queued it there |
 | `starter` (`owner_queue[].starter`) | only on a question with `answer_to: asker`, once the asker refused or was not reached | a message to the asker's starter: the asker's text plus `(for <asker>, which did not take it: carry it on or act on it)` | the engine queued it there |
@@ -512,8 +514,7 @@ one PR comment through `gh` (the session's GitHub identity), from every answer p
 `post_go`). Its first line is exactly
 `<!-- board-go Q<n> head=<the question's 40-hex head sha> -->`, then the owner's answer quoted (the
 chat's `--quote` or the message from weside, else `Go (Accept on the board)`; words a companion passed on never go there, the fixed line stands in their place, and its name stands as code without its digits), the finding and the asking session's reason. A
-CI job counts that marker on the PR's current head as the skip; a question superseded by a new head
-never reaches it. The marker records the answer the board holds; it is no proof of who gave it, since
+CI job counts that marker on the PR's current head as the skip, so it clears nothing on a later head. The marker records the answer the board holds; it is no proof of who gave it, since
 any session with the same identity could post the line (the crew does not guard against its own
 sessions, so a job reads it only from the bot identity and only on the current head). Each post leaves one `go-comment` line (`ok`, `pr`, `head`, `url` or `error`) in
 `board-questions.jsonl`. A failed post is never silent: the answer line stands, `answer.py` exits 3
@@ -565,9 +566,9 @@ the card offers the link and **Go**: an Accept is the owner's go, and the asking
 PR with `arm_pr.sh <PR>` (no approve on GitHub is the go). The helper reads no board: it names the
 one-way class on its output and on the PR, and refuses the class only to a worker. The item keeps the
 PR's head sha (`head`). A one-way PR has one open question: a second one-way ask on the same PR is
-refused naming the open one, and `--supersede` (a new head) posts it and takes every open one-way
+refused naming the open one, and `--supersede` posts it and takes every open one-way
 question on that PR off the queue, each with a `superseded` line naming the new id in `by`, so the
-owner's yes only ever meets the newest head. `--codex-finding <text or link>` (repeat it for each skipped finding) with `--codex-reason
+owner's yes only ever meets the newest question. `--codex-finding <text or link>` (repeat it for each skipped finding) with `--codex-reason
 <text>` (one-way only, both or neither) names the Codex findings the asking session skips: the ask gets
 the line `On yes the Codex finding counts as skipped: <finding>; <finding> (reason: <reason>)`, and the owner's
 Accept counts as that skip (§ Answers, the go comment). `board.py close-merged`
@@ -1261,7 +1262,7 @@ of a listed repo hold once its entry is on the main repo's default branch; until
   and no address is part of it.
 - A question also says what became of its answer, from weside or the terminal alike: `answer` (the one
   that closed it, else the last: `accept`, `deny`, `followup`, `update`, `withdraw`, `pr_merged`,
-  `pr_closed`, `stale_head`), `answered_at`, `answered_via` (`board`, `chat`, `ticket`, `weside`; null
+  `pr_closed`, in an older log `stale_head`), `answered_at`, `answered_via` (`board`, `chat`, `ticket`, `weside`; null
   where `board.py close-merged` closed it and nobody answered), the
   owner's words as `answer_text`, and the session that has it: `delivered_to` (null where that session's
   name stays on the machine), `delivered_as` (`asker`, `starter`, `route`), `delivered_at`.
@@ -1348,11 +1349,11 @@ names and no other:
 | `result` | `detail` | When |
 |---|---|---|
 | `applied` | null, or `already_merged` | it took effect; the change request was merged before, nothing is left to do |
-| `stale_head` | null | the change request has another head than the question; the asker is told to ask again |
+| `stale_head` | null | only for an entry an older version answered so; a newer head no longer refuses a yes |
 | `superseded` | null | the question was closed first |
 | `refused` | `question_unknown`, `unreadable` | the document of the entry's own circle holds no question with that key; an unknown kind, name or value, or a longer text. Nothing changed; stderr of the collector names the kind or the name |
 
-No result yet: the board, its question log or the circle's document cannot be read, the head of the
+No result yet: the board, its question log or the circle's document cannot be read, the state of the
 change request cannot, or the go comment it owes is not posted. Each is tried again after a minute, the
 comment after ever longer waits; after about an hour the result goes out without it, since the answer took
 effect at the first try.

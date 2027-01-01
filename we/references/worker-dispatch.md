@@ -374,8 +374,8 @@ hook `worker_report_gate.py` sends a report with any other last line back once.
 
 Rights: under `worker` the settings allow the push, `gh pr create`, `gh pr edit` and `arm_pr.sh`
 without a prompt; the gate judges only `arm_pr.sh` (with `WE_ROLE=worker`), a `gh pr edit` removing a
-hold label, and for every owner `gh pr merge` as `--disable-auto` or the `--match-head-commit <checkout
-HEAD>` line while `arm_pr.sh --check` answers `ready` (`scripts/worker_rights.py`, its docstring); the
+hold label, and for every owner `gh pr merge` as `--disable-auto` on its own PR or the `--match-head-commit <sha>` line on any PR of
+the repo while `arm_pr.sh --check` answers `ready` on that sha (`scripts/worker_rights.py`, its docstring); the
 never-list stays denied. A worker started in the main checkout names its tree in the push, `git -C <own worktree> push …` or
 `cd <own worktree> && git push …`: the gate judges a push in the tree it runs in, and other plain
 commands may stand beside it.
