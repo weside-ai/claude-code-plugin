@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """UserPromptSubmit hook: the wake's counter — a pending note once, and a stale poller named — and
-two quiet lines about the companion's weside side.
+two quiet lines about the companion's weside side, and how a turn that a peer woke ends.
 
-Four lines it may add as context, nothing else, and no network call:
+Five lines it may add as context, nothing else, and no network call:
 
 - A pending note the wake poller wrote for this session's inbox socket
   (``<news dir>/pending-<socket basename>.json``) after a delivery the socket did not take: the
@@ -19,8 +19,12 @@ Four lines it may add as context, nothing else, and no network call:
   poller keeps the count in the companion's cursor file; naming it moves the mark.
 - For a session bound to a member of a crew: its state text has gone stale, once
   (``scripts/member_state.py``, which counts the inputs here).
+- For a companion's or a master's session in a crew, when the prompt is nothing but another
+  session's message (``<cross-session-message``): end the turn with one short line. The process text
+  says it too; here it stands where the turn begins. Never for a worker, whose turn ends with its
+  report, and never for a plugin's relay (``from-plugin``: an event line, the human's answer).
 
-The last two stand each in a guard of their own (``_guarded``): what fails there costs neither the
+The last three stand each in a guard of their own (``_guarded``): what fails there costs neither the
 lines before nor the prompt.
 
 What it cannot see: a line the socket accepted and never injected (held), and a wake the session
@@ -35,6 +39,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import sys
 import time
 from datetime import datetime, timezone
@@ -51,6 +56,7 @@ STALE_AFTER_S = 3 * wake_poller.INTERVAL_S
 
 # A prompt never waits long on the cursor lock: past it the hook adds nothing (wake_poller.LockTimeout).
 HOOK_LOCK_WAIT_S = 2.0
+PEER = re.compile(r"<cross-session-message\b([^>]*)>.*?</cross-session-message>", re.S)
 DM_LOCK_WAIT_S = 0.2  # the count can wait for the next prompt
 
 
@@ -154,6 +160,30 @@ def state_line(hook_input: dict, environ: dict, now: float) -> str | None:
     return member_state.on_prompt(cwd, session, datetime.fromtimestamp(now, timezone.utc), environ)
 
 
+def peer_line(hook_input: dict, environ: dict, _now: float) -> str | None:
+    found = list(PEER.finditer(str(hook_input.get("prompt") or "")))
+    if not found or PEER.sub("", hook_input["prompt"]).strip():
+        return None  # the human wrote in this prompt too
+    if any("from-plugin=" in m.group(1) for m in found):
+        return None
+    import crew  # noqa: PLC0415  (only a peer's prompt pays the import)
+    import render_process  # noqa: PLC0415
+
+    kind, _pin = crew.session_kind(environ, hook_input.get("agent_type"), hook_input)
+    master = kind == "unnamed" and str(environ.get("WE_ROLE", "")).strip() == "master"
+    if kind != "named" and not master:
+        return None
+    with contextlib.redirect_stderr(io.StringIO()):
+        _path, data = crew.find_and_load(hook_input.get("cwd") or os.getcwd())
+    if data is None:
+        return None
+    human = render_process.render("{human.local}", data).strip()
+    return (
+        f"A peer woke this turn: end with one short line to {human}; more only if they must act, "
+        "a date they know moves, or something they wait for is finished."
+    )
+
+
 def _guarded(line, *args) -> str | None:
     try:
         return line(*args)
@@ -173,7 +203,9 @@ def output(hook_input: dict, environ: dict | None = None, now: float | None = No
     stale = stale_line(hook_input, env, now)
     if stale:
         lines.append(stale)
-    lines += filter(None, (_guarded(f, hook_input, env, now) for f in (dm_line, state_line)))
+    lines += filter(
+        None, (_guarded(f, hook_input, env, now) for f in (dm_line, state_line, peer_line))
+    )
     if not lines:
         return None
     return {

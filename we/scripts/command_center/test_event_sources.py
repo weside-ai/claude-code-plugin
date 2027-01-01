@@ -1338,9 +1338,9 @@ def _served(answer: dict, asked: list) -> dict:
     return out
 
 
-def _pulls_round(tmp: Path, answer: dict, state: dict, now: float) -> list[es.Event]:
+def _pulls_round(tmp: Path, answer: dict, state: dict, now: float, **gh: object) -> list[es.Event]:
     asked = (state.get("pulls_open") or {}).get("acme/app") or []
-    data = {"now": now, "tags": "", "gh": {"graphql": _served(answer, asked)}}
+    data = {"now": now, "tags": "", "gh": {"graphql": _served(answer, asked), **gh}}
     state.setdefault("req", {})["acme/app@main"] = {"ts": now, "names": ["test"]}
     srcs = {"pulls": {"repos": ["acme/app"], "review_rx": "^(Claude|Codex) Review$"}}
     return es.Round(srcs, state, now, root=str(tmp), env=fake_env(tmp, data)).run_all()
@@ -1353,6 +1353,52 @@ def _pr(answer: dict, n: int = 7) -> dict:
 def _ctx(pr: dict, name: str) -> dict:
     nodes = pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"]
     return next(c for c in nodes if c["name"] == name)
+
+
+def test_a_drafts_red_check_is_news_only_once_the_pr_is_ready(tmp_path):
+    answer, state = json.loads(json.dumps(PULLS)), {}
+    _pulls_round(tmp_path, answer, state, T0)
+    pr = _pr(answer)
+    pr.update(isDraft=True, mergeable="CONFLICTING")
+    _ctx(pr, "test").update(status="COMPLETED", conclusion="FAILURE")
+    found = _pulls_round(tmp_path, answer, state, T0 + 300)
+    assert [e.kind for e in found] == ["pr_conflict"]
+    pr["isDraft"] = False
+    found = _pulls_round(tmp_path, answer, state, T0 + 600)
+    assert [e.kind for e in found] == ["pr_checks_red"]
+
+
+@pytest.mark.parametrize(
+    "verdict, user, of_head, told",
+    [
+        ("DRAFT", "Bot", True, False),
+        ("BLOCKING", "Bot", True, True),
+        ("DRAFT", "Bot", False, True),  # the comment speaks of an older head
+        ("DRAFT", "User", True, True),  # anyone can write a comment
+        (None, "", True, True),  # unreadable comments prove nothing
+    ],
+)
+def test_a_codex_check_that_did_not_read_the_head_is_no_verdict(
+    tmp_path, verdict, user, of_head, told
+):
+    answer, state = json.loads(json.dumps(PULLS)), {}
+    _pulls_round(tmp_path, answer, state, T0)
+    pr = _pr(answer)
+    pr["isDraft"] = True
+    _ctx(pr, "Claude Review").update(
+        name="Codex Review", status="COMPLETED", conclusion="FAILURE", databaseId=44
+    )
+    sha = pr["headRefOid"] if of_head else "e" * 40
+    body = f"<!-- codex-review -->\nTarget commit `{sha}`.\n<!-- VERDICT:{verdict} -->"
+    path = "repos/acme/app/issues/7/comments?per_page=100"
+    gh = {path: [{"user": {"type": user}, "body": body}]} if verdict else {}
+    found = _pulls_round(tmp_path, answer, state, T0 + 300, **gh)
+    kinds = [e.kind for e in found if e.kind != "poll_error"]
+    assert kinds == (["pr_review_verdict"] if told else [])
+    later = _pulls_round(tmp_path, answer, state, T0 + 600, **gh)
+    assert [e for e in later if e.kind != "poll_error"] == []
+    calls = (tmp_path / "inputs.json.calls").read_text()
+    assert calls.count("/comments") == 1, "one read per check, none in a quiet round"
 
 
 def test_pr_state_transitions(tmp_path):

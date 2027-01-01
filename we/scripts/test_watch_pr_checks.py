@@ -8,8 +8,10 @@ import fcntl
 import json
 import os
 import shutil
+import socket
 import stat
 import subprocess
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -110,6 +112,8 @@ def run(
         "WATCH_MAX_ERRORS": max_errors,
         "WATCH_MAX_INTERVAL": "0",
         "WATCH_MIN_INTERVAL": "0",
+        "WATCH_REARM": "off",  # no detached run outlives a test
+        "CLAUDE_CODE_MESSAGING_SOCKET": "",
         "WE_STATE_DIR": str(tmp_path / "state"),
         "GH_RATE_DIR": str(tmp_path / "rate"),
         "GH_RULES": json.dumps(
@@ -599,6 +603,127 @@ def test_a_red_review_check_on_an_armed_pr_disarms_it(tmp_path):
     assert code == 1
     assert out[-1].endswith("· auto-merge disarmed"), out
     assert "pr merge 57 -R o/r --disable-auto" in (tmp_path / "calls.log").read_text()
+
+
+def _rearm(tmp_path, answers, arm_line="", arm_exit=0, **kw):
+    """The detached run, here in the foreground, with a stub for arm_pr.sh; its calls in arm.log."""
+    arm = tmp_path / "arm.sh"
+    arm.write_text(
+        f'#!/usr/bin/env bash\necho "$WE_ROLE $*" >> "{tmp_path}/arm.log"\n'
+        f"echo '{arm_line}'\nexit {arm_exit}\n"
+    )
+    args = ("--sha", SHA, "--rearm", "squash", "--rearm-after", "Codex Review")
+    code, out = run(tmp_path, answers, *args, env_extra={"WATCH_ARM": str(arm), **kw})
+    log = tmp_path / "arm.log"
+    return code, out, log.read_text().splitlines() if log.exists() else []
+
+
+RED_CODEX = _with_codex(_pending(_green()), "FAILURE")
+ARM_CALL = "worker 57 --repo o/r --method squash"
+
+
+def test_the_same_head_is_armed_again_once_its_review_is_green(tmp_path):
+    """A skip with a reason turned the check green and the PR sat unarmed for an hour."""
+    skipped = _with_codex(_pending(_green()))  # the tests still run: GitHub takes the arm
+    line = f"armed: auto-merge on {SHA} (squash)"
+    code, out, arms = _rearm(tmp_path, [RED_CODEX, RED_CODEX, skipped], line)
+    assert (code, out, arms) == (0, [line], [ARM_CALL])
+    assert int((tmp_path / "views" / "count").read_text()) == 3, "nothing armed while it was red"
+
+
+@pytest.mark.parametrize(
+    "then, why",
+    [
+        ({"headRefOid": "c" * 40}, f"head moved {SHA} -> {'c' * 40}: not armed"),
+        ({"state": "CLOSED"}, "CLOSED: not armed"),
+        ({"autoMergeRequest": {"enabledAt": "x"}}, "armed by someone else"),
+    ],
+)
+def test_a_moved_closed_or_armed_pr_is_not_armed_again(tmp_path, then, why):
+    code, out, arms = _rearm(tmp_path, [RED_CODEX, {**_with_codex(_green()), **then}])
+    assert (code, out, arms) == (0, [why], [])
+
+
+def test_another_red_review_holds_the_arm(tmp_path):
+    red = _with_codex(REAL)  # Codex green, Claude Review red
+    _code, _out, arms = _rearm(tmp_path, [red, red, {**red, "state": "MERGED"}])
+    assert arms == []
+
+
+def test_an_arm_on_a_head_pushed_meanwhile_is_taken_back(tmp_path):
+    line = f"armed: auto-merge on {'c' * 40} (squash)"
+    _code, out, _arms = _rearm(tmp_path, [_with_codex(_green())], line)
+    assert "disarmed it again" in out[-1]
+    assert "pr merge 57 -R o/r --disable-auto" in (tmp_path / "calls.log").read_text()
+
+
+@pytest.mark.parametrize(
+    "line, code",
+    [
+        (f"ready: all required checks green on {SHA} - merge: x", 3),
+        ("refused: one-way money - the session that asked the human arms it", 6),
+        ("refused: label hold - only the human merges it", 4),
+    ],
+)
+def test_what_it_cannot_arm_reaches_the_sessions_inbox_once(tmp_path, line, code):
+    got = []
+    path = Path(tempfile.mkdtemp(dir="/tmp")) / "s.sock"  # a socket path is short
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(path))
+    server.listen()
+    server.settimeout(20)
+
+    def read():
+        conn, _ = server.accept()
+        conn.settimeout(5)
+        got.append(conn.recv(65536).decode())
+        conn.close()
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    env = {"CLAUDE_CODE_MESSAGING_SOCKET": str(path), "CLAUDE_CODE_MESSAGING_TOKEN": "t"}
+    _code, _out, arms = _rearm(tmp_path, [_with_codex(_green())], line, code, **env)
+    reader.join(20)
+    server.close()
+    shutil.rmtree(path.parent)
+    assert arms == [ARM_CALL]
+    assert line in got[0]
+
+
+def test_a_detached_run_that_gives_up_says_the_pr_stays_unarmed(tmp_path):
+    """Its output goes to a log nobody reads; the session counts on the arm or on a line."""
+    code, out, arms = _rearm(tmp_path, [RED_CODEX], WATCH_MAX_LIFETIME="1")
+    assert (code, arms) == (9, [])
+    assert "PR #57 (o/r), auto-merge still off" in out[-1] and "gave up after 1s" in out[-1]
+
+
+def test_the_hint_of_an_unread_review_stays_on_the_merge_line(tmp_path):
+    hint = "WARNING: Claude Review did not read aaaaaaaa (quota)"
+    ready = f"ready: all required checks green on {SHA} - merge: x"
+    _code, out, _arms = _rearm(tmp_path, [_with_codex(_green())], f"{hint}\n{ready}", 3)
+    assert ready in out[-1] and hint in out[-1]
+
+
+@pytest.mark.parametrize("armed", [True, False])
+def test_the_exit_comes_at_once_and_only_a_disarm_leaves_a_run_behind(tmp_path, armed):
+    arm = tmp_path / "arm.sh"
+    arm.write_text(f'echo "$*" >> "{tmp_path}/arm.log"; echo "armed: auto-merge on {SHA}"\n')
+    red = {**RED_CODEX, **({"autoMergeRequest": {"mergeMethod": "REBASE"}} if armed else {})}
+    env = {"WATCH_ARM": str(arm), "WATCH_REARM": "", "WATCH_MAX_LIFETIME": "20"}
+    answers = [red, red, _with_codex(_green())]
+    code, out = run(tmp_path, answers, comments=[_codex("WARNING")], env_extra=env)
+    word = "disarmed" if armed else "off"
+    assert (code, out[-1]) == (
+        6,
+        f"final {SHA}: codex WARNING · auto-merge {word} — then /we:ci-review",
+    )
+    log = tmp_path / "arm.log"
+    end = time.time() + (15 if armed else 1)
+    while time.time() < end and not log.exists():
+        time.sleep(0.1)
+    assert log.exists() is armed
+    if armed:
+        assert log.read_text() == "57 --repo o/r --method rebase\n"
 
 
 def test_a_red_check_that_is_no_review_leaves_auto_merge_armed(tmp_path):
