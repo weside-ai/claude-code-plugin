@@ -26,11 +26,15 @@
 //                it, a second `followup_route` naming the starter (role `route`). Without a starter that
 //                `followup_route` waits for the asker's delivery: an asker not reached leaves only the
 //                routing line, never a window nobody sits in.
+//   asker_late   an asker that was away when its answer came and runs again within LATE_MS: the asker's text
+//                with who has had it since, to the session's id (`lateLines`). Its own row; the asker's stays refused,
+//                since the turn of starter and coordinator hangs on it.
 // Every text names where the answer was written (`writerNote`): transparency, no gate.
 // Without a running coordinator a pane writes one marker row per answer older than 60 s; the
 // deliverer delivers it anyway, its newer row superseding the marker.
-import type { BoardAcceptVariant, BoardAnswer, BoardAnswerKind, BoardDeliveredKind, BoardDelivery, BoardDeliveryRole, BoardPromptKind } from '../../types'
-import { CLOSING, answerKindOf, answerPrompt } from './board'
+import type { BoardAcceptVariant, BoardAnswer, BoardAnswerKind, BoardDeliveredKind, BoardDelivery, BoardDeliveryRole, BoardPromptKind, BoardQueueItem, LiveSession } from '../../types'
+import { CLOSING, acceptVariantOf, answerKindOf, answerPrompt } from './board'
+import { cannotSend } from './lease'
 
 const DELIVERED: readonly BoardDeliveredKind[] = ['accept', 'deny', 'followup', 'update', 'withdraw', 'rebuild', 'pr_merged', 'pr_closed', 'stale_head']
 
@@ -64,6 +68,8 @@ export type AnswerLine = {
   entryId?: string
   // The companion that passed the owner's words on, as `answer.py` cleaned its name.
   through?: string
+  // When it was given in weside; `ts` is when it took effect here.
+  answeredAt?: string
 }
 
 const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined)
@@ -101,6 +107,7 @@ export const answerLines = (text: string): AnswerLine[] => {
       ...(str(a.detail) ? { detail: str(a.detail) } : {}),
       ...(str(a.entry_id) ? { entryId: str(a.entry_id) } : {}),
       ...(str(a.through) ? { through: str(a.through) } : {}),
+      ...(str(a.answered_at) ? { answeredAt: str(a.answered_at) } : {}),
     })
   }
   return out
@@ -110,7 +117,7 @@ export const keyOf = (id: string, answerTs: string, role: BoardDeliveryRole) => 
 
 export type Ledger = { epoch?: string; rows: Record<string, BoardDelivery> }
 
-const ROLES: readonly BoardDeliveryRole[] = ['coordinator', 'asker', 'owner', 'starter', 'route']
+const ROLES: readonly BoardDeliveryRole[] = ['coordinator', 'asker', 'owner', 'starter', 'route', 'asker_late']
 
 // Folds the ledger: per key the row with the newest `ts`, a later line winning a tie, so two equal
 // marker rows read as one. The first epoch row is the deliverer's start; a torn line is skipped.
@@ -181,6 +188,9 @@ export type Delivery = Recipient & {
   asker?: string
   hasStarter?: boolean
   window?: string
+  // `asker_late` only: the session it goes to, whatever its name, and who has had the answer since.
+  sessionId?: string
+  since?: string
 }
 
 // How a question's answer travels (`board.py ask` stamps both): `asker` straight to the asker; the
@@ -247,6 +257,95 @@ export const pendingLines = (
     })
     .filter(owed)
 }
+
+// How long after an answer its asker still gets it late.
+export const LATE_MS = 7 * 24 * 3600_000
+
+const isAway = (reason: string | undefined) => ['not reachable', 'gone'].includes(shortReason(reason))
+// A try that says nothing about the asker: it is away again, or this session cannot send.
+export const isLateRetry = (reason: string | undefined) => isAway(reason) || cannotSend(reason)
+
+// The lines an asker missed while it was away: the newest of their question, at most LATE_MS old, the
+// asker's row refused because nobody was there. Any other refusal is its session's word.
+export const missedLines = (lines: readonly AnswerLine[], ledger: Ledger, now: number): AnswerLine[] => {
+  const epoch = ledger.epoch
+  if (!epoch) return []
+  const newest = new Map(lines.map(line => [line.id, line]))
+  return [...newest.values()].filter(line => {
+    const row = ledger.rows[keyOf(line.id, line.ts, 'asker')]
+    return (
+      after(line.ts, epoch) && now - Date.parse(line.ts) <= LATE_MS &&
+      !!row && isFinal(row) && !row.delivered && isAway(row.reason) &&
+      !isFinal(ledger.rows[keyOf(line.id, line.ts, 'asker_late')])
+    )
+  })
+}
+
+// A question as the late answer needs it: the board's item, else its `posted` line; `isGone` once it
+// was replaced, superseded or withdrawn.
+export type AskedQuestion = Pick<BoardQueueItem, 'session' | 'asker_id' | 'ask' | 'recommendation' | 'one_way' | 'pr_url' | 'kind'> & { isGone?: boolean }
+
+const GONE: readonly unknown[] = ['replaced', 'superseded', 'withdrawn']
+export const askedQuestion = (id: string, queue: readonly BoardQueueItem[], log: string): AskedQuestion | undefined => {
+  let posted: AskedQuestion | undefined
+  let isGone = false
+  for (const raw of log.split('\n')) {
+    try {
+      const r = JSON.parse(raw) as (AskedQuestion & { id?: unknown; outcome?: unknown }) | null
+      if (r?.id !== id) continue
+      if (r.outcome === 'posted') posted = r
+      if (GONE.includes(r.outcome)) isGone = true
+    } catch {
+      // a torn line
+    }
+  }
+  const q = queue.find(x => x.id === id) ?? posted
+  return q && { ...q, isGone }
+}
+
+// The running session that asked: the one with the `asker_id`, else the only one under the asker's name
+// when that name is a member's (`members`), since a member is started fresh under its name and any other
+// name is used again by somebody else. Running means it has a pid: the listing keeps ended sessions.
+// By name a session whose crew is not known is never the one, but it counts as a namesake.
+export const lateAsker = (q: AskedQuestion, live: readonly LiveSession[], members: readonly string[]): LiveSession | undefined => {
+  const running = live.filter(s => !!s.pid && !!s.sessionId)
+  const byId = q.asker_id ? running.find(s => s.sessionId === q.asker_id) : undefined
+  if (byId || !q.session || !members.includes(q.session)) return byId
+  const named = running.filter(s => s.name === q.session)
+  return named.length === 1 && named[0]!.crew !== 'unknown' ? named[0] : undefined
+}
+
+// The late deliveries due now. `owed` is what `pendingLines` still names: starter and coordinator come
+// first, so the text can say who has the answer; a turn that has its marker waits for somebody who is away.
+export const lateLines = (
+  missed: readonly AnswerLine[],
+  ledger: Ledger,
+  questionOf: (id: string) => AskedQuestion | undefined,
+  live: readonly LiveSession[],
+  members: readonly string[],
+  owed: readonly Delivery[],
+): Delivery[] =>
+  missed.flatMap(line => {
+    const q = questionOf(line.id)
+    const session = q && !q.isGone ? lateAsker(q, live, members) : undefined
+    if (!q || !session) return []
+    const to = session.name ?? q.session ?? session.sessionId!
+    const row = (role: BoardDeliveryRole) => ledger.rows[keyOf(line.id, line.ts, role)]
+    const turns = owed.filter(d => d.line.id === line.id && d.line.ts === line.ts)
+    if (turns.some(d => d.to === to || ((d.role === 'starter' || d.role === 'route') && !row(d.role)))) return []
+    // It wrote the line itself, or has it as the starter or the coordinator.
+    if (line.session === to || ROLES.some(role => row(role)?.delivered && row(role)!.to === to)) return []
+    const since = [row('starter'), row('route')].find(r => r?.delivered)?.to
+    const as = line.answer === 'accept' ? acceptVariantOf(q) : undefined
+    return [{
+      role: 'asker_late' as const,
+      to,
+      sessionId: session.sessionId!,
+      line: { ...line, ...(!line.ask && q.ask ? { ask: q.ask } : {}), ...(!line.recommendation && q.recommendation ? { recommendation: q.recommendation } : {}) },
+      ...(as ? { accept: { as, ...(q.pr_url ? { pr: q.pr_url } : {}) } } : {}),
+      ...(since ? { since } : {}),
+    }]
+  })
 
 export const rowOf = (d: Delivery, ts: string, delivered: boolean, reason?: string): BoardDelivery => ({
   id: d.line.id,
@@ -320,6 +419,15 @@ export const askerText = (line: AnswerLine, prompts: Prompts, accept?: AcceptAs)
 export const starterText = (line: AnswerLine, asker: string, prompts: Prompts, accept?: AcceptAs) =>
   `${askerText(line, prompts, accept)}\n(for ${asker}, which did not take it: carry it on or act on it)`
 
+// The peer message to an asker that was away: the asker's text, when the answer was given and who has it.
+export const lateText = (line: AnswerLine, since: string | undefined, prompts: Prompts, accept?: AcceptAs) => {
+  const given = Date.parse(line.answeredAt ?? '') || Date.parse(line.ts)
+  const at = new Date(given).toISOString()
+  return `${askerText(line, prompts, accept)}\nThis answer was given on ${at.slice(0, 10)} ${hhmm(at)}, while you were away${
+    since ? `; ${since} has had it since, ask there before you act` : ''
+  }. Check before you act that the situation is still the same.`
+}
+
 // The coordinator's line on a Follow-up answered to its asker: tell the owner whom to talk to, and where.
 export const followupRouteText = (line: AnswerLine, who: string, prompts: Prompts, window?: string) =>
   `${answerPrompt('followup_route', line.id, prompts, undefined, window ? `${who} (${window})` : who)}${writerNote(line)}`
@@ -338,6 +446,8 @@ export const routeText = (line: AnswerLine, asker: string, reason: string) =>
 export const textOf = (d: Delivery, prompts: Prompts) =>
   d.role === 'asker'
     ? askerText(d.line, prompts, d.accept)
+    : d.role === 'asker_late'
+    ? lateText(d.line, d.since, prompts, d.accept)
     : d.role === 'starter'
     ? starterText(d.line, d.asker ?? '?', prompts, d.accept)
     : d.role === 'owner'
@@ -352,11 +462,11 @@ export const textOf = (d: Delivery, prompts: Prompts) =>
 
 export const NOTICE = '[Cross-session delivery notice]'
 
-// The asker row a held notice names: a delivered asker row whose recipient the notice names, the one
+// The asker row (`asker` or `asker_late`) a held notice names: a delivered one whose recipient the notice names, the one
 // whose id it quotes first, else the newest. A notice naming no recipient of ours matches nothing.
 export const noticeMatches = (text: string, ledger: Ledger): BoardDelivery | undefined => {
   if (!text.includes(NOTICE) || !/\bheld\b/.test(text)) return undefined
-  const named = Object.values(ledger.rows).filter(r => r.role === 'asker' && r.delivered && r.to && text.includes(r.to))
+  const named = Object.values(ledger.rows).filter(r => (r.role === 'asker' || r.role === 'asker_late') && r.delivered && r.to && text.includes(r.to))
   const quoted = named.filter(r => new RegExp(`(^|[^\\w-])${r.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\w-]|$)`).test(text))
   const pool = quoted.length ? quoted : named
   return pool.sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))[0]
@@ -412,12 +522,12 @@ export const stuckAnswers = (
     .map(a => a.id)
 
 // Deliveries failing one after the other: since when and why, from the second in a row on; a delivered
-// row ends it. An owner's copy and a resubmit say nothing about the way. `command_center/
+// row ends it. An owner's copy, a late answer and a resubmit say nothing about the way. `command_center/
 // event_sources.py` `broken_delivery` reads the same rule for the poller's push.
 export const brokenDelivery = (rows: Record<string, BoardDelivery>): { since: string; reason: string } | undefined => {
   const run: BoardDelivery[] = []
   const newest = Object.values(rows)
-    .filter(r => r.role !== 'owner' && r.reason !== RESUBMITTED)
+    .filter(r => r.role !== 'owner' && r.role !== 'asker_late' && r.reason !== RESUBMITTED)
     .sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))
   for (const r of newest) {
     if (r.delivered) break

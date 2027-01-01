@@ -246,6 +246,8 @@ export type LiveSession = {
   profile?: string | null
   envRead?: boolean
   mode?: string | null
+  // probe.py could not place it in any crew.
+  crew?: 'unknown'
   // From the launcher's marker in the session's tree, when it names the session.
   role?: string
   starter?: string
@@ -298,7 +300,7 @@ export type BoardAnswer = {
 // One row of <stem>-deliveries.jsonl beside the answers file (docs/board.md § Answers): whether one
 // answer line reached one recipient. Readers fold the rows of one key (id, answer_ts, role) to the
 // newest by `ts`. The first row the deliverer ever writes is `{ "epoch": ts }` instead.
-export type BoardDeliveryRole = 'coordinator' | 'asker' | 'owner' | 'starter' | 'route'
+export type BoardDeliveryRole = 'coordinator' | 'asker' | 'owner' | 'starter' | 'route' | 'asker_late'
 
 export type BoardDelivery = {
   id: string

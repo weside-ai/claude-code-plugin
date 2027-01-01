@@ -366,7 +366,7 @@ def iso(t: float) -> str:
 def broken_delivery(ledger: str | Path | None) -> dict[str, str] | None:
     """``{since, reason}`` when the newest deliveries of the board's ledger failed two or more times
     in a row, else None: the rule of ``hooks/board/deliver.ts`` ``brokenDelivery`` (per recipient
-    the newest row; an owner's copy and a resubmit say nothing about the way)."""
+    the newest row; an owner's copy, a late answer and a resubmit say nothing about the way)."""
     try:
         lines = Path(ledger or "").read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -385,7 +385,7 @@ def broken_delivery(ledger: str | Path | None) -> dict[str, str] | None:
                 rows[key] = (ts, row)
     failed: list[tuple[str, dict]] = []
     for ts, row in sorted(rows.values(), key=lambda r: r[0], reverse=True):
-        if row.get("role") == "owner" or row.get("reason") == "resubmitted":
+        if row.get("role") in ("owner", "asker_late") or row.get("reason") == "resubmitted":
             continue
         if row["delivered"]:
             break

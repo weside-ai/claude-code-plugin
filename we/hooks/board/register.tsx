@@ -19,10 +19,10 @@ import {
 } from './board'
 import type { Lamp, Liveness, SessionGroup, StartMode } from './board'
 import {
-  NOTICE, NOT_RUNNING, REBUILD_ID, RESUBMITTED, STUCK_MS, answerLines, askerName, brokenDelivery, stuckAnswers, deliveryLine, isMissed, keyOf, ledgerState, markerRows, isFinal, noticeMatches, pendingLines, rebuildWaits, rowOf, textOf,
+  NOTICE, NOT_RUNNING, REBUILD_ID, RESUBMITTED, STUCK_MS, answerLines, askedQuestion, askerName, brokenDelivery, stuckAnswers, deliveryLine, isMissed, keyOf, ledgerState, markerRows, isFinal, isLateRetry, lateLines, missedLines, noticeMatches, pendingLines, rebuildWaits, rowOf, textOf,
   storedHits, transcriptVerdict, versionAtLeast,
 } from './deliver'
-import type { Awaiting, Delivery, Ledger, Seen } from './deliver'
+import type { AnswerLine, Awaiting, Delivery, Ledger, Seen } from './deliver'
 import { DEPUTY_WAITS_MS, cannotSend, firstSeen, isHeldBy, markOf, markPathOf, nextStep } from './lease'
 import { buildWork, groupKeys, layoutWork, storiesInScope, storyKey, storyPhase, widthOf, workOf } from './work'
 import type { Part } from './work'
@@ -351,7 +351,8 @@ async function limitsOnce($: $, force: boolean) {
 const FLOOR = '2.1.312'
 // A session whose name the live column does not know is probed again at most this often.
 const NAME_PROBE_MS = 300_000
-// How long a deputy leaves a coordinator that did not take its copy alone.
+// How long a deputy leaves a coordinator that did not take its copy alone, and the pace of the looks for
+// an asker that is back.
 const COPY_RETRY_MS = 60_000
 
 const delivery = {
@@ -372,6 +373,9 @@ const delivery = {
   isOut: false,
   retryAt: new Map<string, number>(),
   seenAt: new Map<string, number>(),
+  // When the live column was last asked for an asker that is back, and whether its answer is in.
+  lateAt: Number.NEGATIVE_INFINITY,
+  isLateReady: false,
 }
 
 const isoOf = (ms: number) => new Date(ms).toISOString()
@@ -501,7 +505,7 @@ async function deliverOne($: $, c: Deliverer, d: Delivery) {
   const key = keyOf(d.line.id, d.line.ts, d.role)
   if (delivery.isMute || isInFlight(key) || !(await maySend($, c.ledgerPath, key))) return
   const text = textOf(d, c.board.answerPrompts)
-  if (d.to === c.name) return submitAwaited($, c.ledgerPath, d, text, 1)
+  if (d.sessionId ? d.sessionId === c.id : d.to === c.name) return submitAwaited($, c.ledgerPath, d, text, 1)
   // From a deputy the coordinator's copy is a message, and only its delivery is a verdict.
   const isCopy = d.role === 'coordinator' || d.role === 'route'
   if (isCopy && (delivery.retryAt.get(key) ?? 0) > (await $.clock.now())) return
@@ -509,7 +513,7 @@ async function deliverOne($: $, c: Deliverer, d: Delivery) {
   try {
     let sent: { isDelivered: boolean; reason?: string }
     try {
-      sent = await $.session.send({ to: d.to, text })
+      sent = await $.session.send({ to: d.sessionId ? { sessionId: d.sessionId } : d.to, text })
       // Two sessions of the asker's name: the question's `asker_id` says which one asked.
       const sessionId = d.role === 'asker' ? c.board.queue.find(q => q.id === d.line.id)?.asker_id : undefined
       if (!sent.isDelivered && sessionId && /agents are named/.test(sent.reason ?? '')) {
@@ -533,8 +537,10 @@ async function deliverOne($: $, c: Deliverer, d: Delivery) {
       if (isFirst) await appendRows($, c.ledgerPath, [rowOf(d, isoOf(now), false, NOT_RUNNING)])
       return
     }
+    // Away again: no row, the next look finds it or not.
+    if (d.role === 'asker_late' && !sent.isDelivered && isLateRetry(sent.reason)) return
     const row = rowOf(d, isoOf(now), sent.isDelivered, sent.isDelivered ? undefined : sent.reason || 'not delivered')
-    if (!(await appendRows($, c.ledgerPath, [row])) || row.delivered || d.role === 'owner') return
+    if (!(await appendRows($, c.ledgerPath, [row])) || row.delivered || d.role === 'owner' || d.role === 'asker_late') return
     // A refused asker with a starter waits for the starter's turn (pendingLines) before any route.
     if (d.role === 'asker' && d.hasStarter) return
     await deliverOne($, c, { role: 'route', to: c.coordinator, line: d.line, about: row })
@@ -630,11 +636,13 @@ async function deliverTick($: $, file: string) {
       return as ? { as, ...(q?.pr_url ? { pr: q.pr_url } : {}) } : undefined
     }
     const now = await $.clock.now()
-    for (const d of pendingLines(lines, ledger, c.coordinator, askerOf, ownerOf, now, acceptOf, routeOf)) {
+    const owedBy = (l: Ledger) => pendingLines(lines, l, c.coordinator, askerOf, ownerOf, now, acceptOf, routeOf)
+    for (const d of owedBy(ledger)) {
       const line = keyOf(d.line.id, d.line.ts, '')
       delivery.seenAt.set(line, firstSeen(delivery.seenAt.get(line), now))
       if (c.place === 0 || now - delivery.seenAt.get(line)! >= DEPUTY_WAITS_MS) await deliverOne($, c, d)
     }
+    await deliverLate($, c, lines, ledger, owedBy)
     await checkAwaiting($)
   } catch (err) {
     $.ui.log(`board: delivery: ${err instanceof Error ? err.message : String(err)}`)
@@ -643,8 +651,46 @@ async function deliverTick($: $, file: string) {
   }
 }
 
+// The askers that were away when their answer came and run again (deliver.ts lateLines). Only a fresh
+// listing tells, so while an answer waits for its asker one is asked for per COPY_RETRY_MS; the tick after
+// it came does the sending, and no other answer waits for the listing.
+async function deliverLate($: $, c: Deliverer, lines: readonly AnswerLine[], before: Ledger, owedBy: (ledger: Ledger) => Delivery[]) {
+  const now = await $.clock.now()
+  if (!missedLines(lines, before, now).length) return
+  if (!delivery.isLateReady) {
+    if (now - delivery.lateAt < COPY_RETRY_MS) return
+    delivery.lateAt = now
+    void probe($).then(() => {
+      delivery.isLateReady = true
+    })
+    return
+  }
+  delivery.isLateReady = false
+  const listed = await read($, live)
+  if (!listed || listed.error) return
+  // Read again: this tick's own sends are in it.
+  const ledger = ledgerState((await readText($, c.ledgerPath)) ?? '')
+  const missed = missedLines(lines, ledger, now)
+  const log = await questionLines($, c.boardPath, missed.map(line => line.id))
+  if (log === undefined) return
+  const members = crewBoard ? crewDeliverers : []
+  const questionOf = (id: string) => askedQuestion(id, c.board.queue, log)
+  for (const d of lateLines(missed, ledger, questionOf, listed.sessions, members, owedBy(ledger))) await deliverOne($, c, d)
+}
+
+// The lines of board-questions.jsonl that name one of these ids; the log only grows, so grep reads it. Undefined
+// when it cannot be read: then nobody knows whether a question was withdrawn.
+async function questionLines($: $, boardPath: string, ids: readonly string[]): Promise<string | undefined> {
+  const path = boardPath.replace(/\.json$/, '-questions.jsonl')
+  if (!(await $.fs.exists(path))) return ''
+  const run = await $.process.run(['grep', '-F', ...ids.flatMap(id => ['-e', JSON.stringify(id)]), '--', path], { timeoutMs: 10_000 })
+  if (run.exitCode <= 1 && !run.isStdoutTruncated) return run.stdout
+  $.ui.log(`board: ${path}: ${run.stderr.trim() || `grep exit ${run.exitCode}`}`)
+  return undefined
+}
+
 // A held notice for one of our asker messages: that row turns `held`, and the next pass gives the answer
-// to the asker's starter, else the coordinator its routing line (deliver.ts pendingLines).
+// to the asker's starter, else the coordinator its routing line (deliver.ts pendingLines); a late one only ends.
 async function heldNotice($: $, file: string, text: string) {
   const c = await delivererOf($, file)
   if (!c) return
