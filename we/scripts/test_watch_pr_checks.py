@@ -690,6 +690,20 @@ def test_what_it_cannot_arm_reaches_the_sessions_inbox_once(tmp_path, line, code
     assert line in got[0]
 
 
+def test_a_detached_run_that_gives_up_says_the_pr_stays_unarmed(tmp_path):
+    """Its output goes to a log nobody reads; the session counts on the arm or on a line."""
+    code, out, arms = _rearm(tmp_path, [RED_CODEX], WATCH_MAX_LIFETIME="1")
+    assert (code, arms) == (9, [])
+    assert "PR #57 (o/r), auto-merge still off" in out[-1] and "gave up after 1s" in out[-1]
+
+
+def test_the_hint_of_an_unread_review_stays_on_the_merge_line(tmp_path):
+    hint = "WARNING: Claude Review did not read aaaaaaaa (quota)"
+    ready = f"ready: all required checks green on {SHA} - merge: x"
+    _code, out, _arms = _rearm(tmp_path, [_with_codex(_green())], f"{hint}\n{ready}", 3)
+    assert ready in out[-1] and hint in out[-1]
+
+
 @pytest.mark.parametrize("armed", [True, False])
 def test_the_exit_comes_at_once_and_only_a_disarm_leaves_a_run_behind(tmp_path, armed):
     arm = tmp_path / "arm.sh"

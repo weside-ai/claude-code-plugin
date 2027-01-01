@@ -322,13 +322,14 @@ def test_a_question_withdrawn_unanswered_stays_the_sessions_to_bring_back(tmp_pa
         return {"id": qid, "outcome": "withdrawn", "session": "proj-7", "ts": ts, **more}
 
     log = [
-        *(posted(q) for q in ("Q20", "Q21", "Q22", "Q23", "Q25")),
+        *(posted(q) for q in ("Q20", "Q21", "Q22", "Q23", "Q25", "Q26")),
         posted("Q24", session="pia"),
         posted("Q30", ask="long\n" + "x" * 200),
-        gone("Q20"),
+        gone("Q20", reason="settled\n in the chat"),
         gone("Q21", ts="2026-11-10T10:00:00Z"),  # older than 14 days
         gone("Q22", **{"for": "Q20"}),
         gone("Q23"),  # answered before
+        gone("Q26", reason="went into Q20"),
         gone("Q24"),
         {"id": "Q25", "outcome": "superseded", "session": "proj-7", "ts": "2026-11-27T10:00:00Z"},
         gone("Q30", ts="2026-11-28T10:00:00Z"),
@@ -339,11 +340,11 @@ def test_a_question_withdrawn_unanswered_stays_the_sessions_to_bring_back(tmp_pa
     path.write_text("".join(json.dumps(r) + "\n" for r in log))
     answer = {"id": "Q23", "answer": "followup", "ts": "2026-11-26T10:00:00Z"}
     (tmp_path / "state" / "board-answers.jsonl").write_text(json.dumps(answer) + "\n")
-    title = "Withdrawn without an answer (still yours to bring back):"
+    title = "Withdrawn without an answer (bring back what is not settled):"
     text, _ = cos.render(hook(root), {}, Runner(root), now=NOW)
     block = text.split(title + "\n")[1].split("\n\n")[0].splitlines()
     assert block == [
-        "- Q20 PROJ-8 · Apply for the grant?",
+        "- Q20 PROJ-8 · Apply for the grant? · reason: settled in the chat",
         "- Q30 PROJ-8 · long " + "x" * 114 + "…",
     ]
     many = [r for i in range(40, 50) for r in (posted(f"Q{i}"), gone(f"Q{i}"))]

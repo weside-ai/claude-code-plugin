@@ -216,7 +216,9 @@ def key_data(board: dict | None, line: dict | None, path: Path, now: datetime) -
 
 def withdrawn(line: dict | None, path: Path, now: datetime) -> list[dict]:
     """The questions this session asked whose last log line, at most ``WITHDRAWN_DAYS`` old, is a
-    withdrawal without ``for``, and that no deciding answer names; oldest first."""
+    withdrawal naming no question it gave way to (``for``, or an id in its reason, as in
+    ``board.py`` ``_absorbing``), and that no deciding answer names; oldest first, with the
+    withdrawal's ``reason``."""
     own = str((line or {}).get("name") or "").strip().lower()
     if not own:
         return []
@@ -233,10 +235,13 @@ def withdrawn(line: dict | None, path: Path, now: datetime) -> list[dict]:
     gone = []
     for qid, row in last.items():
         ts = _ts(row.get("ts"))
-        if row.get("outcome") != "withdrawn" or row.get("for") or ts is None or ts < since:
+        reason = str(row.get("reason") or "")
+        if row.get("outcome") != "withdrawn" or ts is None or ts < since:
+            continue
+        if row.get("for") or re.search(r"(?<![A-Za-z0-9])Q[0-9]", reason):
             continue
         if str(asked.get(qid, {}).get("session") or "").strip().lower() == own:
-            gone.append((ts, asked[qid]))
+            gone.append((ts, {**asked[qid], "reason": reason}))
     if not gone:
         return []
     answered = {
@@ -251,10 +256,15 @@ def withdrawn_block(rows: list[dict]) -> str:
         return ""
     return "\n".join(
         [
-            "Withdrawn without an answer (still yours to bring back):",
+            "Withdrawn without an answer (bring back what is not settled):",
             *(
                 f"- {q['id']} {q.get('key') or ''} · "
                 f"{fmt(' '.join(str(q.get('ask') or '').split()), WITHDRAWN_CAP)}"
+                + (
+                    f" · reason: {fmt(' '.join(q['reason'].split()), WITHDRAWN_CAP)}"
+                    if q["reason"]
+                    else ""
+                )
                 for q in rows[-WITHDRAWN_MAX:]
             ),
         ]

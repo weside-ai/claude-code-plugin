@@ -93,7 +93,7 @@
 # head moved, the PR closed or someone armed it, and `arm_pr.sh` runs as a worker there: a one-way
 # class or a hold label stays disarmed. GitHub arms no PR that is green already: the line
 # `ready: … — merge: …`, like a refusal, then goes to the session's inbox (`wake_poller.deliver`),
-# else it stands in the log only.
+# else it stands in the log only. A run that ends at the lifetime cap or on a `gh` outage says so there too.
 # <state> is `mergeStateStatus/mergeable` (UNKNOWN right after a push); `DIRTY/…` reads
 # `DIRTY/… — conflicts with the base: merge it`, a stale branch `BEHIND/… — behind the base: merge
 # it` (`mergeable` CONFLICTING ends the watch with exit 12 first).
@@ -225,13 +225,17 @@ CODEX_BODY='[.comments[]? | select(.body | contains("<!-- codex-review -->"))] |
 ERRORS=0
 GH_ERR=$(mktemp) && LOGS=$(mktemp -d) || { echo "no temp dir: mktemp failed" >&2; exit 2; }
 trap 'rm -rf "$GH_ERR" "$LOGS"' EXIT
+give_up() {  # give_up <exit> <line>: nobody reads the detached run's output, so it tells the session
+  [ -z "$REARM" ] || { tell_session "watch-pr-checks.sh (automatic line): PR #$PR ($REPO), auto-merge still off and no longer watched for it: $2"; exit "$1"; }
+  echo "$2"; exit "$1"
+}
 gh_try() {  # gh_try <var> <gh args...>: stores stdout in <var>; exits 2 after MAX_ERRORS failures
   # stdout only: gh prints notices (upgrade, preview commands) on stderr, even on success.
   local var=$1 out; shift
   if out=$(gh "$@" 2>"$GH_ERR"); then ERRORS=0; printf -v "$var" '%s' "$out"; return 0; fi
   ERRORS=$((ERRORS + 1))
   if [ "$ERRORS" -ge "$MAX_ERRORS" ]; then
-    echo "gh failed $ERRORS times in a row: $(sed '/^[[:space:]]*$/d' "$GH_ERR" | tail -n 1)"; exit 2
+    give_up 2 "gh failed $ERRORS times in a row: $(sed '/^[[:space:]]*$/d' "$GH_ERR" | tail -n 1)"
   fi
   return 1
 }
@@ -249,7 +253,7 @@ quota_wait() {  # one rate_limit read per interval; under QUOTA_FLOOR left, slee
 }
 tick() {  # sleep one interval, or exit 9 once the lifetime cap is reached; then the quota read
   if [ $(($(date +%s) - BORN)) -ge "$LIFETIME" ]; then
-    echo "gave up after ${LIFETIME}s on ${SHA:-$PR}"; exit 9
+    give_up 9 "gave up after ${LIFETIME}s on ${SHA:-$PR}"
   fi
   sleep "$INTERVAL" 9>&-
   quota_wait
@@ -546,7 +550,7 @@ reviews_green() {  # every check of REARM_AFTER passes on the head and no review
   ! awk -F'\t' '$1 == "fail" || $1 == "cancelled" { print $2 }' <<<"$rows" | grep -qiE "$REVIEW_RX"
 }
 rearm_run() {  # the detached run (header): one head, one arm
-  local line rc
+  local line rc unread
   while :; do
     if view; then
       SHA=$(head -n 1 <<<"$OUT")
@@ -556,6 +560,7 @@ rearm_run() {  # the detached run (header): one head, one arm
       if reviews_green; then
         # as a worker: arm_pr.sh then refuses a one-way class instead of arming it
         line=$(WE_ROLE=worker bash "${WATCH_ARM:-$HERE/arm_pr.sh}" "$PR" --repo "$REPO" --method "$REARM" 2>/dev/null); rc=$?
+        unread=$(grep '^WARNING: ' <<<"$line" | tail -n 1)  # a green review that read nothing
         line=$(grep -E '^(armed|ready|refused|red|gh failed|crew|no checks|not armed)' <<<"$line" | tail -n 1)
         case "$rc" in
           0) case "$line" in *"$EXPECT"*) echo "$line"; exit 0 ;; esac
@@ -564,7 +569,7 @@ rearm_run() {  # the detached run (header): one head, one arm
              tell_session "watch-pr-checks.sh (automatic line): PR #$PR ($REPO): armed a newer head than $EXPECT and disarmed it again"; exit 0 ;;
           2 | 7 | 8) echo "$line" ;;  # unreadable, another required check red, not registered: look again
           5) echo "$line"; exit 0 ;;
-          *) tell_session "watch-pr-checks.sh (automatic line): PR #$PR ($REPO), review green again on ${EXPECT:0:12}, auto-merge still off: $line"; exit 0 ;;
+          *) tell_session "watch-pr-checks.sh (automatic line): PR #$PR ($REPO), review green again on ${EXPECT:0:12}, auto-merge still off: $line${unread:+ · $unread}"; exit 0 ;;
         esac
       fi
     fi
