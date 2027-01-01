@@ -19,7 +19,7 @@ import {
 } from './board'
 import type { Lamp, Liveness, SessionGroup, StartMode } from './board'
 import {
-  NOTICE, NOT_RUNNING, REBUILD_ID, RESUBMITTED, STUCK_MS, answerLines, askedQuestion, askerName, brokenDelivery, stuckAnswers, deliveryLine, isMissed, keyOf, ledgerState, markerRows, isFinal, isLateRetry, lateLines, missedLines, noticeMatches, pendingLines, rebuildWaits, rowOf, textOf,
+  NOTICE, NOT_RUNNING, REBUILD_ID, RESUBMITTED, STUCK_MS, answerLines, askedQuestion, askerName, brokenDelivery, stuckAnswers, deliveryLine, isMissed, keyOf, ledgerState, markerRows, isFinal, isLateRetry, lateLines, missedLines, noticeMatches, offBoardTaken, pendingLines, rebuildWaits, rowOf, textOf,
   storedHits, transcriptVerdict, versionAtLeast,
 } from './deliver'
 import type { AnswerLine, Awaiting, Delivery, Ledger, Seen } from './deliver'
@@ -354,6 +354,8 @@ const NAME_PROBE_MS = 300_000
 // How long a deputy leaves a coordinator that did not take its copy alone, and the pace of the looks for
 // an asker that is back.
 const COPY_RETRY_MS = 60_000
+// How many questions one read of their log asks for: its output stays far below what a process may print.
+const LOG_IDS = 40
 
 const delivery = {
   isOn: false,
@@ -376,6 +378,8 @@ const delivery = {
   // When the live column was last asked for an asker that is back, and whether its answer is in.
   lateAt: Number.NEGATIVE_INFINITY,
   isLateReady: false,
+  // Of a question off the board, by its id: whether its answer went to the asker directly (`answer_to`).
+  wasDirect: new Map<string, boolean>(),
 }
 
 const isoOf = (ms: number) => new Date(ms).toISOString()
@@ -636,7 +640,11 @@ async function deliverTick($: $, file: string) {
       return as ? { as, ...(q?.pr_url ? { pr: q.pr_url } : {}) } : undefined
     }
     const now = await $.clock.now()
-    const owedBy = (l: Ledger) => pendingLines(lines, l, c.coordinator, askerOf, ownerOf, now, acceptOf, routeOf)
+    const taken = offBoardTaken(lines, ledger, id => c.board.queue.some(q => q.id === id))
+    await learnDirect($, c.boardPath, taken.map(l => l.id))
+    // Not known, as the log could not be read: nobody is sent a copy that may not be owed.
+    const settled = new Set(taken.filter(l => delivery.wasDirect.get(l.id) ?? true))
+    const owedBy = (l: Ledger) => pendingLines(lines, l, c.coordinator, askerOf, ownerOf, now, acceptOf, routeOf, settled)
     for (const d of owedBy(ledger)) {
       const line = keyOf(d.line.id, d.line.ts, '')
       delivery.seenAt.set(line, firstSeen(delivery.seenAt.get(line), now))
@@ -683,14 +691,29 @@ async function deliverLate($: $, c: Deliverer, lines: readonly AnswerLine[], bef
   for (const d of lateLines(missed, ledger, questionOf, listed.sessions, members, owedBy(ledger))) await deliverOne($, c, d)
 }
 
+// Reads once per id from its `posted` line how a question that has left the board was asked.
+async function learnDirect($: $, boardPath: string, ids: readonly string[]) {
+  const unknown = [...new Set(ids)].filter(id => !delivery.wasDirect.has(id))
+  for (let i = 0; i < unknown.length; i += LOG_IDS) {
+    const some = unknown.slice(i, i + LOG_IDS)
+    const log = await questionLines($, boardPath, some)
+    if (log === undefined) return
+    for (const id of some) delivery.wasDirect.set(id, askedQuestion(id, [], log)?.answer_to === 'asker')
+  }
+}
+
 // The lines of board-questions.jsonl that hold one of these values; the log only grows, so grep reads it. Undefined
 // when it cannot be read: then nobody knows whether a question was withdrawn.
 async function questionLines($: $, boardPath: string, values: readonly string[]): Promise<string | undefined> {
   const path = boardPath.replace(/\.json$/, '-questions.jsonl')
-  if (!(await $.fs.exists(path))) return ''
-  const run = await $.process.run(['grep', '-F', ...values.flatMap(v => ['-e', JSON.stringify(v)]), '--', path], { timeoutMs: 10_000 })
-  if (run.exitCode <= 1 && !run.isStdoutTruncated) return run.stdout
-  $.ui.log(`board: ${path}: ${run.stderr.trim() || `grep exit ${run.exitCode}`}`)
+  try {
+    if (!(await $.fs.exists(path))) return ''
+    const run = await $.process.run(['grep', '-F', ...values.flatMap(v => ['-e', JSON.stringify(v)]), '--', path], { timeoutMs: 10_000 })
+    if (run.exitCode <= 1 && !run.isStdoutTruncated) return run.stdout
+    $.ui.log(`board: ${path}: ${run.stderr.trim() || `grep exit ${run.exitCode}`}`)
+  } catch (err) {
+    $.ui.log(`board: ${path}: ${err instanceof Error ? err.message : String(err)}`)
+  }
   return undefined
 }
 

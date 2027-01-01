@@ -202,9 +202,24 @@ export type AnswerRoute = { answerTo?: 'asker'; starter?: string; askerWindow?: 
 // routing line, so board.py prune never drops an answer nobody received.
 export const ROUTE_AFTER_MS = 24 * 3600_000
 
+// Whether the line was taken where the coordinator stands back (`answer_to: asker`): by the asker, at once or
+// late, or by its starter.
+const isTaken = (line: AnswerLine, ledger: Ledger) =>
+  (['asker', 'asker_late', 'starter'] as const).some(role => ledger.rows[keyOf(line.id, line.ts, role)]?.delivered)
+
+// The taken lines whose question has left the board: only its `posted` line still says whether the coordinator
+// is owed a copy. A Follow-up is the coordinator's in any case.
+export const offBoardTaken = (lines: readonly AnswerLine[], ledger: Ledger, isOnBoard: (id: string) => boolean): AnswerLine[] =>
+  lines.filter(line => {
+    if (!ledger.epoch || !after(line.ts, ledger.epoch) || line.answer === 'followup' || isOnBoard(line.id) || !isTaken(line, ledger)) return false
+    const row = (role: BoardDeliveryRole) => ledger.rows[keyOf(line.id, line.ts, role)]
+    return !isFinal(row('coordinator')) || (!row('asker')?.delivered && !isFinal(row('route')))
+  })
+
 // What the deliverer still owes: every recipient of a line newer than the epoch whose key holds no
 // verdict, and the coordinator's routing line for an asker refused, or not reached ROUTE_AFTER_MS
-// after the answer, without one yet. Without an epoch nothing is owed: the deliverer writes one first.
+// after the answer, without one yet. A line of `settled` (offBoardTaken, asked with `answer_to: asker`) owes
+// nothing. Without an epoch nothing is owed: the deliverer writes one first.
 export const pendingLines = (
   lines: readonly AnswerLine[],
   ledger: Ledger,
@@ -214,12 +229,13 @@ export const pendingLines = (
   now: number,
   acceptOf: (id: string) => AcceptAs | undefined = () => undefined,
   routeOf: (id: string) => AnswerRoute | undefined = () => undefined,
+  settled: ReadonlySet<AnswerLine> = new Set(),
 ): Delivery[] => {
   const epoch = ledger.epoch
   if (!epoch) return []
   const owed = (d: Delivery) => !isFinal(ledger.rows[keyOf(d.line.id, d.line.ts, d.role)])
   return lines
-    .filter(line => after(line.ts, epoch))
+    .filter(line => after(line.ts, epoch) && !settled.has(line))
     .flatMap(line => {
       const asker = askerOf(line.id)
       const accept = line.answer === 'accept' ? acceptOf(line.id) : undefined
@@ -286,7 +302,7 @@ export const missedLines = (lines: readonly AnswerLine[], ledger: Ledger, now: n
 // A question as the late answer needs it: the board's item, else its `posted` line; `isGone` once it
 // was replaced, superseded, withdrawn or closed with its PR, `isOvertaken` once a later question was asked about
 // the PR of a one-way one: a yes from before is no go any more.
-export type AskedQuestion = Pick<BoardQueueItem, 'session' | 'asker_id' | 'ask' | 'recommendation' | 'one_way' | 'pr_url' | 'kind'> & { isGone?: boolean; isOvertaken?: boolean }
+export type AskedQuestion = Pick<BoardQueueItem, 'session' | 'asker_id' | 'answer_to' | 'ask' | 'recommendation' | 'one_way' | 'pr_url' | 'kind'> & { isGone?: boolean; isOvertaken?: boolean }
 
 const GONE: readonly unknown[] = ['replaced', 'superseded', 'withdrawn', 'closed']
 export const askedQuestion = (id: string, queue: readonly BoardQueueItem[], log: string): AskedQuestion | undefined => {
