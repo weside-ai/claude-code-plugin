@@ -3424,6 +3424,19 @@ class TestCheckBesideTheBoard:
             'drift: PROJ-20 jira "ON_HOLD" board in_progress',
         ]
 
+    @pytest.mark.parametrize(
+        "status, code", [("Backlog", 0), ("Selected for Development", 1), ("In Review", 1)]
+    )
+    def test_in_progress_without_a_row_is_named_and_no_drift(self, moving, capsys, status, code):
+        stories = {k: {"status": "In Progress"} for k in ("PROJ-31", "PROJ-30")}
+        ticket_file(moving, stories={**stories, "PROJ-9": {"status": status}}, board={})
+        assert act(moving, "check") == code
+        lines = capsys.readouterr().out.splitlines()[1:]
+        assert lines == [
+            f'drift: PROJ-9 jira "{status}" board none' if code else "no drift (3 keys)",
+            "in progress without a board row (no drift): PROJ-30, PROJ-31",
+        ]
+
     @pytest.mark.parametrize("minutes, code", [(5, 0), (15, 1)])
     def test_a_move_the_snapshot_cannot_know_is_no_drift(self, moving, capsys, minutes, code):
         """The row is `minutes` old, the snapshot ten."""

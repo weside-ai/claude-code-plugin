@@ -281,7 +281,8 @@ check    compares the ticket snapshot beside the board (`<board stem>-tickets.js
          parked stories, no epic and no finished ticket; a row younger than its `@taken` is no
          drift. Missing, without a time or older than the crew's `flow.tickets_stale_min`: one line
          says so, exit 2; without the section `board` (`flow.board_jql`) a line says that the
-         parked stories were not compared.
+         parked stories were not compared. A story in progress without a row is no drift there: a
+         last line `in progress without a board row (no drift): <KEY>, …` names them all.
          `--tickets FILE` (alias `--jira`) takes an export instead: JSON, an object key → status
          name, a list of `{key, status}` or a search result's `issues`. The script reads no
          ticketing system. One `drift:` line per mismatch, one `error:` line per unknown status,
@@ -5022,9 +5023,10 @@ def _beside_the_board(state, crew, now):
     return {key: rec["status"] for key, rec in stories.items()}, taken
 
 
-def _status_drift(snapshot, taken, last, crew):
+def _status_drift(snapshot, taken, last, crew, unrowed=None):
     """(key, line) per ticket whose status is not its last row's state; a row younger than `taken`
-    is a move the snapshot cannot know yet."""
+    is a move the snapshot cannot know yet. A list ``unrowed`` collects the keys in progress without a
+    row instead of their drift."""
     order = list(crew_mod.STATES)
     found = []
     for key, status in snapshot.items():
@@ -5037,7 +5039,9 @@ def _status_drift(snapshot, taken, last, crew):
             found.append((key, f'error: {key} jira "{status}" is no board state'))
             continue
         if row is None:
-            if order.index(st) > order.index("backlog"):
+            if st == "in_progress" and unrowed is not None:
+                unrowed.append(key)
+            elif order.index(st) > order.index("backlog"):
                 found.append((key, f'drift: {key} jira "{status}" board none'))
         elif row.get("to") != st:
             found.append((key, f'drift: {key} jira "{status}" board {row.get("to")}'))
@@ -5050,7 +5054,8 @@ def cmd_check(state, args, crew, now):
     else:
         snapshot, taken = _beside_the_board(state, crew, now)
     last = state.last_rows()
-    found = _status_drift(snapshot, taken, last, crew)
+    unrowed = None if args.jira else []
+    found = _status_drift(snapshot, taken, last, crew, unrowed)
     for session in state.board().get("sessions") or []:
         if not isinstance(session, dict):
             continue
@@ -5064,10 +5069,11 @@ def cmd_check(state, args, crew, now):
                 )
     if not found:
         print(f"no drift ({len(snapshot)} keys)")
-        return 0
     for _key, line in sorted(found, key=lambda x: x[0]):
         print(line)
-    return 1
+    if unrowed:
+        print(f"in progress without a board row (no drift): {', '.join(sorted(unrowed))}")
+    return 1 if found else 0
 
 
 def _staging(crew):
