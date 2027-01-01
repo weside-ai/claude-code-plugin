@@ -89,7 +89,7 @@ no confirm: the invocation is the go.
   date. Once a day without a new production state since your last report, one line to the coordinator
   names the one blocking item, before the human asks.
 - **Ask for a go early:** as soon as its evidence can be ready by the time it is answered, naming the
-  conditions still open in the question; never only after all of them are met.
+  conditions still open in the question; a merge question has its own time (§ Close the run, One-way).
 - **A decision that flips an earlier one** (an answer, a class, a cut): `rg` its subject over the plan
   and its sibling plans and fix every hit in one commit before the next review round.
 
@@ -319,7 +319,7 @@ A worker briefed `PR owner: worker` runs steps 2–3 and its fix rounds; you act
   the last commit before the arm, above `origin/<default>` and every armed open PR.
 - Stop leftover workers, except the auto retro. Keep the PR branch's worktree until the merge. Release
   single-owner ports per `worker-dispatch.md` § Finish sequence.
-- In a repo with a crew each milestone (plan on main, PR opened or merged, a blocker) goes as one line to the coordinator. A Lead bound to a companion also writes back at those milestones per
+- In a repo with a crew each milestone (plan on main, a blocker) goes as one line to the coordinator. A Lead bound to a companion also writes back at the milestones of
   `${CLAUDE_PLUGIN_ROOT}/references/companion-session.md` § Writeback.
 - An epic run: `/we:merged` writes the epic's Updates Log line (`we-worker close`); the next story
   does not wait on any further upkeep. Pull only keys on the epic's `line:`; work a worker finds beyond it becomes an `## Extensions` entry,

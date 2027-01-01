@@ -313,8 +313,7 @@ arms only when its brief says `PR owner: worker`; it may run the ready merge lin
   Above it the PR body carries `Model: <id>`, printed by
   `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/command_center/transcript.py model` from the worker's own transcript.
 - Tests: only the ones `references/test-economy.md` asks for.
-- Local gates: the repo's linter, formatter and type-checker on the changed files, plus only the
-  change's own tests: the test files it adds or touches and those of the touched code, by name (the
+- Local gates: only the change's own tests (the static gates: § Finish sequence step 1): the test files it adds or touches and those of the touched code, by name (the
   contract suites when a route or boundary changed). The repo's test selector is not a step of the
   build: it runs only when the repo's rules set a time for it, a run before the arm as the first
   part of the arming step (`/we:master` § Close the run). Never the whole suite; CI runs it. A test needing a database or

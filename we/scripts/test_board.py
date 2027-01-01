@@ -3390,6 +3390,104 @@ class TestCheck:
         assert "board.py check: --tickets" in capsys.readouterr().err
 
 
+def ticket_file(state_dir, minutes_old=10, **sections):
+    """The scheduled snapshot beside the board, taken `minutes_old` before NOW."""
+    doc = {"schema_version": 2, "stories": {}, "epics": {}, **sections}
+    doc["@taken"] = (NOW - timedelta(minutes=minutes_old)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    (state_dir / "board-tickets.json").write_text(json.dumps(doc), encoding="utf-8")
+
+
+class TestCheckBesideTheBoard:
+    def test_the_snapshot_beside_the_board_is_compared_without_a_file(self, moving, capsys):
+        with_row(moving, KEY, "in_review")
+        with_row(moving, "PROJ-20", "in_progress")
+        ticket_file(
+            moving,
+            stories={KEY: {"status": "In Progress"}, "PROJ-9": {"status": "Backlog"}},
+            epics={"PROJ-1": {"status": "In Progress"}},
+            board={
+                "PROJ-20": {"status": "ON_HOLD"},
+                "PROJ-21": {"status": "Done"},
+                "PROJ-22": {"status": "Closed"},
+                "PROJ-2": {"status": "ON_HOLD", "is_epic": True},
+            },
+        )
+        crew_path = moving / "work" / ".weside" / "crew.json"
+        data = json.loads(crew_path.read_text(encoding="utf-8"))
+        data["board"] = {"states": {"on_hold": "ON_HOLD"}}
+        crew_path.write_text(json.dumps(data), encoding="utf-8")
+        assert act(moving, "check") == 1
+        lines = capsys.readouterr().out.splitlines()
+        assert lines[0].startswith("tickets: taken ") and "(10 min old)" in lines[0]
+        assert lines[1:] == [
+            f'drift: {KEY} jira "In Progress" board in_review',
+            'drift: PROJ-20 jira "ON_HOLD" board in_progress',
+        ]
+
+    @pytest.mark.parametrize("minutes, code", [(5, 0), (15, 1)])
+    def test_a_move_the_snapshot_cannot_know_is_no_drift(self, moving, capsys, minutes, code):
+        """The row is `minutes` old, the snapshot ten."""
+        ts = (NOW - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        board.StateDir(moving / "board.json").append_transition(
+            {"key": KEY, "to": "in_progress", "ts": ts}
+        )
+        ticket_file(moving, stories={KEY: {"status": "Backlog"}})
+        assert act(moving, "check") == code
+        assert ("no drift" in capsys.readouterr().out) is (code == 0)
+
+    @pytest.mark.parametrize("minutes, code", [(119, 0), (121, 2), (None, 2)])
+    def test_an_old_or_missing_snapshot_says_so_and_never_no_drift(
+        self, moving, capsys, minutes, code
+    ):
+        if minutes is not None:
+            ticket_file(moving, minutes, stories={"PROJ-9": {"status": "Backlog"}})
+        assert act(moving, "check") == code
+        out, err = capsys.readouterr()
+        assert ("no drift" in out) is (code == 0)
+        if code:
+            why = "stale since" if minutes else "not read (no snapshot)"
+            assert err.startswith(f"board.py check: nothing compared, tickets: {why}")
+
+
+class TestEpicFollowsItsStory:
+    def start(self, moving, capsys):
+        with_jira(moving)
+        with_row(moving, KEY, "selected")
+        assert act(moving, "move", KEY, "in_progress") == 0
+        return [(op["key"], op["status"]) for op in carry_of(capsys.readouterr().out)]
+
+    @pytest.mark.parametrize(
+        "section, status, follows",
+        [
+            ("epics", "Backlog", True),
+            ("board", "On Hold", True),
+            ("epics", "In Progress", False),
+            ("board", "Done", False),
+        ],
+    )
+    def test_a_started_story_carries_its_waiting_epic(
+        self, moving, capsys, section, status, follows
+    ):
+        ticket_file(
+            moving,
+            stories={KEY: {"status": "Selected for Development", "epic": "PROJ-1"}},
+            **{section: {"PROJ-1": {"status": status, "is_epic": True}}},
+        )
+        ops = [(KEY, "In Progress")] + [("PROJ-1", "In Progress")] * follows
+        assert self.start(moving, capsys) == ops
+
+    @pytest.mark.parametrize("minutes, epic", [(None, None), (121, "PROJ-1"), (10, None)])
+    def test_no_usable_snapshot_or_no_epic_carries_the_story_alone(
+        self, moving, capsys, minutes, epic
+    ):
+        if minutes is not None:
+            story = {"status": "Selected for Development", **({"epic": epic} if epic else {})}
+            ticket_file(
+                moving, minutes, stories={KEY: story}, epics={"PROJ-1": {"status": "Backlog"}}
+            )
+        assert self.start(moving, capsys) == [(KEY, "In Progress")]
+
+
 class TestTransitionsLog:
     def test_transitions_only_grow(self, crewless):
         state = board.StateDir(crewless / "board.json")
