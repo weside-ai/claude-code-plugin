@@ -184,12 +184,12 @@ release that touches rule loading; a fixture the matcher disagrees with means th
 ## Versioning
 
 `/plugin update` compares `version` in `we/.claude-plugin/plugin.json`; a push to `main` without a new
-number stays invisible to users. No PR changes `version`, so two open PRs never collide there: the
-required `Version Bump Check` (`scripts/check-version-bump.sh`) refuses it. The session that starts
-the plugin update (`claude plugins update we@weside-ai`) first runs `scripts/release_version.sh` and
-merges the PR it opens, which changes only that line. The script reads the commits since the last
-number: patch, minor for a `feat`, major for `type!:` or a `BREAKING CHANGE:` footer, so a removed or
-renamed verb is marked as breaking in its commit.
+number stays invisible to users. No PR changes `version`, so open PRs never collide there: the required
+`Version Bump Check` refuses it. The session that starts the plugin update (`claude plugins update
+we@weside-ai`) first runs `scripts/release_version.sh`, which opens a PR with only that line, runs it
+again once that PR is green (later commits may ask for a higher number) and merges the PR. The number
+comes from the commits: patch, minor for `feat`, major for `type!:` or a `BREAKING CHANGE:` footer, so
+a removed or renamed verb is marked as breaking in its commit.
 
 ## Plugin and weside backend
 

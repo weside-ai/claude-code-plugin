@@ -7,6 +7,8 @@
 # The number comes from the commits on origin/main since the last one that changed the version:
 # `type!:` or a `BREAKING CHANGE:` footer raises the major, `feat` the minor, all else the patch.
 # Nothing changed under we/ since then: nothing to do.
+# Run it again right before the merge: what landed while the PR waited may ask for a higher number,
+# and the next range starts only after that merge. The second run confirms the number or exits 3.
 # It never pushes to main and arms nothing; the PR goes through the checks like any other.
 # Exits: 0 done or nothing to do, 1 the number is not above main's or git/gh failed, 2 usage or a
 # worker, 3 a version PR with another number is still open.
@@ -62,10 +64,10 @@ open=$(gh pr list --state open --base main --limit 100 --json headRefName,url \
     --jq ".[] | select(.headRefName | startswith(\"$BRANCH_PREFIX\")) | \"\(.headRefName) \(.url)\"")
 if [[ -n "$open" ]]; then
     if [[ "$open" == "$branch "* && "$open" != *$'\n'* ]]; then
-        echo "$next waits already: ${open#* }"
+        echo "$next is still the number, merge it once it is green: ${open#* }"
         exit 0
     fi
-    echo "a version PR is still open, merge or close it before $next:" >&2
+    echo "the number is $next now, but another version PR is open; close it and run this again:" >&2
     echo "$open" >&2
     exit 3
 fi
@@ -86,7 +88,9 @@ if [[ "$(vercmp "$next" "$now")" != 1 ]]; then
     echo "$next is not above main's $now: run it again" >&2
     exit 1
 fi
-git -C "$tree" push --quiet origin "HEAD:refs/heads/$branch"
+# no open PR has this branch (read above): one left by a failed or closed PR is replaced
+left=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
+git -C "$tree" push --quiet --force-with-lease="refs/heads/$branch:$left" origin "HEAD:refs/heads/$branch"
 url=$(gh pr create --base main --head "$branch" --title "chore: version $next" --body "Raises the plugin version $current -> $next for what was merged since; nothing else.
 
 Compat repo checked: no, only the version number
@@ -95,4 +99,4 @@ Compat repo checked: no, only the version number
 
 **Oracle:** the Version Bump Check, which lets a new number pass only when nothing else changed.")
 echo "$current -> $next: $url"
-echo "merge it (arm_pr.sh), then run the plugin update"
+echo "once it is green run this script again, then merge it and run the plugin update"

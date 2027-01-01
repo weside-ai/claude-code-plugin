@@ -193,6 +193,18 @@ def test_a_version_pr_that_waits_gets_no_second_one(repo, tmp_path, waiting, cod
     assert _branches(tmp_path) == ["main"]
 
 
+def test_a_branch_left_without_a_pr_does_not_block_the_next_run(repo, tmp_path):
+    """`gh pr create` failed after the push, or the PR was closed and its branch stayed."""
+    _commit(repo, "feat: a", we__a="a")
+    _publish(repo)
+    branch = "chore/plugin-version-9.10.0"
+    _git(repo, "push", "-q", "origin", f"HEAD~1:refs/heads/{branch}")
+    res = _run(repo, "release_version.sh", **_gh(tmp_path))
+    assert res.returncode == 0, res.stderr
+    main = _git(repo, "rev-parse", "HEAD")
+    assert _git(tmp_path / "origin.git", "rev-parse", f"{branch}^") == main
+
+
 def test_a_number_main_reached_meanwhile_is_not_released(repo, tmp_path):
     _commit(repo, "fix: a", we__a="a")
     _publish(repo)
