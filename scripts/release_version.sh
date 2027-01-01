@@ -60,8 +60,9 @@ fi
 if [[ -n "$DRY" ]]; then echo "$current -> $next"; exit 0; fi
 
 branch="$BRANCH_PREFIX$next"
-open=$(gh pr list --state open --base main --limit 100 --json headRefName,url \
-    --jq ".[] | select(.headRefName | startswith(\"$BRANCH_PREFIX\")) | \"\(.headRefName) \(.url)\"")
+# only this repo's own branches: a fork can name its branch the same
+open=$(gh pr list --state open --base main --limit 100 --json headRefName,url,isCrossRepository \
+    --jq ".[] | select(.isCrossRepository == false) | select(.headRefName | startswith(\"$BRANCH_PREFIX\")) | \"\(.headRefName) \(.url)\"")
 if [[ -n "$open" ]]; then
     if [[ "$open" == "$branch "* && "$open" != *$'\n'* ]]; then
         echo "$next is still the number, merge it once it is green: ${open#* }"

@@ -145,13 +145,22 @@ def test_a_merged_branch_counts_with_its_commits_and_the_version_merge_ends_the_
     assert "nothing to release" in _run(repo, "release_version.sh").stdout
 
 
-def _gh(tmp_path: Path, open_prs: str = "", during: str = ":") -> dict[str, str]:
-    """A `gh` that lists `open_prs` and answers a create; `during` runs while it lists."""
+def _gh(
+    tmp_path: Path, waiting: str = "", during: str = ":", fork: bool = False
+) -> dict[str, str]:
+    """A `gh` that lists one version PR of number `waiting` (a fork's with `fork`) through the
+    script's own `--jq` and answers a create; `during` runs while it lists."""
+    pr = {
+        "headRefName": f"chore/plugin-version-{waiting}",
+        "url": "https://example.invalid/pull/7",
+        "isCrossRepository": fork,
+    }
+    (tmp_path / "prs.json").write_text(json.dumps([pr] if waiting else []))
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
     (bindir / "gh").write_text(
         f'#!/bin/sh\necho "$1 $2" >> "{tmp_path}/gh.log"\n'
-        f'case "$2" in\nlist) {during}\nprintf "%s" "{open_prs}" ;;\n'
+        f'case "$2" in\nlist) {during}\nfor last; do :; done\njq -r "$last" "{tmp_path}/prs.json" ;;\n'
         "create) echo https://example.invalid/pull/1 ;;\nesac\n"
     )
     (bindir / "gh").chmod(0o755)
@@ -187,10 +196,18 @@ def test_it_opens_one_pr_the_check_lets_through_and_leaves_main_and_the_checkout
 def test_a_version_pr_that_waits_gets_no_second_one(repo, tmp_path, waiting, code):
     _commit(repo, "feat: a", we__a="a")
     _publish(repo)
-    gh = _gh(tmp_path, f"chore/plugin-version-{waiting} https://example.invalid/pull/7")
-    res = _run(repo, "release_version.sh", **gh)
+    res = _run(repo, "release_version.sh", **_gh(tmp_path, waiting))
     assert res.returncode == code and "pull/7" in res.stdout + res.stderr
     assert _branches(tmp_path) == ["main"]
+
+
+@pytest.mark.parametrize("number", ["9.10.0", "9.9.1"])
+def test_a_forks_pr_of_that_name_is_neither_recommended_nor_in_the_way(repo, tmp_path, number):
+    _commit(repo, "feat: a", we__a="a")
+    _publish(repo)
+    res = _run(repo, "release_version.sh", **_gh(tmp_path, number, fork=True))
+    assert res.returncode == 0 and "pull/7" not in res.stdout + res.stderr, res.stderr
+    assert "pull/1" in res.stdout
 
 
 def test_a_branch_left_without_a_pr_does_not_block_the_next_run(repo, tmp_path):
