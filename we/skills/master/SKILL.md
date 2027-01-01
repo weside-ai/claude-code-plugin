@@ -294,8 +294,8 @@ A worker briefed `PR owner: worker` runs steps 2–3 and its fix rounds; you act
     yes; without the yes you do not arm it. Ask once the required reviews are through on the head. The yes covers the matter, not one commit: on a later head
     it still holds unless behaviour changed or a security or architecture concern is new, which you
     judge yourself; only then ask again, with `--supersede` while the question is open, so the PR keeps one. A Codex finding you skip rides on the same question
-    (`--codex-finding <link> --codex-reason <why>`): the yes posts the skip on the PR
-    (`docs/board.md` § Answers given in a chat), for the head it was asked on: a skipped finding that blocks a later head needs a new question. `arm_pr.sh` checks no board line: it names the class on its output and in a PR comment, and refuses it
+    (`--codex-finding "Codex #<n> <finding>" --codex-reason <why>`): the yes posts the skip on the PR
+    (`docs/board.md` § Answers given in a chat), for the head it was asked on. When it blocks a later head, you compared and the matter is the same, you carry the yes over with a comment that names you (its format: there, the go comment). A finding the question did not name always needs a question. `arm_pr.sh` checks no board line: it names the class on its output and in a PR comment, and refuses it
     only to a worker, so the yes is yours to wait for.
   - Drafts: `/we:pr` step 4; a draft is no merge brake. The repo's git rule owns the order of migration PRs
     (owner 24.12.2026); a repo without one lands them one after the other, the second checked for one migration head

@@ -126,7 +126,8 @@ ask      posts a question for the owner after a cold reader (`cold_reader.py`) u
          `arm_pr.sh <PR>`. The item keeps the PR's `head`. One open one-way question per PR: another
          is refused naming it, `--supersede` takes it off (`superseded`, `by` the new id).
          `--codex-finding` (repeatable) and `--codex-reason` (one-way, both) name the skipped Codex findings: one
-         line on the ask, and the owner's Accept posts the go comment (answer.py `post_go`).
+         line on the ask, and the owner's Accept posts the go comment (answer.py `post_go`). Each finding starts
+         with its number in the review, `Codex #<n> …` (`#1, #2` and `#1-#3` too): the CI job clears by number.
          `--kind task` stamps `kind: task` (the pane labels
          Accept as Taken when the task carries a recommendation). `--source <command or link>` stamps where the ask's fact comes from (the
          pane shows it). `--owner <member>` or `--component <name>` (the member whose `components`
@@ -2040,13 +2041,25 @@ def _one_per_pr(state, args, fields):
     )
 
 
-def _codex_findings(args):
-    """Every `--codex-finding` (repeatable; a single one stays as written) as one `; `-joined text:
-    the go comment names them all, and the CI controller clears each `#n` it finds there."""
+# A finding as `--codex-finding` takes it: its number or numbers, then text. The CI job reads `Codex #<n>`
+# and what follows as a list, so a list form it would read differently (`#1, 3 retries`) is refused.
+_CODEX_FINDING = re.compile(
+    r"Codex #[1-9]\d*(?:\s*[,\u2013\u2014-]\s*#[1-9]\d*|[\u2013\u2014-][1-9]\d*)*:?\s+(?!(?:and|&|/)\s*#?\d)\S"
+)
+
+
+def _finding_list(args):
+    """Every `--codex-finding` (repeatable), each on one line."""
     raw = getattr(args, "codex_finding", None) or []
     if isinstance(raw, str):
         raw = [raw]
-    return "; ".join(t.strip() for t in raw if t and t.strip())
+    return [" ".join(t.split()) for t in raw if t and t.strip()]
+
+
+def _codex_findings(args):
+    """The findings as one `; `-joined text: the go comment names them all, and the CI controller
+    clears each number it finds there."""
+    return "; ".join(_finding_list(args))
 
 
 def _pr_fields(args, pr_url):
@@ -2241,7 +2254,7 @@ def _ask_failures(args, crew):
     return failures
 
 
-def _pr_arg_refusal(ref, cause, one_way, args=None):
+def _pr_arg_refusal(ref, cause, one_way, args=None):  # noqa: PLR0911
     """The refusal of a question's `--pr`/`--one-way` (and what only a one-way merge-go carries:
     `--supersede`, `--codex-finding`, `--codex-reason`) before any `gh` call, or None."""
     if one_way and cause != "merge-go":
@@ -2256,6 +2269,12 @@ def _pr_arg_refusal(ref, cause, one_way, args=None):
     if bool(finding) != bool(reason):
         return (
             "board.py ask: a skipped Codex finding needs both --codex-finding and --codex-reason"
+        )
+    unnumbered = next((t for t in _finding_list(args) if not _CODEX_FINDING.match(t)), None)
+    if unnumbered:
+        return (
+            "board.py ask: --codex-finding starts with the finding's number in the review, "
+            f'"Codex #<n> <what it is>" (several: "Codex #1, #2 …"); got: {unnumbered[:80]}'
         )
     if not ref:
         return (
@@ -5449,9 +5468,9 @@ def parser():
     )
     q.add_argument(
         "--codex-finding",
-        metavar="TEXT_OR_LINK",
+        metavar="'Codex #<n> TEXT'",
         action="append",
-        help="one-way merge-go: a skipped finding (repeat for each; all are named in the go comment)",
+        help="one-way merge-go: a skipped finding, its number first (repeat for each; all are named in the go comment)",
     )
     q.add_argument("--codex-reason", metavar="TEXT", help="why the asking session skips it")
     q.add_argument(

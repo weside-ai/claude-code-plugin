@@ -1124,7 +1124,7 @@ class TestOneWayGo:
 
     CODEX = (
         "--codex-finding",
-        "https://github.com/o/r/pull/5#c1 retry loop",
+        "Codex #2 https://github.com/o/r/pull/5#c1 retry loop",
         "--codex-reason",
         "the loop is capped at 3",
     )
@@ -1183,7 +1183,7 @@ class TestOneWayGo:
         item = board_of(crewless)["owner_queue"][-1]
         assert item["codex_reason"] == "the loop is capped at 3"
         assert item["ask"].splitlines()[-1] == (
-            "On yes the Codex finding counts as skipped: https://github.com/o/r/pull/5#c1 retry "
+            "On yes the Codex finding counts as skipped: Codex #2 https://github.com/o/r/pull/5#c1 retry "
             "loop (reason: the loop is capped at 3)"
         )
         return qid
@@ -1201,7 +1201,7 @@ class TestOneWayGo:
         assert lines[0] == f"<!-- board-go {qid} head={HEAD_A} -->"
         assert lines[1] == "> ja"
         assert (
-            "Codex finding skipped on this yes: https://github.com/o/r/pull/5#c1 retry loop"
+            "Codex finding skipped on this yes: Codex #2 https://github.com/o/r/pull/5#c1 retry loop"
             in lines
         )
         assert "Reason of the asking session: the loop is capped at 3" in lines
@@ -1227,19 +1227,50 @@ class TestOneWayGo:
         answer_with(crewless, CLEAR)
         argv = self.one_way(
             "--codex-finding",
-            "retry loop #1",
+            "Codex #1 retry loop",
             "--codex-finding",
-            "cap #3-#4",
+            "Codex #3-#4\n cap",
             "--codex-reason",
             "capped",
         )
         assert go(crewless, *argv) == 0
         qid = qid_of(capsys.readouterr().out)
         item = board_of(crewless)["owner_queue"][-1]
-        assert "retry loop #1; cap #3-#4" in item["ask"].splitlines()[-1]
+        assert "Codex #1 retry loop; Codex #3-#4 cap" in item["ask"].splitlines()[-1]
         go(crewless, "answer", qid, "accept", "--session", "foxy", "--via", "chat")
         [comment] = self.comments(crewless)
-        assert "Codex finding skipped on this yes: retry loop #1; cap #3, #4" in comment["body"]
+        assert (
+            "Codex finding skipped on this yes: Codex #1 retry loop; Codex #3, #4 cap"
+            in comment["body"]
+        )
+
+    @pytest.mark.parametrize(
+        "written",
+        [
+            "retry loop",
+            "#3 a race",
+            "https://github.com/o/r/pull/5#c1 retry loop",
+            "Codex: a race",
+            "Codex #3",  # no word what it is
+            "see Codex #3",
+            "Codex #1, 3 retries",  # the CI job would read #3 as skipped too
+            "Codex #1 and #2 a race",
+        ],
+    )
+    def test_a_finding_without_its_number_first_is_refused(self, crewless, capsys, written):
+        """A go comment that names no number cleared every finding of the review, new ones too."""
+        argv = self.one_way(
+            "--codex-finding",
+            "Codex #1 ok",
+            "--codex-finding",
+            written,
+            "--codex-reason",
+            "capped",
+        )
+        assert go(crewless, *argv) == 1
+        err = capsys.readouterr().err
+        assert "Codex #<n>" in err and written in err
+        assert all(q["id"] == "Q7" for q in board_of(crewless)["owner_queue"])  # the fixture's
 
     def test_the_same_yes_after_the_question_left_the_board_runs_nothing(self, crewless, capsys):
         qid = self.ask_with_finding(crewless, capsys)
