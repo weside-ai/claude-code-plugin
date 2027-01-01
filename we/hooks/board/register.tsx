@@ -376,10 +376,10 @@ const delivery = {
   retryAt: new Map<string, number>(),
   seenAt: new Map<string, number>(),
   // When the live column was last asked for an asker that is back, and whether its answer is in.
-  // Of a question off the board, by its id: whether its answer went to the asker directly (`answer_to`).
-  wasDirect: new Map<string, boolean>(),
   lateAt: Number.NEGATIVE_INFINITY,
   isLateReady: false,
+  // Of a question off the board, by its id: whether its answer went to the asker directly (`answer_to`).
+  wasDirect: new Map<string, boolean>(),
 }
 
 const isoOf = (ms: number) => new Date(ms).toISOString()
