@@ -156,7 +156,7 @@ prune    drops what is handled from board.json (docs/board.md § Pruning) and pr
          the ledger's epoch, written in the asker's own session, or the asker's row in
          board-deliveries.jsonl is `delivered: true` (the coordinator's row when the coordinator
          asked it itself; refused, or not taken within PRUNE_AFTER_H:
-         the starter's or the route row is), a Go on a one-way merge-go and an accepted
+         the starter's, the route or the `asker_late` row is), a Go on a one-way merge-go and an accepted
          `window-go` included; an unanswered `withdrawn` or `superseded` one; a news item the
          owner marked read; a `returned` item at once; a bundle (`B-…`) PRUNE_AFTER_H after its `ts`. Escalation
          items (`E<n>`, `E<n>a`) stay for `escalation settle`. Each drop appends one `pruned` line
@@ -727,7 +727,9 @@ def prune(board, state, now):
         key = (line.get("id"), line.get("ts"))
         if (*key, asker) in to_coordinator:
             return True  # the coordinator asked it itself: its prompt was the asker's copy
-        return any((*key, role) in delivered for role in ("asker", "starter", "route"))
+        return any(
+            (*key, role) in delivered for role in ("asker", "starter", "route", "asker_late")
+        )
 
     def answered(item, qid, close):
         """A closed question goes once its asker is owed nothing: delivered to the asker, or

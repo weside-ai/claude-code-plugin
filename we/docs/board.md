@@ -380,7 +380,7 @@ the coordinator's session, or in its deputy's while the coordinator is gone (§ 
 from session start, pane open or not, every three seconds, and at once after a press in that session. The pane says it in red above the queue when neither names a
 coordinator, when a press (a line without `via`, or one from weside) has had no verdict from any recipient for five
 minutes, and as `delivery broken since <time> (<reason>)` from the second delivery in a row that
-failed (`owner` copies aside); the event poller pushes that once per outage (`delivery_broken`). Per line it writes one row per recipient to
+failed (`owner` copies and late answers aside); the event poller pushes that once per outage (`delivery_broken`). Per line it writes one row per recipient to
 `board-deliveries.jsonl` beside the answers file (through `hooks/board/deliveries.py`, append-only):
 
 ```json
@@ -393,6 +393,7 @@ failed (`owner` copies aside); the event poller pushes that once per outage (`de
 | `asker` (`owner_queue[].session`; the live name of its `asker_id` when a live session has that id) | unless the line was written in the asker's own session, or the asker is the coordinator (its `coordinator` prompt carries the answer, and its delivered row lets `prune` drop the question); a question no longer on the board has none | a message to that session: the same text, for **Update** `check whether <id> is still current and well worded; re-ask it with a new id or withdraw it` | the engine queued it there |
 | `owner` (`owner_queue[].owner`) | unless it is the coordinator, the asker or the session that wrote the line | a message to that session: the coordinator's text plus `(copy for the owner of this subject)`; a refusal is a ledger row only, no routing line | the engine queued it there |
 | `starter` (`owner_queue[].starter`) | only on a question with `answer_to: asker`, once the asker refused or was not reached | a message to the asker's starter: the asker's text plus `(for <asker>, which did not take it: carry it on or act on it)` | the engine queued it there |
+| `asker_late` (the asker once more) | the asker was not reachable or gone when its answer came and runs again within seven days (§ An asker that was away) | a message to that session's id, a prompt when it is the deliverer's own: the asker's text, when the answer was given, who has had it since with the request to ask there first, and to check before acting that the situation is still the same | as `asker`, or `coordinator` for a prompt |
 | `route` (the orchestrator) | the asker was not reached (with `answer_to: asker` and a starter: the starter was not reached either) | a prompt: `<id>: the owner's answer (<kind>) did not reach <asker> (<reason>); wake that session or route the answer` | as `coordinator` |
 | `route` on a Follow-up (the orchestrator) | on a question with `answer_to: asker`, once the starter took a Follow-up the asker did not | a prompt: `followup_route` naming the starter, `<id>: Follow-up → tell the owner in one line: talk to <starter> (<cwd>). Do not answer or relay it yourself.` | as `coordinator` |
 
@@ -426,6 +427,7 @@ Outcomes, each a row (readers fold the rows of one `id`, `answer_ts` and `role` 
 | the asker's session holds the message (a `[Cross-session delivery notice]` naming it, usually another permission mode) | asker `delivered: false, reason: held`; the routing prompt | `not delivered, with <orchestrator> (held)` |
 | the orchestrator's prompt is never stored (30 s idle after it; a turn that ends meanwhile is no miss, the prompt may be queued behind it) | `reason: resubmitted`, the prompt once more; still none after another 30 s idle: `delivered: false` and a toast there | `not delivered, with <orchestrator> (not stored after a resubmit)` |
 | the coordinator carried the answer itself (it woke the asker with the answer in its start brief) | `board.py delivered <id> --by wake [--session <name>]`: one `route` row `delivered: true` to that session (default the asker), `reason: by wake`, through `deliveries.py`; it refuses an unknown id and one without an answer | `→ delivered to <asker> 16:08 UTC (by wake)`: a delivered `route` row to another session than the coordinator wins over every refusal; the routing line itself (`to` the coordinator) still shows `not delivered, with <orchestrator>` |
+| an asker that was not reachable runs again within seven days | its own row stays; one `asker_late` row `delivered: true`. Away again: no row, the next try a minute later. Any other refusal, or a held notice: `delivered: false`, which ends it | unchanged: it says who got the answer first |
 | the orchestrator's session is not running | a pane whose live column names it gone writes `delivered: false, reason: coordinator not running` for an answer a minute old with no row and owed to it (not one written in its own chat); the deliverer delivers it once it runs, its newer row replacing the marker | `not delivered, with <orchestrator> (not running)` |
 
 On start the deliverer reads the ledger first: a key with a verdict is never sent again, a key with
@@ -435,6 +437,24 @@ than that; older lines, hand-written ones included, are never sent. Lines with a
 five (older hand-written lines with `decided` or a sentence) are read without error and never sent;
 the pane shows the last known answer instead. A failed ledger write is logged and the line is
 carried again on the next pass.
+
+### An asker that was away
+
+An answer whose asker was not reachable goes to starter or coordinator at once, and to the asker itself
+when it runs again within seven days: once, and only the newest answer of its question. While one waits
+the deliverer lists the sessions once a minute.
+
+- It is the session with the question's `asker_id`, resumed. Else it is the one running session with the
+  asker's name, if `crew.py deliverer` prints that name: a member is started fresh under its name, any other name may be
+  somebody else's by now. While two sessions carry the name, or the crew of the one is not known, nothing goes out.
+  Both look at the sessions `claude agents` lists for the deliverer: one under another config folder is not seen.
+  A consultation under a member's name is passed over where the listing tells it is a worker; one it does not tell apart counts as the member.
+- A question no longer on the board is read from its `posted` line in `board-questions.jsonl`.
+- Nothing goes out for a question that was replaced, superseded, withdrawn or closed with its PR since, for a go on a
+  one-way PR a later question was asked about, nor to an asker that
+  has the answer already as the starter or the coordinator.
+- Starter and coordinator take their turn first, so the text can name who has the answer.
+  Once the asker has it, a coordinator that was away too gets no routing line any more.
 
 ### Who delivers
 
@@ -629,7 +649,7 @@ the board lock (`prune` in `board.py`), and `board.py prune` runs it alone and p
 
 | Entry | Leaves when |
 |---|---|
-| a question (or item) an Accept or Deny closed | nothing is owed to its asker any more, since the deliverer finds the asker only on the board: each answer line on the id is older than the ledger's `epoch`, written in the asker's own session, or has an asker row `delivered: true` in `board-deliveries.jsonl` (refused, or not taken 24 h after the answer: a delivered `starter` or `route` row, which the deliverer writes to the coordinator then, `ROUTE_AFTER_MS` in `deliver.ts`). A close no one carried stays however old, a `duplicate-answer` line changes nothing, and a **Go** on a one-way merge-go or an Accept on a `window-go` leaves like any other close: the asker holds the go in its prompt and in `board.py show`, the owner's queue keeps only what waits for the owner |
+| a question (or item) an Accept or Deny closed | nothing is owed to its asker any more, since the deliverer finds the asker only on the board: each answer line on the id is older than the ledger's `epoch`, written in the asker's own session, or has an asker row `delivered: true` in `board-deliveries.jsonl` (refused, or not taken 24 h after the answer: a delivered `starter` or `route` row, which the deliverer writes to the coordinator then, `ROUTE_AFTER_MS` in `deliver.ts`, or a delivered `asker_late` row). A close no one carried stays however old, a `duplicate-answer` line changes nothing, and a **Go** on a one-way merge-go or an Accept on a `window-go` leaves like any other close: the asker holds the go in its prompt and in `board.py show`, the owner's queue keeps only what waits for the owner |
 | a question its asker took back, unanswered | a `withdrawn` or `superseded` line names it (`board.py withdraw`, `supersede`; § Several humans) |
 | a news item | its newest answer line is `read` |
 | a `returned` item | at once (reason `returned`): its asker has it |
@@ -1341,7 +1361,7 @@ effect at the first try.
   last good one.
 - `reason`: null, or `{"code": …, "text": …, "moved_at": …}` with a code of the closed list below.
   With a reason the command centre shows this machine only. It has its own words for each code
-  (`weside_view.py` `AT_THE_END`, `OWN_LINE`) and takes a code it does not know as no reason; `text` is for whoever
+  (`weside_view.py` `AT_THE_END`, `OWN_LINE`; for `login` the same words at a session's start, `hooks/events_on_start.py`) and takes a code it does not know as no reason; `text` is for whoever
   reads the file, one sentence without a token, a path or an answer's body, and is not shown.
 
   | Code | When | Further fields |

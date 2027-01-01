@@ -4334,6 +4334,15 @@ class TestPrune:
         go(crewless, "prune")
         assert board_of(crewless)["owner_queue"] == []
 
+    def test_an_asker_that_got_it_late_counts_too(self, crewless):
+        epoch_row(crewless)
+        ts = "2026-11-03T09:59:00.000Z"
+        answered(crewless, "Q7", "deny", ts)
+        delivered_row(crewless, "Q7", ts, "2026-11-03T09:59:04.000Z", role="asker", ok=False)
+        delivered_row(crewless, "Q7", ts, "2026-11-03T09:59:09.000Z", role="asker_late")
+        go(crewless, "prune")
+        assert board_of(crewless)["owner_queue"] == []
+
     def test_an_undelivered_close_stays_however_old(self, crewless):
         """Red arm: prune never drops an answer its asker has not received; after
         PRUNE_AFTER_H the deliverer routes it to the coordinator (deliver.ts) and the delivered

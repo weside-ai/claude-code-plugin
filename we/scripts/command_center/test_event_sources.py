@@ -701,6 +701,9 @@ def test_a_broken_delivery_is_one_event_per_outage(tmp_path):
     text = _delivery("Q1", "asker", 0, True) + _delivery("Q2", "asker", 1, False, "no session")
     ledger.write_text(text + _delivery("Q2", "owner", 2, False, "gone"))
     assert found() == []  # one failure; an owner's copy does not count
+    late = [_delivery(q, "asker_late", 3, False, "refused") for q in ("Q1", "Q2")]
+    ledger.write_text(text + "".join(late))
+    assert found() == []  # nor does a late answer
     ledger.write_text(text + _delivery("Q2", "route", 3, False, "not stored after a resubmit"))
     (event,) = found()
     assert event_routes.render(event.row(es.iso(NOW), False)) == (
