@@ -447,6 +447,7 @@ the deliverer lists the sessions once a minute.
 - It is the session with the question's `asker_id`, resumed. Else it is the one running session with the
   asker's name, if `crew.py deliverer` prints that name: a member is started fresh under its name, any other name may be
   somebody else's by now. While two sessions carry the name, or the crew of the one is not known, nothing goes out.
+  Both look at the sessions `claude agents` lists for the deliverer: one under another config folder is not seen.
 - A question no longer on the board is read from its `posted` line in `board-questions.jsonl`.
 - Nothing goes out for a question that was replaced, superseded or withdrawn since, nor to an asker that
   has the answer already as the starter or the coordinator.
