@@ -850,13 +850,18 @@ or `pending` while the session still carries the `carry:` ops and the read-back)
 verifies by re-reading the status; stderr says so before that line (a caller reading `2>&1` still finds the JSON last) and names the fallback when no ticketing tool
 answers (tell the starter which keys stay unmoved, never report the move as done). A `done` move adds a `{"op": "comment", "key": <KEY>, "text":
 <the acceptance comment>}` after its transition. A move between two states that share a status
-(`board.states`) carries no transition and says so. `github-issues` has no transport: `crew.py validate
+(`board.states`) carries no transition and says so. A move to `in_progress` adds the transition of the story's epic
+to the same line when the ticket snapshot (**Check**) is fresh and shows that epic on hold, in the backlog or selected; an epic's Done stays the human's. `github-issues` has no transport: `crew.py validate
 --strict` refuses it, a crew on GitHub Issues sets `none`. The row is written before the line, so an
 unexecuted `carry:` shows in `check`.
 
-**Check.** `board.py check --tickets FILE` (alias `--jira`) compares a ticket export the session fetches with
+**Check.** `board.py check` compares the ticket snapshot beside the board (`<board stem>-tickets.json`,
+written on a schedule by `command_center/ticket_fetch.py`) with the log and the board: its open stories
+and, with the crew's `flow.board_jql`, the parked ones (else a line says they were not compared), no epic (it has no row of its own) and no finished ticket. Its first line says when the snapshot was taken; a row younger than that is
+no drift. A snapshot that is missing or older than `flow.tickets_stale_min` minutes compares nothing: `board.py check: nothing
+compared, tickets: …`, exit 2. `--tickets FILE` (alias `--jira`) compares a ticket export instead, which the session fetches with
 its ticketing tool in one query (JSON: a list of `{key, status}`, a search result's `issues`, or an object key → status name; the caller picks the scope, e.g. Selected, In Progress,
-In Review and Done of the running epics; without Done an uncarried `done` move shows no drift) with the log and the board. It reads no ticketing system. Lines,
+In Review and Done of the running epics; without Done an uncarried `done` move shows no drift). Neither reads a ticketing system. Lines,
 sorted by key:
 
 A status that several states share stands for the last row's state when that is one of them, else for

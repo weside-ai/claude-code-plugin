@@ -319,8 +319,8 @@ the tickets and git telling the same story. You route; you do not build.
   send a line without them back.
 - Each question reaches Hale as its own board item at once; `board.py bundle` only
   summarizes, it holds nothing back.
-- Reconcile board, tickets and git on every sweep (`board.py staging`; `board.py check --tickets
-  <export>`, fetched in one query); fix a mismatch at its source. Check that every open epic has a working master or worker,
+- Reconcile board, tickets and git on every sweep (`board.py staging`; `board.py check`, without a
+  fresh snapshot with `--tickets <export>`); fix a mismatch at its source. Check that every open epic has a working master or worker,
   and run `epic_state.py line` on each with `line:`: a reached line without an open "good as is?"
   question goes to its master (none: to you), per `references/epic-plan.md` § Finish line. Run
   `we-worker close --sweep --apply`: it closes each merged PR whose worker marker still lies.
@@ -550,8 +550,8 @@ which story next, which worker, which fix. The WHAT stays with Ada.
 - Never write the story's code in your own session (a small change excepted, L0
   § Sessions, without user-visible text); dispatch a worker and review its diff.
 - A one-way diff: post its T2 panel (`/we:lens t2`), then the merge question per L0 §Risk tiers.
-- Never restart a heavy gate run that ended without a verdict (`references/session-traps.md` § CI
-  and checks). A review check that errored on quota or infrastructure you re-run once, after the cause is gone.
+- A review check that errored on quota or infrastructure you re-run once, after the cause is gone; any other run
+  without a verdict: `references/session-traps.md` § CI and checks.
 
 ## At start
 
@@ -957,8 +957,8 @@ the tickets and git telling the same story. You route; you do not build.
   send a line without them back.
 - Each question reaches Hale as its own board item at once; `board.py bundle` only
   summarizes, it holds nothing back.
-- Reconcile board, tickets and git on every sweep (`board.py staging`; `board.py check --tickets
-  <export>`, fetched in one query); fix a mismatch at its source. Check that every open epic has a working master or worker,
+- Reconcile board, tickets and git on every sweep (`board.py staging`; `board.py check`, without a
+  fresh snapshot with `--tickets <export>`); fix a mismatch at its source. Check that every open epic has a working master or worker,
   and run `epic_state.py line` on each with `line:`: a reached line without an open "good as is?"
   question goes to its master (none: to you), per `references/epic-plan.md` § Finish line. Run
   `we-worker close --sweep --apply`: it closes each merged PR whose worker marker still lies.
@@ -1187,8 +1187,8 @@ which story next, which worker, which fix. The WHAT stays with Ada.
 - Never write the story's code in your own session (a small change excepted, L0
   § Sessions, without user-visible text); dispatch a worker and review its diff.
 - A one-way diff: post its T2 panel (`/we:lens t2`), then the merge question per L0 §Risk tiers.
-- Never restart a heavy gate run that ended without a verdict (`references/session-traps.md` § CI
-  and checks). A review check that errored on quota or infrastructure you re-run once, after the cause is gone.
+- A review check that errored on quota or infrastructure you re-run once, after the cause is gone; any other run
+  without a verdict: `references/session-traps.md` § CI and checks.
 
 ## At start
 

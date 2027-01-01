@@ -42,7 +42,7 @@ Usage:
   board.py [--board FILE] supersede <Q> --by <Q2> [--reason T]
   board.py [--board FILE] move <KEY> <on_hold|backlog|in_progress|in_review|in_test|done>
            [--reopen TEXT] [--epic EPIC] [--pr REF]… [--comment-file FILE] [--input FILE]
-  board.py [--board FILE] check --tickets FILE
+  board.py [--board FILE] check [--tickets FILE]
   board.py [--board FILE] book staging --until <YYYY-MM-DDTHH:MMZ>
   board.py [--board FILE] unbook [<rc tag>]
   board.py [--board FILE] staging
@@ -268,17 +268,24 @@ move     moves a story to another state when that state's entry rule holds (docs
          `in_review` with --pr refs each docs only or in a repo without an RC and --comment-file
          (`/we:merged`; row `via: merged`, `pr`); a `done`
          move carries the transition and then the acceptance comment, and every
-         `acceptance.done_sample`-th `via: receipt` row adds a `sample` `log` entry. A
+         `acceptance.done_sample`-th `via: receipt` row adds a `sample` `log` entry. A move to
+         `in_progress` also carries the transition of the story's epic, when a fresh ticket
+         snapshot (see `check`) shows that epic parked or not started. A
          refusal prints `board.py move <KEY> <state>: refused: <reason>` per failure.
          Both write one row to board-transitions.jsonl after every rule passed, call the
          ticketing adapter once (`ticket_adapter.py`, by `board.ticketing`) and, with
          `board.ticketing: jira`, print `carry: <JSON list>` as the last line for the session
          to execute with its ticketing tool. A refusal writes, calls and carries nothing.
-check    compares a ticket export (`--tickets FILE`, alias `--jira`: JSON, an object key → status
-         name, a list of `{key, status}` or a search result's `issues`; the session fetches it in
-         one query, the script reads no ticketing system) with the transitions log and the
-         board: one `drift:` line per mismatch, one `error:` line per unknown status, exit 1;
-         else `no drift (<n> keys)`. Exit 2 for an unusable snapshot.
+check    compares the ticket snapshot beside the board (`<board stem>-tickets.json`,
+         command_center/ticket_snapshot.py) with the transitions log and the board: its open and
+         parked stories, no epic and no finished ticket; a row younger than its `@taken` is no
+         drift. Missing, without a time or older than the crew's `flow.tickets_stale_min`: one line
+         says so, exit 2; without the section `board` (`flow.board_jql`) a line says that the
+         parked stories were not compared.
+         `--tickets FILE` (alias `--jira`) takes an export instead: JSON, an object key → status
+         name, a list of `{key, status}` or a search result's `issues`. The script reads no
+         ticketing system. One `drift:` line per mismatch, one `error:` line per unknown status,
+         exit 1; else `no drift (<n> keys)`. Exit 2 for an unusable snapshot.
 book     books staging for the caller's session until a UTC minute (docs/board.md § Staging): one
          issue in the crew's repo (`board_staging.py` owns the issue grammar), refused with
          `board.py book: refused: <rc> in acceptance since <UTC>` while an acceptance is open and
@@ -4648,7 +4655,7 @@ def _transition(state, args, crew, now, target, head):
             "ticket": adapter.name,
         },
     )
-    ops = _transition_ops(adapter, m, status, already)
+    ops = _transition_ops(adapter, m, status, already) + _epic_ops(m, adapter, now)
     if "tier" in m.extra:
         print(f"tier: {m.extra['tier']}")
     if "round" in m.extra:
@@ -4720,6 +4727,38 @@ def _transition_ops(adapter, m, status, already):
         for label in (m.crew.get("board") or {}).get("select_unlabel") or []:
             ops += adapter.unlabel(m.key, label)
     return ops
+
+
+def _ticket_snapshot(state, crew, now):
+    """(open stories, open epics, parked and lately finished ones or None when not fetched, header
+    line, when it was taken or None unless fresh) of the ticket snapshot beside the board."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "command_center"))
+    import ticket_snapshot  # noqa: PLC0415
+
+    path = ticket_snapshot.path_for(state.board_path)
+    stale_min = {**crew_mod.DEFAULTS["flow"], **(crew.get("flow") or {})}["tickets_stale_min"]
+    stories, epics, line, fresh = ticket_snapshot.read_records(path, now, stale_min)
+    rest = ticket_snapshot.read_board(path)
+    return stories, epics, rest, line, ticket_snapshot.taken(path) if fresh else None
+
+
+def _epic_ops(m, adapter, now):
+    """The transition of the epic whose story starts while the epic still stands before In
+    Progress; none without a fresh snapshot that knows both."""
+    if m.target != "in_progress":
+        return []
+    stories, epics, rest, _line, taken = _ticket_snapshot(m.state, m.crew, now)
+    known = {**(rest or {}), **stories, **epics}
+    epic = (known.get(m.key) or {}).get("epic")
+    if taken is None or epic not in known:
+        return []
+    was = crew_mod.state_of_status(m.crew, known[epic]["status"])
+    waits = was in ("on_hold", "backlog", "selected")
+    if not waits or crew_mod.same_status(m.crew, was, "in_progress"):
+        return []
+    board = m.crew.get("board") or {}
+    names = {**crew_mod.DEFAULTS["board"]["states"], **(board.get("states") or {})}
+    return adapter.move(epic, names["in_progress"])
 
 
 FORWARD = ("backlog", "selected", "in_progress", "in_review", "in_test", "done")
@@ -4936,13 +4975,32 @@ def _jira_snapshot(path, verb="check"):
     return data
 
 
-def cmd_check(state, args, crew, now):
-    snapshot = _jira_snapshot(args.jira)
+def _beside_the_board(state, crew, now):
+    """(key → status name, when taken) of the snapshot beside the board: open and parked stories. An
+    epic has no row of its own, and a finished ticket is not behind the board."""
+    stories, _epics, rest, line, taken = _ticket_snapshot(state, crew, now)
+    if taken is None:
+        raise BoardError(f"board.py check: nothing compared, {line}", code=2)
+    print(line)
+    if rest is None:
+        print("parked stories: not compared (the snapshot has no `board` section: flow.board_jql)")
+    for key, rec in (rest or {}).items():
+        parked = crew_mod.state_of_status(crew, rec["status"], "on_hold") == "on_hold"
+        if parked and not rec.get("is_epic"):
+            stories.setdefault(key, rec)
+    return {key: rec["status"] for key, rec in stories.items()}, taken
+
+
+def _status_drift(snapshot, taken, last, crew):
+    """(key, line) per ticket whose status is not its last row's state; a row younger than `taken`
+    is a move the snapshot cannot know yet."""
     order = list(crew_mod.STATES)
-    last = state.last_rows()
     found = []
     for key, status in snapshot.items():
         row = last.get(key)
+        moved = _parse_ts((row or {}).get("ts"))
+        if taken and moved and moved > taken:
+            continue
         st = crew_mod.state_of_status(crew, status, (row or {}).get("to"))
         if st is None:
             found.append((key, f'error: {key} jira "{status}" is no board state'))
@@ -4952,6 +5010,16 @@ def cmd_check(state, args, crew, now):
                 found.append((key, f'drift: {key} jira "{status}" board none'))
         elif row.get("to") != st:
             found.append((key, f'drift: {key} jira "{status}" board {row.get("to")}'))
+    return found
+
+
+def cmd_check(state, args, crew, now):
+    if args.jira:
+        snapshot, taken = _jira_snapshot(args.jira), None
+    else:
+        snapshot, taken = _beside_the_board(state, crew, now)
+    last = state.last_rows()
+    found = _status_drift(snapshot, taken, last, crew)
     for session in state.board().get("sessions") or []:
         if not isinstance(session, dict):
             continue
@@ -5147,8 +5215,8 @@ def _add_move_verbs(verbs):
 
     ck = verbs.add_parser("check", help="board-vs-ticketing drift over a snapshot")
     ck.add_argument(
-        "--tickets", "--jira", dest="jira", required=True, metavar="FILE",
-        help="ticket export: key and status name per ticket, JSON",
+        "--tickets", "--jira", dest="jira", metavar="FILE",
+        help="a ticket export (key and status name per ticket, JSON) instead of the snapshot beside the board",
     )  # fmt: skip
     ck.set_defaults(run=cmd_check)
 

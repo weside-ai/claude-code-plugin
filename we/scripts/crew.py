@@ -145,8 +145,8 @@ there is no result yet; the command centre's ``command_center/ci_state.py`` runs
 ``command_center/ticket_snapshot.py`` writes counts as stale); ``tickets_jql`` (null or the JQL
 ``command_center/ticket_fetch.py`` takes that snapshot's stories with); ``epics_jql`` (null or the JQL
 of the open epics it adds with their status; null fetches no epics); ``board_jql`` (null or the JQL of
-the parked stories and the lately finished ones; they fill a section of their own that only the crew
-document reads, ``command_center/crew_document.py``); ``flow_log.py`` owns the line format), ``worker_rights`` (what a
+the parked stories and the lately finished ones; they fill a section of their own that the crew
+document, ``command_center/crew_document.py``, and ``board.py check`` read); ``flow_log.py`` owns the line format), ``worker_rights`` (what a
 process worker runs without asking and what it never does: ``branch_rc``
 (a command prefix or null), ``deny_commands`` (command prefixes added to the never-list),
 ``deny_text`` (strings no worker command may contain); ``worker_rights.py`` owns the rules). ``repos`` (top level:
