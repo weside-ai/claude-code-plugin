@@ -41,8 +41,9 @@ type Opts = {
   ledger?: string
   version?: string
   // What $.session.send answers per recipient; absent means delivered.
-  // What lies in board-questions.jsonl.
+  // What lies in board-questions.jsonl, and whether a read of it fails.
   questions?: string
+  logFails?: () => boolean | 'rejects'
   send?: (to: string, text: string) => { isDelivered: true } | { isDelivered: false; reason: string } | Error
   // Whether a submitted prompt is stored as a row (the engine's append); false is the Q189 case.
   stores?: (text: string, n: number) => boolean
@@ -99,6 +100,9 @@ function home($: T$, on: TOn, o: Opts) {
     if (e.argv[0] === 'grep') {
       const ids = e.argv.filter((_a, i) => e.argv[i - 1] === '-e')
       expect(e.argv.at(-1)).toBe(QUESTIONS)
+      const fails = o.logFails?.()
+      if (fails === 'rejects') throw new Error('timed out')
+      if (fails) return RUN('', 2, 'grep: unreadable')
       const hits = (files.get(QUESTIONS) ?? '').split('\n').filter(l => ids.some(id => l.includes(id)))
       return RUN(hits.map(l => `${l}\n`).join(''), hits.length ? 0 : 1)
     }
@@ -210,7 +214,7 @@ function home($: T$, on: TOn, o: Opts) {
   // A row the engine stores while our session.append hook is skipped (another plugin's hook ran first).
   const aside = (role: string, text: string) => transcript.push({ role, text, toolUses: [] })
   const rows = (id: string, role?: string) => ledger().filter(r => r.id === id && (!role || r.role === role))
-  return { files, submitted, sent, toasts, logs, ledger, rows, click, store, aside, answersPath: ANSWERS, markPath: MARK }
+  return { files, submitted, sent, toasts, logs, ledger, rows, click, touch, store, aside, answersPath: ANSWERS, markPath: MARK }
 }
 
 const turn = async ($: T$, id: string) => {
@@ -1559,4 +1563,63 @@ test('the coordinator has the answer though its routing line was lost: the text 
 test('a late answer says nothing about the way', () => {
   const row = (id: string, role: string, min: number) => JSON.stringify({ id, answer_ts: iso(T0), to: 'x', role, click_ts: iso(T0), ts: iso(T0 + min * 60_000), delivered: false, reason: 'x' })
   expect(brokenDelivery(ledgerState([row('Q1', 'asker', 0), row('Q1', 'asker_late', 1), row('Q2', 'asker_late', 2)].join('\n')).rows)).toBeUndefined()
+})
+
+// A question leaves the board once its answer is carried; what it was asked as stands in its posted line.
+const postedLine = (extra: Record<string, unknown> = {}) => `${JSON.stringify({ id: 'Q1', outcome: 'posted', session: 'asker', answer_to: 'asker', ...extra })}\n`
+const offBoard = { board: boardOf({ owner_queue: [] }), questions: postedLine() }
+const reached: Row = { role: 'asker', to: 'asker', delivered: true }
+const REFUSED: Row = { role: 'asker', to: 'asker', delivered: false, reason: 'held' }
+for (const [name, o] of [
+  ['the asker has it', past(1, [reached])],
+  ['the starter took it', past(1, [REFUSED, { role: 'starter', to: 'lead', delivered: true }])],
+  ['the asker got it late', past(1, [REFUSED, { role: 'route', to: 'coord', delivered: false, reason: 'coordinator not running' }, { role: 'asker_late', to: 'asker', delivered: true }])],
+] as [string, Partial<Opts>][]) {
+  test(`a question off the board owes the coordinator nothing: ${name}`, async ($, on) => {
+    const { clock, h } = await coordinator($, on, { ...offBoard, ...o })
+    await clock.advance(9_000)
+    expect([h.submitted, h.sent]).toEqual([[], []])
+  })
+}
+
+test('the question leaves the board right after its asker got the answer: no copy follows', async ($, on) => {
+  const { clock, h } = await coordinator($, on, { board: directBoard(), questions: postedLine() })
+  await h.click({ id: 'Q1', answer: 'accept', ts: iso(T0 + 1_000), session: 'foxy' })
+  await clock.advance(3_000)
+  h.files.set(BOARD_PATH, offBoard.board)
+  h.touch(BOARD_PATH)
+  await clock.advance(30_000)
+  expect([h.sent.length, h.submitted, h.rows('Q1').map(r => r.role)]).toEqual([1, [], ['asker']])
+})
+
+for (const [name, o] of [
+  ['nobody took it', past(1, [REFUSED, { role: 'route', to: 'coord', delivered: true }])],
+  ['a Follow-up', past(1, [reached], { answer: 'followup' })],
+  ['a question without answer_to', { ...past(1, [reached]), questions: postedLine({ answer_to: undefined }) }],
+  ['no posted line', { ...past(1, [reached]), questions: '' }],
+] as [string, Partial<Opts>][]) {
+  test(`a question off the board still goes to the coordinator: ${name}`, async ($, on) => {
+    const { clock, h } = await coordinator($, on, { ...offBoard, ...o })
+    await clock.advance(9_000)
+    expect(h.submitted).toHaveLength(1)
+    expect(h.rows('Q1', 'coordinator').map(r => r.delivered)).toEqual([true])
+  })
+}
+
+test('a log that cannot be read holds the copy back until it can', async ($, on) => {
+  let fails = true
+  const { clock, h } = await coordinator($, on, { ...offBoard, ...past(1, [reached]), questions: postedLine({ answer_to: undefined }), logFails: () => fails })
+  await clock.advance(9_000)
+  expect(h.submitted).toEqual([])
+  fails = false
+  await clock.advance(6_000)
+  expect(h.submitted).toHaveLength(1)
+})
+
+test('a read of the log that times out keeps no fresh answer from its asker', async ($, on) => {
+  const { clock, h } = await coordinator($, on, { board: boardOf({ owner_queue: [{ id: 'Q2', session: 'other', answer_to: 'asker' }] }), ...past(1, [reached]), questions: postedLine(), logFails: () => 'rejects' })
+  await h.click({ id: 'Q2', answer: 'accept', ts: iso(T0 + 1_000), session: 'foxy' })
+  await clock.advance(6_000)
+  expect([h.sent.map(s => s.to), h.submitted]).toEqual([['other'], []])
+  expect(h.logs.filter(l => l.includes('board-questions.jsonl')).length).toBeGreaterThan(0)
 })
