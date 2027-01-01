@@ -811,6 +811,38 @@ def test_a_board_move_within_one_status_is_a_move_meanwhile(bare, monkeypatch):
     assert bare.server.moves() == 0
 
 
+@pytest.mark.parametrize("act", ["park", "to_backlog"])
+def test_a_session_that_moved_to_another_state_of_the_wanted_status_went_first(
+    world, monkeypatch, act
+):
+    """Red arm: the ticket has the wanted status, and the wish is `done` with nothing moved."""
+    world.crew({**CREW, "board": {"states": {"on_hold": "Backlog"}}})
+    world.server.put("In Progress")
+    world.add_row(to="in_progress")
+    file = begun(world, monkeypatch, "move", act=act, start="in_progress")
+    world.server.put("Backlog")
+    there = "backlog" if act == "park" else "on_hold"
+    world.add_row(to=there)
+    assert world.run(file) == ("refused", "moved_meanwhile", there)
+    assert world.server.moves() == 0 and len(world.rows()) == 2
+
+
+@pytest.mark.parametrize("mark", ["whole", "not moved", "unreadable"])
+def test_the_wishs_own_row_is_no_newer_one(bare, monkeypatch, mark):
+    bare.crew({**CREW, "board": {"states": {"on_hold": "Backlog"}}})
+    bare.server.put("In Progress")
+    bare.add_row(to="in_progress")
+    file = begun(bare, monkeypatch, "write_one", start="in_progress")
+    assert bare.rows()[-1]["entry_id"] == file.stem
+    path = cw.wish_file(file)
+    if mark == "not moved":
+        path.write_text(json.dumps({**json.loads(path.read_text()), "moved_at": None}))
+    if mark == "unreadable":
+        path.write_text("{")
+    assert bare.run(file) == ("done", None, None)
+    assert bare.server.moves() == 1 and len(bare.rows()) == 2
+
+
 def test_the_rules_come_from_the_repos_default_branch(world):
     """Red arm: a crew without `rules_from` in a repo whose default branch is no `main`."""
     git(world.tmp / "r", "symbolic-ref", "HEAD", "refs/heads/trunk")

@@ -550,9 +550,9 @@ class Carrier:
         kept = mark if isinstance(mark, dict) else {}
         cc._save(path, {**kept, **what, "at": cc.iso(self.clock())})
 
-    def read(self, key: str, to: str | None = None) -> tuple[dict, str | None, float]:
+    def read(self, key: str) -> tuple[dict, str | None, float]:
         """(the ticket, its state on the board, when it was read). Of several states that share its
-        status it is `to`, where the wish has begun, else the one of the board's own last row."""
+        status it is the one of the board's own last row."""
         at = self.clock()
         try:
             issue = self.tickets.read(key)
@@ -560,9 +560,17 @@ class Carrier:
             raise Refused("unknown_item") from None
         status = issue["fields"]["status"]["name"]
         last = (self.state.last_rows().get(key) or {}).get("to")
-        state = crew_mod.state_of_status(self.crew, status, last)
-        if to and crew_mod.state_of_status(self.crew, status, to) == to:
-            state = to
+        return issue, crew_mod.state_of_status(self.crew, status, last), at
+
+    def read_begun(self, wish: Wish, mark: dict, entry_id: str) -> tuple:
+        """`read` for a wish that has begun: a status the wanted state shares is the wanted state,
+        since the wish's own row comes last; a newer row of somebody else counts before that."""
+        issue, state, at = self.read(wish.key)
+        status = issue["fields"]["status"]["name"]
+        if crew_mod.state_of_status(self.crew, status, wish.to) == wish.to:
+            newer = self.rows(wish.key)[mark["rows"] :]
+            if all(r.get("entry_id") == entry_id for r in newer):
+                state = wish.to
         return issue, state, at
 
     def snapshot(self, issue: dict, state: str | None, at: float) -> None:
@@ -665,15 +673,15 @@ class Carrier:
         """Steps 4 to 9."""
         path = wish_file(file)
         if not mark["moved_at"]:
-            issue, state, at = self.read(wish.key, wish.to)
+            issue, state, at = self.read_begun(wish, mark, file.stem)
             if state == wish.start:
                 if not self.ours(file, machine):
                     return
                 if not _in_time(file, entry, self.clock()):
                     self.end(path, mark, "expired")
                     return
-                self.move(wish)
-                issue, state, at = self.read_back(wish)
+                self.move(wish, mark, file.stem)
+                issue, state, at = self.read_back(wish, mark, file.stem)
             if state != wish.to:
                 raise self.elsewhere(issue, state, at)
             mark["moved_at"] = self.clock()
@@ -694,7 +702,7 @@ class Carrier:
         _note(self.folder, self.clock(), None)
         self.end(path, mark, "done")
 
-    def move(self, wish: Wish) -> None:
+    def move(self, wish: Wish, mark: dict, entry_id: str) -> None:
         try:
             step = self.tickets.step(wish.key, self.status_of(wish.to))
             if step is None:
@@ -703,14 +711,14 @@ class Carrier:
         except ticket_rest.GoneError:
             raise Refused("unknown_item") from None
         except ticket_rest.TurnedDownError:
-            if self.read(wish.key, wish.to)[1] == wish.start:
+            if self.read_begun(wish, mark, entry_id)[1] == wish.start:
                 raise Refused("not_possible_there") from None
 
-    def read_back(self, wish: Wish) -> tuple:
+    def read_back(self, wish: Wish, mark: dict, entry_id: str) -> tuple:
         for n in range(SETTLE):
             if n:
                 time.sleep(1)
-            found = self.read(wish.key, wish.to)
+            found = self.read_begun(wish, mark, entry_id)
             if found[1] != wish.start:
                 return found
         raise LaterError("the ticket does not show the move yet")
