@@ -3787,6 +3787,9 @@ class Move:
         self.warnings = []
         self.selected = {}  # what the select comment names (plan blob)
         self.source = None  # the state the story leaves (`_source_state`)
+        self.role = None  # the role it is moved in, where no session's own (a companion's wish)
+        self.epic_plans = None  # [(name, text)] naming `args.epic`, where not the checkout's
+        self.why = None  # a rule's own name for its refusal, where `REFUSALS` has several
 
 
 def _toplevel(verb):
@@ -3836,12 +3839,12 @@ def rule_selector(m):
     product: the start signal is its move. The select comment's `<role>@<human>` is fixed here,
     before any write, in every crew."""
     try:
-        m.selected["who"] = _who(m.crew, verb=f"select {m.key}")
+        m.selected["who"] = _who(m.crew, verb=f"select {m.key}", role=m.role)
     except BoardError as exc:
         return [str(exc).split("refused: ", 1)[-1]]
     if not crew_mod.several_humans(m.crew):
         return []
-    role = crew_mod.role_of_session(m.crew, os.environ) or "none"
+    role = m.role or crew_mod.role_of_session(m.crew, os.environ) or "none"
     if role != "product":
         return [f"only the product role selects (roles.product); this session is {role}"]
     human = m.selected["who"].split("@", 1)[1]
@@ -4070,31 +4073,37 @@ def _off_line(m):
 def rule_epic_approved(m):
     epic = (m.args.epic or "").strip()
     if not epic:
+        m.why = "epic_missing"
         return ["backlog needs --epic <EPIC> (Backlog = the epic is approved)"]
-    hits = ready_gate.find_epic_plan(m.root / "docs" / "plans", epic)
+    hits = m.epic_plans
+    if hits is None:
+        found = ready_gate.find_epic_plan(m.root / "docs" / "plans", epic)
+        hits = [(p.name, text) for p, text in found]
     if not hits:
         return [f"no epic plan under docs/plans names {epic}"]
     if len(hits) > 1:
         return [
-            f"{epic} is named by more than one epic plan: " + " and ".join(p.name for p, _ in hits)
+            f"{epic} is named by more than one epic plan: "
+            + " and ".join(name for name, _ in hits)
         ]
-    path, text = hits[0]
+    name, text = hits[0]
     status = ready_gate.frontmatter(text).get("status", "")
     if not epic_approved(status):
-        return [f"epic {epic} is not approved ({path.name} status: {status or 'none'})"]
+        return [f"epic {epic} is not approved ({name} status: {status or 'none'})"]
     line = ready_gate.line_keys(ready_gate.frontmatter(text))
     if line is None:
         m.warnings.append(
-            f"warning: epic {epic} has no `line:` yet ({path.name}); its master draws the line, "
+            f"warning: epic {epic} has no `line:` yet ({name}); its master draws the line, "
             "until then every key moves"
         )
     elif m.key not in line:
         product = crew_mod.holder_name(m.crew, "product") or "the product owner"
         human = str((m.crew.get("human") or {}).get("name") or "the human")
+        m.why = "not_on_the_line"
         waiting = sum(1 for is_open, _ in ready_gate.extensions(text) if is_open)
         return [
-            f"{m.key} is not on the finish line of {epic} ({path.name} line: "
-            f"{', '.join(line) or 'empty'}); add it under `## Extensions` of {path.name} "
+            f"{m.key} is not on the finish line of {epic} ({name} line: "
+            f"{', '.join(line) or 'empty'}); add it under `## Extensions` of {name} "
             f"({waiting} open): {product} pre-sorts, {human} decides each entry (into the "
             "epic's line, a follow-up epic, or dropped)"
         ]
@@ -4595,6 +4604,30 @@ ENTRY_RULES = {
 }
 
 
+# What a refusal of a group is called where no sentence of ours is read (weside's closed list);
+# `Move.why` says it for a rule with several.
+REFUSALS = {
+    "owner": "other_owner",
+    "reopen": "trigger_missing",
+    "epic": "epic_not_approved",
+    "role": "role_may_not",
+    "plan on main": "plan_missing",
+    "ready gate": "plan_not_ready",
+    "tier": "risk_unknown",
+    "lenses": "review_missing",
+}
+
+
+def refusal(m):
+    """The first entry rule of the target state that refuses: (its group, its name in `REFUSALS`,
+    its lines), None when every rule holds. The one run of the rules, for a session and for a wish."""
+    for group, rule in ENTRY_RULES[m.target]:
+        lines = rule(m)
+        if lines:
+            return group, m.why or REFUSALS.get(group), lines
+    return None
+
+
 def _caller():
     """The calling session's name for the row's `by`; its id or `unknown` when it has none."""
     try:
@@ -4630,16 +4663,14 @@ def _transition(state, args, crew, now, target, head):
     already = _ticket_already(crew, source, target)
     if already:
         m.extra["ticket_already"] = source
-    for group, rule in ENTRY_RULES[target]:
-        lines = rule(m)
-        if lines:
-            for line in m.warnings:
-                print(line, file=sys.stderr)
-            if target == "selected":
-                raise BoardError("\n".join([f"{head}: refused ({group})", *lines]))
-            raise BoardError("\n".join(f"{head}: refused: {line}" for line in lines))
+    refused = refusal(m)
     for line in m.warnings:
         print(line, file=sys.stderr)
+    if refused:
+        group, _name, lines = refused
+        if target == "selected":
+            raise BoardError("\n".join([f"{head}: refused ({group})", *lines]))
+        raise BoardError("\n".join(f"{head}: refused: {line}" for line in lines))
     status = (crew.get("board") or {}).get("states", {}).get(target) or (
         crew_mod.DEFAULTS["board"]["states"][target]
     )
@@ -4669,11 +4700,11 @@ def _transition(state, args, crew, now, target, head):
     return 0
 
 
-def _who(crew, env=None, verb="claim"):
-    """`<role>@<human>` of the calling session, as a ticket comment names it across machines;
-    refused (`BoardError`) when the crew cannot tell the session's human."""
+def _who(crew, env=None, verb="claim", role=None):
+    """`<role>@<human>` of the calling session (or of `role`), as a ticket comment names it across
+    machines; refused (`BoardError`) when the crew cannot tell the session's human."""
     env = os.environ if env is None else env
-    role = crew_mod.role_of_session(crew, env) or "session"
+    role = role or crew_mod.role_of_session(crew, env) or "session"
     try:
         found = crew_mod.current_human(crew, env)
     except crew_mod.CrewError as exc:

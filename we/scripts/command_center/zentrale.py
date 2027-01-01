@@ -27,7 +27,8 @@ Before any full build the slow sources are `loading` gaps.
 reason. `--fast`, `--local`, `--until` and another crew's `--board` read the machine alone.
 
 `companions`: null, or what the companions entered in weside (`crew_terminal_answers.view`): their
-questions and the sentences about answers given here lie with the owner, notes, own states, orders
+questions, the sentences about answers given here and their wishes that came to nothing lie with the
+owner, notes, own states, orders
 and marks stand under `From weside`. It is read from local files alone, so `--fast` has it too;
 `--local`, which `--until` implies (`main`), and another crew's `--board` do not.
 

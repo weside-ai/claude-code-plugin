@@ -21,8 +21,9 @@ file's `board.ticketing`:
   carried the ops and read the status back.
 
 `FakeAdapter` is for tests only and is injected in code (`board.main(argv, adapter=…)`); no
-command-line flag selects it. A REST transport that moves the ticket itself and re-reads its
-status drops in later as one more arm of `TRANSPORTS`, once a ticketing account for agents exists.
+command-line flag selects it. The way over the ticketing system's REST interface is no transport
+here: `ticket_rest.py` moves and comments itself, holds a token for it, and has one user, the helper that carries
+out a companion's wish (`command_center/crew_wishes.py`). A session never goes that way.
 """
 
 from __future__ import annotations

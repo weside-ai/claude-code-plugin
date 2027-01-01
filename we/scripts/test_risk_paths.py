@@ -188,6 +188,12 @@ def test_glob_grammar_and_order(repo: Path) -> None:
         ("we/scripts/command_center/crew_commands.py", "we/scripts/command_center/ci_state.py"),
         ("we/scripts/command_center/load_target.py", "we/scripts/command_center/ci_state.py"),
         ("we/scripts/we-crew-collector", "we/scripts/sampler_age.py"),
+        ("we/scripts/command_center/crew_wishes.py", "we/scripts/command_center/ci_state.py"),
+        ("we/scripts/ticket_rest.py", "we/scripts/sampler_age.py"),
+        (
+            "we/scripts/command_center/crew_terminal_answers.py",
+            "we/scripts/command_center/ci_state.py",
+        ),
     ],
 )
 def test_what_crosses_the_machine_or_applies_an_answer_is_t2_by_its_own_line(

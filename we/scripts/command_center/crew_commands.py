@@ -171,16 +171,19 @@ def read_entry(entry: dict, entry_id: str) -> tuple[str, str | None]:
     return name, option
 
 
-def time_left(entry: dict, written: float, now: float) -> tuple[float, float] | None:
+def time_left(
+    entry: dict, written: float, now: float, most: int = LEFT_MAX_S
+) -> tuple[float, float] | None:
     """(the seconds left, the moment of the tap on this machine's clock) of a checked entry whose
-    file was written at `written`; None once it lapsed or where nobody can tell."""
+    file was written at `written` and which lives at most `most` seconds; None once it lapsed or
+    where nobody can tell."""
     said, age = entry.get("expires_in_s"), now - written
     created, expires = fi.parse_ts(entry["created_at"]), fi.parse_ts(entry.get("expires_at"))
-    if not _whole(said, LEFT_MAX_S) or age < 0 or said <= age or expires is None:
+    if not _whole(said, most) or age < 0 or said <= age or expires is None:
         return None
     # both by weside's clock, so this machine's plays no part; the frame's seconds are cut whole
     before = (expires - created).total_seconds() - said
-    if not 0 <= before <= LEFT_MAX_S:
+    if not 0 <= before <= most:
         return None
     return said - age, written - before
 
@@ -596,7 +599,7 @@ class Commands:
             fields["question"] = run["option"]
         try:
             if name == UPDATE:
-                _launch(path)
+                _launch(path, _update_line(path))
             elif times:
                 _lay_order(Path(run["events"]), entry_id, fields, times)
         except Exception as exc:  # it may have gone out all the same
@@ -1199,28 +1202,38 @@ def versions(tools: list) -> list[dict]:
     ]
 
 
-def _launch(path: Path) -> None:
-    """The update's process. It inherits the lock this one took, and so does each tool it runs: a
-    tool that outlives it still counts as the update, so no second one is started beside it."""
+LOCK_FD = "{lock}"  # in a program's arguments: the number of the lock it inherits
+
+
+def _update_line(path: Path) -> list:
+    return [sys.executable, str(Path(__file__).resolve()), "update", str(path), LOCK_FD]
+
+
+def _launch(path: Path, argv: list, own_session: bool = True) -> subprocess.Popen:
+    """A program beside `path`, with `UPDATE_ENV` and no other variable. It inherits the lock this
+    one took, and so does each program it runs: one that outlives it still counts, so no second one
+    is started beside it. `BlockingIOError` while the lock is held. `own_session`: it outlives the
+    collector; else it stays in the collector's process group and a stop of the service ends it."""
     fd = os.open(str(path.with_suffix(".lock")), os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        subprocess.Popen(
-            [sys.executable, str(Path(__file__).resolve()), "update", str(path), str(fd)],
+        return subprocess.Popen(
+            [str(fd) if a == LOCK_FD else a for a in argv],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             cwd=str(Path.home()),
             env=_env(),
             pass_fds=(fd,),
-            start_new_session=True,
+            start_new_session=own_session,
         )
     finally:
         os.close(fd)
 
 
 def _held(path: Path) -> bool:
-    """Whether the update's process or a tool of it lives. Without the file it never started."""
+    """Whether the program `_launch` started beside `path`, or one it runs, lives. Without the file
+    it never started."""
     try:
         fd = os.open(str(path.with_suffix(".lock")), os.O_RDWR)
     except OSError:

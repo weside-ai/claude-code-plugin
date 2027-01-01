@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import http.client
 import json
 import os
 import sys
@@ -77,10 +78,13 @@ BODY_BYTES = 4096
 
 
 class FetchError(Exception):
-    def __init__(self, code: int, line: str):
+    """`code` is the exit code of the class, `status` the HTTP status where there was an answer."""
+
+    def __init__(self, code: int, line: str, status: int | None = None):
         super().__init__(line)
         self.code = code
         self.line = line
+        self.status = status
 
 
 def auth_header(email: str, token: str) -> str:
@@ -109,20 +113,30 @@ def _first_message(raw: bytes) -> str:
     return ""
 
 
-def _post(url: str, body: dict, auth: str, opener, timeout: float, secrets: tuple) -> dict:
-    req = urllib.request.Request(
+def secrets_of(email: str, token: str) -> tuple:
+    """What no error text may hold: the token, both forms of the auth header, the address."""
+    auth = auth_header(email, token)
+    return token, auth, auth.split(" ", 1)[1], email
+
+
+def request(url: str, auth: str, body: dict | None = None) -> urllib.request.Request:
+    """A POST with a body, a GET without one."""
+    headers = {"Authorization": auth, "Accept": "application/json"}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    return urllib.request.Request(
         url,
-        data=json.dumps(body).encode(),
-        method="POST",
-        headers={
-            "Authorization": auth,
-            "Accept": "application/json",
-            "Content-Type": "application/json",
-        },
+        data=None if body is None else json.dumps(body).encode(),
+        method="GET" if body is None else "POST",
+        headers=headers,
     )
+
+
+def answer(req: urllib.request.Request, opener, timeout: float, secrets: tuple) -> bytes:
+    """The answer's body, or `FetchError` with the class of what went wrong and a scrubbed line."""
     try:
         with opener(req, timeout=timeout) as resp:
-            raw = resp.read()
+            return resp.read()
     except urllib.error.HTTPError as exc:
         try:
             msg = _first_message(exc.read(BODY_BYTES) or b"")
@@ -131,12 +145,16 @@ def _post(url: str, body: dict, auth: str, opener, timeout: float, secrets: tupl
         code = exc.code
         cls = EXIT_AUTH if code in (401, 403) else EXIT_SERVER if code >= 500 else EXIT_REFUSED
         line = f"HTTP {code}" + (f": {_scrub(msg, secrets)}" if msg else "")
-        raise FetchError(cls, line) from None
-    except (urllib.error.URLError, OSError) as exc:
+        raise FetchError(cls, line, code) from None
+    except (urllib.error.URLError, OSError, http.client.HTTPException) as exc:
         reason = getattr(exc, "reason", None) or exc
         raise FetchError(
             EXIT_NETWORK, _scrub(f"{type(exc).__name__}: {reason}", secrets)
         ) from None
+
+
+def _post(url: str, body: dict, auth: str, opener, timeout: float, secrets: tuple) -> dict:
+    raw = answer(request(url, auth, body), opener, timeout, secrets)
     try:
         doc = json.loads(raw.decode("utf-8"))
     except ValueError:
@@ -156,7 +174,7 @@ def fetch(
 ) -> list:
     """Every issue of `jql` with its `FIELDS`, page by page."""
     auth = auth_header(email, token)
-    secrets = (token, auth, auth.split(" ", 1)[1], email)
+    secrets = secrets_of(email, token)
     url = base.rstrip("/") + SEARCH
     issues: list = []
     page_token = None
@@ -195,6 +213,7 @@ def run(args, env, opener=urllib.request.urlopen) -> tuple:
     base, email, token, jql, epics_jql = config(env, args.jql, crew, args.epics_jql)
     if board is None:
         raise FetchError(EXIT_CONFIG, "no board (no crew, no --board)")
+    begun = datetime.now(timezone.utc)
     issues = fetch(base, email, token, jql, opener, args.timeout)
     epic_issues = fetch(base, email, token, epics_jql, opener, args.timeout) if epics_jql else []
     try:
@@ -215,7 +234,7 @@ def run(args, env, opener=urllib.request.urlopen) -> tuple:
         except (FetchError, ValueError) as exc:
             why = f"{CLASS[exc.code]}: {exc.line}" if isinstance(exc, FetchError) else str(exc)
             print(f"ticket_fetch: flow.board_jql: {why}; section left out", file=sys.stderr)
-    target = ts.write(board, stories, datetime.now(timezone.utc), epics, parked)
+    target = ts.write(board, stories, datetime.now(timezone.utc), epics, parked, begun)
     return target, len(stories), len(epics)
 
 
