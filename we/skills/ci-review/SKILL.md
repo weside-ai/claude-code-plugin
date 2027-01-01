@@ -172,8 +172,6 @@ Findings table: `| # | Source | Bot? | Severity | File:Line | Issue | Thread ID 
    pre-commit stage, `pre-commit run --hook-stage manual --from-ref origin/$BASE --to-ref HEAD`; red → fix, commit, run it again.
    A run that ended without a verdict is not red: `references/worker-dispatch.md` § Dev-only worker contract.
    A merge that changed the diff means collecting again.
-   After a merge on a migration branch, `alembic heads` must show exactly one head. If the second head came in from the base,
-   the merge-heads migration belongs on the base branch: keep your fixes unpushed, report it, and stop as blocked.
 4. **Push once:** `git push`.
 
 ## 4 · Wait and repeat
