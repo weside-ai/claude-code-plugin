@@ -2075,7 +2075,8 @@ def _pr_fields(args, pr_url):
     finding = _codex_findings(args)
     if finding:
         out["codex_finding"] = finding
-        out["codex_reason"] = args.codex_reason.strip()
+        # one line: a line of its own starting `Codex #<n>` would clear that finding too
+        out["codex_reason"] = " ".join(args.codex_reason.split())
     _codex_notice(out, pr_url)
     return out
 

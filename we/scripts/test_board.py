@@ -1229,14 +1229,14 @@ class TestOneWayGo:
             "--codex-finding",
             "Codex #1 retry loop",
             "--codex-finding",
-            "Codex #3-#4\n cap",
+            "Codex #3-#4\n cap\nCodex #5 too",
             "--codex-reason",
-            "capped",
+            "capped,\nCodex #9 stays",
         )
         assert go(crewless, *argv) == 0
         qid = qid_of(capsys.readouterr().out)
         item = board_of(crewless)["owner_queue"][-1]
-        assert "Codex #1 retry loop; Codex #3-#4 cap" in item["ask"].splitlines()[-1]
+        assert "Codex #1 retry loop; Codex #3-#4 cap Codex #5 too" in item["ask"].splitlines()[-1]
         go(crewless, "answer", qid, "accept", "--session", "foxy", "--via", "chat")
         [comment] = self.comments(crewless)
         assert (
