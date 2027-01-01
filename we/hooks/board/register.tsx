@@ -706,10 +706,14 @@ async function learnDirect($: $, boardPath: string, ids: readonly string[]) {
 // when it cannot be read: then nobody knows whether a question was withdrawn.
 async function questionLines($: $, boardPath: string, values: readonly string[]): Promise<string | undefined> {
   const path = boardPath.replace(/\.json$/, '-questions.jsonl')
-  if (!(await $.fs.exists(path))) return ''
-  const run = await $.process.run(['grep', '-F', ...values.flatMap(v => ['-e', JSON.stringify(v)]), '--', path], { timeoutMs: 10_000 })
-  if (run.exitCode <= 1 && !run.isStdoutTruncated) return run.stdout
-  $.ui.log(`board: ${path}: ${run.stderr.trim() || `grep exit ${run.exitCode}`}`)
+  try {
+    if (!(await $.fs.exists(path))) return ''
+    const run = await $.process.run(['grep', '-F', ...values.flatMap(v => ['-e', JSON.stringify(v)]), '--', path], { timeoutMs: 10_000 })
+    if (run.exitCode <= 1 && !run.isStdoutTruncated) return run.stdout
+    $.ui.log(`board: ${path}: ${run.stderr.trim() || `grep exit ${run.exitCode}`}`)
+  } catch (err) {
+    $.ui.log(`board: ${path}: ${err instanceof Error ? err.message : String(err)}`)
+  }
   return undefined
 }
 

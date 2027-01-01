@@ -43,7 +43,7 @@ type Opts = {
   // What $.session.send answers per recipient; absent means delivered.
   // What lies in board-questions.jsonl, and whether a read of it fails.
   questions?: string
-  logFails?: () => boolean
+  logFails?: () => boolean | 'rejects'
   send?: (to: string, text: string) => { isDelivered: true } | { isDelivered: false; reason: string } | Error
   // Whether a submitted prompt is stored as a row (the engine's append); false is the Q189 case.
   stores?: (text: string, n: number) => boolean
@@ -100,7 +100,9 @@ function home($: T$, on: TOn, o: Opts) {
     if (e.argv[0] === 'grep') {
       const ids = e.argv.filter((_a, i) => e.argv[i - 1] === '-e')
       expect(e.argv.at(-1)).toBe(QUESTIONS)
-      if (o.logFails?.()) return RUN('', 2, 'grep: unreadable')
+      const fails = o.logFails?.()
+      if (fails === 'rejects') throw new Error('timed out')
+      if (fails) return RUN('', 2, 'grep: unreadable')
       const hits = (files.get(QUESTIONS) ?? '').split('\n').filter(l => ids.some(id => l.includes(id)))
       return RUN(hits.map(l => `${l}\n`).join(''), hits.length ? 0 : 1)
     }
@@ -1612,4 +1614,12 @@ test('a log that cannot be read holds the copy back until it can', async ($, on)
   fails = false
   await clock.advance(6_000)
   expect(h.submitted).toHaveLength(1)
+})
+
+test('a read of the log that times out keeps no fresh answer from its asker', async ($, on) => {
+  const { clock, h } = await coordinator($, on, { board: boardOf({ owner_queue: [{ id: 'Q2', session: 'other', answer_to: 'asker' }] }), ...past(1, [reached]), questions: postedLine(), logFails: () => 'rejects' })
+  await h.click({ id: 'Q2', answer: 'accept', ts: iso(T0 + 1_000), session: 'foxy' })
+  await clock.advance(6_000)
+  expect([h.sent.map(s => s.to), h.submitted]).toEqual([['other'], []])
+  expect(h.logs.filter(l => l.includes('board-questions.jsonl')).length).toBeGreaterThan(0)
 })
