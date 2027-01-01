@@ -410,7 +410,9 @@ starter the same text when the asker is gone) and the coordinator `followup_rout
 relay it yourself.`, the window from the asker's board line `cwd`); when the starter took it, a
 second `followup_route` names the starter. Without a starter the `followup_route` waits
 for the asker's delivery: an asker not reached leaves only the routing line. A question without the
-stamp keeps the coordinator's full text.
+stamp keeps the coordinator's full text. Once the question has left the board, an answer
+that the asker (at once or late) or its starter took still owes the coordinator nothing: the deliverer reads the stamp
+from the `posted` line in `board-questions.jsonl`.
 
 The board's optional `answer_prompts` words these texts in the orchestrator's own language, `{id}`
 standing for the question's id, `{pr}` for its PR link and `{who}` for the session a `followup_route` names: `{"accept": "{id}: Vorschlag angenommen"}`;
@@ -649,7 +651,7 @@ the board lock (`prune` in `board.py`), and `board.py prune` runs it alone and p
 
 | Entry | Leaves when |
 |---|---|
-| a question (or item) an Accept or Deny closed | nothing is owed to its asker any more, since the deliverer finds the asker only on the board: each answer line on the id is older than the ledger's `epoch`, written in the asker's own session, or has an asker row `delivered: true` in `board-deliveries.jsonl` (refused, or not taken 24 h after the answer: a delivered `starter` or `route` row, which the deliverer writes to the coordinator then, `ROUTE_AFTER_MS` in `deliver.ts`, or a delivered `asker_late` row). A close no one carried stays however old, a `duplicate-answer` line changes nothing, and a **Go** on a one-way merge-go or an Accept on a `window-go` leaves like any other close: the asker holds the go in its prompt and in `board.py show`, the owner's queue keeps only what waits for the owner |
+| a question (or item) an Accept or Deny closed | nothing is owed to its asker any more, since the deliverer finds the asker only on the board: each answer line on the id is older than the ledger's `epoch`, written in the asker's own session, or has an asker row `delivered: true` in `board-deliveries.jsonl` (refused, or not taken 24 h after the answer: a delivered `starter` or `route` row, which the deliverer writes to the coordinator then, `ROUTE_AFTER_MS` in `deliver.ts`, or a delivered `asker_late` row; the newest row of a role counts, so one `held` after its delivery is none). A close no one carried stays however old, a `duplicate-answer` line changes nothing, and a **Go** on a one-way merge-go or an Accept on a `window-go` leaves like any other close: the asker holds the go in its prompt and in `board.py show`, the owner's queue keeps only what waits for the owner |
 | a question its asker took back, unanswered | a `withdrawn` or `superseded` line names it (`board.py withdraw`, `supersede`; § Several humans) |
 | a news item | its newest answer line is `read` |
 | a `returned` item | at once (reason `returned`): its asker has it |
