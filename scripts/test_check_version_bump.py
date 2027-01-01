@@ -1,5 +1,5 @@
 """check-version-bump.sh and release_version.sh in throwaway git repos: a PR leaves the plugin version
-alone, and the number rises once after the merge, in a PR of its own."""
+alone, and the number rises once after the merge, in one commit on main."""
 
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ def repo(tmp_path):
     root = tmp_path / "repo"
     (root / PLUGIN).parent.mkdir(parents=True)
     (root / "scripts").mkdir()
-    for name in ("check-version-bump.sh", "release_version.sh", "vercmp.sh"):
+    for name in ("check-version-bump.sh", "release_version.sh"):
         shutil.copy(SCRIPTS / name, root / "scripts" / name)
     subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
     _git(root, "config", "user.name", "t")
@@ -98,16 +98,6 @@ def test_a_pr_with_a_version_of_its_own_fails(repo, version):
     assert "Set it back to 9.9.0" in res.stdout and "release_version.sh" in res.stdout
 
 
-@pytest.mark.parametrize(("version", "code"), [("9.10.0", 0), ("9.8.9", 1)])
-def test_only_a_pr_of_that_one_line_may_raise_it(repo, version, code):
-    _git(repo, "checkout", "-qb", "pr")
-    _commit(repo, "chore: version", version)
-    assert _check(repo).returncode == code
-    (repo / PLUGIN).write_text((repo / PLUGIN).read_text().replace('"d"', '"another"'))
-    _commit(repo, "chore: more in the same file")
-    assert _check(repo).returncode == 1
-
-
 # ---- the release
 
 
@@ -130,7 +120,7 @@ def test_the_number_follows_the_commits_since_the_last_one(repo, messages, want)
     assert (res.returncode, res.stdout.strip()) == (0, f"9.9.0 -> {want}"), res.stderr
 
 
-def test_a_merged_branch_counts_with_its_commits_and_the_version_merge_ends_the_range(repo):
+def test_a_merged_branch_counts_with_its_commits_and_a_version_merge_ends_the_range(repo):
     _git(repo, "checkout", "-qb", "pr")
     _commit(repo, "feat: a", we__a="a")
     _git(repo, "checkout", "-q", "main")
@@ -145,95 +135,110 @@ def test_a_merged_branch_counts_with_its_commits_and_the_version_merge_ends_the_
     assert "nothing to release" in _run(repo, "release_version.sh").stdout
 
 
-def _gh(
-    tmp_path: Path, waiting: str = "", during: str = ":", fork: bool = False
-) -> dict[str, str]:
-    """A `gh` that lists one version PR of number `waiting` (a fork's with `fork`) through the
-    script's own `--jq` and answers a create; `during` runs while it lists."""
-    pr = {
-        "headRefName": f"chore/plugin-version-{waiting}",
-        "url": "https://example.invalid/pull/7",
-        "isCrossRepository": fork,
-    }
-    (tmp_path / "prs.json").write_text(json.dumps([pr] if waiting else []))
-    bindir = tmp_path / "bin"
-    bindir.mkdir(exist_ok=True)
-    (bindir / "gh").write_text(
-        f'#!/bin/sh\necho "$1 $2" >> "{tmp_path}/gh.log"\n'
-        f'case "$2" in\nlist) {during}\nfor last; do :; done\njq -r "$last" "{tmp_path}/prs.json" ;;\n'
-        "create) echo https://example.invalid/pull/1 ;;\nesac\n"
-    )
-    (bindir / "gh").chmod(0o755)
-    return {"PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}"}
+def _hook(folder: Path, name: str, body: str) -> None:
+    (folder / "hooks").mkdir(exist_ok=True)
+    (folder / "hooks" / name).write_text(f"#!/bin/sh\nunset GIT_DIR GIT_WORK_TREE\n{body}\n")
+    (folder / "hooks" / name).chmod(0o755)
 
 
-def _branches(tmp_path: Path) -> list[str]:
-    return _git(tmp_path / "origin.git", "branch", "--format=%(refname:short)").splitlines()
+def _origin(tmp_path: Path, *args: str) -> str:
+    return _git(tmp_path / "origin.git", *args)
 
 
-def test_it_opens_one_pr_the_check_lets_through_and_leaves_main_and_the_checkout(repo, tmp_path):
-    _commit(repo, "feat: a", we__a="a")
-    _publish(repo)
-    main = _git(repo, "rev-parse", "HEAD")
-    (repo / "we" / "a").write_text("unsaved work")
-    res = _run(repo, "release_version.sh", **_gh(tmp_path))
-    assert res.returncode == 0, res.stderr
-    assert "9.9.0 -> 9.10.0: https://example.invalid/pull/1" in res.stdout
-    branch = "chore/plugin-version-9.10.0"
-    assert sorted(_branches(tmp_path)) == [branch, "main"]
-    origin = tmp_path / "origin.git"
-    assert _git(origin, "rev-parse", "main") == _git(origin, "rev-parse", f"{branch}^") == main
-    assert (repo / "we" / "a").read_text() == "unsaved work"
-    assert len(_git(repo, "worktree", "list").splitlines()) == 1
-    _git(repo, "checkout", "-q", "--", "we/a")
-    _git(repo, "fetch", "-q", "origin")
-    _git(repo, "checkout", "-q", "--detach", f"origin/{branch}")
-    assert "Version PR: 9.9.0 -> 9.10.0" in _check(repo).stdout
-    assert _git(repo, "diff", "--numstat", "main", "HEAD").split() == ["1", "1", str(PLUGIN)]
-
-
-@pytest.mark.parametrize(("waiting", "code"), [("9.10.0", 0), ("9.9.1", 3)])
-def test_a_version_pr_that_waits_gets_no_second_one(repo, tmp_path, waiting, code):
-    _commit(repo, "feat: a", we__a="a")
-    _publish(repo)
-    res = _run(repo, "release_version.sh", **_gh(tmp_path, waiting))
-    assert res.returncode == code and "pull/7" in res.stdout + res.stderr
-    assert _branches(tmp_path) == ["main"]
-
-
-@pytest.mark.parametrize("number", ["9.10.0", "9.9.1"])
-def test_a_forks_pr_of_that_name_is_neither_recommended_nor_in_the_way(repo, tmp_path, number):
-    _commit(repo, "feat: a", we__a="a")
-    _publish(repo)
-    res = _run(repo, "release_version.sh", **_gh(tmp_path, number, fork=True))
-    assert res.returncode == 0 and "pull/7" not in res.stdout + res.stderr, res.stderr
-    assert "pull/1" in res.stdout
-
-
-def test_a_branch_left_without_a_pr_does_not_block_the_next_run(repo, tmp_path):
-    """`gh pr create` failed after the push, or the PR was closed and its branch stayed."""
-    _commit(repo, "feat: a", we__a="a")
-    _publish(repo)
-    branch = "chore/plugin-version-9.10.0"
-    _git(repo, "push", "-q", "origin", f"HEAD~1:refs/heads/{branch}")
-    res = _run(repo, "release_version.sh", **_gh(tmp_path))
-    assert res.returncode == 0, res.stderr
-    main = _git(repo, "rev-parse", "HEAD")
-    assert _git(tmp_path / "origin.git", "rev-parse", f"{branch}^") == main
-
-
-def test_a_number_main_reached_meanwhile_is_not_released(repo, tmp_path):
-    _commit(repo, "fix: a", we__a="a")
-    _publish(repo)
+def _main_moves(repo: Path, tmp_path: Path, times: int, message: str = "feat: b") -> None:
+    """Another clone pushes `message` right before each of the script's first `times` pushes."""
     other = tmp_path / "other"
     subprocess.run(["git", "clone", "-q", str(tmp_path / "origin.git"), str(other)], check=True)
-    _commit(other, "chore: version 9.9.1", "9.9.1")
-    gh = _gh(tmp_path, during=f'git -C "{other}" push -q origin main')
-    res = _run(repo, "release_version.sh", **gh)
-    assert res.returncode == 1 and "9.9.1 is not above main's 9.9.1" in res.stderr
-    assert _branches(tmp_path) == ["main"]
-    assert "create" not in (tmp_path / "gh.log").read_text()
+    body = f"""
+n=$(cat "{tmp_path}/n" 2>/dev/null || echo 0)
+[ "$n" -lt {times} ] || exit 0
+echo $((n + 1)) > "{tmp_path}/n"
+cd "{other}" && echo "$n" > we/b && git add -A
+git -c user.name=t -c user.email=t@example.invalid commit -qm "{message}" && git push -q origin main"""
+    _hook(repo / ".git", "pre-push", body)
 
 
-def test_a_worker_releases_nothing(repo):
-    assert _run(repo, "release_version.sh", WE_ROLE="worker").returncode == 2
+def test_it_pushes_one_commit_of_one_line_and_leaves_the_checkout_alone(repo, tmp_path):
+    _commit(repo, "feat: a", we__a="a")
+    _publish(repo)
+    before = _git(repo, "rev-parse", "HEAD")
+    (repo / "we" / "a").write_text("unsaved work")
+    res = _run(repo, "release_version.sh")
+    assert res.returncode == 0, res.stderr
+    assert "9.9.0 -> 9.10.0 on main" in res.stdout
+    assert _origin(tmp_path, "rev-parse", "main^") == before
+    changed = _origin(tmp_path, "diff", "--numstat", before, "main").split()
+    assert changed == ["1", "1", str(PLUGIN)]
+    assert _origin(tmp_path, "branch", "--format=%(refname:short)") == "main"
+    assert (repo / "we" / "a").read_text() == "unsaved work"
+    assert _git(repo, "rev-parse", "HEAD") == before
+    assert len(_git(repo, "worktree", "list").splitlines()) == 1
+    assert "nothing to release" in _run(repo, "release_version.sh").stdout
+
+
+@pytest.mark.parametrize("args", [(), ("--dry-run",)])
+def test_a_worker_releases_nothing(repo, tmp_path, args):
+    _commit(repo, "feat: a", we__a="a")
+    _publish(repo)
+    before = _origin(tmp_path, "rev-parse", "main")
+    assert _run(repo, "release_version.sh", *args, WE_ROLE="worker").returncode == 2
+    assert _origin(tmp_path, "rev-parse", "main") == before
+
+
+def test_a_main_that_moved_on_is_read_again_and_keeps_its_commits(repo, tmp_path):
+    _commit(repo, "fix: a", we__a="a")
+    _publish(repo)
+    _main_moves(repo, tmp_path, times=2)
+    res = _run(repo, "release_version.sh")
+    assert res.returncode == 0, res.stderr
+    assert "9.9.0 -> 9.10.0 on main" in res.stdout  # the feat that came meanwhile counts
+    subjects = _origin(tmp_path, "log", "--format=%s", "-4", "main").splitlines()
+    assert subjects == ["chore: version 9.10.0", "feat: b", "feat: b", "fix: a"]
+
+
+def test_it_gives_up_after_three_tries_without_a_forced_push(repo, tmp_path):
+    _commit(repo, "fix: a", we__a="a")
+    _publish(repo)
+    _main_moves(repo, tmp_path, times=9)
+    res = _run(repo, "release_version.sh")
+    assert res.returncode == 1 and "each of 3 tries" in res.stderr
+    assert (tmp_path / "n").read_text().strip() == "3"
+    subjects = _origin(tmp_path, "log", "--format=%s", "-4", "main").splitlines()
+    assert subjects == ["feat: b"] * 3 + ["fix: a"]
+
+
+def test_a_refused_push_ends_at_once_with_its_reason(repo, tmp_path):
+    _commit(repo, "fix: a", we__a="a")
+    _publish(repo)
+    before = _origin(tmp_path, "rev-parse", "main")
+    log = tmp_path / "tries"
+    _hook(
+        tmp_path / "origin.git", "pre-receive", f'echo x >> "{log}"\necho "rule: no" >&2\nexit 1'
+    )
+    res = _run(repo, "release_version.sh")
+    assert (
+        res.returncode == 1 and "the push was refused" in res.stderr and "rule: no" in res.stderr
+    )
+    assert log.read_text() == "x\n"
+    assert _origin(tmp_path, "rev-parse", "main") == before
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "echo more > we/extra && git add we/extra",
+        'sed -i.bak \'s/"d"/"other"/\' we/.claude-plugin/plugin.json && git add we/.claude-plugin/plugin.json',
+    ],
+)
+def test_a_commit_of_more_than_the_version_line_is_not_pushed(repo, tmp_path, change):
+    """A commit hook that fixes files is the way more than the one line gets in."""
+    _commit(repo, "fix: a", we__a="a")
+    _publish(repo)
+    before = _origin(tmp_path, "rev-parse", "main")
+    hooks = repo / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    (hooks / "pre-commit").write_text(f"#!/bin/sh\n{change}\n")
+    (hooks / "pre-commit").chmod(0o755)
+    res = _run(repo, "release_version.sh")
+    assert res.returncode == 1 and "more than the version line" in res.stderr, res.stderr
+    assert _origin(tmp_path, "rev-parse", "main") == before

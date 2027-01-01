@@ -129,8 +129,8 @@ tour/index.html                   one-page tour, served at plugin.weside.ai/tour
 tour/humans/index.html            tour page "Several humans, one crew", served at plugin.weside.ai/tour/humans/
 scripts/                          repo checks: validate-frontmatter.py, validate-plugin-structure.sh,
                                   validate-consistency.py (also checks this layout names every file), full_test_run.py,
-                                  check-version-bump.sh (no PR changes the version), release_version.sh (the version PR
-                                  after a merge), vercmp.sh, check_compat_line.py, claude_review_gate.py,
+                                  check-version-bump.sh (no PR changes the version), release_version.sh (raises it on main
+                                  after a merge), check_compat_line.py, claude_review_gate.py,
                                   eval_summary.py (the committed table of an eval run),
                                   export_loop_svg.py (docs/loop.svg from the tour's drawing; run it after a change there)
 evals/                            repeat cases for `claude plugin eval` (README.md), _scaffold/, results/<date>.md
@@ -186,10 +186,10 @@ release that touches rule loading; a fixture the matcher disagrees with means th
 `/plugin update` compares `version` in `we/.claude-plugin/plugin.json`; a push to `main` without a new
 number stays invisible to users. No PR changes `version`, so open PRs never collide there: the required
 `Version Bump Check` refuses it. The session that starts the plugin update (`claude plugins update
-we@weside-ai`) first runs `scripts/release_version.sh`, which opens a PR with only that line, runs it
-again once that PR is green (later commits may ask for a higher number) and merges the PR. The number
-comes from the commits: patch, minor for `feat`, major for `type!:` or a `BREAKING CHANGE:` footer, so
-a removed or renamed verb is marked as breaking in its commit.
+we@weside-ai`) first runs `scripts/release_version.sh`, never a worker: it pushes one commit with only
+that line to `main`, the one push there without a PR. The number comes from the commits since the last
+one: patch, minor for `feat`, major for `type!:` or a `BREAKING CHANGE:` footer, so a removed or
+renamed verb is marked as breaking in its commit.
 
 ## Plugin and weside backend
 
