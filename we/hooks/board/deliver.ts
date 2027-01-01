@@ -252,7 +252,9 @@ export const pendingLines = (
       const tookFollowup = line.answer === 'followup' && !!byStarter?.delivered
       const about = !missed ? undefined : !starter ? missed : byStarter && isFinal(byStarter) && (!byStarter.delivered || tookFollowup) ? byStarter : undefined
       const window = about?.delivered && how?.starterWindow ? { window: how.starterWindow } : {}
-      const route: Delivery[] = about ? [{ role: 'route', to: coordinator, line, about, ...window }] : []
+      // An asker that got it late after all needs nobody to wake it or to act for it.
+      const isLate = !!ledger.rows[keyOf(line.id, line.ts, 'asker_late')]?.delivered
+      const route: Delivery[] = about && !isLate ? [{ role: 'route', to: coordinator, line, about, ...window }] : []
       return [...own, ...toStarter, ...route]
     })
     .filter(owed)
@@ -282,36 +284,39 @@ export const missedLines = (lines: readonly AnswerLine[], ledger: Ledger, now: n
 }
 
 // A question as the late answer needs it: the board's item, else its `posted` line; `isGone` once it
-// was replaced, superseded or withdrawn.
-export type AskedQuestion = Pick<BoardQueueItem, 'session' | 'asker_id' | 'ask' | 'recommendation' | 'one_way' | 'pr_url' | 'kind'> & { isGone?: boolean }
+// was replaced, superseded, withdrawn or closed with its PR, `isOvertaken` once a later question was asked about
+// the PR of a one-way one: a yes from before is no go any more.
+export type AskedQuestion = Pick<BoardQueueItem, 'session' | 'asker_id' | 'ask' | 'recommendation' | 'one_way' | 'pr_url' | 'kind'> & { isGone?: boolean; isOvertaken?: boolean }
 
-const GONE: readonly unknown[] = ['replaced', 'superseded', 'withdrawn']
+const GONE: readonly unknown[] = ['replaced', 'superseded', 'withdrawn', 'closed']
 export const askedQuestion = (id: string, queue: readonly BoardQueueItem[], log: string): AskedQuestion | undefined => {
-  let posted: AskedQuestion | undefined
-  let isGone = false
-  for (const raw of log.split('\n')) {
+  const rows = log.split('\n').flatMap(raw => {
     try {
       const r = JSON.parse(raw) as (AskedQuestion & { id?: unknown; outcome?: unknown }) | null
-      if (r?.id !== id) continue
-      if (r.outcome === 'posted') posted = r
-      if (GONE.includes(r.outcome)) isGone = true
+      return r ? [r] : []
     } catch {
-      // a torn line
+      return [] // a torn line
     }
+  })
+  const at = rows.findLastIndex(r => r.id === id && r.outcome === 'posted')
+  const q = queue.find(x => x.id === id) ?? rows[at]
+  return q && {
+    ...q,
+    isGone: rows.some(r => r.id === id && GONE.includes(r.outcome)),
+    isOvertaken: !!q.one_way && !!q.pr_url && rows.slice(at + 1).some(r => r.id !== id && r.outcome === 'posted' && r.pr_url === q.pr_url),
   }
-  const q = queue.find(x => x.id === id) ?? posted
-  return q && { ...q, isGone }
 }
 
 // The running session that asked: the one with the `asker_id`, else the only one under the asker's name
 // when that name is a member's (`members`), since a member is started fresh under its name and any other
 // name is used again by somebody else. Running means it has a pid: the listing keeps ended sessions.
-// By name a session whose crew is not known is never the one, but it counts as a namesake.
+// By name a session whose crew is not known is never the one, but it counts as a namesake; a worker under
+// the name (a consultation) is neither.
 export const lateAsker = (q: AskedQuestion, live: readonly LiveSession[], members: readonly string[]): LiveSession | undefined => {
   const running = live.filter(s => !!s.pid && !!s.sessionId)
   const byId = q.asker_id ? running.find(s => s.sessionId === q.asker_id) : undefined
   if (byId || !q.session || !members.includes(q.session)) return byId
-  const named = running.filter(s => s.name === q.session)
+  const named = running.filter(s => s.name === q.session && s.weRole !== 'worker' && s.role !== 'worker')
   return named.length === 1 && named[0]!.crew !== 'unknown' ? named[0] : undefined
 }
 
@@ -327,7 +332,7 @@ export const lateLines = (
 ): Delivery[] =>
   missed.flatMap(line => {
     const q = questionOf(line.id)
-    const session = q && !q.isGone ? lateAsker(q, live, members) : undefined
+    const session = q && !q.isGone && !(q.isOvertaken && line.answer === 'accept') ? lateAsker(q, live, members) : undefined
     if (!q || !session) return []
     const to = session.name ?? q.session ?? session.sessionId!
     const row = (role: BoardDeliveryRole) => ledger.rows[keyOf(line.id, line.ts, role)]
@@ -335,7 +340,7 @@ export const lateLines = (
     if (turns.some(d => d.to === to || ((d.role === 'starter' || d.role === 'route') && !row(d.role)))) return []
     // It wrote the line itself, or has it as the starter or the coordinator.
     if (line.session === to || ROLES.some(role => row(role)?.delivered && row(role)!.to === to)) return []
-    const since = [row('starter'), row('route')].find(r => r?.delivered)?.to
+    const since = [row('starter'), row('route'), row('coordinator')].find(r => r?.delivered)?.to
     const as = line.answer === 'accept' ? acceptVariantOf(q) : undefined
     return [{
       role: 'asker_late' as const,

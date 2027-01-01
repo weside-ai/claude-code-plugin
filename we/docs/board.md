@@ -448,10 +448,13 @@ the deliverer lists the sessions once a minute.
   asker's name, if `crew.py deliverer` prints that name: a member is started fresh under its name, any other name may be
   somebody else's by now. While two sessions carry the name, or the crew of the one is not known, nothing goes out.
   Both look at the sessions `claude agents` lists for the deliverer: one under another config folder is not seen.
+  A consultation under a member's name is passed over where the listing tells it is a worker; one it does not tell apart counts as the member.
 - A question no longer on the board is read from its `posted` line in `board-questions.jsonl`.
-- Nothing goes out for a question that was replaced, superseded or withdrawn since, nor to an asker that
+- Nothing goes out for a question that was replaced, superseded, withdrawn or closed with its PR since, for a go on a
+  one-way PR a later question was asked about, nor to an asker that
   has the answer already as the starter or the coordinator.
 - Starter and coordinator take their turn first, so the text can name who has the answer.
+  Once the asker has it, a coordinator that was away too gets no routing line any more.
 
 ### Who delivers
 

@@ -1422,11 +1422,14 @@ test('an asker that runs again gets its answer once, by its id, with who has had
 
 const TWO_DAYS_OLD = past(48, [MISSED, TOOK])
 const logLine = (extra: Record<string, unknown>) => `${JSON.stringify({ id: 'Q1', ts: iso(T0 - 20 * HOUR), ...extra })}\n`
+const GO = { one_way: 'money', pr_url: 'https://example.test/pull/7' }
 const RUNS = [COORD, back('asker', 'sid-1')]
 for (const [name, o] of [
   ['the question was withdrawn since', { questions: logLine({ outcome: 'withdrawn' }) }],
   ['the question was replaced since', { questions: logLine({ outcome: 'replaced', by: 'Q9' }) }],
   ['the question was superseded since', { questions: logLine({ outcome: 'superseded', by: 'Q9' }) }],
+  ['its PR was merged or closed since', { questions: logLine({ outcome: 'closed', reason: 'PR MERGED' }) }],
+  ['a later question was asked about its one-way PR', { board: askedBoard(GO), questions: logLine({ outcome: 'posted', ...GO }) + logLine({ id: 'Q9', outcome: 'posted', ...GO }) }],
   ['the asker is the starter and has it', { live: [COORD, back('lead', 'sid-1')] }],
   ['the asker asks as the coordinator and has it', { board: askedBoard({ asker_id: 's-coord' }), ...past(24, [MISSED, { role: 'route', to: 'coord', delivered: true }, { role: 'coordinator', to: 'coord', delivered: true }]) }],
   ['the answer is eight days old', past(8 * 24, [MISSED, TOOK])],
@@ -1462,6 +1465,9 @@ test('lateAsker: the id wins over the name; by name a session of an unknown crew
   expect(lateAsker(q, [back('Bea', 'sid-1', null), back('Bea', 'sid-2')], ['Bea'])?.sessionId).toBe('sid-2')
   expect(lateAsker(q, [unknown], ['Bea'])).toBeUndefined()
   expect(lateAsker(q, [unknown, back('Bea', 'sid-3')], ['Bea'])).toBeUndefined()
+  const consulted = { ...back('Bea', 'sid-4'), weRole: 'worker' as const }
+  expect(lateAsker(q, [consulted], ['Bea'])).toBeUndefined()
+  expect(lateAsker(q, [consulted, back('Bea', 'sid-3')], ['Bea'])?.sessionId).toBe('sid-3')
   expect(lateAsker({ ...q, asker_id: 'sid-2' }, [unknown], [])?.sessionId).toBe('sid-2')
 })
 
@@ -1527,6 +1533,27 @@ test('a deputy that is the late asker itself gets a prompt, though a namesake ru
   await clock.advance(100_000)
   expect(h.submitted.filter(t => t.includes(TAIL))).toHaveLength(1)
   expect([h.sent, late(h, 'Q7')]).toEqual([[], [['Bea', true, null]]])
+})
+
+test('a question before the newest on a PR is overtaken, the newest is not, nor one that is not one-way', () => {
+  const log = logLine({ outcome: 'posted', ...GO }) + logLine({ id: 'Q9', outcome: 'posted', ...GO })
+  expect(['Q1', 'Q9'].map(id => askedQuestion(id, [], log)?.isOvertaken)).toEqual([true, false])
+  expect(askedQuestion('Q1', [], log.replaceAll('"one_way":"money",', ''))?.isOvertaken).toBe(false)
+})
+
+test('the coordinator was away too: once the asker got it late it is owed no routing line', async ($, on) => {
+  const AWAY: Row = { role: 'route', to: 'coord', delivered: false, reason: 'coordinator not running' }
+  const got = past(24, [MISSED, AWAY, { role: 'asker_late', to: 'asker', delivered: true }])
+  const { clock, h } = await coordinator($, on, { live: RUNS, board: askedBoard({ starter: null }), ...got })
+  await clock.advance(70_000)
+  expect([h.sent, h.submitted]).toEqual([[], []])
+})
+
+test('the coordinator has the answer though its routing line was lost: the text names it', async ($, on) => {
+  const rows: Row[] = [MISSED, { role: 'coordinator', to: 'coord', delivered: true }, { role: 'route', to: 'coord', delivered: false, reason: 'not stored after a resubmit' }]
+  const { clock, h } = await coordinator($, on, { live: RUNS, board: askedBoard({ starter: null, answer_to: null }), ...past(24, rows) })
+  await clock.advance(70_000)
+  expect(h.sent[0]!.text).toContain('coord has had it since')
 })
 
 test('a late answer says nothing about the way', () => {

@@ -727,7 +727,9 @@ def prune(board, state, now):
         key = (line.get("id"), line.get("ts"))
         if (*key, asker) in to_coordinator:
             return True  # the coordinator asked it itself: its prompt was the asker's copy
-        return any((*key, role) in delivered for role in ("asker", "starter", "route"))
+        return any(
+            (*key, role) in delivered for role in ("asker", "starter", "route", "asker_late")
+        )
 
     def answered(item, qid, close):
         """A closed question goes once its asker is owed nothing: delivered to the asker, or

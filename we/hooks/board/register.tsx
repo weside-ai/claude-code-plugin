@@ -671,19 +671,24 @@ async function deliverLate($: $, c: Deliverer, lines: readonly AnswerLine[], bef
   // Read again: this tick's own sends are in it.
   const ledger = ledgerState((await readText($, c.ledgerPath)) ?? '')
   const missed = missedLines(lines, ledger, now)
-  const log = await questionLines($, c.boardPath, missed.map(line => line.id))
+  const ids = missed.map(line => line.id)
+  const own = await questionLines($, c.boardPath, ids)
+  if (own === undefined) return
+  // A later question about the same PR stands under an id of its own.
+  const urls = ids.flatMap(id => askedQuestion(id, c.board.queue, own)?.pr_url ?? [])
+  const log = urls.length ? await questionLines($, c.boardPath, [...ids, ...urls]) : own
   if (log === undefined) return
   const members = crewBoard ? crewDeliverers : []
   const questionOf = (id: string) => askedQuestion(id, c.board.queue, log)
   for (const d of lateLines(missed, ledger, questionOf, listed.sessions, members, owedBy(ledger))) await deliverOne($, c, d)
 }
 
-// The lines of board-questions.jsonl that name one of these ids; the log only grows, so grep reads it. Undefined
+// The lines of board-questions.jsonl that hold one of these values; the log only grows, so grep reads it. Undefined
 // when it cannot be read: then nobody knows whether a question was withdrawn.
-async function questionLines($: $, boardPath: string, ids: readonly string[]): Promise<string | undefined> {
+async function questionLines($: $, boardPath: string, values: readonly string[]): Promise<string | undefined> {
   const path = boardPath.replace(/\.json$/, '-questions.jsonl')
   if (!(await $.fs.exists(path))) return ''
-  const run = await $.process.run(['grep', '-F', ...ids.flatMap(id => ['-e', JSON.stringify(id)]), '--', path], { timeoutMs: 10_000 })
+  const run = await $.process.run(['grep', '-F', ...values.flatMap(v => ['-e', JSON.stringify(v)]), '--', path], { timeoutMs: 10_000 })
   if (run.exitCode <= 1 && !run.isStdoutTruncated) return run.stdout
   $.ui.log(`board: ${path}: ${run.stderr.trim() || `grep exit ${run.exitCode}`}`)
   return undefined
