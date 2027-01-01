@@ -61,10 +61,9 @@ answer   writes back an answer the owner gave in a session's chat: one line in
          `owner_queue` nor `news` of the board file and a kind outside the five; a refused write
          writes nothing. A second answer on an id an Accept or Deny already closed is a duplicate:
          it writes no answer line (nothing is carried again), records one `duplicate-answer` line
-         in board-questions.jsonl, says so and exits 0. An Accept on a merge question whose PR has
-         a new head does not count (line `stale_head`, the question stays open: ask again), one whose
-         PR is merged closes it as done (`pr_merged`); both exit 0 and say so on stderr
-         (hooks/board/answer.py `apply`). It opens board.json read-only. An Accept
+         in board-questions.jsonl, says so and exits 0. An Accept on a merge question whose PR
+         is merged closes it as done (`pr_merged`), exits 0 and says so on stderr; a newer head of
+         the PR leaves the yes as it is (hooks/board/answer.py `apply`). It opens board.json read-only. An Accept
          on a one-way question with a Codex finding posts the go comment (docs/board.md § Answers
          given in a chat); a failed post exits 3, and the same Accept again posts it.
 delivered records that the coordinator carried a question's newest answer itself (`--by wake`: it
@@ -354,8 +353,6 @@ KINDS = ("accept", "deny", "followup", "update", "withdraw")
 PR_DONE = {"MERGED": "pr_merged", "CLOSED": "pr_closed"}
 # withdraw: the asker's human takes back an `ask --to`
 CLOSING = ("accept", "deny", "withdraw", *PR_DONE.values())
-# An Accept whose PR had a new head (answer.py `apply`): delivered, closes nothing.
-STALE_HEAD = "stale_head"
 # The one owner of the session state values; docs/board.md's `sessions[].state` row and the
 # pane's SESSION_LAMPS (hooks/board/board.ts) mirror it.
 SESSION_STATES = ("build", "ci", "active", "wait-owner", "idle", "parked", "done")
@@ -391,7 +388,7 @@ UNCHANGED = object()  # a `write_board` mutation returning this leaves board.jso
 # Pruning (docs/board.md § Pruning): a closed question waits until its asker is carried, since the
 # deliverer finds the asker only on the board; returned items and bundles go PRUNE_AFTER_H after
 # their ts.
-DELIVERED_KINDS = (*KINDS, *PR_DONE.values(), STALE_HEAD)  # what the deliverer carries; not `read`
+DELIVERED_KINDS = (*KINDS, *PR_DONE.values())  # what the deliverer carries; not `read`
 PRUNE_AFTER_H = 24
 # board-questions.jsonl outcomes that take a question off the board for good
 GONE = ("withdrawn", "superseded")
@@ -1673,7 +1670,7 @@ def _answer_companion(state, args, now):
 
 def cmd_answer(state, args, crew, now):
     """answer.py `apply` decides and writes; this verb only words what came out. board.py carries no
-    risk rule for that reason: a line written here would take effect without the head check."""
+    risk rule for that reason: a line written here would take effect past `apply`'s order."""
     _text_file(args, "quote", "answer")
     if COMPANION_ID.fullmatch(args.id):
         return _answer_companion(state, args, now)
@@ -1688,13 +1685,7 @@ def cmd_answer(state, args, crew, now):
     if failed:
         print(f"board.py answer: {failed}", file=sys.stderr)
         return 3
-    if got["outcome"] == "stale_head":
-        print(
-            f"board.py answer: {args.id}: the PR has changed since the question was asked, so this "
-            f"yes does not count; ask again for the new head {got['line']['head_now']}",
-            file=sys.stderr,
-        )
-    elif got["outcome"] == "already_merged":
+    if got["outcome"] == "already_merged":
         print(
             f"board.py answer: {args.id}: the PR is merged already; the question is closed, "
             "nothing to arm and nothing to ask again",

@@ -1118,6 +1118,61 @@ def test_the_ready_merge_line_on_the_own_head_is_allowed_for_every_owner(world, 
     assert decision == "allow", reason
 
 
+@needs_jq
+def test_the_ready_line_of_another_branchs_pr_holds_on_exactly_its_sha(world):
+    """A worker with a second PR for its chunk stood on the other branch and had to ask the human."""
+    made = (
+        "-c",
+        "user.email=t@t",
+        "-c",
+        "user.name=t",
+        "commit-tree",
+        "HEAD^{tree}",
+        "-p",
+        "HEAD",
+    )
+    other = subprocess.run(
+        ["git", "-C", str(world["repo"]), *made, "-m", "other"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    line = f"gh pr merge 8 --merge --match-head-commit {other}"
+    red = [["Tests", "COMPLETED", "FAILURE", True], GREEN[1]]
+    decision, reason = _merge_line(world, {"checks": GREEN, "head": other}, line=line)
+    assert decision == "allow", reason
+    for read, command, why in (
+        ({"checks": red, "head": other}, line, "red: Tests"),
+        ({"checks": GREEN, "head": "c" * 40}, line, "head moved"),
+        (
+            {"checks": GREEN, "head": "b" * 40},  # a head this clone does not hold
+            line.replace(other, "b" * 40),
+            "one-way not classified",
+        ),
+        ({"checks": GREEN, "head": other}, line.replace("8", "10", 1), "comes from fork"),
+        ({"checks": GREEN, "head": other}, f"{line} --delete-branch", "delete"),
+        (
+            {"checks": GREEN, "head": other},
+            "gh pr merge 8 --disable-auto",
+            "this branch's",
+        ),
+    ):
+        decision, reason = _merge_line(world, read, line=command)
+        assert decision == "deny" and why in reason, (command, reason)
+
+
+@needs_jq
+@pytest.mark.parametrize("gone", [("headRepository", "headRepositoryOwner"), ("headRepository",)])
+def test_the_ready_line_of_a_pr_whose_head_repo_is_gone_is_denied(world, gone):
+    """A deleted fork: GitHub names no head repo, so nothing says the PR is one of this repo."""
+    prs = json.loads((world["tmp"] / "prs.json").read_text())
+    prs["8"].update(dict.fromkeys(gone))
+    (world["tmp"] / "prs.json").write_text(json.dumps(prs))
+    line = "gh pr merge 8 --merge --match-head-commit {sha}"
+    decision, reason = _merge_line(world, {"checks": GREEN}, line=line)
+    assert decision == "deny" and "PR 8 comes from" in reason, reason
+
+
 @pytest.mark.parametrize("owner", ["master", "worker"])
 @pytest.mark.parametrize(
     ("command", "why"),
@@ -1125,8 +1180,8 @@ def test_the_ready_merge_line_on_the_own_head_is_allowed_for_every_owner(world, 
         ("gh pr merge 7 --merge", "without --match-head-commit"),  # no head pin
         (
             "gh pr merge 7 --squash --match-head-commit 0000000",
-            "not this checkout's HEAD",
-        ),  # stale pin
+            "not a whole sha",
+        ),  # no line arm_pr.sh prints
         (
             "gh pr merge 7 --admin --match-head-commit {sha}",
             "gh pr merge --admin",
@@ -1281,7 +1336,7 @@ def test_the_merge_line_check_refuses_at_its_deadline_and_kills_the_check_group(
     fake.write_text(f"sleep 60 &\necho $! > {pid_file}\nsleep 60\necho 'ready: never'\n")
     monkeypatch.setattr(wr, "ARM_PR", fake)
     started = time.monotonic()
-    reason = wr._merge_facts_refusal(7, "acme/app", str(world["repo"]), started + 1.0)
+    reason = wr._merge_facts_refusal(7, "a" * 40, "acme/app", str(world["repo"]), started + 1.0)
     assert time.monotonic() - started < 5, "the check ran past its deadline"
     assert "arm_pr.sh --check ran past the worker gate's" in reason, reason
     child = int(pid_file.read_text())
@@ -1296,7 +1351,9 @@ def test_the_merge_line_check_refuses_at_its_deadline_and_kills_the_check_group(
 
 
 def test_the_merge_line_check_refuses_once_the_deadline_is_spent(world):
-    reason = wr._merge_facts_refusal(7, "acme/app", str(world["repo"]), time.monotonic() - 1)
+    reason = wr._merge_facts_refusal(
+        7, "a" * 40, "acme/app", str(world["repo"]), time.monotonic() - 1
+    )
     assert "ran past the worker gate's" in reason, reason
     assert wr._own_pr("7", "acme/app", BRANCH, str(world["repo"]), time.monotonic() - 1)[0]
 
@@ -1536,10 +1593,13 @@ def test_the_ready_line_in_a_second_repo_reads_branch_and_head_from_the_named_tr
     red = {"checks": [["Tests", "COMPLETED", "FAILURE", True], GREEN[1]], "head": _head(tree)}
     for read, command, why in (
         (red, f"cd {tree} && {line}", "arm_pr.sh --check: red: Tests"),
-        (green, f"cd {tree} && {line}".replace("merge 21", "merge 8"), "not this branch's PR"),
-        (green, f"cd {tree} && gh pr merge 21 --merge --match-head-commit 0000000", "HEAD"),
+        (green, f"cd {tree} && {line}".replace("merge 21", "merge 10"), "comes from fork/app"),
+        (
+            green,
+            f"cd {tree} && gh pr merge 21 --merge --match-head-commit {'0' * 40}",
+            "head moved",
+        ),
         (green, f"{line} -R acme/cli", "name its tree"),
-        (green, f"cd {tree}; {line}", "not this checkout's HEAD"),
     ):
         decision, reason = _merge_line(world, read, line=command)
         assert decision == "deny" and why in reason, (command, reason)

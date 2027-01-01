@@ -6,26 +6,27 @@ Usage: answer.py <file> <id> <accept|deny|followup|update|withdraw|read|rebuild>
 `apply` serves the /board pane (this command line), `board.py answer`, a reply `board.py signals`
 reads from a ticket, and the machine's side of weside. Its order, and why:
 
-1. For an Accept on a `merge-go`, one `gh` call reads the change request's head and state, before
+1. For an Accept on a `merge-go`, one `gh` call reads the change request's state, before
    any lock: the call may hang for 30 s, and every writer of the board waits 10 s for its lock.
 2. The board's lock.
 3. The question is open, and is the one the answer was given to (`key`: a number restarts with an
    empty state directory). An entry that came before is found by its `entry_id` and works once.
 4. A change request already merged closes the question as done (`pr_merged`, `detail:
-   already_merged`): nothing to arm, nothing to ask again. One with another head than the question's
-   takes no yes: the line is `stale_head`, which closes nothing and tells the asker to ask again.
+   already_merged`): nothing to arm, nothing to ask again. A newer head than the question's changes
+   nothing here: the yes covers the matter, not one commit.
 5. Control characters, escape sequences and invisible characters leave the owner's words. Where a
    companion passed them on (`answered_from: companion`), the line also holds its name (`through`).
 6. One line, O_APPEND, in one write. It is effect and record at once, so there is no gap between.
 
-The comparison in 4 is seconds old when the line is written, up to the wait for the lock, and the
-head may move right after it: it spares a yes that is already void, it does not bind one. What binds
-is the head that travels with the go (`head` in the line, named in the delivered text): the asking
-session compares it when it arms, and `arm_pr.sh` arms the head it reads then. Never drop the head
-from the text because "answer.py checked it".
+The head the question was asked on travels with the go (`head` in the line, named in the delivered
+text) as information: on a later head the asking session judges whether the yes still holds (no
+change of behaviour, no new security or architecture concern) and asks again only when it does not.
+No script compares the two, and `arm_pr.sh` judges the checks of the head it reads.
+`stale_head` is the answer of an older log's line, from when a yes counted for one head; such a line
+stays readable and closes nothing.
 
-A head that cannot be read lets a click through as before (the text still names the head to compare)
-and holds an answer from weside back (`head_unread`): its caller tries again.
+A state that cannot be read lets a click through and holds an answer from weside back
+(`state_unread`): its caller tries again.
 
 An Accept on a one-way `merge-go` question that carries a skipped Codex finding (`ask
 --codex-finding`) also posts one PR comment through `gh` (`post_go`): first line exactly
@@ -37,8 +38,7 @@ that failed.
 
 The command line's exits: 0 written, or a press after an earlier Accept, Deny or Withdraw (a
 `duplicate-answer` line in <stem>-questions.jsonl); 3 the line is written but the go comment failed;
-4 with a note on stderr, which the pane shows, when the press did not count (settled before, or the
-head moved); 1 nothing written. A pane's line carries no `via`, and the command line refuses one.
+4 with a note on stderr, which the pane shows, when the press did not count (settled before); 1 nothing written. A pane's line carries no `via`, and the command line refuses one.
 Read and Refresh (`read`, `rebuild`) answer no question and are only appended.
 """
 
@@ -58,9 +58,7 @@ _SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 PANE = ("accept", "deny", "followup", "update", "withdraw", "read", "rebuild")
 # board.py close-merged's answers on a merge-go question whose PR merged or closed; never a press.
 PR_DONE = {"pr_merged": "PR merged", "pr_closed": "PR closed"}
-# An Accept that found another head than the question's; closes nothing.
-STALE_HEAD = "stale_head"
-ANSWERS = (*PANE, *PR_DONE, STALE_HEAD)
+ANSWERS = (*PANE, *PR_DONE)
 # The presses that answer a question; Read and Refresh do not.
 QUESTION_PRESSES = ("accept", "deny", "followup", "update", "withdraw")
 
@@ -73,7 +71,6 @@ MORE = (
     "recommendation",
     "pr",
     "head",
-    "head_now",
     "detail",
     "entry_id",
     "answered_at",
@@ -195,10 +192,10 @@ def _gh_reason(done):
 
 
 def _view(pr, run):
-    """(state, head) of a change request, None when it cannot be read now."""
+    """The state of a change request, None when it cannot be read now."""
     try:
         done = run(
-            ["gh", "pr", "view", pr, "--json", "state,headRefOid"],
+            ["gh", "pr", "view", pr, "--json", "state"],
             capture_output=True,
             text=True,
             timeout=GH_TIMEOUT_S,
@@ -206,11 +203,10 @@ def _view(pr, run):
         )
         if done.returncode != 0:
             return None
-        got = json.loads(done.stdout)
-        state, head = got["state"], got["headRefOid"]
+        state = json.loads(done.stdout)["state"]
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
         return None
-    return (state, head) if isinstance(head, str) and HEAD.fullmatch(head) else None
+    return state if isinstance(state, str) and state else None
 
 
 def _merge_pr(item, answer):
@@ -248,9 +244,8 @@ def _standing(state, qid, key):
 
 def _taken(line):
     """What a line that is written already did."""
-    kind = line.get("answer")
-    if kind == STALE_HEAD:
-        return STALE_HEAD
+    if line.get("answer") == "stale_head":  # an older log's line, for an entry that comes again
+        return "stale_head"
     return "already_merged" if line.get("detail") == "already_merged" else "applied"
 
 
@@ -273,8 +268,8 @@ def apply(
     """One answer of the owner on the board of `state` (`board.py` `StateDir`), in the order of the
     module docstring. Returns `outcome`, with the `line` it wrote and `go` (`post_go`) where it did:
 
-    `applied` · `already_merged` · `stale_head` · `closed` (something else came first: its `status`
-    and `closer`) · `unknown` (no such question here) · `head_unread` (only `via: weside`; nothing
+    `applied` · `already_merged` · `closed` (something else came first: its `status`
+    and `closer`) · `unknown` (no such question here) · `state_unread` (only `via: weside`; nothing
     written). A repeated `entry_id` gives its first outcome again and retries a failed go comment.
     `ts` is the press of a click; without it the time of writing, which the deliverer needs for an
     answer that is a day old (`answered_at`), since it skips lines older than its own start."""
@@ -298,9 +293,11 @@ def apply(
             else:
                 about = _merge_pr(item, answer)
                 if about and about != pr:
-                    seen = None  # another question took the number meanwhile: its head is not read
+                    seen = (
+                        None  # another question took the number meanwhile: its state is not read
+                    )
                 if about and seen is None and via == "weside":
-                    return {"outcome": "head_unread"}
+                    return {"outcome": "state_unread"}
                 more = {"quote": quote, "via": via, "entry_id": entry_id}
                 more["answered_at"] = answered_at
                 more["answered_from"] = answered_from
@@ -308,14 +305,10 @@ def apply(
                 more["through"] = name
                 kind = answer
                 if about:
-                    more["pr"], asked = about, item.get("head")
-                    more["head"] = asked
-                    if seen and seen[0] == "MERGED":
+                    more["pr"], more["head"] = about, item.get("head")
+                    if seen == "MERGED":
                         kind = "pr_merged"
                         more["detail"] = "already_merged"
-                    elif seen and asked and seen[1] != asked:
-                        kind = STALE_HEAD
-                        more["head_now"] = seen[1]
                 line = state.append_answer(
                     qid, kind, session, ts=_free_time(written, qid, ts), **more
                 )
@@ -476,8 +469,6 @@ def _boardlib():
 
 def _note(qid, got):
     """Why a press did not count, for the pane; None for one that did, or that repeats an answer."""
-    if got["outcome"] == STALE_HEAD:
-        return f"{qid}: your yes doesn't count, the PR has changed since. You'll be asked again."
     settled = got["line"] if got["outcome"] == "already_merged" else got.get("closer")
     if settled:
         done = PR_DONE.get(settled["answer"])

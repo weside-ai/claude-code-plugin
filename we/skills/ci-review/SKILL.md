@@ -33,8 +33,12 @@ A skip is legitimate only when one of these holds:
 - the finding is a pre-existing pattern moved 1:1 and fixing it belongs to another story.
 - the finding asks for one more test of a behaviour an existing test already asserts, and you cite that test;
 - it is a real but small Codex WARNING, this is the second Codex round or later, and the diff is T0: the worker decides,
-  and a skip's reason starts `minor:` and names what stays (owner 25.12.2026). Never for a BLOCKING, a T2 diff or a
-  finding a user sees.
+  and a skip's reason starts `minor:` and names what stays (owner 25.12.2026). Before the cap below never for a BLOCKING,
+  a T2 diff or a finding a user sees;
+- after the round the repo's rules name as the cap: a real finding outside the list those rules keep
+  fixing and outside the areas they exempt, T2 and BLOCKING included. The reason starts `minor:`, names what stays and is checked against
+  the code first; on a one-way PR only the human's reply skips. A repo whose rules name no such cap and
+  list has no skip of this kind.
 
 "The framework handles this", with no citation, is not a skip.
 
@@ -72,7 +76,9 @@ Without an authenticated `gh` or without a PR, the local gates are the only gate
 
 - A round that will change code starts with `gh pr merge $PR --disable-auto` when `autoMergeRequest` is
   set; drafts per `/we:pr` step 4. After the round's push the main session re-arms on
-  Green. A fix after the merge is a follow-up PR from `origin/$BASE`.
+  Green. A round that only skips findings with a reason arms nothing: the watcher that disarmed arms the
+  same head again once the review is green, and sends you the merge line where GitHub no longer arms it. So a round that
+  also changes code posts its skip replies right before the push: posted earlier, they turn the old head green and it merges without the fix. A fix after the merge is a follow-up PR from `origin/$BASE`.
 
 - `UNKNOWN` for a few seconds after a push: GitHub is still computing it, and a single read makes a
   conflicted PR look clean. Arm `Monitor` until the value changes, and report a lasting `UNKNOWN` as `UNKNOWN`.

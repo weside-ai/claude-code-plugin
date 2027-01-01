@@ -46,21 +46,25 @@ class NewsOnPromptTest(unittest.TestCase):
         self.sessions.mkdir(parents=True, exist_ok=True)
         (self.sessions / f"{session}.json").write_text(json.dumps({"companion": name}))
 
-    def run_hook(self, pin="Nox", session="s1", socket_path=SOCKET, cwd=None):
+    def run_hook(
+        self, pin="Nox", session="s1", socket_path=SOCKET, cwd=None, prompt="hallo", role=None
+    ):
         env = {
             k: v
             for k, v in os.environ.items()
-            if not k.startswith(("CLAUDE_CODE_", "WESIDE_COMPANION"))
+            if not k.startswith(("CLAUDE_CODE_", "WESIDE_COMPANION", "WE_ROLE"))
         }
         if pin is not None:
             env["WESIDE_COMPANION"] = pin
+        if role is not None:
+            env["WE_ROLE"] = role
         env["TZ"] = "UTC"
         if socket_path:
             env["CLAUDE_CODE_MESSAGING_SOCKET"] = socket_path
         done = subprocess.run(
             [sys.executable, str(HOOK)],
             input=json.dumps(
-                {"session_id": session, "prompt": "hallo", "cwd": str(cwd or self.root)}
+                {"session_id": session, "prompt": prompt, "cwd": str(cwd or self.root)}
             ),
             env=env,
             capture_output=True,
@@ -293,6 +297,35 @@ class NewsOnPromptTest(unittest.TestCase):
         (state / "board.json").mkdir()
         self.refused_wake()
         self.assertTrue(self.run_hook(cwd=repo).startswith("weside: handoff for Nox"))
+
+    PEER = (
+        '<cross-session-message from="uds:/tmp/s.sock" from-name="Ada" from-mode="bypass">\n'
+        "Done: the branch is merged.\n</cross-session-message>"
+    )
+
+    def test_a_turn_a_peer_woke_ends_short_for_a_companion_and_a_master(self):
+        """The prompt is what Claude Code 2.1.358 hands the hook for another session's message."""
+        repo, _state = self.crew_repo()
+        want = (
+            "A peer woke this turn: end with one short line to the human; more only if they must "
+            "act, a date they know moves, or something they wait for is finished."
+        )
+        self.assertEqual(self.run_hook(cwd=repo, prompt=self.PEER), want)
+        self.assertEqual(self.run_hook(pin=None, role="master", cwd=repo, prompt=self.PEER), want)
+
+    def test_no_peer_line_for_a_worker_the_human_a_plugins_relay_or_without_a_crew(self):
+        repo, _state = self.crew_repo()
+        relay = self.PEER.replace(' from-mode="bypass"', ' from-plugin="we"')
+        for case in (
+            {"pin": None, "role": "worker", "cwd": repo, "prompt": self.PEER},
+            {"role": "worker", "cwd": repo, "prompt": self.PEER},
+            {"pin": None, "cwd": repo, "prompt": self.PEER},
+            {"cwd": repo, "prompt": "merge it"},
+            {"cwd": repo, "prompt": self.PEER + "\nand merge it"},
+            {"cwd": repo, "prompt": relay},
+            {"prompt": self.PEER},
+        ):
+            self.assertIsNone(self.run_hook(**case), case)
 
 
 if __name__ == "__main__":

@@ -34,9 +34,10 @@ shows as `gh pr merge`: in a nested shell, `eval`, a substitution or behind a wr
 
 Rights: the merge path alone. Every `gh pr merge` part, for every `build.pr_owner`, is judged on its
 own (`right_refusal`), in the tree the command names for it (`part_places`: `cd <tree> &&`, or a
-`git -C <tree>` of the repo `-R` names), so a PR in a second repo counts too: its own PR, either `--disable-auto` alone or `--match-head-commit <its
-checkout's HEAD>`, the line `arm_pr.sh` prints as `ready`, and only when `arm_pr.sh --check` answers
-`ready` on that HEAD, the one owner of those facts (hold labels, one-way class, every required name
+`git -C <tree>` of the repo `-R` names), so a PR in a second repo counts too: `--disable-auto` alone on
+its own PR, or `--match-head-commit <sha>` on any PR of that repo (never a fork's), whatever branch
+the tree stands on: the line `arm_pr.sh` prints as `ready`, and only when `arm_pr.sh --check` answers
+`ready` on exactly that sha, the one owner of those facts (hold labels, one-way class, every required name
 green with absent as pending, merge state, review decision); the whole merge-line check (own-PR
 read, `arm_pr.sh --check` in its own process group) shares one deadline under the hook's 60 s, and
 running past it denies. Under `build.pr_owner: worker` (`.weside/config.json`, read from the
@@ -1177,7 +1178,7 @@ MERGE_VALUE_FLAGS = (
     *("--match-head-commit", "-R", "--repo"),
 )
 MERGE_FLAGS = ("--merge", "--squash", "--rebase", "-m", "-s", "-r", *MERGE_VALUE_FLAGS)
-SHA = re.compile(r"[0-9a-f]{7,40}")
+SHA = re.compile(r"[0-9a-f]{40}")
 
 
 def pr_owner_on_default(cwd: Where) -> str:
@@ -1217,11 +1218,11 @@ def _pr_selector(args: list[str], value_flags: tuple[str, ...]) -> str | None:
     return None
 
 
-def _merge_refusal(args: list[str], cwd: str | None) -> str | None:
+def _merge_refusal(args: list[str]) -> str | None:
     """`gh pr merge` holds only as `--disable-auto` alone (a fix round begins with it) or as the
-    command `arm_pr.sh` prints with `ready`: `--match-head-commit` on this checkout's HEAD. That
-    HEAD is the one `arm_pr.sh` classified, and GitHub refuses the merge when the PR's head moved
-    since."""
+    command `arm_pr.sh` prints with `ready`: `--match-head-commit` with the whole sha that
+    `arm_pr.sh --check` then judges (`_merge_facts_refusal`); GitHub refuses the merge when the
+    PR's head moved since."""
     flags = [t.split("=", 1)[0] for t in args[2:] if t.startswith("-")]
     if "--disable-auto" in flags:
         extra = [f for f in flags if f not in ("--disable-auto", "-R", "--repo")]
@@ -1232,9 +1233,8 @@ def _merge_refusal(args: list[str], cwd: str | None) -> str | None:
     for flag in flags:
         if flag not in MERGE_FLAGS:
             return f"gh pr merge {flag}: not in the line arm_pr.sh prints"
-    head = _git(cwd, "rev-parse", "HEAD") or ""
-    if not SHA.fullmatch(sha) or not head.startswith(sha):
-        return f"gh pr merge --match-head-commit {sha}: not this checkout's HEAD {head[:12] or '(none)'}"
+    if not SHA.fullmatch(sha):
+        return f"gh pr merge --match-head-commit {sha}: not a whole sha, as arm_pr.sh prints it"
     return None
 
 
@@ -1284,16 +1284,18 @@ def right_refusal(  # noqa: PLR0911
             f"{named} is another repo than {slug}; for your own PR there name its tree, "
             "`cd <own worktree> && gh pr merge …`"
         )
-    problem = _merge_refusal(args, cwd)
+    problem = _merge_refusal(args)
     if problem:
         return problem
     branch = current_branch(cwd)
     selector = _pr_selector(args, MERGE_VALUE_FLAGS)
     if "--disable-auto" in args:
         return _own_pr(selector, slug, branch, cwd, deadline)[0] if selector else None
-    # one own-PR read gives the number `arm_pr.sh --check` judges
-    problem, pr = _own_pr(selector or branch, slug, branch, cwd, deadline)
-    return problem or _merge_facts_refusal(pr.get("number"), slug, cwd, deadline)
+    # one PR read gives the number `arm_pr.sh --check` judges; the branch of the tree says nothing
+    # about a PR that is ready on the named sha, so a worker's second PR needs no switch of branches
+    problem, pr = _own_pr(selector or branch, slug, None, cwd, deadline)
+    sha = _flag_value(args, "--match-head-commit") or ""
+    return problem or _merge_facts_refusal(pr.get("number"), sha, slug, cwd, deadline)
 
 
 def _hold_labels(cwd: str | None) -> set[str]:
@@ -1328,25 +1330,20 @@ def _past(deadline: float, what: str) -> str:
     return f"{what} ran past the worker gate's {MERGE_LINE_BUDGET_S} s deadline"
 
 
-def _merge_facts_refusal(  # noqa: PLR0911
-    number: Any, slug: str | None, cwd: str | None, deadline: float
+def _merge_facts_refusal(
+    number: Any, head: str, slug: str | None, cwd: str | None, deadline: float
 ) -> str | None:
-    """`arm_pr.sh --check` on this checkout's HEAD, because a worker can type the merge line
+    """`arm_pr.sh --check` on `head`, the sha the merge line names, because a worker can type the merge line
     without running the helper: the gate holds exactly the facts `ready` stands on (crew merge
     block, hold labels, one-way class, every required name green with absent as pending, the merge
     state, the review decision), from the one script that owns them, run with `WE_ROLE=worker` so
-    a one-way class refuses for a worker known by its marker only too. Only `ready` on that HEAD
+    a one-way class refuses for a worker known by its marker only too. Only `ready` on that sha
     passes; any other line, an unreadable PR, a failed call or the deadline refuses. The script
     runs in its own process group, so a timeout kills its `gh`, `git` and classifier children too."""
     if not isinstance(number, int):
         return "gh pr merge: the PR number could not be read (no number)"
     if _left(deadline) <= 0:
         return _past(deadline, "the own-PR read")
-    head = _git(cwd, "rev-parse", "HEAD", timeout=min(GIT_TIMEOUT_S, _left(deadline))) or ""
-    if not head:
-        return "gh pr merge: the checkout's HEAD could not be read"
-    if _left(deadline) <= 0:
-        return _past(deadline, "git rev-parse HEAD")
     argv = ["bash", str(ARM_PR), str(number), "--check", "--sha", head, "--repo", slug or ""]
     try:
         proc = subprocess.Popen(
@@ -1377,9 +1374,14 @@ def _merge_facts_refusal(  # noqa: PLR0911
 
 
 def _own_pr(
-    selector: str, slug: str | None, branch: str, cwd: str | None, deadline: float | None = None
+    selector: str,
+    slug: str | None,
+    branch: str | None,
+    cwd: str | None,
+    deadline: float | None = None,
 ) -> tuple[str | None, dict]:
-    """(why PR `selector` is not the PR whose head is `branch` in `slug`, else None; the PR read)."""
+    """(why PR `selector` is not the PR whose head is `branch` in `slug`, else None; the PR read).
+    `branch` None: any branch of `slug` itself."""
     timeout = GH_TIMEOUT_S if deadline is None else min(GH_TIMEOUT_S, _left(deadline))
     if timeout <= 0:
         return _past(deadline or 0.0, "the own-PR read"), {}
@@ -1392,13 +1394,14 @@ def _own_pr(
         return f"PR {selector} could not be resolved ({exc})", {}
     owner = ((head.get("headRepositoryOwner") or {}).get("login") or "").lower()
     repo = ((head.get("headRepository") or {}).get("name") or "").lower()
-    if head.get("headRefName") != branch:
+    if branch is not None and head.get("headRefName") != branch:
         return (
             f"PR {selector} is not this branch's PR (its head is {head.get('headRefName')})",
             head,
         )
-    if owner and repo and f"{owner}/{repo}" != slug:
-        return f"PR {selector} comes from {owner}/{repo}", head
+    # GitHub names no head repo once a fork is deleted: with no branch to match, that refuses too
+    if (branch is None or (owner and repo)) and f"{owner}/{repo}" != slug:
+        return f"PR {selector} comes from {owner or '?'}/{repo or '?'}", head
     return None, head
 
 

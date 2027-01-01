@@ -48,7 +48,8 @@ cards point here instead of repeating them.
   `watch-pr-conflicts.sh` or `gh pr checks` for its PRs: one poller reads every open PR in one query
   per repo and round, while a watcher per PR and session drained the quota every session shares. It
   acts on each line instead: `checks red` or `review red` → on an armed PR disarm auto-merge
-  first (`--disable-auto`: no watcher disarms it now), then `/we:ci-review` in a worker; `conflict`
+  first (`--disable-auto`: no watcher disarms it now, and none arms it again after a skip: you do on `green`),
+  then `/we:ci-review` in a worker; `conflict`
   → back to the PR's worker (merge the base); `green` → `arm_pr.sh` (a one-way class waits for the
   human's go); `merged` → `/we:merged`; `main red … owner <you>` → the fix first. Elsewhere (a solo
   project, a crew without the poller, a master bound to a companion) the watcher steps stay. A worker running `/we:ci-review` or

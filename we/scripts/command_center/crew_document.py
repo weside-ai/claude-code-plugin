@@ -1511,7 +1511,9 @@ class Run:
 
     def answered(self, item: dict, answers: list, asker, circle) -> None:
         """What became of the question's answer, whoever wrote it: the one that closed it, else the last."""
-        known = [a for a in answers if a.get("answer") in boardlib.DELIVERED_KINDS]
+        # `stale_head`: a line of an older log, from when a yes counted for one head
+        kinds = (*boardlib.DELIVERED_KINDS, "stale_head")
+        known = [a for a in answers if a.get("answer") in kinds]
         closing = [a for a in known if a["answer"] in boardlib.CLOSING]
         line = closing[0] if closing else known[-1] if known else None
         if line is None:
