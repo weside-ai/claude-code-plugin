@@ -391,7 +391,7 @@ const questionOf = (line: AnswerLine) =>
 // the head the question was asked on tells it what changed since.
 const headOf = (line: AnswerLine) =>
   line.answer === 'accept' && (line.head || line.pr)
-    ? `\n${line.head ? `Asked on head ${line.head}. ` : ''}The yes covers the matter: on a later head it still holds unless behaviour changed or a security or architecture concern is new; only then ask again, or when a Codex finding skipped on this yes blocks there.`
+    ? `\n${line.head ? `Asked on head ${line.head}. ` : ''}The yes covers the matter: on a later head it still holds unless behaviour changed or a security or architecture concern is new; only then ask again. A Codex finding skipped on this yes that blocks there: once you compared and the matter is the same, carry the yes over in a comment that says who did (the plugin's docs/board.md, the go comment); a finding the question did not name always needs a question.`
     : ''
 // A message of several lines is quoted line by line: none of them can stand there as one of ours.
 const wordsOf = (quote: string | undefined) =>

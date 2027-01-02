@@ -360,8 +360,8 @@ and the reasons. What a reader of the board sees of it:
 
 The state is read before the board's lock is taken, so a hanging `gh` holds nobody up. A yes to a
 merge holds on a later head unless behaviour changed or a security or architecture concern is new;
-the asking session judges that itself, no script compares heads, and it asks again only then, or when
-a Codex finding skipped on the yes blocks the later head (§ Answers given in a chat, the go comment). The
+the asking session judges that itself, no script compares heads, and it asks again only then. A Codex
+finding skipped on the yes is carried over as § Answers given in a chat, the go comment, says. The
 delivered text says so and names the head the question was asked on, whatever `answer_prompts` says.
 
 **Accept**, **Deny** and **Withdraw** close the question at once: the card stays dim with the question struck
@@ -515,13 +515,23 @@ one PR comment through `gh` (the session's GitHub identity), from every answer p
 `post_go`). Its first line is exactly
 `<!-- board-go Q<n> head=<the question's 40-hex head sha> -->`, then the owner's answer quoted (the
 chat's `--quote` or the message from weside, else `Go (Accept on the board)`; words a companion passed on never go there, the fixed line stands in their place, and its name stands as code without its digits), the finding and the asking session's reason. A
-CI job counts that marker on the PR's current head as the skip, so it clears nothing on a later head. The marker records the answer the board holds; it is no proof of who gave it, since
+CI job counts that marker on the PR's current head as the skip of the findings named as `Codex #<n>`, so it clears nothing on a later head. The marker records the answer the board holds; it is no proof of who gave it, since
 any session with the same identity could post the line (the crew does not guard against its own
 sessions, so a job reads it only from the bot identity and only on the current head). Each post leaves one `go-comment` line (`ok`, `pr`, `head`, `url` or `error`) in
 `board-questions.jsonl`. A failed post is never silent: the answer line stands, `answer.py` exits 3
 and the pane shows a toast, `board.py answer` exits 3 with the reason on stderr; the same Accept
 again (`board.py answer <id> accept --session <name> --via chat`) posts it, also after the question
 left the board, and a posted comment is never posted twice.
+
+When a skipped finding blocks a later head, the session that finishes the work may carry the yes over
+itself: it compared both heads and the matter is the same, and it names only findings the question
+named. A new finding always needs a question. Its comment, posted after the review of the new head:
+
+```text
+<!-- board-go Q<n> head=<the new 40-hex head sha> -->
+Carried over by <session> from head <the question's head sha>: compared, the matter is the same.
+Codex #<its number in the review of the new head> <the finding as the question named it>
+```
 
 ## Questions and decisions
 
@@ -569,7 +579,7 @@ one-way class on its output and on the PR, and refuses the class only to a worke
 PR's head sha (`head`). A one-way PR has one open question: a second one-way ask on the same PR is
 refused naming the open one, and `--supersede` posts it and takes every open one-way
 question on that PR off the queue, each with a `superseded` line naming the new id in `by`, so the
-owner's yes only ever meets the newest question. `--codex-finding <text or link>` (repeat it for each skipped finding) with `--codex-reason
+owner's yes only ever meets the newest question. `--codex-finding "Codex #<n> <text or link>"` (the finding's number in the review first, else the ask is refused; repeat it for each skipped finding) with `--codex-reason
 <text>` (one-way only, both or neither) names the Codex findings the asking session skips: the ask gets
 the line `On yes the Codex finding counts as skipped: <finding>; <finding> (reason: <reason>)`, and the owner's
 Accept counts as that skip (§ Answers, the go comment). `board.py close-merged`
