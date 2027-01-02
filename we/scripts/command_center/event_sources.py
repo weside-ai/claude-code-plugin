@@ -133,7 +133,8 @@ wait_min}``)
 ``config_error``
     An invalid ``events:`` block (the poller emits it, ``event_routes.validate`` names the error).
 ``crew_command``
-    The owner's command to chosen sessions: no source finds it and no route names it, the poller
+    The owner's command to chosen sessions, or a state request: the fixed line to one session whose own
+    companion in weside asks for its state, which does not come from the owner. No source finds it and no route names it, the poller
     takes it from an order file (``event_poller.py`` § Orders).
 
 An event carries only ids, numbers, names of workflows, checks, jobs and deployments, validated

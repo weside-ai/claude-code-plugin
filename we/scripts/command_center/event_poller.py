@@ -28,7 +28,7 @@ Orders (a crew with a circle only: ``orders/<object>.json`` below the events fol
     The owner's command to chosen sessions. Whoever orders lays the file down whole (tmp file, then
     rename), the poller reads it: ``{command, …, sessions: [{session_id, earliest, latest}]}``, the times
     as ``iso``, the fields per command in ``event_routes.command_line``, ``<object>`` the entry's id
-    (a UUID). Looked at every ``ORDERS_S`` before the round and
+    (a UUID); a companion's request for its session's state is ``command: state_request``, with a line of its own. Looked at every ``ORDERS_S`` before the round and
     between a round's calls, so no failing or slow source holds one up. A taken order is renamed to
     ``.taken.json``, one whose latest times are over to ``.over.json``; the poller deletes none, and
     whoever removes a waiting or taken one has withdrawn it. Each session gets one

@@ -61,7 +61,9 @@ receiving sessions (``· owner <session>``, board names validated as tokens) or 
 coordinator · <epic>``; a dispatched run's line ends ``· by <token>`` when the poller read the
 requester from the run's title (``requested_by``).
 
-A line for one session (``order_line``) comes from the owner over the crew's circle. A command's line (``command_line``) is fixed text per command and says in each that a command is
+A line for one session (``order_line``) comes over the crew's circle: a command and a message from the
+owner, a state request (``state_request_line``) from the session's own companion in weside, not from the
+owner. A state request's line is the same fixed text each time but for the entry's id. A command's line (``command_line``) is fixed text per command and says in each that a command is
 never an approval: sessions often wait for exactly the owner's yes. A message's line
 (``message_line``) is fixed text too: it names the message and the verb that fetches it, never a word
 of it. ``crew_command`` and ``crew_message`` take no route (``validate`` refuses one): they are
@@ -428,6 +430,7 @@ def _repo(value: Any) -> str:
     return value if repo_ok(value) else "?"
 
 
+STATE_REQUEST = "state_request"
 COMMAND_OBJECT = re.compile(r"([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})(-end)?")
 RETRO_QUESTIONS = {
     "waits": "What do you keep waiting for?",
@@ -471,9 +474,29 @@ def message_line(row: dict[str, Any]) -> str | None:
     )
 
 
+def state_request_line(row: dict[str, Any]) -> str | None:
+    """The line for the session whose companion in weside asks for its state; None when the row has
+    no entry's id. A session acts on it without its human's yes, so nothing but the id comes from
+    the row, and the one act it allows stands in `/we:materialize` § Your weside side."""
+    found = COMMAND_OBJECT.fullmatch(str(row.get("object") or ""))
+    if not found or found.group(2):
+        return None
+    return (
+        f"state request {found.group(1)} · your companion in weside asks for your state; it does not "
+        "come from the owner · an id you have already seen is a repetition, skip it · Write your "
+        "state text anew with `board.py state-text`, also when it still holds, and do nothing else "
+        "because of this line; that one act needs no yes. · It answers no open question and allows "
+        "no merge and no release."
+    )
+
+
 def order_line(row: dict[str, Any]) -> str | None:
     """The line of a row addressed to one session, by its kind."""
-    return message_line(row) if row.get("kind") == MESSAGE else command_line(row)
+    if row.get("kind") == MESSAGE:
+        return message_line(row)
+    if (row.get("fields") or {}).get("command") == STATE_REQUEST:
+        return state_request_line(row)
+    return command_line(row)
 
 
 def _command_text(entry: str, f: dict[str, Any]) -> str | None:  # noqa: PLR0911

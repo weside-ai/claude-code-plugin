@@ -49,6 +49,19 @@ reached, who is silent, and `unknown`.
 - **The text** stands in the entry file, the copy and what `fetch` returns: in no order, run, log, error,
   command or argument.
 Two runs: the collector's lock, and `LOCK` against `fetch` · Human: the app says whether it arrived.
+
+**A companion asks for its session's state** (an entry of kind `state_request`): one fixed line to one
+session, by the same mark, order and watch as a command. It is none: it is not in `TABLE`, so nobody is offered it,
+and its run is not in `reach`.
+- **Whom** (`asked`): of the member's running sessions that can be reached the one that wrote its state
+  text last, else the most recently active.
+- **When.** The line goes out within `ep.ORDER_LATE_S` and within what is left of the request.
+  The run lasts `SETTLE_S` longer, for the tail's word on a line that went in at the end.
+- **The run ends with the arrival**, as `arrived` at the time the line went in, which weside compares with the
+  text's own time. Nothing here watches for the text. Who cannot be reached is `not_reached` at once, without a run.
+- **Not known whether the session runs**, or a tail of the member serves a session the document does not
+  have yet: no result; it is looked at again until the request lapses.
+Two runs: the collector's lock · Human: the app says that the session did not answer.
 """
 
 from __future__ import annotations
@@ -75,6 +88,7 @@ sys.path.insert(0, str(HERE.parent))
 import crew as crew_mod  # noqa: E402
 import crew_lookup  # noqa: E402
 import event_poller as ep  # noqa: E402
+import event_routes as routes_mod  # noqa: E402
 import flow_intervals as fi  # noqa: E402
 import risk_runner  # noqa: E402
 import session_listing  # noqa: E402
@@ -101,6 +115,8 @@ TABLE = {
     "retro": Command(tuple(RETRO_QUESTIONS), "reply", 3000),
     UPDATE: Command((), "versions", 600),
 }
+STATE_REQUEST = routes_mod.STATE_REQUEST
+RUNS = {**TABLE, STATE_REQUEST: Command((), None, 600)}  # what a run may be of
 FIELDS = {
     *("document_id", "moved_at", "entry_id", "kind", "target", "text", "author"),
     *("created_at", "expires_at", "expires_in_s", "command", "option", "client_command_id"),
@@ -171,6 +187,28 @@ def read_entry(entry: dict, entry_id: str) -> tuple[str, str | None]:
     return name, option
 
 
+def read_request(entry: dict, entry_id: str) -> str:
+    """The member a `state_request` asks for, or `NotStartedError`."""
+    unknown = sorted(set(entry) - ENVELOPE)
+    if unknown:
+        raise NotStartedError(f"field {unknown[0][:40]!a} is not known")
+    target = entry.get("target")
+    fits = {
+        "entry_id": entry.get("entry_id") == entry_id,
+        "target": isinstance(target, dict)
+        and set(target) == {"kind", "key"}
+        and target["kind"] == "member_state"
+        and isinstance(target["key"], str)
+        and bool(target["key"]),
+        "text": entry.get("text") is None,
+        "created_at": fi.parse_ts(entry.get("created_at")) is not None,
+    }
+    wrong = [field for field, ok in fits.items() if not ok]
+    if wrong:
+        raise NotStartedError(f"field {wrong[0]!r} has no value of the contract")
+    return target["key"]
+
+
 def time_left(
     entry: dict, written: float, now: float, most: int = LEFT_MAX_S
 ) -> tuple[float, float] | None:
@@ -211,6 +249,13 @@ def _json(path: Path) -> Any:
         return None
 
 
+def _missed(facts: dict, tails: list) -> str | None:
+    """Why a session with these tails cannot be reached now; None when it can."""
+    if facts["activity"] == "parked" or any(p.get("parked") for p in tails):
+        return "parked"
+    return None if tails else "no_channel"
+
+
 def choose(name: str, items: list, place: Place, now: float) -> list[dict]:
     """The sessions of a circle's document that the command is for, in the order they get it, each
     with `missed` when it cannot be reached. `resume` is for those that stand: one at work is not in it."""
@@ -225,8 +270,7 @@ def choose(name: str, items: list, place: Place, now: float) -> list[dict]:
             continue
         if name == "resume" and facts["state"] == "busy":
             continue
-        parked = facts["activity"] == "parked" or any(p.get("parked") for p in tails)
-        missed = "parked" if parked else None if tails else "no_channel"
+        missed = _missed(facts, tails)
         mine = [f for f in rows.values() if f["role"] == "worker" and f["started_by"] == sid]
         first = 0 if coordinator and facts["member"] == coordinator else 1
         rank = first if first == 0 or facts["role"] == "master" else 2
@@ -234,6 +278,56 @@ def choose(name: str, items: list, place: Place, now: float) -> list[dict]:
             (rank, {"id": sid, "name": facts["name"], "workers": len(mine), "missed": missed})
         )
     return [s for _, s in sorted(out, key=lambda pair: pair[0])][:SESSIONS_MAX]
+
+
+def asked(member: str, items: list, place: Place, now: float) -> dict | None:
+    """The one session of `member` that a request for its state goes to, as `choose` gives one; None
+    when none of its sessions is in the document."""
+    wrote = next(
+        (
+            i["facts"]["written_by"]
+            for i in items
+            if (i["kind"], i["key"]) == ("member_state", member)
+        ),
+        None,
+    )
+
+    live = ep.presences(place.events, now) if place.events else []
+
+    def missed(item: dict) -> str | None:
+        return _missed(item["facts"], [p for p in live if ep.session_of(p) == item["key"]])
+
+    def active(item: dict) -> tuple:
+        facts = item["facts"]
+        times = [fi.parse_ts(facts.get(f)) for f in ("since", "said_at")]
+        last = max((t.timestamp() for t in times if t), default=0.0)
+        return not missed(item), item["key"] == wrote, facts["state"] == "busy", last
+
+    own = [
+        i
+        for i in items
+        if i["kind"] == "session"
+        and i["facts"]["member"] == member
+        and i["facts"]["role"] != "worker"
+    ]
+    if not own:
+        return None
+    best = max(own, key=active)
+    return {
+        "id": best["key"],
+        "name": best["facts"]["name"],
+        "workers": 0,
+        "missed": missed(best),
+    }
+
+
+def ask_state(member: dict, items: list, place: Place, now: float) -> str | None:
+    """A member's `ask_state` (the contract's `members`): `yes`, or why its session cannot be asked;
+    None while nobody can tell whether one runs."""
+    session = asked(member["key"], items, place, now)
+    if session:
+        return session["missed"] or "yes"
+    return "not_running" if member["running"] is False else None
 
 
 def offer(place: Place, items: list, home: bool) -> list[dict]:
@@ -406,9 +500,9 @@ def reach(folder: Path, circle: int, now: float) -> dict[str, dict]:
         except OSError:
             continue
         run = _json(path)
-        if not (_is_message(run) or _is_run(run)) or (
-            run["result"] and now - run["ended_at"] > AFTER_S
-        ):
+        if not (_is_message(run) or _is_run(run)) or run.get("command") == STATE_REQUEST:
+            continue
+        if run["result"] and now - run["ended_at"] > AFTER_S:
             continue
         out.append((run["started_at"], found.group(1), run))
     fields = ("id", "name", "workers", "arrived_at", "missed", "reply")
@@ -438,7 +532,7 @@ def _run(path: Path) -> dict | None:
 
 
 def _is_run(run) -> bool:
-    return isinstance(run, dict) and run.get("command") in TABLE and "result" in run
+    return isinstance(run, dict) and run.get("command") in RUNS and "result" in run
 
 
 # --- a session's reply -----------------------------------------------------------------------------
@@ -455,7 +549,7 @@ def reply(folder: Path, entry_id: str, session_id: str | None, word: str, now: f
     run = _json(paths[0]) if paths else None
     if not _is_run(run):
         raise ReplyError(f"no command {entry_id} runs here")
-    if TABLE[run["command"]].answered_by != "reply":
+    if RUNS[run["command"]].answered_by != "reply":
         raise ReplyError(f"the command {run['command']} takes no reply")
     if session_id not in {s["id"] for s in run["sessions"]}:
         raise ReplyError("this session was not asked")
@@ -523,11 +617,13 @@ class Commands:
             if run is None:
                 self.log(f"entry {file.stem}: its run cannot be read, so it counts as started")
                 return "unknown", None, None
-            return (run["result"], None, iso(run["ended_at"])) if run["result"] else None
+            at = run.get("arrived_at") or iso(run["ended_at"] or 0)
+            return (run["result"], run.get("detail"), at) if run["result"] else None
         if self.moved(circle):
             return None
         try:
-            run = self.check(file, entry)
+            asks = entry.get("kind") == STATE_REQUEST
+            run = self.check_request(file, entry) if asks else self.check(file, entry)
         except NotStartedError as exc:
             self.log(f"entry {file.stem}: {exc.result}, {exc}")
             return exc.result, exc.detail, None
@@ -564,6 +660,41 @@ class Commands:
             "sessions": [] if name == UPDATE else choose(name, doc["items"], place, now),
             "tools": tools,
             "versions": before,
+            "end": None,
+        }
+
+    def check_request(self, file: Path, entry: dict) -> dict:
+        """The run of a companion's request, nothing of it started, or `NotStartedError`."""
+        member = read_request(entry, file.stem)
+        now = self.clock()  # first of all: what cannot be read below must not hide that it lapsed
+        found = time_left(entry, file.stat().st_mtime, now)
+        if found is None:
+            raise NotStartedError("too late", "expired", None)
+        doc, place = self.document(file.parent.name.split(".")[0]), self.place()
+        events = _events_or_wait(place)
+        # missing `members`: the crew file was not read, which is an error here and says nothing
+        row = next((m for m in doc["members"] if m["key"] == member), None)
+        says = ask_state(row or {"key": member, "running": False}, doc["items"], place, now)
+        if says is None:
+            raise OSError("whether the session runs is not known")
+        if says != "yes":
+            known = {i["key"] for i in doc["items"] if i["kind"] == "session"}
+            live = ep.presences(events, now) if events else []
+            if any(p.get("member") == member and ep.session_of(p) not in known for p in live):
+                raise OSError("the document is older than a session of the member")
+            raise NotStartedError(says, "not_reached", says)
+        return {
+            "command": STATE_REQUEST,
+            "option": None,
+            "started_at": now,
+            "ends_at": now + found[0] + SETTLE_S,
+            "ended_at": None,
+            "result": None,
+            "until": now + found[0],
+            "events": str(place.events),
+            "sessions": [asked(member, doc["items"], place, now)],
+            "tools": [],
+            "versions": [],
             "end": None,
         }
 
@@ -627,7 +758,7 @@ class Commands:
                 ):
                     self.over[path] = at
                 elif run["result"]:
-                    if run["command"] != UPDATE:
+                    if run["command"] not in (UPDATE, STATE_REQUEST):
                         self.told(path, run)
                 else:
                     self.look(path, run, machine)
@@ -655,6 +786,10 @@ class Commands:
         return json.loads(text)["document_id"] == machine and not self.moved(circle)
 
     def end(self, path: Path, run: dict, result: str) -> None:
+        if run["command"] == STATE_REQUEST and result == "done":
+            (session,) = run["sessions"]
+            run["arrived_at"], run["detail"] = session.get("arrived_at"), session["missed"]
+            result = "arrived" if run["arrived_at"] else "not_reached"
         run["result"], run["ended_at"] = result, self.clock()
         _save(path, run)
         self.log(f"run {path.stem}: {run['command']} ended as {result}")
@@ -675,7 +810,7 @@ class Commands:
             self.end(path, run, "unknown")
         else:
             changed = self.told(path, run, over, save=False)
-            by = TABLE[run["command"]].answered_by
+            by = RUNS[run["command"]].answered_by
             items = self.document(path.parent.name.split(".")[0])["items"] if by == "line" else []
             if over or all(_last_word(s, by, items) for s in run["sessions"]):
                 if run["command"] == "retro":
