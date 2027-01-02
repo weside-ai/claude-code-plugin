@@ -1258,6 +1258,7 @@ class TestOneWayGo:
             "Codex #1, 3 retries",  # the CI job would read #3 as skipped too
             "Codex #1 , 3 retries",
             "Codex #1 - 3 retries",  # spelled out as #1, #2, #3
+            "Codex #1 \u2013 3 retries",
             "Codex #1 \u2014 3 retries",
             "Codex #1, #2 - 4 retries",
             "Codex #1 and #2 a race",
