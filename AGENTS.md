@@ -129,7 +129,8 @@ tour/index.html                   one-page tour, served at plugin.weside.ai/tour
 tour/humans/index.html            tour page "Several humans, one crew", served at plugin.weside.ai/tour/humans/
 scripts/                          repo checks: validate-frontmatter.py, validate-plugin-structure.sh,
                                   validate-consistency.py (also checks this layout names every file), full_test_run.py,
-                                  check-version-bump.sh, check_compat_line.py, claude_review_gate.py,
+                                  check-version-bump.sh (no PR changes the version), release_version.sh (raises it on main
+                                  after a merge), check_compat_line.py, claude_review_gate.py,
                                   eval_summary.py (the committed table of an eval run),
                                   export_loop_svg.py (docs/loop.svg from the tour's drawing; run it after a change there)
 evals/                            repeat cases for `claude plugin eval` (README.md), _scaffold/, results/<date>.md
@@ -182,14 +183,13 @@ release that touches rule loading; a fixture the matcher disagrees with means th
 
 ## Versioning
 
-`/plugin update` compares `version` in `we/.claude-plugin/plugin.json`; a push to `main` without a
-bump stays invisible to users. Workers do not bump: the master sets the version as the last commit
-before it arms auto-merge; `scripts/check-version-bump.sh` checks it is above `main`, and with
-`--armed` also against every open PR with auto-merge armed. Patch for fixes and docs, minor for new or changed behaviour, major
-for removed or renamed verbs. After a pushed bump: `claude plugins update we@weside-ai`.
-After a merge, bump the next PR in the merge order above the new `main` (a one-way PR waiting for
-the human included), or the Version Bump Check blocks it; bump the others when their turn comes, so
-`plugin.json` does not conflict across the sibling PRs.
+`/plugin update` compares `version` in `we/.claude-plugin/plugin.json`; a push to `main` without a new
+number stays invisible to users. No PR changes `version`, so open PRs never collide there: the required
+`Version Bump Check` refuses it. The session that starts the plugin update (`claude plugins update
+we@weside-ai`) first runs `scripts/release_version.sh`, never a worker: it pushes one commit with only
+that line to `main`, the one push there without a PR. The number comes from the commits since the last
+one: patch, minor for `feat`, major for `type!:` or a `BREAKING CHANGE:` footer, so a removed or
+renamed verb is marked as breaking in its commit.
 
 ## Plugin and weside backend
 
