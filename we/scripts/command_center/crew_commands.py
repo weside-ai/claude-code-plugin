@@ -53,12 +53,14 @@ Two runs: the collector's lock, and `LOCK` against `fetch` · Human: the app say
 **A companion asks for its session's state** (an entry of kind `state_request`): one fixed line to one
 session, by the same mark, order and watch as a command. It is none: it is not in `TABLE`, so nobody is offered it,
 and its run is not in `reach`.
-- **Whom** (`asked`): of the member's running sessions the one that wrote its state text last, else the
-  most recently active.
+- **Whom** (`asked`): of the member's running sessions that can be reached the one that wrote its state
+  text last, else the most recently active.
 - **When.** The line goes out within `ep.ORDER_LATE_S` and within what is left of the request.
+  The run lasts `SETTLE_S` longer, for the tail's word on a line that went in at the end.
 - **The run ends with the arrival**, as `arrived` at the time the line went in, which weside compares with the
   text's own time. Nothing here watches for the text. Who cannot be reached is `not_reached` at once, without a run.
-- **Not known whether the session runs**: no result; it is looked at again until the request lapses.
+- **Not known whether the session runs**, or a tail of the member serves a session the document does not
+  have yet: no result; it is looked at again until the request lapses.
 Two runs: the collector's lock · Human: the app says that the session did not answer.
 """
 
@@ -290,11 +292,16 @@ def asked(member: str, items: list, place: Place, now: float) -> dict | None:
         None,
     )
 
+    live = ep.presences(place.events, now) if place.events else []
+
+    def missed(item: dict) -> str | None:
+        return _missed(item["facts"], [p for p in live if ep.session_of(p) == item["key"]])
+
     def active(item: dict) -> tuple:
         facts = item["facts"]
         times = [fi.parse_ts(facts.get(f)) for f in ("since", "said_at")]
         last = max((t.timestamp() for t in times if t), default=0.0)
-        return item["key"] == wrote, facts["state"] == "busy", last
+        return not missed(item), item["key"] == wrote, facts["state"] == "busy", last
 
     own = [
         i
@@ -306,9 +313,12 @@ def asked(member: str, items: list, place: Place, now: float) -> dict | None:
     if not own:
         return None
     best = max(own, key=active)
-    live = ep.presences(place.events, now) if place.events else []
-    missed = _missed(best["facts"], [p for p in live if ep.session_of(p) == best["key"]])
-    return {"id": best["key"], "name": best["facts"]["name"], "workers": 0, "missed": missed}
+    return {
+        "id": best["key"],
+        "name": best["facts"]["name"],
+        "workers": 0,
+        "missed": missed(best),
+    }
 
 
 def ask_state(member: dict, items: list, place: Place, now: float) -> str | None:
@@ -656,26 +666,31 @@ class Commands:
     def check_request(self, file: Path, entry: dict) -> dict:
         """The run of a companion's request, nothing of it started, or `NotStartedError`."""
         member = read_request(entry, file.stem)
-        doc, place, now = self.document(file.parent.name.split(".")[0]), self.place(), self.clock()
+        now = self.clock()  # first of all: what cannot be read below must not hide that it lapsed
         found = time_left(entry, file.stat().st_mtime, now)
         if found is None:
             raise NotStartedError("too late", "expired", None)
-        _events_or_wait(place)
+        doc, place = self.document(file.parent.name.split(".")[0]), self.place()
+        events = _events_or_wait(place)
         # missing `members`: the crew file was not read, which is an error here and says nothing
         row = next((m for m in doc["members"] if m["key"] == member), None)
         says = ask_state(row or {"key": member, "running": False}, doc["items"], place, now)
         if says is None:
             raise OSError("whether the session runs is not known")
         if says != "yes":
+            known = {i["key"] for i in doc["items"] if i["kind"] == "session"}
+            live = ep.presences(events, now) if events else []
+            if any(p.get("member") == member and ep.session_of(p) not in known for p in live):
+                raise OSError("the document is older than a session of the member")
             raise NotStartedError(says, "not_reached", says)
         return {
             "command": STATE_REQUEST,
             "option": None,
             "started_at": now,
-            "ends_at": now + found[0],
+            "ends_at": now + found[0] + SETTLE_S,
             "ended_at": None,
             "result": None,
-            "until": None,
+            "until": now + found[0],
             "events": str(place.events),
             "sessions": [asked(member, doc["items"], place, now)],
             "tools": [],

@@ -1675,8 +1675,8 @@ command: `commands` and `command_reach` do not name it. The entry has no text an
 | `author` | `{"role": "companion"}`; it is not read |
 | `expires_in_s`, `document_id`, `moved_at` | as for a command |
 
-The line goes to the member's running session that wrote the state text last, else to the most recently
-active one, within five minutes and within what is left of the ten.
+The line goes to the one of the member's running sessions that can be reached which wrote the state text last, else
+to the most recently active one, within five minutes and within what is left of the ten.
 
 | `result` | `detail` | When |
 |---|---|---|
@@ -1687,7 +1687,7 @@ active one, within five minutes and within what is left of the ten.
 | `refused` | `unreadable` | a name or value outside the above |
 | `unknown` | null | the collector stopped between the start mark and the sending, the board moved, or the run's file cannot be read. It is never started again |
 
-No result yet: nobody can tell whether the session runs, or a file it needs cannot be read. That is looked at again every
+No result yet: nobody can tell whether the session runs, the document does not hold a session yet that just started, or a file it needs cannot be read. That is looked at again every
 minute until the request lapses.
 
 ## Requirements

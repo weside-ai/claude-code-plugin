@@ -1126,3 +1126,71 @@ def test_a_request_is_no_command(world):
     file = world.lay("state_request")
     world.turn()
     assert world.heard == [] and result(file) == ("refused", "unreadable")
+
+
+def test_a_session_that_can_be_reached_goes_before_the_one_that_wrote_last(world):
+    """Red arm: `parked` or `no_channel` for a member with another session that listens."""
+    wrote = world.session("ada-old", member="ada", activity="parked")
+    world.session("ada-busy", member="ada", state="busy", tail=False)
+    here = world.session("ada-new", member="ada")
+    text_of(world, "ada", wrote)
+    members(world, ada=True)
+    file = ask(world)
+    world.turn()
+    world.turn(1)
+    assert world.lines() == [here] and result(file) == ("arrived", None)
+
+
+def test_a_line_that_went_in_at_the_last_moment_counts_as_arrived(world):
+    """Red arm: the run ends with the request's time, before the tail's row can be read."""
+    world.session("ada", member="ada")
+    members(world, ada=True)
+    file = ask(world, left=60)
+    world.turn(polls=False)
+    tail = world.tails["ada"]
+    world.now += 59
+    tail.write_presence()
+    world.poller.orders()
+    row = ep.read_rows(world.events / "events.jsonl")[-1]
+    assert tail.command(row, world.now) == "delivered"
+    world.now += 2
+    world.applier.turn(world.board)
+    assert result(file) is None  # its time is over, the tail's word is not in yet
+    said = {"id": row["id"], "delivered": True, "delivered_at": stamp(world.now - 2)}
+    ep.append_rows(world.events / "ledger.jsonl", [{**said, "reason": "delivered"}])
+    world.applier.turn(world.board)
+    assert len(world.heard) == 1 and result(file) == ("arrived", None)
+
+
+@pytest.mark.parametrize("how", ["just started", "cleared"])
+def test_a_document_older_than_a_running_session_ends_no_request(world, how):
+    """Red arm: `not_running` or `no_channel` for good, from a document written a moment too early."""
+    sid = world.session("ada", member="ada")
+    if how == "just started":
+        row = world.items[CIRCLE].pop()
+        members(world, ada=False)
+    else:
+        world.items[CIRCLE][0]["key"] = "sid-before-0000"
+        members(world, ada=True)
+    file = ask(world)
+    world.turn()
+    assert world.heard == [] and result(file) is None
+    if how == "just started":
+        world.items[CIRCLE].append(row)
+        members(world, ada=True)
+    else:
+        world.items[CIRCLE][0]["key"] = sid
+    world.turn(61)
+    world.turn(1)
+    assert world.lines() == [sid] and result(file) == ("arrived", None)
+
+
+def test_a_request_lapses_also_while_the_crew_file_cannot_be_read(world):
+    world.session("ada", member="ada")
+    members(world, ada=True)
+    file = ask(world, left=100)
+    world.crew_file.write_text("{")
+    world.turn()
+    assert result(file) is None
+    world.turn(101)
+    assert result(file) == ("expired", None) and world.heard == []
