@@ -1199,7 +1199,7 @@ never sees half of one.
 | `<circle id>.answers/<answer id>.outcome.json` | the carrier | why an answer did not count; it discards the answer beside it and deletes this file later itself |
 | `<circle id>.answers.lock` | `crew_terminal_answers.py` | held (`flock`) while an answer is laid down, so two presses are one answer |
 | `target.json`, `target.lock` | `load_target.py`, for an entry of weside or `board.py load --set` | the load target of the machine (§ Limits); it lies in the machine's state directory, also where the crew names its own |
-| `<circle id>.runs/<entry id>.json` | the collector (`crew_commands.py`) | one run of a command: its start mark, then how far it got. Beside it `.replies` (`board.py command-reply`) and, of an update, `.lock`, `.log` (what the tools printed) and `.update` (the outcome). All stay on the machine and go after 30 days. The run of a message lies there too, without its text; beside it `.message`, the text once the session fetched it, which goes at the message's deadline |
+| `<circle id>.runs/<entry id>.json` | the collector (`crew_commands.py`) | one run of a command or a state request: its start mark, then how far it got. Beside it `.replies` (`board.py command-reply`) and, of an update, `.lock`, `.log` (what the tools printed) and `.update` (the outcome). All stay on the machine and go after 30 days. The run of a message lies there too, without its text; beside it `.message`, the text once the session fetched it, which goes at the message's deadline |
 | `<circle id>.wishes/<entry id>.json` | the helper of a wish (`crew_wishes.py`) | its start mark, how far it got and its result; never what wakes a parked item. It stays on the machine and goes after 30 days |
 | `wish-access.json` | that helper; the collector only while none runs | whether the machine can write to the ticketing system: `checked_at`, `worked_at`, `gap`, `since`, `started`, `fault` |
 | `wishes.lock` | the helper | held (`flock`) while one runs, so there is one at a time |
@@ -1284,8 +1284,10 @@ of a listed repo hold once its entry is on the main repo's default branch; until
   not name it. `order_reach` says whose backlog the member's companion may order in weside: `all` for
   the holders of the roles `product` and `coordinator`, else the member's `components`, an empty list for
   none. `may_wish`, only where this machine carries wishes out (below): act → `all` or the components whose
-  items the member's companion may wish it for; a member that may wish nothing is without it. The carrier
-  leaves each of the three out for a weside that does not take it yet.
+  items the member's companion may wish it for; a member that may wish nothing is without it. `ask_state`
+  says whether the member's session can be asked for its state now: `yes`, or `not_running`, `parked`,
+  `no_channel`; null while nobody can tell whether one runs, which is not the same as missing: an older
+  plugin cannot be asked. The carrier leaves each of the four out for a weside that does not take it yet.
 - `settings`: `work_item_url` and `change_word` from the crew's `board` block.
 - A session under a claude-swap profile stands there like every other, once. While its profile cannot be
   read it stays as last read. A parked session waits for nobody but through an open question of its own.
@@ -1339,7 +1341,7 @@ A file that cannot be read is the gap `missing` or `failed` with no line of it i
 `scripts/command_center/crew_brief.py` prints what is wrong or old: a line older than seven days, or
 one whose source, a file of the repo, was committed after it.
 
-Five kinds of entry from outside take effect here, `answer`, `load_target`, `command`, `message` and `wish`; any
+Six kinds of entry from outside take effect here, `answer`, `load_target`, `command`, `message`, `state_request` and `wish`; any
 other is `refused`.
 
 **The owner's answer from weside** is an entry of kind `answer`. The collector's loop looks every two seconds and applies it as a click on the board (§ Where
@@ -1659,6 +1661,34 @@ alone, so a login shell in the window brings the rest; no part of a message is i
 ```json
 { "launch": { "coordinator_window": "sh -c 'tmux has-session -t crew 2>/dev/null || tmux new-session -d -s crew; tmux new-window -d -t crew: \"bash -lic \\\"wclaude --start --role coordinator\\\"\"'" } }
 ```
+
+**A companion asks for its session's state** with an entry of kind `state_request`. One session gets one fixed line
+(`event_routes.py` `state_request_line`), on the way of the commands and with the same start mark, and
+writes its state text anew; what it may do on that line: `/we:materialize` § Your weside side. It is no
+command: `commands` and `command_reach` do not name it. The entry has no text and no field of its own:
+
+| Name | Value |
+|---|---|
+| `entry_id`, `kind`, `created_at`, `expires_at` | the file's name, `state_request`, when it was asked, ten minutes later, by weside's clock |
+| `target` | `{"kind": "member_state", "key": <the member's key>}`; the member needs no text yet |
+| `text` | null |
+| `author` | `{"role": "companion"}`; it is not read |
+| `expires_in_s`, `document_id`, `moved_at` | as for a command |
+
+The line goes to the member's running session that wrote the state text last, else to the most recently
+active one, within five minutes and within what is left of the ten.
+
+| `result` | `detail` | When |
+|---|---|---|
+| `arrived` | null | the line is in the session; `at` is when, by this machine's clock, as the text's `written_at` is. Nothing here waits for the text |
+| `not_reached` | `not_running`, `parked`, `no_channel` | known at once; nothing went out |
+| `not_reached` | `old_version`, `not_delivered` | the session's event tail does not know the line yet, or did not deliver it in time |
+| `expired` | null | as for a command |
+| `refused` | `unreadable` | a name or value outside the above |
+| `unknown` | null | the collector stopped between the start mark and the sending, the board moved, or the run's file cannot be read. It is never started again |
+
+No result yet: nobody can tell whether the session runs, or a file it needs cannot be read. That is looked at again every
+minute until the request lapses.
 
 ## Requirements
 

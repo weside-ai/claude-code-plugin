@@ -1718,6 +1718,10 @@ def build(cwd: Path, until: datetime, prior: dict, log, *, agents=None, cache=No
                 crew_commands.offer(place, doc["items"], circle == home) if ours else []
             )
             doc["message_to"] = crew_commands.message_to(place) if circle == home else None
+            for member in doc.get("members") or []:
+                member["ask_state"] = crew_commands.ask_state(
+                    member, doc["items"], place, time.time()
+                )
     return docs
 
 

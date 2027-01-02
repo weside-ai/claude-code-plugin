@@ -615,8 +615,20 @@ def test_only_the_contracts_fields_leave(world):
         "command_reach",
     ]
     assert docs[5]["members"] == [
-        {"key": "ada", "name": "Ada", "running": True, "order_reach": "all"},
-        {"key": "bo", "name": "Bo", "running": False, "order_reach": []},
+        {
+            "key": "ada",
+            "name": "Ada",
+            "running": True,
+            "order_reach": "all",
+            "ask_state": "no_channel",
+        },
+        {
+            "key": "bo",
+            "name": "Bo",
+            "running": False,
+            "order_reach": [],
+            "ask_state": "not_running",
+        },
     ]
     assert docs[5]["settings"] == {
         "work_item_url": "https://tickets.example.org/browse/{key}",
@@ -1119,6 +1131,24 @@ def test_the_crew_file_says_whose_backlog_a_member_may_order(world):
     assert members == {"ada": "all", "pat": "all", "bo": ["Architecture", "Infra"], "cy": []}
 
 
+def test_a_member_says_whether_its_session_can_be_asked_for_its_state(world):
+    """Red arm: a session with a tail that is parked, or one whose tail is gone, offered as `yes`."""
+    config = world.app / ".weside" / "config.json"
+    config.write_text(json.dumps({**json.loads(config.read_text()), "events": {"routes": {}}}))
+    world.session("Ada", world.app)
+    events = cd.crew_commands.ep.events_dir(world.app)
+    (events / "presence").mkdir(parents=True)
+
+    def asked(**more):
+        tail = {"name": "a", "session_id": "sid-Ada", "heartbeat": time.time(), **more}
+        (events / "presence" / "a.json").write_text(json.dumps(tail))
+        return {m["key"]: m["ask_state"] for m in world.write()[5]["members"]}
+
+    assert asked() == {"ada": "yes", "bo": "not_running"}
+    assert asked(parked=True)["ada"] == "parked"
+    assert asked(heartbeat=time.time() - 600)["ada"] == "no_channel"
+
+
 def state_of_access(world, **state) -> None:
     folder = cd.crew_circle.folder(world.state)
     folder.mkdir(exist_ok=True)
@@ -1262,7 +1292,11 @@ def test_a_member_is_not_running_only_where_every_session_is_known(
         "ada": None if unknown else False,
         "bo": said,
     }
-    assert set(doc["members"][0]) == {"key", "name", "running", "order_reach"}
+    assert set(doc["members"][0]) == {"key", "name", "running", "order_reach", "ask_state"}
+    assert {m["key"]: m["ask_state"] for m in doc["members"]} == {
+        k: {False: "not_running", True: "no_channel", None: None}[r]
+        for k, r in running(doc).items()
+    }
 
 
 @pytest.mark.parametrize("answer", ['{"error": "x"}', '["x"]'])

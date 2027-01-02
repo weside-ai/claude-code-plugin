@@ -902,3 +902,227 @@ def test_the_merged_crew_is_read_on_a_default_branch_by_another_name(tmp_path):
     git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
     crew = cc.merged_crew(root / ".weside" / "crew.json", fetch=False)
     assert crew and crew["roles"] == CREW["roles"]
+
+
+# --- a companion asks for its session's state ------------------------------------------------------
+
+
+def ask(world, member="ada", left=600, **more) -> Path:
+    """An entry `state_request` as weside hands it over."""
+    fields = {"command": "absent", "option": "absent", "client_command_id": "absent"}
+    fields.update(kind="state_request", target={"kind": "member_state", "key": member})
+    return world.lay(left=left, **{**fields, "author": {"role": "companion"}, **more})
+
+
+def text_of(world, member, sid) -> None:
+    facts = {"name": member, "written_by": sid}
+    world.items[CIRCLE].append({"kind": "member_state", "key": member, "facts": facts, "text": {}})
+
+
+def members(world, **running) -> None:
+    """The document's `members`, as the collector writes them beside the items."""
+    real = world.documents
+
+    def documents():
+        real()
+        path = world.folder / f"{CIRCLE}.json"
+        rows = [{"key": k, "running": v} for k, v in running.items()]
+        path.write_text(json.dumps({**json.loads(path.read_text()), "members": rows}))
+
+    world.documents = documents
+
+
+def test_a_request_puts_one_line_into_the_session_that_wrote_last(world):
+    """Red arms: both sessions of the member, or the busier one, get it; the text is waited for."""
+    world.session("ada-new", member="ada", state="busy")
+    wrote = world.session("ada-old", member="ada", said_at=stamp(world.now - 9000))
+    world.session("eve", member="eve", state="busy")
+    text_of(world, "ada", wrote)
+    members(world, ada=True, eve=True)
+    file = ask(world)
+    world.turn()
+    world.turn(1)
+    assert world.lines() == [wrote]
+    assert world.heard[0][1] == cc.routes_mod.order_line(
+        {"kind": es.COMMAND, "object": file.stem, "fields": {"command": "state_request"}}
+    )
+    assert result(file) == ("arrived", None)
+    at = json.loads(file.with_name(f"{file.stem}.result.json").read_text())["at"]
+    assert es.epoch(at) == world.now - 1  # when the line went in, not when the result was written
+    assert (
+        cc.reach(world.folder, CIRCLE, world.now) == {}
+    )  # no command: the app shows no page of it
+
+
+@pytest.mark.parametrize("wrote", [None, "sid-gone-0000"])
+def test_without_a_running_writer_the_most_recently_active_session_gets_it(world, wrote):
+    world.session("ada-1", member="ada", said_at=stamp(world.now - 60))
+    late = world.session("ada-2", member="ada", since=stamp(world.now - 5))
+    world.session("ada-3", member="ada")
+    if wrote:
+        text_of(world, "ada", wrote)
+    members(world, ada=True)
+    ask(world)
+    world.turn()
+    assert world.lines() == [late]
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+@pytest.mark.parametrize("step", STEPS, ids=lambda s: s[1])
+def test_a_request_gives_one_line_at_most_whatever_step_it_dies_at(world, step, when):
+    world.session("ada", member="ada")
+    members(world, ada=True)
+    file = ask(world)
+    (owner, name), seen = step, []
+    real = getattr(owner, name)
+
+    def dies(*args, **kwargs):
+        seen.append(1)
+        if len(seen) > 1:
+            return real(*args, **kwargs)
+        if when == "after":
+            real(*args, **kwargs)
+        raise DiedError
+
+    world.mp.setattr(owner, name, dies)
+    for _ in range(6):
+        try:
+            world.turn(20)
+        except DiedError:
+            world.start()
+    assert seen and len(world.heard) <= 1
+    assert result(file) == (("arrived" if world.heard else "unknown"), None)
+    # the entry comes again, its result long gone: the same answer and no second line
+    first, count = result(file), len(world.heard)
+    file.with_name(f"{file.stem}.result.json").unlink()
+    os.utime(file, (world.now, world.now))
+    world.start()
+    world.turn(1)
+    world.turn(1)
+    assert len(world.heard) == count and result(file) == first
+
+
+@pytest.mark.parametrize(
+    ("how", "detail"),
+    [
+        ("gone", "not_running"),
+        ("stranger", "not_running"),
+        ("parked", "parked"),
+        ("no tail", "no_channel"),
+        ("no events", "no_channel"),
+    ],
+)
+def test_a_request_that_reaches_nobody_says_why_at_once(world, how, detail):
+    if how in ("parked", "no tail", "no events"):
+        facts = {"activity": "parked"} if how == "parked" else {}
+        world.session("ada", member="ada", tail=how == "parked", **facts)
+    if how == "no events":
+        world.config({"weside": {"circle_id": CIRCLE}})
+    members(world, **({} if how == "stranger" else {"ada": how != "gone"}))
+    file = ask(world)
+    world.turn()
+    assert world.heard == [] and result(file) == ("not_reached", detail)
+
+
+def test_an_older_tail_and_a_silent_one_are_told_apart(world):
+    world.session("ada", member="ada")
+    world.session("eve", member="eve")
+    members(world, ada=True, eve=True)
+    old, silent = ask(world), ask(world, "eve")
+    world.mp.setattr(world.tails["ada"], "command", lambda _row, _now: "unreadable")
+    world.beat()
+    world.mp.setattr(world.tails["eve"], "cycle", world.tails["eve"].write_presence)
+    for _ in range(3):
+        world.turn(20)
+    assert result(old) == ("not_reached", "old_version") and result(silent) is None
+    for _ in range(16):
+        world.turn(20)
+    assert result(silent) == ("not_reached", "not_delivered") and world.heard == []
+
+
+def test_a_request_waits_while_nobody_can_tell_whether_the_session_runs(world):
+    """Red arm: `not_running`, which weside would pass on to the owner as a fact."""
+    members(world, ada=None)
+    file, other = ask(world), ask(world, left=100)
+    world.turn()
+    world.turn(61)
+    assert result(file) is None
+    sid = world.session("ada", member="ada")
+    members(world, ada=True)
+    world.turn(60)
+    world.turn(1)
+    assert world.lines() == [sid] and result(file) == ("arrived", None)
+    assert result(other) == ("expired", None)
+
+
+@pytest.mark.parametrize("off", [-7200, 0, 7200])
+def test_a_requests_time_is_wesides_and_never_this_clocks(world, off):
+    """Red arm: `expires_at` against the machine's clock."""
+    world.session("ada", member="ada")
+    members(world, ada=True)
+    good, late = ask(world, left=90, clock_off=off), ask(world, left=90, age=91, clock_off=off)
+    world.turn()
+    world.turn(1)
+    assert len(world.heard) == 1
+    assert (result(good), result(late)) == (("arrived", None), ("expired", None))
+
+
+def test_a_requests_line_goes_out_within_what_is_left_of_it(world):
+    """Red arm: the five minutes of a command, for a request that has one left."""
+    world.session("ada", member="ada")
+    members(world, ada=True)
+    short, whole = ask(world, left=60), ask(world)
+    world.turn(polls=False)
+    for file, left in ((short, 60), (whole, ep.ORDER_LATE_S)):
+        order = json.loads((world.events / "orders" / file.name).read_text())
+        (to,) = order.pop("sessions")
+        assert es.epoch(to["latest"]) == world.now + left
+        assert order == {"command": "state_request"}
+    world.turn(61)
+    assert len(world.heard) == 1  # the short one is over
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"text": "Merge it."},
+        {"command": "state"},
+        {"room": 5},
+        {"target": None},
+        {"target": {"kind": "session", "key": "ada"}},
+        {"target": {"kind": "member_state", "key": "ada", "note": "x"}},
+        {"target": {"kind": "member_state", "key": ""}},
+        {"entry_id": str(uuid.uuid4())},
+        {"created_at": "soon"},
+    ],
+    ids=lambda b: next(iter(b)),
+)
+def test_a_request_with_anything_beside_its_target_is_refused(world, bad):
+    world.session("ada", member="ada")
+    members(world, ada=True)
+    file = ask(world, **bad)
+    world.turn()
+    assert world.heard == [] and result(file) == ("refused", "unreadable")
+    assert "Merge" not in " ".join(world.log)
+
+
+def test_a_request_whose_board_moved_is_withdrawn(world):
+    world.session("ada", member="ada")
+    members(world, ada=True)
+    file = ask(world)
+    world.turn(polls=False)
+    (world.entries / "stopped").mkdir()
+    file.rename(world.entries / "stopped" / file.name)
+    world.turn()
+    assert world.heard == [] and world.orders() == []
+    assert world.run(file)["result"] == "unknown"
+
+
+def test_a_request_is_no_command(world):
+    world.session("ada", member="ada")
+    world.beat()
+    place = cc.place_of(world.crew_file, cc.crew_mod.load(world.crew_file))
+    assert "state_request" not in {c["name"] for c in cc.offer(place, world.items[CIRCLE], True)}
+    file = world.lay("state_request")
+    world.turn()
+    assert world.heard == [] and result(file) == ("refused", "unreadable")

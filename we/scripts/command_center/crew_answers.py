@@ -8,7 +8,8 @@ The carrier of the `weside` CLI lays each entry of a circle down as a file and t
 machine applies. This file decides whether an entry may be read as an answer and which question it
 means. Whether the answer takes effect is `hooks/board/answer.py` `apply`'s, as for a click.
 A `load_target` entry is read here as strictly; order and file are `load_target.py`'s. A `command` is
-`crew_commands.py`'s from its fields to its result, and so is a `message`; a `wish` is `crew_wishes.py`'s.
+`crew_commands.py`'s from its fields to its result, and so are a `message` and a
+  `state_request`; a `wish` is `crew_wishes.py`'s.
 Here they are only found and their results laid down.
 
 - **Read strictly.** Every name in the file is known and every value is one of the contract's, or the
@@ -328,7 +329,7 @@ class Applier:
 
     def taker(self, kind, state):
         """Who carries an entry of this kind out and says its result, None for an answer."""
-        if kind == crew_commands.KIND and self.commands:
+        if kind in (crew_commands.KIND, crew_commands.STATE_REQUEST) and self.commands:
             return self.commands.take
         if kind == crew_commands.MESSAGE and self.commands:
             return self.commands.messages.take
