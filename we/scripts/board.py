@@ -2044,7 +2044,7 @@ def _one_per_pr(state, args, fields):
 # A finding as `--codex-finding` takes it: its number or numbers, then text. The CI job reads `Codex #<n>`
 # and what follows as a list, so a list form it would read differently (`#1, 3 retries`) is refused.
 _CODEX_FINDING = re.compile(
-    r"Codex #[1-9]\d*(?:\s*[,\u2013\u2014-]\s*#[1-9]\d*|[\u2013\u2014-][1-9]\d*)*:?\s+(?!(?:and|&|/)\s*#?\d)\S"
+    r"Codex #[1-9]\d*(?:\s*[,\u2013\u2014-]\s*#[1-9]\d*|[\u2013\u2014-][1-9]\d*)*:?\s+(?!(?:and|[&/,\u2013\u2014-])\s*#?\d)\S"
 )
 
 
