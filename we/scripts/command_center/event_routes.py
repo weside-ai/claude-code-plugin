@@ -61,7 +61,9 @@ receiving sessions (``· owner <session>``, board names validated as tokens) or 
 coordinator · <epic>``; a dispatched run's line ends ``· by <token>`` when the poller read the
 requester from the run's title (``requested_by``).
 
-A line for one session (``order_line``) comes from the owner over the crew's circle. A command's line (``command_line``) is fixed text per command and says in each that a command is
+A line for one session (``order_line``) comes over the crew's circle: a command and a message from the
+owner, a state request (``state_request_line``) from the session's own companion in weside, not from the
+owner. A state request's line is the same fixed text each time but for the entry's id. A command's line (``command_line``) is fixed text per command and says in each that a command is
 never an approval: sessions often wait for exactly the owner's yes. A message's line
 (``message_line``) is fixed text too: it names the message and the verb that fetches it, never a word
 of it. ``crew_command`` and ``crew_message`` take no route (``validate`` refuses one): they are

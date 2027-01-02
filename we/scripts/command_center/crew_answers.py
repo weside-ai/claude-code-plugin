@@ -9,7 +9,7 @@ machine applies. This file decides whether an entry may be read as an answer and
 means. Whether the answer takes effect is `hooks/board/answer.py` `apply`'s, as for a click.
 A `load_target` entry is read here as strictly; order and file are `load_target.py`'s. A `command` is
 `crew_commands.py`'s from its fields to its result, and so are a `message` and a
-  `state_request`; a `wish` is `crew_wishes.py`'s.
+`state_request`; a `wish` is `crew_wishes.py`'s.
 Here they are only found and their results laid down.
 
 - **Read strictly.** Every name in the file is known and every value is one of the contract's, or the
